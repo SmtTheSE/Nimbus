@@ -54,6 +54,7 @@ export interface Project {
   knowledgeNotes: KnowledgeNote[];
   pinnedPaths: string[];
   enabledServerIds: string[];
+  disabledIntegrationIds?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -162,6 +163,16 @@ export interface McpSnapshot {
   exportSnippet: Record<string, unknown>;
 }
 
+export interface AntigravityIntegration {
+  id: string;
+  name: string;
+  category: string;
+  kind: 'plugin-cli' | 'plugin' | 'mcp';
+  cli: string | null;
+  transport?: string;
+  connected: boolean;
+}
+
 export interface AntigravityStatus {
   agyInstalled: boolean;
   agyPath: string | null;
@@ -170,6 +181,7 @@ export interface AntigravityStatus {
   mcpConfigPath: string;
   mcpRegistered: boolean;
   existingServers: string[];
+  integrations?: AntigravityIntegration[];
   builtinMcpPath: string;
   ready: boolean;
 }

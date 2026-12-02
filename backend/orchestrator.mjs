@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import { callLLMWithTools } from './llm-providers.mjs';
-import { runWithAntigravityPro } from './antigravity-pro.mjs';
+import { runWithAntigravityPro, discoverAntigravityCustomizations } from './antigravity-pro.mjs';
 import { tryFastLocalCommand } from './fast-router.mjs';
 import {
   runNativeCliAgent,
@@ -304,11 +304,25 @@ export class NimbusOrchestrator extends EventEmitter {
           statusText: `Thinking (${settings.model || 'flash_lite'})…`,
           activeAgent: AGENT_ROSTER[0],
         });
+        const allCustomizations = await discoverAntigravityCustomizations();
+        const disabledIds = new Set(project.disabledIntegrationIds || []);
+        const activeIntegrations = allCustomizations
+          .filter((i) => !disabledIds.has(i.id))
+          .map((i) => (i.cli ? `${i.name} (${i.cli})` : i.name));
+
+        // Include last 6 turns of Nimbus thread history so Antigravity Pro keeps natural multi-turn memory
+        const priorMessages = (thread.messages || []).slice(0, -1).slice(-6);
+        const historyContext = priorMessages
+          .map((m) => `${m.role === 'user' ? 'User' : 'Nimbus'}: ${m.content.slice(0, 350)}`)
+          .join('\n');
+
         const agyRes = await runWithAntigravityPro({
           prompt,
-          systemContext: `Project: ${project.name}. ${project.instructions || ''}`,
+          systemContext: `Bot "${project.name}". ${project.instructions || ''}`,
+          historyContext,
+          enabledIntegrations: activeIntegrations,
           modelTier: settings.model || 'flash_lite',
-          title: thread.title || 'Nimbus',
+          title: thread.title || project.name || 'Nimbus',
           lsAddressOverride: settings.antigravityLsAddress || '',
           csrfTokenOverride: settings.antigravityCsrfToken || '',
           autoArchive: true,

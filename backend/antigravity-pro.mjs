@@ -10,6 +10,81 @@ export function getAntigravityMcpConfigPath() {
   return path.join(os.homedir(), '.gemini', 'antigravity', 'mcp_config.json');
 }
 
+const FRIENDLY_PLUGIN_META = {
+  gdocs: { label: 'Google Docs', category: 'Google Workspace', cli: 'gdocs' },
+  gdrive: { label: 'Google Drive', category: 'Google Workspace', cli: 'gdrive' },
+  gmail: { label: 'Gmail', category: 'Google Workspace', cli: 'gmail' },
+  gcalendar: { label: 'Google Calendar', category: 'Google Workspace', cli: 'gcalendar' },
+  gsheets: { label: 'Google Sheets', category: 'Google Workspace', cli: 'gsheets' },
+  supabase: { label: 'Supabase MCP', category: 'Database & Cloud' },
+  firebase: { label: 'Firebase', category: 'Database & Cloud' },
+  'chrome-devtools-plugin': { label: 'Chrome DevTools', category: 'Browser & Dev' },
+  flutter: { label: 'Flutter & Dart MCP', category: 'Developer' },
+  'android-cli-plugin': { label: 'Android CLI', category: 'Developer' },
+  google_maps_platform: { label: 'Google Maps Platform', category: 'Maps & Data' },
+  'google-antigravity-sdk': { label: 'Antigravity SDK', category: 'Agent SDK' },
+};
+
+/**
+ * Dynamically discovers every installed Antigravity Customization (plugins, connected CLIs,
+ * and MCP servers) directly from `~/.gemini/config/plugins`, `~/.gemini/antigravity/bin`,
+ * and `~/.gemini/antigravity/mcp_config.json`.
+ */
+export async function discoverAntigravityCustomizations() {
+  const pluginsDir = path.join(os.homedir(), '.gemini', 'config', 'plugins');
+  const binDir = path.join(os.homedir(), '.gemini', 'antigravity', 'bin');
+  const mcpConfigPath = getAntigravityMcpConfigPath();
+
+  const binEntries = new Set(await fs.readdir(binDir).catch(() => []));
+  const pluginDirs = await fs.readdir(pluginsDir, { withFileTypes: true }).catch(() => []);
+  const integrations = [];
+
+  for (const d of pluginDirs) {
+    if (!d.isDirectory() || d.name.startsWith('.')) continue;
+    const id = d.name;
+    const meta = FRIENDLY_PLUGIN_META[id];
+    const label =
+      meta?.label ||
+      id
+        .replace(/-plugin$/, '')
+        .replace(/[-_]+/g, ' ')
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+    const hasCli = Boolean(meta?.cli && binEntries.has(meta.cli));
+    integrations.push({
+      id,
+      name: label,
+      category: meta?.category || 'Antigravity Plugin',
+      kind: hasCli ? 'plugin-cli' : 'plugin',
+      cli: hasCli ? meta.cli : null,
+      connected: true,
+    });
+  }
+
+  // Also include every custom MCP server registered in `~/.gemini/antigravity/mcp_config.json`
+  try {
+    const raw = await fs.readFile(mcpConfigPath, 'utf8');
+    const json = JSON.parse(raw);
+    for (const [name, cfg] of Object.entries(json.mcpServers || {})) {
+      integrations.push({
+        id: `mcp:${name}`,
+        name: name === 'nimbus-os-control' ? 'Nimbus Whole-OS Control MCP' : name,
+        category: 'Connected MCP',
+        kind: 'mcp',
+        cli: null,
+        transport: cfg?.url ? 'http' : 'stdio',
+        connected: true,
+      });
+    }
+  } catch {
+    // ignore if missing
+  }
+
+  // Sort Google Workspace & Connected MCPs first for GrokBot-style clarity
+  const rank = { 'Google Workspace': 0, 'Connected MCP': 1, 'Database & Cloud': 2, 'Browser & Dev': 3 };
+  integrations.sort((a, b) => (rank[a.category] ?? 9) - (rank[b.category] ?? 9) || a.name.localeCompare(b.name));
+  return integrations;
+}
+
 export async function detectAntigravityProStatus(builtinMcpPath, overrides = {}) {
   let agyPath = null;
   try {
@@ -62,6 +137,7 @@ export async function detectAntigravityProStatus(builtinMcpPath, overrides = {})
     mcpRegistered = false;
   }
 
+  const integrations = await discoverAntigravityCustomizations();
   return {
     agyInstalled: Boolean(agyPath),
     agyPath,
@@ -71,6 +147,7 @@ export async function detectAntigravityProStatus(builtinMcpPath, overrides = {})
     mcpConfigPath: configPath,
     mcpRegistered,
     existingServers,
+    integrations,
     builtinMcpPath,
     ready: Boolean(conversationServiceReady || agyPath),
   };
@@ -164,6 +241,8 @@ async function readAntigravityTranscript(conversationId) {
 export async function runWithAntigravityPro({
   prompt,
   systemContext = '',
+  historyContext = '',
+  enabledIntegrations = [],
   modelTier = 'flash_lite',
   title = 'Nimbus',
   lsAddressOverride = '',
@@ -176,10 +255,17 @@ export async function runWithAntigravityPro({
   const lsAddress = lsAddressOverride || process.env.ANTIGRAVITY_LS_ADDRESS || '';
   const csrfToken = csrfTokenOverride || process.env.ANTIGRAVITY_CSRF_TOKEN || '';
 
+  const integrationLine =
+    enabledIntegrations.length > 0
+      ? `Connected Antigravity integrations available to use directly: ${enabledIntegrations.join(', ')}. `
+      : 'Use your connected Antigravity plugins (gdocs, gdrive, gmail, gcalendar, gsheets) and MCP tools (nimbus-os-control, supabase_mcp, etc.) directly when needed. ';
+
+  const historyBlock = historyContext ? `Recent thread context:\n${historyContext}\n\n` : '';
   const combinedPrompt =
-    `${prompt}\n\n` +
-    `(Respond in concise, natural human language like a personal assistant — no raw shell logs or technical narration. ` +
-    `${systemContext ? `Project context: ${systemContext.slice(0, 240)}` : ''})`;
+    `${historyBlock}${prompt}\n\n` +
+    `[Nimbus Assistant Mode: ${integrationLine}` +
+    `Respond in concise, warm, direct human language (like GrokBot) without dumping raw shell logs. ` +
+    `${systemContext ? `Bot instructions: ${systemContext.slice(0, 260)}` : ''}]`;
 
   if (lsAddress && csrfToken) {
     const headers = {

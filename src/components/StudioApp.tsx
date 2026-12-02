@@ -657,6 +657,11 @@ export const StudioApp: React.FC = () => {
           mcp={mcp}
           antigravity={antigravity}
           project={activeBot}
+          activeModelTier={state.settings.model}
+          onSelectAntigravityTier={async (tier) => {
+            await window.nimbus?.updateSettings({ provider: 'antigravity-pro', model: tier });
+            showToast(`Antigravity Pro · ${tier.replace('_', ' ')}`);
+          }}
           onOpenAddMcp={() => setAddMcpOpen(true)}
           onRegisterAntigravity={handleRegisterAntigravity}
           onImportMcp={handleImportMcp}

@@ -40,6 +40,8 @@ interface Props {
   mcp: McpSnapshot;
   antigravity: AntigravityStatus | null;
   project: Project;
+  activeModelTier: string;
+  onSelectAntigravityTier: (tier: 'flash_lite' | 'flash' | 'pro') => Promise<void>;
   onOpenAddMcp: () => void;
   onRegisterAntigravity: () => Promise<void>;
   onImportMcp: (source: 'antigravity' | 'claude') => Promise<void>;
@@ -66,6 +68,8 @@ export const RightInspector: React.FC<Props> = ({
   mcp,
   antigravity,
   project,
+  activeModelTier,
+  onSelectAntigravityTier,
   onOpenAddMcp,
   onRegisterAntigravity,
   onImportMcp,
@@ -203,43 +207,103 @@ export const RightInspector: React.FC<Props> = ({
       <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
         {activeTab === 'mcp' && (
           <>
+            {/* Antigravity Google AI Pro Plan & Reasoning Tier Selector */}
             <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2.5 shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-950">Antigravity Pro MCP</span>
-                {antigravity?.mcpRegistered && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600">
-                    <Check className="w-3 h-3" /> Synced
-                  </span>
-                )}
+                <span className="text-xs font-semibold text-zinc-950">Antigravity Google AI Pro</span>
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600">
+                  <Check className="w-3 h-3" /> {antigravity?.ready ? 'Plan Active' : 'MCP Synced'}
+                </span>
               </div>
-              <p className="text-[11.5px] text-zinc-500 leading-relaxed">
-                Expose all 24 macOS &amp; Windows OS control tools directly inside your Antigravity Pro account.
+              <p className="text-[11px] text-zinc-500 leading-relaxed">
+                Uses your Antigravity Google AI Pro plan tokens &amp; reasoning models with all connected customizations.
               </p>
-              <div className="flex flex-wrap gap-1.5">
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { id: 'flash_lite' as const, label: 'Flash Lite', sub: '~1s Fast' },
+                  { id: 'flash' as const, label: 'Flash', sub: 'Balanced' },
+                  { id: 'pro' as const, label: 'Pro', sub: 'Deep Reason' },
+                ].map((tier) => {
+                  const sel = activeModelTier === tier.id;
+                  return (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      onClick={() => onSelectAntigravityTier(tier.id)}
+                      className={`rounded-xl border px-2 py-1.5 text-left transition ${
+                        sel
+                          ? 'border-zinc-950 bg-zinc-950 text-white'
+                          : 'border-zinc-200 bg-zinc-50 text-zinc-800 hover:border-zinc-400'
+                      }`}
+                    >
+                      <div className="text-[11px] font-semibold">{tier.label}</div>
+                      <div className={`text-[9.5px] ${sel ? 'text-zinc-300' : 'text-zinc-500'}`}>{tier.sub}</div>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-0.5">
                 <button
                   type="button"
                   onClick={onRegisterAntigravity}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 px-3 py-1.5 text-[11px] font-semibold text-white transition"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-800 transition"
                 >
                   <Plug className="w-3 h-3" />
-                  {antigravity?.mcpRegistered ? 'Re-sync Pro MCP' : 'Connect to Pro'}
+                  {antigravity?.mcpRegistered ? 'Re-sync OS MCP' : 'Sync OS MCP'}
                 </button>
                 <button
                   type="button"
                   onClick={() => onImportMcp('antigravity')}
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 transition"
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-2.5 py-1 text-[11px] font-medium text-zinc-700 transition"
                 >
-                  <Download className="w-3 h-3" /> Import AGY
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onImportMcp('claude')}
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 transition"
-                >
-                  <Download className="w-3 h-3" /> Import Claude
+                  <Download className="w-3 h-3" /> Import AGY MCPs
                 </button>
               </div>
             </div>
+
+            {/* Live Discovered Antigravity Customizations (Google Docs, Drive, Gmail, Calendar, Sheets, Supabase, etc.) */}
+            {antigravity?.integrations && antigravity.integrations.length > 0 && (
+              <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Connected Customizations ({antigravity.integrations.length})
+                  </span>
+                </div>
+                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                  {antigravity.integrations.map((item) => {
+                    const disabled = (project.disabledIntegrationIds || []).includes(item.id);
+                    return (
+                      <label
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-zinc-100 bg-zinc-50/70 hover:bg-zinc-100/70 px-2.5 py-1.5 cursor-pointer transition"
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${disabled ? 'bg-zinc-300' : 'bg-emerald-500'}`} />
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium text-zinc-900 truncate">{item.name}</div>
+                            <div className="text-[10px] text-zinc-400 truncate">
+                              {item.category}
+                              {item.cli ? ` · ${item.cli}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={!disabled}
+                          onChange={(e) => {
+                            const cur = new Set(project.disabledIntegrationIds || []);
+                            if (e.target.checked) cur.delete(item.id);
+                            else cur.add(item.id);
+                            onUpdateProject({ disabledIntegrationIds: Array.from(cur) });
+                          }}
+                          className="accent-zinc-950 cursor-pointer shrink-0"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
