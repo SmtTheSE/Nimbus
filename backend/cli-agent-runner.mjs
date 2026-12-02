@@ -148,17 +148,23 @@ export async function ensureGeminiCliMcpRegistered(builtinMcpPath) {
   }
 }
 
+let grokMcpChecked = false;
 export async function ensureGrokCliMcpRegistered(builtinMcpPath) {
+  if (grokMcpChecked) return;
+  grokMcpChecked = true;
   const grokBin = await findBinary('grok');
   if (!grokBin) return;
   try {
+    const configPath = path.join(os.homedir(), '.grok', 'config.toml');
+    const existing = await fs.readFile(configPath, 'utf8').catch(() => '');
+    if (existing.includes('nimbus-os-control')) return;
     await execFileAsync(
       grokBin,
       ['mcp', 'add', 'nimbus-os-control', '--', 'node', builtinMcpPath],
       { env: getEnrichedEnv(), timeout: 8000, windowsHide: true }
     );
   } catch {
-    // non-fatal if config is read-only
+    // non-fatal
   }
 }
 
@@ -190,7 +196,6 @@ function buildCliInvocation({
       prompt,
       '--output-format',
       'streaming-json',
-      '--include-partial-messages',
       '--permission-mode',
       perm,
       '--cwd',
@@ -271,9 +276,24 @@ function parseNdjsonEvent(obj) {
     return out;
   }
 
+  // Grok Build `streaming-json` primary token event: {"type":"text","data":"Hello"}
+  if (obj.type === 'text') {
+    if (typeof obj.data === 'string') out.deltaText = obj.data;
+    else if (typeof obj.text === 'string') out.deltaText = obj.text;
+    return out;
+  }
+
+  // Grok Build `streaming-json` end event: {"type":"end","sessionId":"..."}
+  if (obj.type === 'end') {
+    out.isFinal = true;
+    if (obj.sessionId) out.sessionId = obj.sessionId;
+    return out;
+  }
+
   // Direct text delta shapes (Grok / Gemini / Agy)
   if (obj.type === 'text_delta' || obj.type === 'content_delta' || obj.type === 'delta') {
-    if (typeof obj.delta === 'string') out.deltaText = obj.delta;
+    if (typeof obj.data === 'string') out.deltaText = obj.data;
+    else if (typeof obj.delta === 'string') out.deltaText = obj.delta;
     else if (typeof obj.text === 'string') out.deltaText = obj.text;
     else if (typeof obj.content === 'string') out.deltaText = obj.content;
     return out;
