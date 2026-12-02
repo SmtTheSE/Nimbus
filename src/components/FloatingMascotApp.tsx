@@ -55,9 +55,12 @@ export const FloatingMascotApp: React.FC = () => {
         api.setMascotIgnoreMouse(false);
       }),
       api.onMascotCommandToggle(({ open }) => {
-        setHudOpen((prev) => (typeof open === 'boolean' ? open : !prev));
-        api.setMascotIgnoreMouse(false);
-        setTimeout(() => inputRef.current?.focus(), 60);
+        setHudOpen((prev) => {
+          const next = typeof open === 'boolean' ? open : !prev;
+          api.setMascotIgnoreMouse(!next);
+          if (next) setTimeout(() => inputRef.current?.focus(), 60);
+          return next;
+        });
       }),
     ];
 

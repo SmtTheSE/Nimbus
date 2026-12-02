@@ -86,9 +86,9 @@ function registerGlobalShortcuts() {
   let studioReg = false;
 
   try {
-    mascotReg = globalShortcut.register(mascotAccel, () => summonMascotHud(true));
+    mascotReg = globalShortcut.register(mascotAccel, () => summonNimbusAll());
   } catch (err) {
-    console.warn('[nimbus] mascot shortcut failed:', err);
+    console.warn('[nimbus] primary shortcut failed:', err);
   }
 
   try {
@@ -99,6 +99,22 @@ function registerGlobalShortcuts() {
     console.warn('[nimbus] studio shortcut failed:', err);
   }
 
+  // Always keep Option+Space / Alt+Space as a zero-conflict backup if primary didn't register
+  if (!mascotReg) {
+    try {
+      mascotReg = globalShortcut.register('Alt+Space', () => summonNimbusAll());
+      if (mascotReg) {
+        hotkeyStatus = {
+          globalShortcut: { accelerator: 'Alt+Space', registered: true },
+          studioShortcut: { accelerator: studioAccel, registered: studioReg },
+        };
+        return hotkeyStatus;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   hotkeyStatus = {
     globalShortcut: { accelerator: mascotAccel, registered: mascotReg },
     studioShortcut: { accelerator: studioAccel, registered: studioReg },
@@ -106,12 +122,48 @@ function registerGlobalShortcuts() {
   return hotkeyStatus;
 }
 
+function bringAppToFront() {
+  if (process.platform === 'darwin') {
+    app.show();
+    app.focus({ steal: true });
+  }
+}
+
+function summonNimbusAll() {
+  const studioVisibleAndFocused =
+    studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && studioWindow.isFocused();
+
+  if (studioVisibleAndFocused) {
+    // Second press while already focused in Nimbus -> focus Mascot HUD directly
+    summonMascotHud(false);
+    return;
+  }
+
+  // Bring BOTH Studio IDE and the Floating Cloud Mascot HUD to the front cleanly
+  bringAppToFront();
+  const studio = createStudioWindow();
+  if (studio.isMinimized()) studio.restore();
+  studio.show();
+  studio.focus();
+
+  if (!mascotWindow || mascotWindow.isDestroyed()) {
+    createMascotWindow();
+  }
+  mascotWindow.setIgnoreMouseEvents(false);
+  mascotWindow.show();
+  mascotWindow.webContents.send('nimbus:mascot:toggleHud', { open: true });
+}
+
 function toggleStudioWindow() {
   if (studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && studioWindow.isFocused()) {
     studioWindow.hide();
     return;
   }
-  createStudioWindow();
+  bringAppToFront();
+  const studio = createStudioWindow();
+  if (studio.isMinimized()) studio.restore();
+  studio.show();
+  studio.focus();
 }
 
 const store = new NimbusStore();
@@ -323,9 +375,11 @@ function toggleMascotVisibility(explicit) {
 }
 
 function summonMascotHud(toggle = false) {
+  bringAppToFront();
   if (!mascotWindow || mascotWindow.isDestroyed()) {
     createMascotWindow();
   }
+  mascotWindow.setIgnoreMouseEvents(false);
   mascotWindow.show();
   mascotWindow.focus();
   mascotWindow.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true });

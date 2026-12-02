@@ -162,6 +162,12 @@ export class NimbusStore {
           },
         },
       };
+      // Migrate legacy pre-v1.1 default shortcut to CommandOrControl+I
+      if (this.state.settings.globalShortcut === 'CommandOrControl+Shift+Space' && !this.state.settings.onboardingCompleted) {
+        this.state.settings.globalShortcut = 'CommandOrControl+I';
+        this.state.settings.studioShortcut = 'CommandOrControl+Shift+I';
+        this.scheduleSave();
+      }
       // Ensure built-in OS MCP server always exists
       if (!this.state.mcpServers.some((s) => s.id === 'nimbus-os-control')) {
         this.state.mcpServers.unshift(defaults.mcpServers[0]);
