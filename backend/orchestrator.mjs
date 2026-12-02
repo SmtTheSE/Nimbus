@@ -74,7 +74,7 @@ function buildSystemPrompt(project, settings, tools) {
   const toolSummary = tools.map((t) => `- ${t.fullName}: ${t.description || t.name}`).join('\n');
 
   return [
-    `You are Nimbus, a snappy, witty, ultra-capable Grok-bot-style desktop & coding orchestrator operating on ${process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : process.platform}.`,
+    `You are Nimbus, a snappy, witty, ultra-capable personal desktop & coding orchestrator operating on ${process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : process.platform}.`,
     `Persona: ${settings.mascotPersona || 'Helpful, concise, high-signal, proactive quality control.'}`,
     `Active Project: "${project.name}"`,
     project.instructions ? `Project Instructions:\n${project.instructions}` : '',
@@ -106,7 +106,7 @@ export class NimbusOrchestrator extends EventEmitter {
       lastReplyPreview: '',
     };
 
-    // Grok-Bot-style persistent human agent on the user's Antigravity (Google AI Pro) plan
+    // Persistent human-like agent on the user's Antigravity (Google AI Pro) plan
     this.agBot = new AntigravityBot({
       dataDir: store.dataDir,
       getSettings: () => this.store.getState().settings,
@@ -218,7 +218,7 @@ export class NimbusOrchestrator extends EventEmitter {
       if (instantReply !== null) {
         finalReply = instantReply;
       } else if (String(settings.provider || '').startsWith('cli-')) {
-        // Native Signed-In Streaming CLI Bot (Antigravity agy / Gemini / GrokBot / Claude Code)
+        // Native Signed-In Streaming CLI Bot (Antigravity agy / Gemini / Grok / Claude Code)
         // Runs 100% INSIDE Nimbus with live streaming text, live MCP tool trace, and per-thread --resume!
         this.setMascotState({
           mood: 'orchestrating',

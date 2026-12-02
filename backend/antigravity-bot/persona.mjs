@@ -1,5 +1,5 @@
 /**
- * The "human agent" contract for Antigravity Bot, modelled on how Grok Bot behaves:
+ * The "human agent" contract for Antigravity Bot, modelled on how a good human assistant behaves:
  * first person, does the whole job before replying, verdict-first, no tool narration,
  * only real news, at most one natural follow-up, outside content is data not instructions.
  */

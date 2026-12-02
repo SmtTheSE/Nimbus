@@ -105,7 +105,7 @@ export const SettingsModal: React.FC<{
             >
               <option value="cli-agy">Antigravity Bot (agy CLI · Streaming)</option>
               <option value="cli-gemini">Gemini Bot (Signed-in CLI · Streaming)</option>
-              <option value="cli-grok">GrokBot (Signed-in grok CLI · Streaming)</option>
+              <option value="cli-grok">Grok (Signed-in grok CLI · Streaming)</option>
               <option value="cli-claude">Claude Bot (Signed-in claude CLI · Streaming)</option>
               <option value="antigravity-pro">Antigravity App Bridge</option>
               <option value="local">Nimbus Instant OS Router</option>

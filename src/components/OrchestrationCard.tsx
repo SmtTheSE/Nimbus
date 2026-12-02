@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
 import type { OrchestrationTrace } from '../types';
 
 /**
- * Human-first activity indicator (GrokBot style):
+ * Human-first activity indicator:
  * - Completely hidden on plain conversational replies (0 steps) so the chat feels like talking to a person
  * - Shows a subtle, quiet disclosure ("Handled 2 actions") only when OS/MCP steps actually ran
  * - Renders desktop screenshots cleanly inline

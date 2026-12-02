@@ -2,7 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 
 /**
- * GrokBot-style Local Gateway Server (HTTP Control Plane + SSE Event Stream).
+ * Local Gateway Server (HTTP Control Plane + SSE Event Stream).
  * Binds strictly to 127.0.0.1 so only local clients (Studio, Floating Mascot, Apple Shortcuts,
  * Raycast, terminal curl, or Antigravity) can call it.
  */
@@ -123,7 +123,7 @@ export class NimbusGatewayServer {
         });
       }
 
-      // Real-time Server-Sent Events stream (GrokBot Gateway pattern)
+      // Real-time Server-Sent Events stream
       if (req.method === 'GET' && p === '/api/events') {
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',

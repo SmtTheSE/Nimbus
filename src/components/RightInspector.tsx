@@ -581,7 +581,7 @@ export const RightInspector: React.FC<Props> = ({
               </div>
             )}
 
-            {/* 24/7 Background Bot Routines (Grok Bot style) */}
+            {/* 24/7 Background Bot Routines */}
             <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2.5">
               <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
                 24/7 Bot Routines ({routines.length})

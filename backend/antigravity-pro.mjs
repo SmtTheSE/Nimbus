@@ -81,7 +81,7 @@ export async function discoverAntigravityCustomizations() {
     // ignore if missing
   }
 
-  // Sort Google Workspace & Connected MCPs first for GrokBot-style clarity
+  // Sort Google Workspace & Connected MCPs first for clarity
   const rank = { 'Google Workspace': 0, 'Connected MCP': 1, 'Database & Cloud': 2, 'Browser & Dev': 3 };
   integrations.sort((a, b) => (rank[a.category] ?? 9) - (rank[b.category] ?? 9) || a.name.localeCompare(b.name));
   return integrations;
@@ -291,7 +291,7 @@ export async function runWithAntigravityPro({
     `${historyBlock}${prompt}\n\n` +
     `[Nimbus Assistant Mode: ${integrationLine}` +
     `Complete the full task end-to-end before giving your final reply (prefer direct tool calls over background subagents when possible, and if a subagent is needed wait for its result and deliver the final result/link). ` +
-    `Respond in concise, warm, direct human language (like GrokBot) without dumping raw shell logs. ` +
+    `Respond in concise, warm, direct human language without dumping raw shell logs. ` +
     `${systemContext ? `Bot instructions: ${systemContext.slice(0, 260)}` : ''}]`;
 
   if (lsAddress && csrfToken) {
@@ -456,7 +456,7 @@ export async function runWithAntigravityPro({
     if (text) return { via: 'antigravity-cli', modelTier, text };
   } catch (err) {
     throw new Error(
-      `Antigravity Pro bridge is not connected (${err?.code === 'ENOENT' ? 'launch Nimbus from Antigravity or select GrokBot in the composer' : err.message}).`
+      `Antigravity Pro bridge is not connected (${err?.code === 'ENOENT' ? 'open the Antigravity app or pick another engine in the composer' : err.message}).`
     );
   }
 

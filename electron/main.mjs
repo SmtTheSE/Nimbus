@@ -644,7 +644,7 @@ orchestrator.on('orchestrator:event', (ev) => {
 orchestrator.on('mascot:state', (ms) => broadcast('nimbus:mascot:state', ms));
 orchestrator.on('antigravity:usage', (u) => broadcast('nimbus:antigravity:usage', u));
 
-// Grok-Bot-style proactive follow-up: when background work lands, ping the user like a colleague would.
+// Proactive follow-up: when background work lands, ping the user like a colleague would.
 // Presence-aware: skip the OS notification if the user is already looking at that thread in Studio.
 orchestrator.on('bot:notify', ({ threadId, title, body }) => {
   const state = store.getState();
@@ -672,7 +672,7 @@ app.whenReady().then(async () => {
 
   registerGlobalShortcuts();
 
-  // Boot GrokBot-style local HTTP+SSE Gateway & 24/7 Routine Scheduler
+  // Boot local HTTP+SSE Gateway & 24/7 Routine Scheduler
   gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
   routines.start();
 

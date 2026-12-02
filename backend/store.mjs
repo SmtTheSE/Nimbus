@@ -40,11 +40,11 @@ export function createDefaultState() {
         openai: process.env.OPENAI_API_KEY || '',
       },
       ollamaBaseUrl: 'http://localhost:11434/v1',
-      safetyMode: 'auto', // 'auto' (GrokBot autonomous) | 'smart' | 'strict'
+      safetyMode: 'auto', // 'auto' (autonomous) | 'smart' | 'strict'
       sessionApprovedTools: [],
       mascotVisible: true,
       mascotVoice: false,
-      mascotPersona: 'Nimbus — snappy, Grok-bot-style coding & everyday task cloud agent with smooth quality control.',
+      mascotPersona: 'Nimbus — snappy, human-like coding & everyday task agent with smooth quality control.',
       globalShortcut: 'CommandOrControl+I',
       studioShortcut: 'CommandOrControl+Shift+I',
       launchAtLogin: false,
@@ -182,6 +182,11 @@ export class NimbusStore {
           },
         },
       };
+      // Replace the old built-in persona text (only if the user never customised it)
+      if (/^Nimbus — snappy, \S+-style coding & everyday task cloud agent/.test(this.state.settings.mascotPersona || '')) {
+        this.state.settings.mascotPersona = defaults.settings.mascotPersona;
+        this.scheduleSave();
+      }
       // Migrate legacy pre-v1.1 default shortcut & slow 'pro' default to fast 'flash_lite'
       if (this.state.settings.globalShortcut === 'CommandOrControl+Shift+Space' && !this.state.settings.onboardingCompleted) {
         this.state.settings.globalShortcut = 'CommandOrControl+I';

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
 /**
- * 24/7 Background Routine Scheduler (Grok Bot style).
+ * 24/7 Background Routine Scheduler.
  * Runs reusable Bot Skills/Routines on an interval or daily time even when Studio is closed.
  */
 export class RoutineScheduler extends EventEmitter {
@@ -40,7 +40,7 @@ export class RoutineScheduler extends EventEmitter {
       prompt: (prompt || '').trim(),
       projectId: projectId || state.activeProjectId,
       intervalMinutes: Math.max(0, Number(intervalMinutes) || 0),
-      // "HH:MM" local time, e.g. "08:30" for a morning briefing (Grok-Bot-style scheduled routine)
+      // "HH:MM" local time, e.g. "08:30" for a morning briefing
       dailyAt: /^\d{1,2}:\d{2}$/.test(String(dailyAt || '').trim()) ? String(dailyAt).trim() : '',
       enabled: Boolean(enabled),
       lastRunAt: null,

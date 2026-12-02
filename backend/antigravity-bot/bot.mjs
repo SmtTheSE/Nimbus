@@ -8,10 +8,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const today = () => new Date().toISOString().slice(0, 10);
 
 /**
- * Antigravity Bot — a Grok-Bot-style persistent human agent that runs on the user's
+ * Antigravity Bot — a persistent, human-like personal agent that runs on the user's
  * signed-in Antigravity (Google AI Pro) plan through the local language server.
  *
- *  - One persistent Antigravity conversation per thread (memory lives in Antigravity, like Grok Bot's box).
+ *  - One persistent Antigravity conversation per thread (memory lives in Antigravity).
  *  - Follow-ups go into the same conversation; falls back to a fresh one seeded with recent history.
  *  - Streams replies and tool calls live from Antigravity's transcript.
  *  - When work continues in the background, a watcher keeps following it and emits `work-landed`
@@ -297,7 +297,7 @@ export class AntigravityBot extends EventEmitter {
     };
   }
 
-  /** Grok-Bot-style "work landed": keep following background work and report it when it finishes. */
+  /** "Work landed": keep following background work and report it when it finishes. */
   _startWatcher(threadKey, conversationId, afterStep, botName) {
     this._stopWatcher(threadKey);
     const ctrl = { stopped: false };

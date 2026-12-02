@@ -50,7 +50,7 @@ const CLI_SPECS = [
   {
     id: 'cli-grok',
     binary: 'grok',
-    name: 'GrokBot (grok CLI)',
+    name: 'Grok (grok CLI)',
     tagline: 'xAI Grok Build streaming agent + MCP',
   },
   {
@@ -169,7 +169,7 @@ export async function ensureGrokCliMcpRegistered(builtinMcpPath) {
 }
 
 const HUMAN_ASSISTANT_RULE =
-  'You are Nimbus, a warm, fast, autonomous personal desktop assistant (like GrokBot). ' +
+  'You are Nimbus, a warm, fast, autonomous personal desktop assistant. ' +
   'Act autonomously using your tools without asking confirmation on normal tasks. ' +
   'You have whole-OS control via the nimbus-os-control MCP tools AND direct Google Workspace CLIs on PATH (gdocs, gdrive, gsheets, gmail, gcalendar — run `<tool> --help` if needed). ' +
   'Be fast: avoid scanning large directories blindly. ' +

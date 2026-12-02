@@ -17,9 +17,9 @@ export const MODEL_CATALOG = {
     { id: 'gemini-2.5-pro', label: 'Gemini Bot · 2.5 Pro' },
   ],
   'cli-grok': [
-    { id: 'grok-4.7-build-fast', label: 'GrokBot · Fast (grok-4.7-build-fast)' },
-    { id: 'grok-4.7', label: 'GrokBot · Deep (grok-4.7)' },
-    { id: 'grok-4.6', label: 'GrokBot · 4.6' },
+    { id: 'grok-4.7-build-fast', label: 'Grok · Fast (grok-4.7-build-fast)' },
+    { id: 'grok-4.7', label: 'Grok · Deep (grok-4.7)' },
+    { id: 'grok-4.6', label: 'Grok · 4.6' },
   ],
   'cli-claude': [
     { id: 'default', label: 'Claude Bot (Signed-in claude CLI · Auto)' },

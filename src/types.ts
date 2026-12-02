@@ -126,7 +126,7 @@ export interface ThreadMessage {
   createdAt: string;
   attachments?: FileAttachment[];
   orchestration?: OrchestrationTrace | null;
-  /** Posted by the bot on its own after background work finished (Grok-Bot-style follow-up). */
+  /** Posted by the bot on its own after background work finished (proactive follow-up). */
   proactive?: boolean;
 }
 
