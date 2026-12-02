@@ -6,9 +6,10 @@ import os from 'node:os';
 
 const execFileAsync = promisify(execFile);
 
-const AG_HOME = path.join(os.homedir(), '.gemini', 'antigravity');
-const DAEMON_DIR = path.join(AG_HOME, 'daemon');
-const BRAIN_DIR = path.join(AG_HOME, 'brain');
+// NIMBUS_ANTIGRAVITY_HOME lets tests point the bot at a fake Antigravity data folder
+const agHome = () => process.env.NIMBUS_ANTIGRAVITY_HOME || path.join(os.homedir(), '.gemini', 'antigravity');
+const daemonDir = () => path.join(agHome(), 'daemon');
+const brainDir = () => path.join(agHome(), 'brain');
 
 const CONV_SVC = 'product.v1.ConversationService';
 const LS_SVC = 'exa.language_server_pb.LanguageServerService';
@@ -25,12 +26,12 @@ function pidAlive(pid) {
 
 /** Candidates from the persistent hub daemon discovery files (`daemon/hub_<port>.json`). */
 async function hubFileCandidates() {
-  const names = await fs.readdir(DAEMON_DIR).catch(() => []);
+  const names = await fs.readdir(daemonDir()).catch(() => []);
   const out = [];
   for (const name of names) {
     if (!/^hub_\d+\.json$/.test(name)) continue;
     try {
-      const full = path.join(DAEMON_DIR, name);
+      const full = path.join(daemonDir(), name);
       const json = JSON.parse(await fs.readFile(full, 'utf8'));
       const stat = await fs.stat(full);
       if (!json.httpPort || !json.csrfToken || !pidAlive(json.pid)) continue;
@@ -178,7 +179,7 @@ export async function discoverLanguageServer({ address = '', csrfToken = '' } = 
   const envCsrf = csrfToken || process.env.ANTIGRAVITY_CSRF_TOKEN || '';
   if (envAddr && envCsrf) candidates.push({ source: address ? 'settings' : 'env', address: envAddr, csrfToken: envCsrf });
   candidates.push(...(await hubFileCandidates()));
-  candidates.push(...(await processCandidates()));
+  if (!process.env.NIMBUS_ANTIGRAVITY_HOME) candidates.push(...(await processCandidates()));
 
   const tried = [];
   for (const c of candidates) {
@@ -206,18 +207,56 @@ export async function launchAntigravityApp() {
 }
 
 export function transcriptPath(conversationId) {
-  return path.join(BRAIN_DIR, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+  return path.join(brainDir(), conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+}
+
+/** The reply a bot gives when it was woken up but has nothing worth telling the user. */
+export const SILENT_TOKEN = '[silent]';
+
+export function isSilentReply(text) {
+  return String(text || '').trim().toLowerCase().replace(/[.!]$/, '') === SILENT_TOKEN;
+}
+
+/** Maps Antigravity/model error text to a small set of kinds the bot knows how to handle. */
+export function classifyError(message) {
+  const m = String(message || '');
+  if (/RESOURCE_EXHAUSTED|quota|\b429\b|rate.?limit|usage limit|exceeded your/i.test(m)) return 'quota';
+  if (/UNAUTHENTICATED|\b401\b|sign.?in|log.?in again|credentials|PERMISSION_DENIED.*(account|auth)/i.test(m)) return 'auth';
+  if (/overloaded|\b503\b|UNAVAILABLE|try again later/i.test(m)) return 'overloaded';
+  if (/request failed|dial tcp|read tcp|connection reset|stream was interrupted|timeout|timed out|\bEOF\b|ECONN|network/i.test(m)) return 'network';
+  if (/model not found|does not have access to it/i.test(m)) return 'model_access';
+  return 'model';
+}
+
+function parseQuestions(args) {
+  let raw = args?.questions ?? args?.Questions ?? args;
+  for (let i = 0; i < 2 && typeof raw === 'string'; i++) {
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      break;
+    }
+  }
+  const list = Array.isArray(raw) ? raw : raw && typeof raw === 'object' ? [raw] : [];
+  return list
+    .map((q) => ({
+      question: String(q?.question || q?.text || '').trim(),
+      options: Array.isArray(q?.options) ? q.options.map(String) : [],
+      multiSelect: Boolean(q?.is_multi_select),
+    }))
+    .filter((q) => q.question);
 }
 
 /**
  * Reads Antigravity's transcript.jsonl and summarizes everything AFTER `afterStep`
- * (so follow-up turns in a reused conversation only see their own replies).
- *   - assistant replies / tool calls: source MODEL, type PLANNER_RESPONSE
- *   - tool outputs: source MODEL, type GENERIC
+ * (so follow-up turns in a reused conversation only see their own steps).
+ *   - assistant replies / tool calls: source MODEL, type PLANNER_RESPONSE (status ERROR + `error` when the model call failed)
+ *   - tool outputs: source MODEL, type GENERIC (or RUN_COMMAND, VIEW_FILE, ...)
+ *   - system notes: source SYSTEM (SYSTEM_MESSAGE wake-ups, ERROR_MESSAGE, CHECKPOINT)
  *   - user prompts: source USER_EXPLICIT, type USER_INPUT (never returned as a reply)
  */
 export async function readTranscript(conversationId, afterStep = -1) {
-  const empty = {
+  const out = {
     exists: false,
     maxStep: -1,
     reply: '',
@@ -227,18 +266,25 @@ export async function readTranscript(conversationId, afterStep = -1) {
     toolResults: [],
     tokens: { input: 0, output: 0, cacheRead: 0 },
     model: null,
+    error: null, // { step, message, kind } — the latest unrecovered failure
+    pendingQuestion: null, // { step, questions: [{question, options, multiSelect}] }
     waitingOnBackground: false,
+    runningBackgroundTasks: 0,
+    lastUserStep: -1,
   };
   let raw;
   try {
     raw = await fs.readFile(transcriptPath(conversationId), 'utf8');
   } catch {
-    return empty;
+    return out;
   }
-  const out = { ...empty, exists: true, toolCalls: [], toolResults: [], tokens: { input: 0, output: 0, cacheRead: 0 } };
+  out.exists = true;
   let lastAsyncInvokeStep = -1;
   let lastWakeStep = -1;
-  let runningBackground = 0;
+  let lastPlannerStep = -1;
+  let lastAskStep = -1;
+  let lastAskArgs = null;
+  const runningTasks = new Set();
 
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
@@ -246,25 +292,43 @@ export async function readTranscript(conversationId, afterStep = -1) {
     try {
       e = JSON.parse(line);
     } catch {
-      continue;
+      continue; // a line still being written
     }
     const step = typeof e.step_index === 'number' ? e.step_index : -1;
     if (step > out.maxStep) out.maxStep = step;
     if (step <= afterStep) continue;
 
     const content = typeof e.content === 'string' ? e.content : '';
-    if (e.source === 'SYSTEM' || e.type === 'SYSTEM_MESSAGE' || e.type === 'SUBAGENT_RESULT' || content.includes('SYSTEM_MESSAGE')) {
-      lastWakeStep = Math.max(lastWakeStep, step);
+    if (e.source === 'USER_EXPLICIT') out.lastUserStep = Math.max(out.lastUserStep, step);
+    if (e.source === 'SYSTEM' && (e.type === 'SYSTEM_MESSAGE' || e.type === 'SUBAGENT_RESULT')) lastWakeStep = Math.max(lastWakeStep, step);
+    if (e.type === 'SUBAGENT_RESULT' || content.includes('<SYSTEM_MESSAGE>')) lastWakeStep = Math.max(lastWakeStep, step);
+
+    if (e.source === 'SYSTEM' && e.type === 'ERROR_MESSAGE') {
+      const message = String(e.error || content || 'Unknown error').replace(/^Created At:.*?\s(?=Error)/s, '').slice(0, 400);
+      out.error = { step, message, kind: classifyError(message) };
+      continue;
     }
 
     if (e.source === 'MODEL' && e.type === 'PLANNER_RESPONSE') {
+      lastPlannerStep = step;
       out.tokens.input += Number(e.input_tokens) || 0;
       out.tokens.output += Number(e.output_tokens) || 0;
       out.tokens.cacheRead += Number(e.cache_read_tokens) || 0;
       if (e.model) out.model = e.model;
+      if (e.status === 'ERROR') {
+        const message = String(e.error || 'The model call failed').slice(0, 400);
+        out.error = { step, message, kind: classifyError(message) };
+        out.finalDone = false;
+        continue;
+      }
+      out.error = null; // the model recovered after any earlier failure
       const calls = Array.isArray(e.tool_calls) ? e.tool_calls : [];
       calls.forEach((tc, i) => {
         if (tc.name === 'invoke_subagent' || tc.name === 'run_workflow') lastAsyncInvokeStep = step;
+        if (tc.name === 'ask_question') {
+          lastAskStep = step;
+          lastAskArgs = tc.args;
+        }
         out.toolCalls.push({ id: `ag_${step}_${i}`, step, name: tc.name || 'tool', args: tc.args || {} });
       });
       if (content.trim()) {
@@ -274,14 +338,27 @@ export async function readTranscript(conversationId, afterStep = -1) {
       } else if (calls.length) {
         out.finalDone = false;
       }
-    } else if (e.source === 'MODEL' && e.type === 'GENERIC') {
-      if (e.status === 'RUNNING' && /background task/i.test(content)) runningBackground += 1;
-      out.toolResults.push({ step, status: e.status === 'ERROR' ? 'error' : e.status === 'RUNNING' ? 'running' : 'done', output: content.slice(0, 2000) });
+      continue;
+    }
+
+    if (e.source === 'MODEL') {
+      const taskId = content.match(/background task with task id: (\S+)/)?.[1];
+      if (e.status === 'RUNNING' && taskId) runningTasks.add(taskId);
+      const status = e.status === 'ERROR' || e.status === 'INVALID' ? 'error' : e.status === 'RUNNING' ? 'running' : 'done';
+      out.toolResults.push({ step, status, output: content.slice(0, 2000), error: e.error ? String(e.error).slice(0, 400) : null });
     }
   }
 
+  // ask_question is pending while nothing has happened after the step that asked it
+  if (lastAskStep >= 0 && lastAskStep === out.maxStep) {
+    const questions = parseQuestions(lastAskArgs);
+    if (questions.length) out.pendingQuestion = { step: lastAskStep, questions };
+  }
+  // An error only matters if the model never produced anything after it
+  if (out.error && lastPlannerStep > out.error.step) out.error = null;
+
   out.waitingOnBackground =
     lastAsyncInvokeStep >= 0 && out.replyStep <= lastAsyncInvokeStep + 2 && lastWakeStep <= lastAsyncInvokeStep;
-  out.runningBackgroundTasks = runningBackground;
+  out.runningBackgroundTasks = runningTasks.size;
   return out;
 }

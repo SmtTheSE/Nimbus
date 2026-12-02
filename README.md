@@ -30,13 +30,23 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | "Work landed" follow-ups: background work keeps being watched, then posted to the thread with a notification that respects your presence |
 | Done | Plan-token meter per reply and per day |
 | Done | Routines on an interval or daily at a set time; local HTTP + SSE gateway; `agbot` terminal client |
+| Done | Clear errors (quota, signed out, overloaded, network) with one automatic retry for temporary failures |
+| Done | Questions the bot needs answered come back as normal chat messages; your next message answers them |
+| Done | Always-on inbox: results from subagents, background tasks, scheduled wake-ups and slow turns are delivered, and non-news stays silent |
+| Done | Editable per-bot memory file (preferences, rules, facts, dated work log), updated when you say "remember" or correct it |
+| Done | Messages queue while the bot is busy; reconnects if Antigravity restarts; bot log at `logs/antigravity-bot.log` |
+| Done | Scenario test suite against a fake Antigravity server, run in CI on every push (no plan tokens used) |
+| Next | Skills: save a corrected workflow once, reuse it, then promote it to a routine (watch, correct, save, automate) |
+| Next | Routine run history (running / succeeded / failed with a reason) and a Test button; pause routines after a long absence |
+| Next | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
 | Next | Always-on background runner that keeps routines and watchers going when the Studio window is closed |
 | Next | Per-category device permissions (files, shell, mail, messages, computer use) with ask / always / never and clear refusal reasons |
-| Next | Verify writes: the bot confirms a side effect really happened, or says it couldn't confirm it |
+| Next | Verify writes in code, not just in the prompt: check that files, events and messages really exist afterwards |
 | Next | Messaging channels (Mail, Messages): read freely, send only with explicit opt-in |
 | Next | Computer use (click / type / screenshot) through an on-demand helper, with password managers and other sensitive apps blocked |
 | Later | Voice: a fast real-time talker in front, the bot working behind it, and results relayed as they land |
-| Later | Multiple bots with hand-off between them, plus routines it suggests and triggers from webhooks and apps |
+| Later | Multiple bots with hand-off between them and a chief-of-staff bot, plus triggers from webhooks, email and apps |
+| Later | A bot that reviews the other bots' transcripts and suggests new skills, splits overloaded bots and trims costly routines |
 | Later | Menu-bar avatar with a working state, and a global hotkey that can pick a window or element as context |
 
 ---
@@ -102,7 +112,11 @@ npm run dev
 - **Zero config**: finds Antigravity's local language server from `~/.gemini/antigravity/daemon/hub_*.json` (or the running `language_server`), and opens Antigravity in the background if it isn't running.
 - **Persistent memory per thread**: each Nimbus thread maps to one Antigravity conversation. Follow-ups go into that same conversation, so the bot remembers the thread.
 - **Human persona contract**: speaks in the first person, finishes the job before replying, leads with the result, doesn't narrate tools, sends only real news, and asks before anything irreversible.
-- **Work landed**: if work continues in the background, a watcher follows it. When it finishes, the bot posts the result into the thread and sends an OS notification (skipped if you're already looking at that thread).
+- **Always-on inbox**: every bot conversation is watched. Results that arrive later (subagents, background tasks, Antigravity's own scheduled wake-ups, slow turns) are posted into the thread with an OS notification (skipped if you're already looking at that thread). When there's nothing worth saying, the bot replies `[silent]` and nothing is posted.
+- **Clear errors**: quota used up, signed out, overloaded and network failures each get a plain message; temporary failures are retried once automatically.
+- **Questions**: when the bot needs a decision, it asks in the chat with its options and a recommendation; your next message answers it.
+- **Memory you can edit**: each bot keeps a memory file in Nimbus's data folder (`memory/<bot>.md`) with preferences, rules, facts and a dated work log. Say "remember…", correct it, or ask it to forget something.
+- **Queue, reconnect, log**: messages sent while the bot is busy wait their turn; if Antigravity restarts mid-task the bot reconnects; events (no message text) are logged to `logs/antigravity-bot.log`.
 - **Plan meter**: each reply shows the plan tokens it used; today's total is at `GET /api/antigravity/status`.
 - **Routines**: run every N minutes or **daily at HH:MM** (e.g. a morning briefing).
 
@@ -110,6 +124,7 @@ npm run dev
 npm run agbot -- -t research "what's on my calendar today?"   # one turn, persistent thread "research"
 npm run agbot -- -t research                                  # interactive chat
 npm run agbot -- --status                                     # connection, plan, today's usage
+npm run test:bot                                              # scenario tests against a fake Antigravity (no tokens)
 ```
 
 ### 3. Use `nimbus-os-control` Standalone with Any MCP Client

@@ -514,6 +514,7 @@ export const StudioApp: React.FC = () => {
                           ).toLocaleString()}{' '}
                           plan tokens
                           {msg.orchestration.antigravity.pending ? ' · still working in the background' : ''}
+                          {msg.orchestration.antigravity.question ? ' · needs your decision' : ''}
                         </div>
                       )}
                     </div>

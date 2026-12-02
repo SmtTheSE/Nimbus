@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import { callLLMWithTools } from './llm-providers.mjs';
 import { discoverAntigravityCustomizations } from './antigravity-pro.mjs';
-import { AntigravityBot } from './antigravity-bot/bot.mjs';
+import { AntigravityBot, BotError } from './antigravity-bot/bot.mjs';
 import { tryFastLocalCommand } from './fast-router.mjs';
 import {
   runNativeCliAgent,
@@ -113,6 +113,10 @@ export class NimbusOrchestrator extends EventEmitter {
     });
     this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
     this.agBot.on('usage', (u) => this.emit('antigravity:usage', u));
+    this.agBot.on('question', ({ threadKey, questions }) => {
+      this.setMascotState({ mood: 'approval', statusText: 'Needs your decision', lastReplyPreview: questions[0]?.question?.slice(0, 140) || '' });
+      this.emit('bot:notify', { threadId: threadKey, title: 'Needs your decision', body: (questions[0]?.question || '').slice(0, 180) });
+    });
 
     this.mcpHub.on('approval:request', (req) => {
       this.setMascotState({
@@ -381,6 +385,7 @@ export class NimbusOrchestrator extends EventEmitter {
           model: agyRes.model,
           tokens: agyRes.tokens,
           pending: agyRes.pending,
+          question: Boolean(agyRes.question),
         };
       } else {
         const hasLlmKey =
@@ -449,9 +454,14 @@ export class NimbusOrchestrator extends EventEmitter {
         checks: [{ label: 'Execution failed', ok: false, detail: errorMessage }],
         durationMs: Date.now() - startedAt,
       };
+      // Antigravity Bot errors are already written for the user (quota, signed out, not running, ...)
+      const content =
+        err instanceof BotError
+          ? err.message
+          : `I hit a snag while orchestrating that task:\n\n> ${errorMessage}\n\nCheck your API key / model in **Settings**, or switch to **Nimbus Instant OS Router** for zero-key desktop control.`;
       const assistantMsg = this.store.appendMessage(thread.id, {
         role: 'assistant',
-        content: `I hit a snag while orchestrating that task:\n\n> ${errorMessage}\n\nCheck your API key / model in **Settings**, or switch to **Nimbus Instant OS Router** for zero-key desktop control.`,
+        content,
         orchestration: trace,
       });
       this.activeRun = null;

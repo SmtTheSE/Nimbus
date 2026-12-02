@@ -678,6 +678,9 @@ app.whenReady().then(async () => {
 
   // Boot built-in cross-platform OS MCP + all enabled external MCP servers
   mcpHub.connectAllEnabled().catch((err) => console.error('[mcpHub] connect error:', err));
+
+  // Always-on inbox: deliver Antigravity Bot results that land after a turn (subagents, schedules, slow jobs)
+  orchestrator.agBot.startInbox();
 });
 
 app.on('activate', () => {

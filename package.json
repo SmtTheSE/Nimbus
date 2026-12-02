@@ -30,7 +30,9 @@
     "mcp:macos": "node mcp-server/os-control-mcp.mjs",
     "test:mcp": "node scripts/test-mcp.mjs",
     "typecheck": "tsc --noEmit",
-    "agbot": "node scripts/agbot.mjs"
+    "agbot": "node scripts/agbot.mjs",
+    "test:bot": "node --test tests/antigravity-bot.test.mjs",
+    "test": "npm run test:bot && npm run test:mcp"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",

@@ -64,6 +64,7 @@ async function turn(prompt) {
   if (res.pending) {
     if (!opt.wait) return;
     process.stdout.write(dim('  …still working in the background, waiting for it to land (Ctrl+C to leave it running)\n'));
+    bot.startInbox();
     await new Promise((resolve) => {
       bot.once('work-landed', (ev) => {
         if (ev.threadKey === threadKey) process.stdout.write(`\n${ev.text}\n`);
@@ -89,7 +90,7 @@ try {
         try {
           await turn(line.trim());
         } catch (err) {
-          console.error(`error: ${err.message}`);
+          console.error(err.kind ? err.message : `error: ${err.message}`);
         }
         ask();
       });
@@ -97,7 +98,7 @@ try {
     await new Promise((r) => rl.on('close', r));
   }
 } catch (err) {
-  console.error(`agbot: ${err.message}`);
+  console.error(err.kind ? `${err.message}${process.env.AGBOT_DEBUG && err.detail ? `\n  (${err.detail})` : ''}` : `agbot: ${err.message}`);
   process.exitCode = 1;
 } finally {
   bot.stopAll();

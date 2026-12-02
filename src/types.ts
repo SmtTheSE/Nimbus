@@ -99,6 +99,7 @@ export interface AntigravityTurnInfo {
   tokens: { input: number; output: number; cacheRead: number };
   pending?: boolean;
   landed?: boolean;
+  question?: boolean;
 }
 
 export interface AntigravityBotStatus {
