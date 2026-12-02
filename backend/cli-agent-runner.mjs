@@ -317,11 +317,22 @@ function parseNdjsonEvent(obj) {
     return out;
   }
 
+  // Error event (Grok / Claude / Gemini)
+  if (obj.type === 'error') {
+    out.errorMessage = obj.message || obj.error || JSON.stringify(obj);
+    return out;
+  }
+
   // Final result event
   if (obj.type === 'result') {
     out.isFinal = true;
-    if (typeof obj.result === 'string' && obj.result.trim()) out.replaceText = obj.result.trim();
-    else if (typeof obj.text === 'string' && obj.text.trim()) out.replaceText = obj.text.trim();
+    if (obj.is_error && obj.result) {
+      out.errorMessage = String(obj.result);
+    } else if (typeof obj.result === 'string' && obj.result.trim()) {
+      out.replaceText = obj.result.trim();
+    } else if (typeof obj.text === 'string' && obj.text.trim()) {
+      out.replaceText = obj.text.trim();
+    }
     return out;
   }
 
@@ -386,6 +397,7 @@ export async function runNativeCliAgent({
 
     let stdoutBuf = '';
     let stderrText = '';
+    let streamError = '';
     let accumulatedText = '';
     let plainFallback = '';
     let discoveredSessionId = sessionId;
@@ -405,6 +417,10 @@ export async function runNativeCliAgent({
         const parsed = parseNdjsonEvent(obj);
         if (!parsed) return;
         if (parsed.sessionId) discoveredSessionId = parsed.sessionId;
+        if (parsed.errorMessage) {
+          streamError = parsed.errorMessage;
+          return;
+        }
         if (parsed.toolStart && typeof onToolStart === 'function') {
           onToolStart(parsed.toolStart);
         }
@@ -415,7 +431,6 @@ export async function runNativeCliAgent({
           accumulatedText += parsed.deltaText;
           if (typeof onPartialText === 'function') onPartialText(accumulatedText);
         } else if (parsed.replaceText) {
-          // Only overwrite if longer or final so partial deltas aren't erased
           if (parsed.isFinal || parsed.replaceText.length >= accumulatedText.length) {
             accumulatedText = parsed.replaceText;
             if (typeof onPartialText === 'function') onPartialText(accumulatedText);
@@ -448,6 +463,9 @@ export async function runNativeCliAgent({
           sessionId: discoveredSessionId,
           cancelled: true,
         });
+      }
+      if (streamError && !accumulatedText) {
+        return reject(new Error(`${spec.name}: ${streamError}`));
       }
       if (code !== 0 && !finalText) {
         return reject(new Error(`${spec.binary} exited ${code}: ${stderrText.trim().slice(0, 320) || 'no output'}`));

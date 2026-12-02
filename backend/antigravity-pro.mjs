@@ -98,10 +98,68 @@ export async function registerNimbusMcpInAntigravity(builtinMcpPath) {
 }
 
 /**
- * Fast Antigravity Pro execution:
- * - Defaults to `flash_lite` / `flash` for sub-second-to-2s Grok-like speed
- * - Immediately archives background Nimbus conversations so they NEVER clutter Antigravity's main sidebar
- * - Polls every 250ms and streams partial transcript text back into Nimbus as soon as it appears
+ * Parses Antigravity's real `transcript.jsonl` format:
+ *   - Assistant replies & tool calls have: source === "MODEL" && type === "PLANNER_RESPONSE"
+ *   - Tool outputs have: source === "MODEL" && type === "GENERIC"
+ *   - User prompts have: source === "USER_EXPLICIT" && type === "USER_INPUT" (NEVER returned as reply!)
+ */
+async function readAntigravityTranscript(conversationId) {
+  const filePath = path.join(
+    os.homedir(),
+    '.gemini',
+    'antigravity',
+    'brain',
+    conversationId,
+    '.system_generated',
+    'logs',
+    'transcript.jsonl'
+  );
+  try {
+    const raw = await fs.readFile(filePath, 'utf8');
+    const lines = raw.trim().split('\n');
+    const toolCalls = [];
+    let latestReply = '';
+    let latestFinalDone = false;
+
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (entry.source === 'MODEL' && entry.type === 'PLANNER_RESPONSE') {
+        if (Array.isArray(entry.tool_calls)) {
+          for (let i = 0; i < entry.tool_calls.length; i++) {
+            const tc = entry.tool_calls[i];
+            toolCalls.push({
+              id: `agy_${entry.step_index}_${i}`,
+              name: tc.name || 'tool',
+              args: tc.args || {},
+              status: entry.status === 'DONE' ? 'done' : 'running',
+            });
+          }
+        }
+        if (typeof entry.content === 'string' && entry.content.trim()) {
+          latestReply = entry.content.trim();
+          latestFinalDone = entry.status === 'DONE' && (!entry.tool_calls || entry.tool_calls.length === 0);
+        }
+      }
+    }
+
+    return { latestReply, latestFinalDone, toolCalls };
+  } catch {
+    return { latestReply: '', latestFinalDone: false, toolCalls: [] };
+  }
+}
+
+/**
+ * Fast, real Antigravity Pro execution via ConversationService (or `agy` CLI):
+ * - Unwraps `GetConversation` `{ conversation: ... }` accurately so it stops within 250ms of idle!
+ * - Streams real `PLANNER_RESPONSE` text & `tool_calls` directly into Nimbus!
+ * - Auto-archives the background conversation immediately so Antigravity's sidebar stays clean.
+ * - NEVER echoes USER_INPUT or state.summary back as an assistant reply.
  */
 export async function runWithAntigravityPro({
   prompt,
@@ -112,14 +170,15 @@ export async function runWithAntigravityPro({
   csrfTokenOverride = '',
   autoArchive = true,
   onPartialText = null,
+  onToolCall = null,
+  registerCancel = null,
 }) {
   const lsAddress = lsAddressOverride || process.env.ANTIGRAVITY_LS_ADDRESS || '';
   const csrfToken = csrfTokenOverride || process.env.ANTIGRAVITY_CSRF_TOKEN || '';
 
-  const conciseDirective =
-    'Respond concisely and directly (Grok-style: crisp, high-signal, no filler). ' +
-    (systemContext ? `Context: ${systemContext}\n\n` : '');
-  const combinedPrompt = `${conciseDirective}${prompt}`;
+  const combinedPrompt = systemContext
+    ? `${prompt}\n\n(Context: ${systemContext.slice(0, 320)}. Reply concisely directly to the user.)`
+    : prompt;
 
   if (lsAddress && csrfToken) {
     const headers = {
@@ -145,12 +204,12 @@ export async function runWithAntigravityPro({
     }
 
     const created = await createRes.json();
-    const convId = created?.conversation?.id;
+    const convId = created?.conversation?.id || created?.id;
     if (!convId) {
       throw new Error('Antigravity ConversationService returned no conversation ID.');
     }
 
-    // Immediately archive the background conversation so it never clutters Antigravity's sidebar!
+    // Archive immediately so background Nimbus turns never clutter Antigravity's sidebar
     if (autoArchive) {
       fetch(`http://${lsAddress}/product.v1.ConversationService/UpdateConversation`, {
         method: 'POST',
@@ -162,48 +221,86 @@ export async function runWithAntigravityPro({
       }).catch(() => {});
     }
 
-    // Fast 250ms polling + live partial transcript streaming
+    let cancelled = false;
+    if (typeof registerCancel === 'function') {
+      registerCancel(() => {
+        cancelled = true;
+      });
+    }
+
     const started = Date.now();
     const deadline = started + 90000;
-    let lastConv = created.conversation;
     let sawRunning = false;
     let lastStreamed = '';
+    const seenToolIds = new Set();
 
-    while (Date.now() < deadline) {
+    while (Date.now() < deadline && !cancelled) {
       await new Promise((r) => setTimeout(r, 250));
 
-      const [getRes, partialText] = await Promise.all([
+      const [getRes, transcript] = await Promise.all([
         fetch(`http://${lsAddress}/product.v1.ConversationService/GetConversation`, {
           method: 'POST',
           headers,
           body: JSON.stringify({ conversationId: convId }),
         }).catch(() => null),
-        readLastAssistantReplyFromTranscript(convId),
+        readAntigravityTranscript(convId),
       ]);
 
-      if (partialText && partialText !== lastStreamed) {
-        lastStreamed = partialText;
-        if (typeof onPartialText === 'function') onPartialText(partialText);
+      // Stream discovered tool calls live into Nimbus orchestration card
+      if (typeof onToolCall === 'function') {
+        for (const tc of transcript.toolCalls) {
+          if (!seenToolIds.has(tc.id)) {
+            seenToolIds.add(tc.id);
+            onToolCall(tc);
+          }
+        }
+      }
+
+      // Stream real model response text live into Nimbus
+      if (transcript.latestReply && transcript.latestReply !== lastStreamed) {
+        lastStreamed = transcript.latestReply;
+        if (typeof onPartialText === 'function') onPartialText(lastStreamed);
+      }
+
+      if (transcript.latestFinalDone) {
+        break;
       }
 
       if (getRes && getRes.ok) {
-        lastConv = await getRes.json();
-        const runState = lastConv?.state?.runState;
+        const rawGet = await getRes.json();
+        const conv = rawGet?.conversation || rawGet;
+        const runState = conv?.state?.runState;
         if (runState === 'RUN_STATE_RUNNING') sawRunning = true;
-        if (runState === 'RUN_STATE_IDLE' && (sawRunning || partialText || Date.now() - started > 1800)) {
+        if (runState === 'RUN_STATE_IDLE' && (sawRunning || lastStreamed || Date.now() - started > 2500)) {
           break;
         }
         if (runState === 'RUN_STATE_CANCELLING') break;
       }
     }
 
-    // Final read after idle settles
-    const finalTranscript = (await readLastAssistantReplyFromTranscript(convId)) || lastStreamed;
+    if (cancelled) {
+      return {
+        via: 'antigravity-conversation-service',
+        conversationId: convId,
+        modelTier,
+        text: lastStreamed || '_Stopped by user._',
+      };
+    }
+
+    // One final transcript read right after idle
+    const finalRead = await readAntigravityTranscript(convId);
+    const finalText = finalRead.latestReply || lastStreamed;
+    if (!finalText) {
+      throw new Error(
+        `Antigravity Pro turn (${convId}) finished without a readable text reply. Try switching to GrokBot (\`cli-grok\`) or Antigravity Flash Lite.`
+      );
+    }
+
     return {
       via: 'antigravity-conversation-service',
       conversationId: convId,
       modelTier,
-      text: finalTranscript || lastConv?.state?.summary || 'Done.',
+      text: finalText,
     };
   }
 
@@ -218,65 +315,9 @@ export async function runWithAntigravityPro({
     if (text) return { via: 'antigravity-cli', modelTier, text };
   } catch (err) {
     throw new Error(
-      `Antigravity Pro background bridge is not connected (${err?.code === 'ENOENT' ? 'launch Nimbus from Antigravity or install `agy` CLI' : err.message}). ` +
-        `Instant OS & daily commands still work at <100ms — or connect local Ollama / Grok in Settings.`
+      `Antigravity Pro bridge is not connected (${err?.code === 'ENOENT' ? 'launch Nimbus from Antigravity or select GrokBot in the composer' : err.message}).`
     );
   }
 
   throw new Error('Antigravity Pro returned an empty response.');
-}
-
-function extractTextFromTranscriptEntry(entry) {
-  if (!entry || typeof entry !== 'object') return null;
-  const roleStr = String(entry.role || entry.author || entry.sender || entry.type || '').toLowerCase();
-  const isAssistant =
-    roleStr.includes('model') ||
-    roleStr.includes('assistant') ||
-    roleStr.includes('agent') ||
-    entry.kind === 'assistant_message';
-  if (!isAssistant) return null;
-
-  if (typeof entry.text === 'string' && entry.text.trim()) return entry.text.trim();
-  if (typeof entry.content === 'string' && entry.content.trim()) return entry.content.trim();
-  if (typeof entry.message === 'string' && entry.message.trim()) return entry.message.trim();
-  if (entry.message && typeof entry.message.content === 'string' && entry.message.content.trim()) {
-    return entry.message.content.trim();
-  }
-  if (Array.isArray(entry.parts)) {
-    const joined = entry.parts
-      .map((p) => (typeof p === 'string' ? p : p?.text || ''))
-      .filter(Boolean)
-      .join('\n')
-      .trim();
-    if (joined) return joined;
-  }
-  return null;
-}
-
-async function readLastAssistantReplyFromTranscript(conversationId) {
-  const filePath = path.join(
-    os.homedir(),
-    '.gemini',
-    'antigravity',
-    'brain',
-    conversationId,
-    '.system_generated',
-    'logs',
-    'transcript.jsonl'
-  );
-  try {
-    const raw = await fs.readFile(filePath, 'utf8');
-    const lines = raw.trim().split('\n').reverse();
-    for (const line of lines) {
-      try {
-        const text = extractTextFromTranscriptEntry(JSON.parse(line));
-        if (text) return text;
-      } catch {
-        // skip
-      }
-    }
-  } catch {
-    return null;
-  }
-  return null;
 }

@@ -188,10 +188,14 @@ export class NimbusStore {
           },
         },
       };
-      // Migrate legacy pre-v1.1 default shortcut to CommandOrControl+I
+      // Migrate legacy pre-v1.1 default shortcut & slow 'pro' default to fast 'flash_lite'
       if (this.state.settings.globalShortcut === 'CommandOrControl+Shift+Space' && !this.state.settings.onboardingCompleted) {
         this.state.settings.globalShortcut = 'CommandOrControl+I';
         this.state.settings.studioShortcut = 'CommandOrControl+Shift+I';
+        this.scheduleSave();
+      }
+      if (this.state.settings.provider === 'antigravity-pro' && this.state.settings.model === 'pro') {
+        this.state.settings.model = 'flash_lite';
         this.scheduleSave();
       }
       // Ensure built-in OS MCP server always exists

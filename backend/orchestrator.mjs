@@ -309,8 +309,45 @@ export class NimbusOrchestrator extends EventEmitter {
           lsAddressOverride: settings.antigravityLsAddress || '',
           csrfTokenOverride: settings.antigravityCsrfToken || '',
           autoArchive: true,
-          onPartialText: emitStream,
+          onPartialText: (txt) => {
+            emitStream(txt);
+            this.setMascotState({
+              mood: 'speaking',
+              statusText: 'Streaming reply…',
+              lastReplyPreview: txt.slice(-140),
+            });
+          },
+          onToolCall: (tc) => {
+            const agent = assignAgentForTool('nimbus-os-control', tc.name);
+            if (!trace.agentsUsed.includes(agent.id)) trace.agentsUsed.push(agent.id);
+            const step = {
+              id: tc.id,
+              agentId: agent.id,
+              agentName: agent.name,
+              agentEmoji: '',
+              agentColor: agent.color,
+              serverId: 'antigravity-pro',
+              toolName: tc.name,
+              risk: classifyToolRisk(tc.name),
+              args: tc.args || {},
+              status: 'done',
+              durationMs: 0,
+              outputPreview: '',
+            };
+            trace.steps.push(step);
+            this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step });
+            this.setMascotState({
+              mood: 'orchestrating',
+              statusText: `Ran ${tc.name}`,
+              activeAgent: agent,
+              activeTool: tc.name,
+            });
+          },
+          registerCancel: (fn) => {
+            this._cancelActive = fn;
+          },
         });
+        this._cancelActive = null;
         finalReply = agyRes.text;
       } else {
         const hasLlmKey =

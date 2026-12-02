@@ -401,8 +401,8 @@ function registerIpc() {
       getInstallStatus(),
     ]);
 
-    // Auto-select the best installed native streaming CLI bot if user is still on default bridge
-    const preferredOrder = ['cli-agy', 'cli-gemini', 'cli-grok', 'cli-claude'];
+    // Prefer signed-in Antigravity CLI (`agy`) or GrokBot (`grok`) only if Antigravity App Bridge is unavailable
+    const preferredOrder = ['cli-agy', 'cli-grok'];
     const bestCli = preferredOrder.find((id) => cliAgents.some((c) => c.id === id && c.installed));
     if (bestCli && settings.provider === 'antigravity-pro' && !antigravity.conversationServiceReady) {
       store.updateSettings({ provider: bestCli, model: 'default' });
