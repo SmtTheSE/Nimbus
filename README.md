@@ -53,8 +53,8 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
     - Deep automation (`os_run_automation_script`, `os_ui_type`, `os_shell_exec`)
 - **Floating Cloud Mascot HUD & Instant Hotkeys (macOS & Windows)**
   - Transparent, draggable, click-through always-on-top floating Cloud Mascot
-  - **`I`** (macOS) / **`Ctrl+I`** (Windows) summons or toggles the Floating Cloud Mascot & Command HUD from any app
-  - **`I`** (macOS) / **`Ctrl+Shift+I`** (Windows) toggles the full Studio IDE window
+  - **`⌘I`** (macOS) / **`Ctrl+I`** (Windows) summons or toggles the Floating Cloud Mascot & Command HUD from any app
+  - **`⌘⇧I`** (macOS) / **`Ctrl+Shift+I`** (Windows) toggles the full Studio IDE window
   - Built-in **Install & Setup Wizard** (native `~/Applications/Nimbus.app` on macOS, Start Menu & Desktop shortcuts on Windows, Launch-at-Login, macOS Privacy checks, and live hotkey switcher)
 - **Workspace-Free Projects & Threads IDE**
   - Works like Claude Projects + Threads — **no forced project folder path**
@@ -91,7 +91,7 @@ npm run dev
 ```
 
 ### 2. Connect to Your Antigravity Pro Account (No Gemini API Key!)
-1. Inside Nimbus Studio, click **Connect OS MCP Antigravity Pro** (bottom-left or in **Settings**).
+1. Inside Nimbus Studio, click **Connect OS MCP → Antigravity Pro** (bottom-left or in **Settings**).
 2. This automatically registers `nimbus-os-control` into `~/.gemini/antigravity/mcp_config.json` while preserving all your existing MCP servers.
 3. For autonomous multi-step prompts inside Nimbus Studio & the Floating Cloud Mascot, ensure Antigravity Pro CLI (`agy`) is signed in or launch Nimbus from an Antigravity session — or switch to **Instant OS Router** (works offline immediately!) / **Grok (xAI)** / **Claude** / **Ollama**.
 
@@ -128,8 +128,8 @@ Add this to `~/.gemini/antigravity/mcp_config.json` or Claude Desktop's `claude_
 
 ### 4. macOS Permissions (First-Time Setup)
 For screenshots, window management, and UI keystrokes on macOS:
-- **System Settings Privacy & Security Accessibility**: allow Terminal / Electron / Nimbus
-- **System Settings Privacy & Security Screen Recording**: allow Terminal / Electron / Nimbus
+- **System Settings → Privacy & Security → Accessibility**: allow Terminal / Electron / Nimbus
+- **System Settings → Privacy & Security → Screen Recording**: allow Terminal / Electron / Nimbus
 
 ---
 
