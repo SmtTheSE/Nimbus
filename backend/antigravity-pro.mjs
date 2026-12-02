@@ -10,17 +10,11 @@ export function getAntigravityMcpConfigPath() {
   return path.join(os.homedir(), '.gemini', 'antigravity', 'mcp_config.json');
 }
 
-/**
- * Live check of official Antigravity Pro connectivity on this machine:
- * 1. Verifies whether `agy` CLI is installed on PATH.
- * 2. Actively pings Antigravity `ConversationService/ListConversations` when address & CSRF token exist.
- * 3. Checks whether `nimbus-os-control` is registered in `~/.gemini/antigravity/mcp_config.json`.
- */
 export async function detectAntigravityProStatus(builtinMcpPath, overrides = {}) {
   let agyPath = null;
   try {
     const cmd = process.platform === 'win32' ? 'where' : 'which';
-    const { stdout } = await execFileAsync(cmd, ['agy'], { timeout: 3000, windowsHide: true });
+    const { stdout } = await execFileAsync(cmd, ['agy'], { timeout: 2500, windowsHide: true });
     agyPath = stdout.trim().split(/\r?\n/)[0] || null;
   } catch {
     agyPath = null;
@@ -35,7 +29,7 @@ export async function detectAntigravityProStatus(builtinMcpPath, overrides = {})
   if (lsAddress && csrfToken) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 3000);
+      const timer = setTimeout(() => controller.abort(), 2000);
       const res = await fetch(`http://${lsAddress}/product.v1.ConversationService/ListConversations`, {
         method: 'POST',
         headers: {
@@ -82,10 +76,6 @@ export async function detectAntigravityProStatus(builtinMcpPath, overrides = {})
   };
 }
 
-/**
- * Safely register `nimbus-os-control` into `~/.gemini/antigravity/mcp_config.json`,
- * preserving all existing user MCP servers.
- */
 export async function registerNimbusMcpInAntigravity(builtinMcpPath) {
   const configPath = getAntigravityMcpConfigPath();
   await fs.mkdir(path.dirname(configPath), { recursive: true });
@@ -108,43 +98,50 @@ export async function registerNimbusMcpInAntigravity(builtinMcpPath) {
 }
 
 /**
- * Execute a real turn through the user's signed-in Antigravity Pro account via
- * official ConversationService or `agy` CLI.
+ * Fast Antigravity Pro execution:
+ * - Defaults to `flash_lite` / `flash` for sub-second-to-2s Grok-like speed
+ * - Immediately archives background Nimbus conversations so they NEVER clutter Antigravity's main sidebar
+ * - Polls every 250ms and streams partial transcript text back into Nimbus as soon as it appears
  */
 export async function runWithAntigravityPro({
   prompt,
   systemContext = '',
-  modelTier = 'pro',
-  title = 'Nimbus Task',
+  modelTier = 'flash_lite',
+  title = 'Nimbus',
   lsAddressOverride = '',
   csrfTokenOverride = '',
+  autoArchive = true,
+  onPartialText = null,
 }) {
   const lsAddress = lsAddressOverride || process.env.ANTIGRAVITY_LS_ADDRESS || '';
   const csrfToken = csrfTokenOverride || process.env.ANTIGRAVITY_CSRF_TOKEN || '';
 
-  const combinedPrompt = systemContext
-    ? `[Context]\n${systemContext}\n\n[Request]\n${prompt}`
-    : prompt;
+  const conciseDirective =
+    'Respond concisely and directly (Grok-style: crisp, high-signal, no filler). ' +
+    (systemContext ? `Context: ${systemContext}\n\n` : '');
+  const combinedPrompt = `${conciseDirective}${prompt}`;
 
   if (lsAddress && csrfToken) {
+    const headers = {
+      'Content-Type': 'application/json',
+      'Connect-Protocol-Version': '1',
+      'x-antigravity-csrf-token': csrfToken,
+    };
+
     const createRes = await fetch(`http://${lsAddress}/product.v1.ConversationService/CreateConversation`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Connect-Protocol-Version': '1',
-        'x-antigravity-csrf-token': csrfToken,
-      },
+      headers,
       body: JSON.stringify({
-        title: title.slice(0, 60),
-        model: modelTier,
-        tags: ['nimbus-orchestrator'],
+        title: `[Nimbus] ${title}`.slice(0, 56),
+        model: modelTier || 'flash_lite',
+        tags: ['nimbus-bg'],
         prompt: [{ text: combinedPrompt }],
       }),
     });
 
     if (!createRes.ok) {
       const errText = await createRes.text();
-      throw new Error(`Antigravity ConversationService HTTP ${createRes.status}: ${errText.slice(0, 300)}`);
+      throw new Error(`Antigravity ConversationService HTTP ${createRes.status}: ${errText.slice(0, 260)}`);
     }
 
     const created = await createRes.json();
@@ -153,58 +150,76 @@ export async function runWithAntigravityPro({
       throw new Error('Antigravity ConversationService returned no conversation ID.');
     }
 
-    const deadline = Date.now() + 120000;
+    // Immediately archive the background conversation so it never clutters Antigravity's sidebar!
+    if (autoArchive) {
+      fetch(`http://${lsAddress}/product.v1.ConversationService/UpdateConversation`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          conversationId: convId,
+          annotations: { archived: true },
+        }),
+      }).catch(() => {});
+    }
+
+    // Fast 250ms polling + live partial transcript streaming
+    const started = Date.now();
+    const deadline = started + 90000;
     let lastConv = created.conversation;
     let sawRunning = false;
+    let lastStreamed = '';
 
     while (Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 1000));
-      const getRes = await fetch(`http://${lsAddress}/product.v1.ConversationService/GetConversation`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Connect-Protocol-Version': '1',
-          'x-antigravity-csrf-token': csrfToken,
-        },
-        body: JSON.stringify({ conversationId: convId }),
-      });
-      if (getRes.ok) {
+      await new Promise((r) => setTimeout(r, 250));
+
+      const [getRes, partialText] = await Promise.all([
+        fetch(`http://${lsAddress}/product.v1.ConversationService/GetConversation`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ conversationId: convId }),
+        }).catch(() => null),
+        readLastAssistantReplyFromTranscript(convId),
+      ]);
+
+      if (partialText && partialText !== lastStreamed) {
+        lastStreamed = partialText;
+        if (typeof onPartialText === 'function') onPartialText(partialText);
+      }
+
+      if (getRes && getRes.ok) {
         lastConv = await getRes.json();
         const runState = lastConv?.state?.runState;
         if (runState === 'RUN_STATE_RUNNING') sawRunning = true;
-        if (runState === 'RUN_STATE_IDLE' && (sawRunning || Date.now() - (deadline - 120000) > 2500)) {
+        if (runState === 'RUN_STATE_IDLE' && (sawRunning || partialText || Date.now() - started > 1800)) {
           break;
         }
         if (runState === 'RUN_STATE_CANCELLING') break;
       }
     }
 
-    const transcriptReply = await readLastAssistantReplyFromTranscript(convId);
+    // Final read after idle settles
+    const finalTranscript = (await readLastAssistantReplyFromTranscript(convId)) || lastStreamed;
     return {
       via: 'antigravity-conversation-service',
       conversationId: convId,
       modelTier,
-      text:
-        transcriptReply ||
-        lastConv?.state?.summary ||
-        `Completed in Antigravity Pro session (\`${convId}\`).`,
+      text: finalTranscript || lastConv?.state?.summary || 'Done.',
     };
   }
 
+  // Fallback to `agy` CLI if installed
   try {
-    const { stdout, stderr } = await execFileAsync('agy', ['-p', combinedPrompt, '--model', modelTier], {
-      timeout: 120000,
+    const { stdout, stderr } = await execFileAsync('agy', ['-p', combinedPrompt, '--model', modelTier || 'flash_lite'], {
+      timeout: 60000,
       maxBuffer: 8 * 1024 * 1024,
       windowsHide: true,
     });
     const text = (stdout || stderr || '').trim();
-    if (text) {
-      return { via: 'antigravity-cli', modelTier, text };
-    }
+    if (text) return { via: 'antigravity-cli', modelTier, text };
   } catch (err) {
     throw new Error(
-      `Antigravity Pro session is not reachable (${err?.code === 'ENOENT' ? '`agy` CLI not on PATH and no live Antigravity ConversationService env detected' : err.message}). ` +
-        `Launch Nimbus from Antigravity or sign in via \`agy\`, or switch providers in Settings.`
+      `Antigravity Pro background bridge is not connected (${err?.code === 'ENOENT' ? 'launch Nimbus from Antigravity or install `agy` CLI' : err.message}). ` +
+        `Instant OS & daily commands still work at <100ms — or connect local Ollama / Grok in Settings.`
     );
   }
 
@@ -228,7 +243,11 @@ function extractTextFromTranscriptEntry(entry) {
     return entry.message.content.trim();
   }
   if (Array.isArray(entry.parts)) {
-    const joined = entry.parts.map((p) => (typeof p === 'string' ? p : p?.text || '')).filter(Boolean).join('\n').trim();
+    const joined = entry.parts
+      .map((p) => (typeof p === 'string' ? p : p?.text || ''))
+      .filter(Boolean)
+      .join('\n')
+      .trim();
     if (joined) return joined;
   }
   return null;
@@ -253,7 +272,7 @@ async function readLastAssistantReplyFromTranscript(conversationId) {
         const text = extractTextFromTranscriptEntry(JSON.parse(line));
         if (text) return text;
       } catch {
-        // skip malformed line
+        // skip
       }
     }
   } catch {

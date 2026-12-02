@@ -9,9 +9,9 @@
 
 export const MODEL_CATALOG = {
   'antigravity-pro': [
-    { id: 'pro', label: 'Antigravity Pro Account (Primary — No API Key)' },
-    { id: 'flash', label: 'Antigravity Pro — Flash (Fast)' },
-    { id: 'flash_lite', label: 'Antigravity Pro — Flash Lite' },
+    { id: 'flash_lite', label: 'Antigravity Pro · Fast (Flash Lite)' },
+    { id: 'flash', label: 'Antigravity Pro · Balanced (Flash)' },
+    { id: 'pro', label: 'Antigravity Pro · Deep (Pro)' },
   ],
   xai: [
     { id: 'grok-3', label: 'Grok 3 (xAI)' },
@@ -86,7 +86,16 @@ function sanitizeJsonSchemaForGemini(schema) {
   return copy;
 }
 
-export async function callLLMWithTools({ provider, model, apiKey, ollamaBaseUrl, systemPrompt, messages, tools }) {
+export async function callLLMWithTools({
+  provider,
+  model,
+  apiKey,
+  ollamaBaseUrl,
+  systemPrompt,
+  messages,
+  tools,
+  onPartialText,
+}) {
   if (provider === 'gemini') {
     return callGemini({ model, apiKey, systemPrompt, messages, tools });
   }
@@ -101,6 +110,7 @@ export async function callLLMWithTools({ provider, model, apiKey, ollamaBaseUrl,
       systemPrompt,
       messages,
       tools,
+      onPartialText,
     });
   }
   if (provider === 'openai') {
@@ -111,6 +121,7 @@ export async function callLLMWithTools({ provider, model, apiKey, ollamaBaseUrl,
       systemPrompt,
       messages,
       tools,
+      onPartialText,
     });
   }
   if (provider === 'ollama') {
@@ -121,6 +132,7 @@ export async function callLLMWithTools({ provider, model, apiKey, ollamaBaseUrl,
       systemPrompt,
       messages,
       tools,
+      onPartialText,
     });
   }
   throw new Error(`Unsupported LLM provider: ${provider}`);
@@ -253,7 +265,7 @@ async function callAnthropic({ model, apiKey, systemPrompt, messages, tools }) {
   return { text, toolCalls };
 }
 
-async function callOpenAICompatible({ baseUrl, apiKey, model, systemPrompt, messages, tools }) {
+async function callOpenAICompatible({ baseUrl, apiKey, model, systemPrompt, messages, tools, onPartialText }) {
   if (!apiKey) throw new Error(`API key is missing for ${baseUrl}. Add it in Settings.`);
   const formatted = [{ role: 'system', content: systemPrompt }];
   for (const m of messages) {
@@ -274,7 +286,8 @@ async function callOpenAICompatible({ baseUrl, apiKey, model, systemPrompt, mess
     }
   }
 
-  const body = { model, messages: formatted, temperature: 0.4 };
+  const useStream = typeof onPartialText === 'function';
+  const body = { model, messages: formatted, temperature: 0.3, stream: useStream };
   if (tools.length > 0) {
     body.tools = tools.map((t) => ({
       type: 'function',
@@ -294,9 +307,67 @@ async function callOpenAICompatible({ baseUrl, apiKey, model, systemPrompt, mess
     },
     body: JSON.stringify(body),
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data?.error?.message || `Provider HTTP ${res.status}`);
 
+  if (!res.ok) {
+    const errBody = await res.text();
+    throw new Error(errBody.slice(0, 260) || `Provider HTTP ${res.status}`);
+  }
+
+  if (useStream && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let fullText = '';
+    const tcMap = new Map();
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === '[DONE]') continue;
+        try {
+          const chunk = JSON.parse(payload);
+          const delta = chunk?.choices?.[0]?.delta;
+          if (!delta) continue;
+          if (delta.content) {
+            fullText += delta.content;
+            onPartialText(fullText);
+          }
+          if (Array.isArray(delta.tool_calls)) {
+            for (const tc of delta.tool_calls) {
+              const idx = tc.index ?? 0;
+              const cur = tcMap.get(idx) || { id: tc.id || `call_${idx}`, name: '', argStr: '' };
+              if (tc.id) cur.id = tc.id;
+              if (tc.function?.name) cur.name += tc.function.name;
+              if (tc.function?.arguments) cur.argStr += tc.function.arguments;
+              tcMap.set(idx, cur);
+            }
+          }
+        } catch {
+          // ignore partial SSE chunk
+        }
+      }
+    }
+
+    const toolCalls = Array.from(tcMap.values()).map((tc) => {
+      let args = {};
+      try {
+        args = JSON.parse(tc.argStr || '{}');
+      } catch {
+        args = {};
+      }
+      return { id: tc.id, name: tc.name, args };
+    });
+    return { text: fullText, toolCalls };
+  }
+
+  const data = await res.json();
   const choice = data?.choices?.[0]?.message || {};
   const toolCalls = (choice.tool_calls || []).map((tc) => {
     let parsedArgs = {};

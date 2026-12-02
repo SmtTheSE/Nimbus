@@ -64,6 +64,8 @@ export const StudioApp: React.FC = () => {
   const [promptInput, setPromptInput] = useState('');
   const [isRunning, setIsRunning] = useState(false);
   const [liveTrace, setLiveTrace] = useState<OrchestrationTrace | null>(null);
+  const [liveStreamText, setLiveStreamText] = useState('');
+  const [optimisticUserText, setOptimisticUserText] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -108,9 +110,14 @@ export const StudioApp: React.FC = () => {
         if (ev.type === 'run_start' || ev.type === 'step_start' || ev.type === 'step_complete') {
           setIsRunning(true);
           setLiveTrace({ ...ev.trace, steps: [...ev.trace.steps] });
+        } else if (ev.type === 'stream') {
+          setIsRunning(true);
+          setLiveStreamText(ev.text || '');
         } else if (ev.type === 'run_complete' || ev.type === 'run_error') {
           setIsRunning(false);
           setLiveTrace(null);
+          setLiveStreamText('');
+          setOptimisticUserText(null);
         }
       }),
     ];
@@ -124,12 +131,14 @@ export const StudioApp: React.FC = () => {
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeThread?.messages.length, liveTrace?.steps.length]);
+  }, [activeThread?.messages.length, liveTrace?.steps.length, liveStreamText, optimisticUserText]);
 
   const sendPrompt = async (customText?: string) => {
     const text = (customText ?? promptInput).trim();
     if (!text || isRunning || !window.nimbus) return;
     if (!customText) setPromptInput('');
+    setOptimisticUserText(text);
+    setLiveStreamText('');
     setIsRunning(true);
     try {
       await window.nimbus.runPrompt({
@@ -141,6 +150,8 @@ export const StudioApp: React.FC = () => {
     } finally {
       setIsRunning(false);
       setLiveTrace(null);
+      setLiveStreamText('');
+      setOptimisticUserText(null);
     }
   };
 
@@ -570,14 +581,27 @@ export const StudioApp: React.FC = () => {
                   </div>
                 ))}
 
-                {isRunning && liveTrace && (
+                {optimisticUserText &&
+                  !(messages.length > 0 && messages[messages.length - 1].role === 'user' && messages[messages.length - 1].content === optimisticUserText) && (
+                    <div className="flex justify-end">
+                      <div className="max-w-[78%] rounded-3xl bg-zinc-100 px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-950">
+                        {optimisticUserText}
+                      </div>
+                    </div>
+                  )}
+
+                {isRunning && (
                   <div className="flex gap-3.5 items-start">
                     <div className="mt-0.5 shrink-0">
                       <CloudMascotAvatar mood={mascotState.mood} size={32} />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-xs font-medium text-zinc-500">{mascotState.statusText}</div>
-                      <OrchestrationCard trace={liveTrace} live />
+                      {liveStreamText ? (
+                        <MarkdownLite content={liveStreamText} />
+                      ) : (
+                        <div className="text-xs font-medium text-zinc-500 py-1">{mascotState.statusText}</div>
+                      )}
+                      {liveTrace && <OrchestrationCard trace={liveTrace} live />}
                     </div>
                   </div>
                 )}

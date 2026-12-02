@@ -41,6 +41,11 @@ export const FloatingMascotApp: React.FC = () => {
         setMascotState({ ...ms });
         if (ms.lastReplyPreview) setReplyText(ms.lastReplyPreview);
       }),
+      api.onOrchestratorEvent((ev) => {
+        if (ev.type === 'stream' && ev.text) {
+          setReplyText(ev.text.slice(-260));
+        }
+      }),
       api.onMcpStatus((snap: McpSnapshot) => {
         setApprovals(snap.pendingApprovals || []);
         setToolCount(snap.totalTools);

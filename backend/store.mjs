@@ -31,7 +31,7 @@ export function createDefaultState() {
     version: 1,
     settings: {
       provider: 'antigravity-pro',
-      model: 'pro',
+      model: 'flash_lite',
       antigravityLsAddress: process.env.ANTIGRAVITY_LS_ADDRESS || '',
       antigravityCsrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN || '',
       apiKeys: {

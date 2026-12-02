@@ -69,14 +69,18 @@ const server = new McpServer({
   version: '1.0.0',
 });
 
-// 1. os_system_info
+let cachedOsVersion = null;
+const STATIC_CPU_MODEL = os.cpus()?.[0]?.model || 'Unknown CPU';
+const STATIC_CPU_CORES = os.cpus()?.length || 0;
+const STATIC_TOTAL_MEM_GB = Number((os.totalmem() / 1024 ** 3).toFixed(1));
+
+// 1. os_system_info (cached static hardware facts + tight timeouts for <100ms response)
 server.tool(
   'os_system_info',
   'Get live OS telemetry (macOS or Windows): OS version, CPU, RAM, battery, dark mode, volume, and active frontmost app.',
   {},
   async () => {
     try {
-      const totalMemGB = Number((os.totalmem() / 1024 ** 3).toFixed(1));
       const freeMemGB = Number((os.freemem() / 1024 ** 3).toFixed(1));
       const base = {
         osFamily: IS_MAC ? 'macOS' : IS_WIN ? 'Windows' : process.platform,
@@ -85,30 +89,44 @@ server.tool(
         homeDir: os.homedir(),
         platform: process.platform,
         arch: os.arch(),
-        cpuModel: os.cpus()?.[0]?.model || 'Unknown CPU',
-        cpuCores: os.cpus()?.length || 0,
-        memoryGB: { total: totalMemGB, free: freeMemGB },
+        cpuModel: STATIC_CPU_MODEL,
+        cpuCores: STATIC_CPU_CORES,
+        memoryGB: { total: STATIC_TOTAL_MEM_GB, free: freeMemGB },
         uptimeMinutes: Math.round(os.uptime() / 60),
       };
 
       if (IS_MAC) {
-        const [swVers, darkRes, volRes, frontRes, battRes] = await Promise.allSettled([
-          runExec('sw_vers', ['-productVersion']),
-          runAppleScript('tell application "System Events" to get dark mode of appearance preferences'),
-          runAppleScript('output volume of (get volume settings)'),
-          runAppleScript('tell application "System Events" to get name of first application process whose frontmost is true'),
-          runExec('pmset', ['-g', 'batt']),
+        const fastTimeout = { timeout: 1800 };
+        const [swVers, combinedAS, battRes] = await Promise.allSettled([
+          cachedOsVersion ? Promise.resolve({ stdout: cachedOsVersion }) : runExec('sw_vers', ['-productVersion'], fastTimeout),
+          runExec(
+            'osascript',
+            [
+              '-e',
+              'tell application "System Events" to set dm to dark mode of appearance preferences\n' +
+                'tell application "System Events" to set fg to name of first application process whose frontmost is true\n' +
+                'set vol to output volume of (get volume settings)\n' +
+                'return (dm as string) & "||" & (vol as string) & "||" & fg',
+            ],
+            fastTimeout
+          ),
+          runExec('pmset', ['-g', 'batt'], fastTimeout),
         ]);
+        if (swVers.status === 'fulfilled' && swVers.value.stdout) {
+          cachedOsVersion = swVers.value.stdout;
+        }
+        const [dmStr, volStr, fgStr] =
+          combinedAS.status === 'fulfilled' ? combinedAS.value.stdout.split('||') : [null, null, null];
         const battLine =
           battRes.status === 'fulfilled'
             ? battRes.value.stdout.split('\n')[1]?.trim() || battRes.value.stdout
             : 'Unavailable';
         return okText({
           ...base,
-          osVersion: swVers.status === 'fulfilled' ? `macOS ${swVers.value.stdout}` : os.release(),
-          darkMode: darkRes.status === 'fulfilled' ? darkRes.value.stdout === 'true' : null,
-          volume: volRes.status === 'fulfilled' ? Number(volRes.value.stdout) : null,
-          frontmostApp: frontRes.status === 'fulfilled' ? frontRes.value.stdout : null,
+          osVersion: cachedOsVersion ? `macOS ${cachedOsVersion}` : os.release(),
+          darkMode: dmStr ? dmStr === 'true' : null,
+          volume: volStr ? Number(volStr) : null,
+          frontmostApp: fgStr || null,
           battery: battLine,
         });
       }
