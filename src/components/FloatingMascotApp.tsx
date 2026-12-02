@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Send, Camera, Monitor, Moon, ShieldCheck, ExternalLink, X, Shield, Check, GripHorizontal } from 'lucide-react';
+import { ArrowUp, Camera, Monitor, Moon, ShieldCheck, ExternalLink, X, Shield, Check } from 'lucide-react';
 import type { MascotState, McpSnapshot, PendingApproval } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 
@@ -9,13 +9,13 @@ export const FloatingMascotApp: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [mascotState, setMascotState] = useState<MascotState>({
     mood: 'idle',
-    statusText: 'Ready on your desktop',
-    activeAgent: { id: 'nimbus-core', name: 'Nimbus Core', role: 'Lead', emoji: '☁️', color: '#38bdf8', description: '' },
+    statusText: 'Ready',
+    activeAgent: { id: 'nimbus-core', name: 'Nimbus', role: 'Lead', emoji: '', color: '#ffffff', description: '' },
     activeTool: null,
     lastReplyPreview: '',
   });
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
-  const [toolCount, setToolCount] = useState(24);
+  const [toolCount, setToolCount] = useState(0);
   const [replyText, setReplyText] = useState('');
 
   const dragRef = useRef<{ active: boolean; lastX: number; lastY: number; moved: boolean }>({
@@ -68,7 +68,7 @@ export const FloatingMascotApp: React.FC = () => {
     if (!trimmed || busy || !window.nimbus) return;
     setBusy(true);
     setCommand('');
-    setReplyText('Orchestrating…');
+    setReplyText('Working…');
     try {
       const res = await window.nimbus.runPrompt({ prompt: trimmed, source: 'mascot' });
       if (!res.ok && res.error) setReplyText(res.error);
@@ -103,32 +103,29 @@ export const FloatingMascotApp: React.FC = () => {
 
   return (
     <div className="h-screen w-screen flex flex-col items-end justify-end p-3 pointer-events-none">
-      {/* Expandable Floating Cloud Command HUD */}
+      {/* Grok Spotlight Floating Command Pill */}
       {(hudOpen || approvals.length > 0) && (
         <div
           onMouseEnter={() => setInteractive(true)}
           onMouseLeave={() => {
             if (!hudOpen && approvals.length === 0) setInteractive(false);
           }}
-          className="pointer-events-auto mb-2.5 w-[372px] rounded-2xl border border-sky-400/35 bg-[#090f1e]/94 backdrop-blur-xl shadow-2xl shadow-black/60 overflow-hidden"
+          className="pointer-events-auto mb-2.5 w-[368px] rounded-[24px] border border-white/[0.14] bg-[#0a0a0c]/95 backdrop-blur-2xl shadow-2xl shadow-black/80 overflow-hidden"
         >
-          {/* HUD Top Bar */}
-          <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/80 bg-slate-900/70">
+          {/* Minimal Header */}
+          <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/[0.07]">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-xs font-semibold text-white truncate">Nimbus Cloud</span>
-              <span className="rounded-full bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-mono text-sky-300">
-                {toolCount} MCP
-              </span>
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span className="text-xs font-semibold tracking-tight text-white">Nimbus</span>
+              <span className="text-[10.5px] font-mono text-zinc-500">{toolCount} MCP</span>
             </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => window.nimbus?.openStudio()}
-                title="Open Full Studio IDE"
-                className="inline-flex items-center gap-1 rounded-md bg-slate-800 hover:bg-slate-700 px-2 py-1 text-[10px] font-medium text-sky-300"
+                className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] hover:bg-white/[0.08] px-2.5 py-0.5 text-[10.5px] text-zinc-300 hover:text-white transition"
               >
-                <ExternalLink className="w-3 h-3" /> Studio
+                <ExternalLink className="w-2.5 h-2.5" /> Studio
               </button>
               <button
                 type="button"
@@ -136,42 +133,42 @@ export const FloatingMascotApp: React.FC = () => {
                   setHudOpen(false);
                   setInteractive(false);
                 }}
-                className="p-1 rounded-md hover:bg-slate-800 text-slate-400 hover:text-white"
+                className="p-1 rounded-full text-zinc-500 hover:text-white hover:bg-white/[0.08]"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
 
-          {/* Smart Guard Live Approvals right inside the Floating Cloud */}
+          {/* Smart Guard Approvals */}
           {approvals.map((apr) => (
-            <div key={apr.id} className="m-2.5 rounded-xl border border-amber-400/50 bg-amber-500/15 p-2.5 space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-200">
+            <div key={apr.id} className="m-3 rounded-2xl border border-amber-400/35 bg-[#161209] p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-amber-200">
                 <Shield className="w-3.5 h-3.5 text-amber-400" />
                 Approve <code className="font-mono text-white">{apr.toolName}</code>?
               </div>
-              <pre className="text-[10px] font-mono text-amber-100/80 max-h-16 overflow-auto">
+              <pre className="text-[10px] font-mono text-zinc-400 max-h-14 overflow-auto">
                 {JSON.stringify(apr.args)}
               </pre>
               <div className="flex gap-1.5">
                 <button
                   type="button"
                   onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow')}
-                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 py-1 text-[11px] font-semibold text-slate-950"
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-full bg-white hover:bg-zinc-200 py-1 text-[11px] font-semibold text-black"
                 >
                   <Check className="w-3 h-3" /> Allow
                 </button>
                 <button
                   type="button"
                   onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow_session')}
-                  className="rounded-lg bg-sky-500/20 border border-sky-400/40 px-2 py-1 text-[11px] text-sky-200"
+                  className="rounded-full border border-white/[0.15] px-2.5 py-1 text-[11px] text-zinc-200"
                 >
                   Always
                 </button>
                 <button
                   type="button"
                   onClick={() => window.nimbus?.resolveApproval(apr.id, 'deny')}
-                  className="rounded-lg bg-rose-500/20 border border-rose-400/40 px-2.5 py-1 text-[11px] text-rose-200"
+                  className="rounded-full border border-rose-500/30 px-2.5 py-1 text-[11px] text-rose-300"
                 >
                   Deny
                 </button>
@@ -179,72 +176,62 @@ export const FloatingMascotApp: React.FC = () => {
             </div>
           ))}
 
-          {/* Status & Last Reply Bubble */}
-          <div className="px-3 pt-2.5 pb-2 space-y-2">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-sky-300 font-medium truncate">
-                {mascotState.activeAgent?.emoji} {mascotState.statusText}
-              </span>
-            </div>
+          {/* Reply / Status */}
+          <div className="px-3.5 pt-3 pb-2 space-y-2.5">
             {replyText && (
-              <div className="rounded-xl bg-slate-900/90 border border-slate-800 px-2.5 py-2 text-[11.5px] text-slate-200 leading-relaxed max-h-24 overflow-y-auto">
+              <div className="rounded-2xl bg-[#131316] border border-white/[0.07] px-3 py-2 text-xs text-zinc-200 leading-relaxed max-h-24 overflow-y-auto">
                 {replyText}
               </div>
             )}
 
-            {/* Quick OS Control Pills */}
             <div className="grid grid-cols-4 gap-1.5">
               {[
-                { label: 'Screen', cmd: 'take a screenshot', icon: Camera },
-                { label: 'Apps', cmd: 'list apps', icon: Monitor },
-                { label: 'Dark', cmd: 'toggle dark mode', icon: Moon },
-                { label: 'QC', cmd: '/qc', icon: ShieldCheck },
-              ].map((q) => {
-                const Icon = q.icon;
-                return (
-                  <button
-                    key={q.label}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => runQuick(q.cmd)}
-                    className="flex items-center justify-center gap-1 rounded-lg border border-slate-800 bg-slate-900/90 hover:border-sky-500/50 hover:text-sky-200 py-1.5 text-[10px] font-medium text-slate-300 transition"
-                  >
-                    <Icon className="w-3 h-3 text-sky-400" />
-                    {q.label}
-                  </button>
-                );
-              })}
+                { label: 'Screen', cmd: 'take a screenshot' },
+                { label: 'Apps', cmd: 'list apps' },
+                { label: 'Dark', cmd: 'toggle dark mode' },
+                { label: 'QC', cmd: '/qc' },
+              ].map((q) => (
+                <button
+                  key={q.label}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => runQuick(q.cmd)}
+                  className="rounded-full border border-white/[0.09] bg-white/[0.03] hover:bg-white/[0.09] py-1.5 text-[11px] font-medium text-zinc-300 hover:text-white transition"
+                >
+                  {q.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Grok-Style Quick Command Input */}
+          {/* Grok Pill Input */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               runQuick(command);
             }}
-            className="flex items-center gap-1.5 p-2.5 pt-1"
+            className="flex items-center gap-2 p-3 pt-1"
           >
             <input
               ref={inputRef}
               value={command}
               onChange={(e) => setCommand(e.target.value)}
-              placeholder="Control OS, code, or ask Nimbus…"
-              className="flex-1 rounded-xl border border-slate-700/80 bg-slate-950/90 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
+              placeholder="Ask Nimbus…"
+              className="flex-1 rounded-full border border-white/[0.11] bg-[#141417] px-3.5 py-2 text-xs text-white placeholder-zinc-500 focus:border-white/25 focus:outline-none"
             />
             <button
               type="submit"
               disabled={busy || !command.trim()}
-              className="rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-40 p-2 text-slate-950 transition"
-              aria-label="Send command"
+              aria-label="Send"
+              className="h-8 w-8 rounded-full bg-white hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-600 text-black flex items-center justify-center transition shrink-0"
             >
-              <Send className="w-3.5 h-3.5" />
+              <ArrowUp className="w-3.5 h-3.5 stroke-[2.5]" />
             </button>
           </form>
         </div>
       )}
 
-      {/* Draggable Floating Cloud Mascot Pill */}
+      {/* Draggable Sculptural Obsidian Cloud Mascot */}
       <div
         onMouseEnter={() => setInteractive(true)}
         onMouseLeave={() => {
@@ -254,18 +241,12 @@ export const FloatingMascotApp: React.FC = () => {
         onPointerMove={onPointerMoveCloud}
         onPointerUp={onPointerUpCloud}
         className="pointer-events-auto group relative flex flex-col items-center cursor-grab active:cursor-grabbing"
-        title="Click to open Nimbus Cloud HUD • Drag to move anywhere on desktop"
+        title="Click to command Nimbus • Drag anywhere on screen"
       >
-        {/* Live status micro-badge */}
-        <div className="mb-1 flex items-center gap-1 rounded-full border border-sky-400/35 bg-[#090f1e]/90 px-2.5 py-0.5 text-[10px] font-medium text-sky-200 shadow-lg opacity-90 group-hover:opacity-100 transition">
-          <GripHorizontal className="w-3 h-3 text-slate-400" />
-          <span className="max-w-[140px] truncate">{mascotState.statusText}</span>
-        </div>
-
         <div className="relative">
-          <CloudMascotAvatar mood={mascotState.mood} size={88} />
+          <CloudMascotAvatar mood={mascotState.mood} size={82} />
           {approvals.length > 0 && (
-            <span className="absolute -top-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-[10px] font-bold text-slate-950 shadow animate-bounce">
+            <span className="absolute top-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-[10px] font-bold text-black shadow">
               {approvals.length}
             </span>
           )}

@@ -114,36 +114,18 @@ export function createDefaultState() {
       {
         id: threadWelcomeId,
         projectId: projMacId,
-        title: 'Cloud Control Command Center',
+        title: 'New Thread',
         createdAt: now,
         updatedAt: now,
-        messages: [
-          {
-            id: uid('msg'),
-            role: 'assistant',
-            content:
-              "Hey — I'm **Nimbus**, your floating Cloud Mascot & multi-agent OS orchestrator for **macOS & Windows**! ☁️⚡\n\nNo workspace folder required. Everything lives in **Projects & Threads** wired directly to your **Whole-OS Control MCP** (24 native tools) + any external MCP server, with **Quality Guardian QC** on every run.\n\n**Ready immediately:**\n- `system status` — live OS telemetry, RAM, battery, dark mode & active app\n- `list apps` • `take a screenshot` • `toggle dark mode` • `/qc`\n- `list files in ~/Desktop` • `open Safari` (or `open notepad`)\n- Connect straight to your **Antigravity Pro Account** (zero Gemini API key needed!) via the **Antigravity Pro** button in Settings, or switch to Grok / Claude / Ollama.",
-            createdAt: now,
-            orchestration: null,
-          },
-        ],
+        messages: [],
       },
       {
         id: threadDevId,
         projectId: projCodeId,
-        title: 'Browse & Edit Anywhere on Disk',
+        title: 'Code Anywhere on Disk',
         createdAt: now,
         updatedAt: now,
-        messages: [
-          {
-            id: uid('msg'),
-            role: 'assistant',
-            content:
-              'This coding thread is **workspace-free** — ask me to read, search, or edit files anywhere on your machine (e.g., `list files in ~/Desktop` or `search package.json`), or browse directly in the **OS Explorer** tab on the right.',
-            createdAt: now,
-            orchestration: null,
-          },
-        ],
+        messages: [],
       },
     ],
     activeProjectId: projMacId,

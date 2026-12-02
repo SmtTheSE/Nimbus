@@ -28,15 +28,37 @@ export const MODEL_CATALOG = {
     { id: 'gpt-4.1-mini', label: 'GPT-4.1 Mini' },
     { id: 'o4-mini', label: 'o4-mini' },
   ],
-  ollama: [
-    { id: 'qwen2.5-coder:14b', label: 'Ollama — qwen2.5-coder:14b' },
-    { id: 'llama3.3:latest', label: 'Ollama — llama3.3' },
-    { id: 'gemma3:12b', label: 'Ollama — gemma3:12b' },
-  ],
+  ollama: [],
   local: [
-    { id: 'nimbus-local-router', label: 'Nimbus Instant OS Router (Offline / Zero Key)' },
+    { id: 'nimbus-local-router', label: 'Nimbus Instant OS Router (Offline)' },
   ],
 };
+
+/**
+ * Dynamically discovers installed models from a live local Ollama / OpenAI-compatible server
+ * so no Ollama model names are hardcoded.
+ */
+export async function getDynamicModelCatalog(ollamaBaseUrl = 'http://localhost:11434/v1') {
+  const catalog = { ...MODEL_CATALOG };
+  try {
+    const root = ollamaBaseUrl.replace(/\/v1\/?$/, '');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1500);
+    const res = await fetch(`${root}/api/tags`, { signal: controller.signal });
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = await res.json();
+      const models = (data.models || []).map((m) => ({
+        id: m.name,
+        label: `Ollama · ${m.name}`,
+      }));
+      catalog.ollama = models;
+    }
+  } catch {
+    catalog.ollama = [];
+  }
+  return catalog;
+}
 
 function sanitizeJsonSchemaForGemini(schema) {
   if (!schema || typeof schema !== 'object') {

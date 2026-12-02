@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Sparkles, CheckCircle2, Shield, Plug } from 'lucide-react';
+import { X, Check, Plug } from 'lucide-react';
 import type { AntigravityStatus, ModelOption, NimbusSettings, ProviderId, SafetyMode } from '../types';
 
 function useModalRef(open: boolean, onClose: () => void) {
@@ -62,113 +62,99 @@ export const SettingsModal: React.FC<{
   return (
     <dialog ref={ref} onCancel={onClose} onClick={handleBackdropClick} className="nimbus-dialog">
       <div className="p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
           <div>
-            <h2 className="text-base font-semibold text-white">Nimbus Settings &amp; Antigravity Pro</h2>
-            <p className="text-xs text-slate-400">Connect your Antigravity Pro account (no Gemini API key needed) or add optional models.</p>
+            <h2 className="text-[15px] font-semibold tracking-tight text-white">Settings</h2>
+            <p className="text-xs text-zinc-500">Antigravity Pro connection, optional providers, and OS Guard.</p>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400">
+          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/[0.07] text-zinc-400">
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Antigravity Pro Primary Panel */}
-        <div className="rounded-xl border border-sky-500/30 bg-sky-500/8 p-3.5 space-y-2.5">
+        {/* Antigravity Pro */}
+        <div className="rounded-2xl border border-white/[0.09] bg-[#141417] p-3.5 space-y-2.5">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-semibold text-sky-200">
-              <Sparkles className="w-4 h-4 text-sky-400" />
-              Antigravity Pro Account Bridge
-            </div>
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                antigravity?.ready || antigravity?.mcpRegistered
-                  ? 'bg-emerald-500/20 text-emerald-300'
-                  : 'bg-amber-500/20 text-amber-300'
-              }`}
-            >
-              <CheckCircle2 className="w-3 h-3" />
-              {antigravity?.ready ? 'Pro Session Detected' : antigravity?.mcpRegistered ? 'OS MCP Registered' : 'Ready to Link'}
+            <span className="text-xs font-semibold text-white">Antigravity Pro Account</span>
+            <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
+              <Check className="w-3 h-3" />
+              {antigravity?.ready ? 'Session Active' : antigravity?.mcpRegistered ? 'MCP Registered' : 'Ready'}
             </span>
           </div>
-          <div className="grid grid-cols-2 gap-2 text-[11px] text-slate-300">
-            <div>
-              Antigravity CLI (`agy`):{' '}
-              <strong className={antigravity?.agyInstalled ? 'text-emerald-300' : 'text-slate-400'}>
-                {antigravity?.agyInstalled ? 'Installed' : 'Not on PATH'}
-              </strong>
-            </div>
-            <div>
-              OS MCP Registered:{' '}
-              <strong className={antigravity?.mcpRegistered ? 'text-emerald-300' : 'text-amber-300'}>
-                {antigravity?.mcpRegistered ? 'Yes' : 'Not yet'}
-              </strong>
-            </div>
-          </div>
+          <p className="text-[11.5px] text-zinc-400">
+            Routes directly through your Antigravity Pro account with zero Gemini API key required.
+          </p>
           <button
             type="button"
             onClick={onRegisterAntigravity}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 px-3 py-1.5 text-xs font-semibold text-slate-950 transition"
+            className="inline-flex items-center gap-1.5 rounded-full bg-white hover:bg-zinc-200 px-3.5 py-1.5 text-xs font-semibold text-black transition"
           >
             <Plug className="w-3.5 h-3.5" />
-            {antigravity?.mcpRegistered
-              ? 'Update Nimbus OS Control MCP in Antigravity Pro'
-              : '1-Click Connect OS Control MCP to Antigravity Pro'}
+            {antigravity?.mcpRegistered ? 'Re-sync OS MCP to Antigravity Pro' : 'Connect OS MCP to Antigravity Pro'}
           </button>
         </div>
 
         {/* Provider & Model */}
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Active Brain Provider</label>
+            <label className="block text-[11px] font-medium text-zinc-400 mb-1.5">Provider</label>
             <select
               value={provider}
               onChange={(e) => handleProviderChange(e.target.value as ProviderId)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"
+              className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 text-xs text-white focus:outline-none"
             >
-              <option value="antigravity-pro">Antigravity Pro Account (Primary)</option>
-              <option value="local">Nimbus Instant OS Router (Offline)</option>
+              <option value="antigravity-pro">Antigravity Pro Account</option>
+              <option value="local">Nimbus Instant OS Router</option>
               <option value="xai">Grok (xAI)</option>
               <option value="anthropic">Anthropic Claude</option>
               <option value="openai">OpenAI</option>
-              <option value="ollama">Local Ollama / LM Studio</option>
+              <option value="ollama">Local Ollama</option>
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Model Tier / ID</label>
-            <select
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-2 text-xs text-white"
-            >
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label}
-                </option>
-              ))}
-            </select>
+            <label className="block text-[11px] font-medium text-zinc-400 mb-1.5">Model</label>
+            {models.length > 0 ? (
+              <select
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 text-xs text-white focus:outline-none"
+              >
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder="Enter installed model name…"
+                className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 font-mono text-xs text-white focus:outline-none"
+              />
+            )}
           </div>
         </div>
 
-        {/* Provider-specific fields */}
         {provider === 'antigravity-pro' && (
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Optional LS Address (auto-detected if launched via AGY)</label>
+              <label className="block text-[11px] text-zinc-500 mb-1">LS Address (auto-detected)</label>
               <input
                 value={lsAddress}
                 onChange={(e) => setLsAddress(e.target.value)}
-                placeholder="localhost:52590"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-200"
+                placeholder="host:port (optional)"
+                className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-1.5 font-mono text-xs text-zinc-200 focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-slate-400 mb-1">Optional CSRF Token</label>
+              <label className="block text-[11px] text-zinc-500 mb-1">CSRF Token (auto-detected)</label>
               <input
                 type="password"
                 value={csrfToken}
                 onChange={(e) => setCsrfToken(e.target.value)}
-                placeholder="Auto-read from env"
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-200"
+                placeholder="From session env"
+                className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-1.5 font-mono text-xs text-zinc-200 focus:outline-none"
               />
             </div>
           </div>
@@ -176,80 +162,79 @@ export const SettingsModal: React.FC<{
 
         {['xai', 'anthropic', 'openai'].includes(provider) && (
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1 uppercase">{provider} API Key</label>
+            <label className="block text-[11px] font-medium text-zinc-400 mb-1 uppercase">{provider} API Key</label>
             <input
               type="password"
               value={apiKeys[provider] || ''}
               onChange={(e) => setApiKeys({ ...apiKeys, [provider]: e.target.value })}
               placeholder={`Paste your ${provider} key…`}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white"
+              className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 font-mono text-xs text-white focus:outline-none"
             />
           </div>
         )}
 
         {provider === 'ollama' && (
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Ollama / LM Studio Base URL</label>
+            <label className="block text-[11px] font-medium text-zinc-400 mb-1">Ollama Base URL</label>
             <input
               value={ollamaBaseUrl}
               onChange={(e) => setOllamaBaseUrl(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white"
+              className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 font-mono text-xs text-white focus:outline-none"
             />
           </div>
         )}
 
         {/* Safety Mode */}
         <div>
-          <label className="flex items-center gap-1.5 text-xs font-medium text-slate-300 mb-1.5">
-            <Shield className="w-3.5 h-3.5 text-amber-400" /> OS Control Safety Mode
-          </label>
+          <label className="block text-[11px] font-medium text-zinc-400 mb-1.5">OS Control Guard</label>
           <div className="grid grid-cols-3 gap-2">
             {[
               { id: 'smart', title: 'Smart Guard', sub: 'Confirm writes & shell' },
-              { id: 'auto', title: 'Full Auto', sub: 'Instant execution' },
-              { id: 'strict', title: 'Strict', sub: 'Approve every tool' },
+              { id: 'auto', title: 'Full Auto', sub: 'No prompts' },
+              { id: 'strict', title: 'Strict', sub: 'Confirm every tool' },
             ].map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setSafetyMode(opt.id as SafetyMode)}
-                className={`rounded-xl border p-2 text-left transition ${
+                className={`rounded-xl border p-2.5 text-left transition ${
                   safetyMode === opt.id
-                    ? 'border-sky-400 bg-sky-500/15 text-white'
-                    : 'border-slate-800 bg-slate-900/70 text-slate-400 hover:border-slate-700'
+                    ? 'border-white bg-white text-black'
+                    : 'border-white/[0.08] bg-[#141417] text-zinc-400 hover:border-white/20'
                 }`}
               >
                 <div className="text-xs font-semibold">{opt.title}</div>
-                <div className="text-[10px] opacity-80">{opt.sub}</div>
+                <div className={`text-[10px] ${safetyMode === opt.id ? 'text-zinc-700' : 'text-zinc-500'}`}>
+                  {opt.sub}
+                </div>
               </button>
             ))}
           </div>
         </div>
 
-        {/* Mascot Persona & Voice */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-xs font-medium text-slate-300">Cloud Mascot Voice Readout (OS TTS)</label>
+            <label className="text-xs text-zinc-300">Cloud Mascot Voice Readout</label>
             <input
               type="checkbox"
               checked={mascotVoice}
               onChange={(e) => setMascotVoice(e.target.checked)}
-              className="accent-sky-400 w-4 h-4 cursor-pointer"
+              className="accent-white w-4 h-4 cursor-pointer"
             />
           </div>
           <input
             value={mascotPersona}
             onChange={(e) => setMascotPersona(e.target.value)}
-            placeholder="Mascot persona…"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200"
+            placeholder="System persona…"
+            className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 text-xs text-zinc-200 focus:outline-none"
           />
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
+        <div className="flex justify-end gap-2 border-t border-white/[0.08] pt-3.5">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+            className="rounded-full px-4 py-1.5 text-xs text-zinc-400 hover:text-white transition"
           >
             Cancel
           </button>
@@ -269,9 +254,9 @@ export const SettingsModal: React.FC<{
               });
               onClose();
             }}
-            className="rounded-lg bg-sky-500 hover:bg-sky-400 px-4 py-1.5 text-xs font-semibold text-slate-950"
+            className="rounded-full bg-white hover:bg-zinc-200 px-5 py-1.5 text-xs font-semibold text-black transition"
           >
-            Save Settings
+            Save
           </button>
         </div>
       </div>
@@ -286,95 +271,70 @@ export const NewProjectModal: React.FC<{
 }> = ({ open, onClose, onCreate }) => {
   const { ref, handleBackdropClick } = useModalRef(open, onClose);
   const [name, setName] = useState('');
-  const [emoji, setEmoji] = useState('☁️');
-  const [accent, setAccent] = useState('#38bdf8');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
 
   return (
     <dialog ref={ref} onCancel={onClose} onClick={handleBackdropClick} className="nimbus-dialog">
       <div className="p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+        <div className="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
           <div>
-            <h2 className="text-base font-semibold text-white">New Workspace-Free Project</h2>
-            <p className="text-xs text-slate-400">Organize threads, instructions &amp; MCPs without locking a folder path.</p>
+            <h2 className="text-[15px] font-semibold text-white">New Project</h2>
+            <p className="text-xs text-zinc-500">Organize threads and instructions without locking a folder path.</p>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400">
+          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/[0.07] text-zinc-400">
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="grid grid-cols-[72px_1fr] gap-2.5">
+        <div className="space-y-3">
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Emoji</label>
-            <input
-              value={emoji}
-              onChange={(e) => setEmoji(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-center text-base"
-            />
-          </div>
-          <div>
-            <label className="block text-xs text-slate-400 mb-1">Project Name</label>
+            <label className="block text-[11px] text-zinc-400 mb-1">Name</label>
             <input
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Daily Mac Automation, SaaS Coding, Research"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+              placeholder="e.g. Daily Mac Control, Full-Stack Coding, Research"
+              className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 text-xs text-white focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-zinc-400 mb-1">Description</label>
+            <input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Optional summary"
+              className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 text-xs text-white focus:outline-none"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-zinc-400 mb-1">System Instructions</label>
+            <textarea
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              rows={3}
+              placeholder="Instructions shared across every thread in this project…"
+              className="w-full rounded-xl border border-white/[0.1] bg-black p-3 text-xs text-white focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-slate-400">Accent:</span>
-          {['#38bdf8', '#a78bfa', '#34d399', '#fbbf24', '#fb7185'].map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setAccent(c)}
-              className={`w-6 h-6 rounded-full border-2 ${accent === c ? 'border-white scale-110' : 'border-transparent'}`}
-              style={{ backgroundColor: c }}
-            />
-          ))}
-        </div>
-
-        <div>
-          <label className="block text-xs text-slate-400 mb-1">Short Description</label>
-          <input
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="What does this project focus on?"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs text-slate-400 mb-1">Custom System Instructions</label>
-          <textarea
-            value={instructions}
-            onChange={(e) => setInstructions(e.target.value)}
-            rows={3}
-            placeholder="How should Nimbus orchestrate coding & everyday tasks in this project?"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-xs text-white"
-          />
-        </div>
-
-        <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
-          <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800">
+        <div className="flex justify-end gap-2 border-t border-white/[0.08] pt-3.5">
+          <button type="button" onClick={onClose} className="rounded-full px-4 py-1.5 text-xs text-zinc-400 hover:text-white">
             Cancel
           </button>
           <button
             type="button"
             onClick={async () => {
               if (!name.trim()) return;
-              await onCreate({ name: name.trim(), emoji, accent, description, instructions });
+              await onCreate({ name: name.trim(), emoji: '●', accent: '#ffffff', description, instructions });
               setName('');
               setDescription('');
               setInstructions('');
               onClose();
             }}
-            className="rounded-lg bg-sky-500 hover:bg-sky-400 px-4 py-1.5 text-xs font-semibold text-slate-950"
+            className="rounded-full bg-white hover:bg-zinc-200 px-5 py-1.5 text-xs font-semibold text-black"
           >
-            Create Project
+            Create
           </button>
         </div>
       </div>
@@ -390,27 +350,27 @@ export const AddMcpModal: React.FC<{
   const { ref, handleBackdropClick } = useModalRef(open, onClose);
   const [name, setName] = useState('');
   const [transport, setTransport] = useState<'stdio' | 'http'>('stdio');
-  const [command, setCommand] = useState('npx');
-  const [argsText, setArgsText] = useState('-y @modelcontextprotocol/server-filesystem ~');
+  const [command, setCommand] = useState('');
+  const [argsText, setArgsText] = useState('');
   const [url, setUrl] = useState('');
 
   return (
     <dialog ref={ref} onCancel={onClose} onClick={handleBackdropClick} className="nimbus-dialog">
       <div className="p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <h2 className="text-base font-semibold text-white">Connect External MCP Server</h2>
-          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400">
+        <div className="flex items-center justify-between border-b border-white/[0.08] pb-3.5">
+          <h2 className="text-[15px] font-semibold text-white">Connect MCP Server</h2>
+          <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-white/[0.07] text-zinc-400">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div>
-          <label className="block text-xs text-slate-400 mb-1">Server Name</label>
+          <label className="block text-[11px] text-zinc-400 mb-1">Server Name</label>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="e.g. GitHub MCP, Supabase MCP, Linear MCP"
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+            placeholder="e.g. GitHub, Supabase, Linear"
+            className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 text-xs text-white focus:outline-none"
           />
         </div>
 
@@ -420,13 +380,11 @@ export const AddMcpModal: React.FC<{
               key={t}
               type="button"
               onClick={() => setTransport(t)}
-              className={`rounded-lg border py-2 text-xs font-semibold uppercase ${
-                transport === t
-                  ? 'border-sky-400 bg-sky-500/15 text-sky-300'
-                  : 'border-slate-800 bg-slate-900 text-slate-400'
+              className={`rounded-xl border py-2 text-xs font-semibold ${
+                transport === t ? 'border-white bg-white text-black' : 'border-white/[0.08] bg-[#141417] text-zinc-400'
               }`}
             >
-              {t === 'stdio' ? 'Local Stdio Process' : 'Streamable HTTP URL'}
+              {t === 'stdio' ? 'Stdio Process' : 'Streamable HTTP'}
             </button>
           ))}
         </div>
@@ -434,36 +392,36 @@ export const AddMcpModal: React.FC<{
         {transport === 'stdio' ? (
           <div className="space-y-2.5">
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Command</label>
+              <label className="block text-[11px] text-zinc-400 mb-1">Command</label>
               <input
                 value={command}
                 onChange={(e) => setCommand(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white"
+                className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 font-mono text-xs text-white focus:outline-none"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Arguments (space-separated)</label>
+              <label className="block text-[11px] text-zinc-400 mb-1">Arguments</label>
               <input
                 value={argsText}
                 onChange={(e) => setArgsText(e.target.value)}
-                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white"
+                className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 font-mono text-xs text-white focus:outline-none"
               />
             </div>
           </div>
         ) : (
           <div>
-            <label className="block text-xs text-slate-400 mb-1">Streamable HTTP Endpoint URL</label>
+            <label className="block text-[11px] text-zinc-400 mb-1">HTTP Endpoint URL</label>
             <input
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://example.com/mcp"
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white"
+              className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 font-mono text-xs text-white focus:outline-none"
             />
           </div>
         )}
 
-        <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
-          <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800">
+        <div className="flex justify-end gap-2 border-t border-white/[0.08] pt-3.5">
+          <button type="button" onClick={onClose} className="rounded-full px-4 py-1.5 text-xs text-zinc-400 hover:text-white">
             Cancel
           </button>
           <button
@@ -481,9 +439,9 @@ export const AddMcpModal: React.FC<{
               setName('');
               onClose();
             }}
-            className="rounded-lg bg-sky-500 hover:bg-sky-400 px-4 py-1.5 text-xs font-semibold text-slate-950"
+            className="rounded-full bg-white hover:bg-zinc-200 px-5 py-1.5 text-xs font-semibold text-black"
           >
-            Connect Server
+            Connect
           </button>
         </div>
       </div>

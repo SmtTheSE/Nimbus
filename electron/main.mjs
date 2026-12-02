@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { NimbusStore } from '../backend/store.mjs';
 import { McpHub } from '../backend/mcp-hub.mjs';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.mjs';
-import { MODEL_CATALOG } from '../backend/llm-providers.mjs';
+import { getDynamicModelCatalog } from '../backend/llm-providers.mjs';
 import { detectAntigravityProStatus, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.mjs';
 import { createCloudTrayPngBuffer } from './tray-icon.mjs';
 
@@ -52,17 +52,17 @@ function createStudioWindow() {
     height: 900,
     minWidth: 1020,
     minHeight: 660,
-    title: 'Nimbus — Antigravity Cloud Orchestrator',
-    backgroundColor: '#070b14',
+    title: 'Nimbus',
+    backgroundColor: '#000000',
     show: false,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     ...(isMac
-      ? { trafficLightPosition: { x: 14, y: 14 } }
+      ? { trafficLightPosition: { x: 14, y: 16 } }
       : {
           titleBarOverlay: {
-            color: '#070b14',
-            symbolColor: '#94a3b8',
-            height: 40,
+            color: '#000000',
+            symbolColor: '#a1a1aa',
+            height: 44,
           },
         }),
     webPreferences: {
@@ -148,40 +148,40 @@ function createSystemTray() {
     const snap = mcpHub.getSnapshot();
     const menu = Menu.buildFromTemplate([
       {
-        label: `☁️ Nimbus Cloud (${snap.totalTools} MCP tools)`,
+        label: `Nimbus (${snap.totalTools} MCP tools)`,
         enabled: false,
       },
       { type: 'separator' },
       {
-        label: 'Open Studio IDE',
+        label: 'Open Nimbus',
         click: () => createStudioWindow(),
       },
       {
-        label: mascotWindow?.isVisible() ? 'Hide Floating Cloud Mascot' : 'Show Floating Cloud Mascot',
+        label: mascotWindow?.isVisible() ? 'Hide Floating Cloud' : 'Show Floating Cloud',
         click: () => toggleMascotVisibility(),
       },
       {
-        label: `Quick Cloud Command (${process.platform === 'darwin' ? '⌘⇧Space' : 'Ctrl+Shift+Space'})`,
+        label: `Quick Command (${process.platform === 'darwin' ? '⌘⇧Space' : 'Ctrl+Shift+Space'})`,
         click: () => summonMascotHud(),
       },
       { type: 'separator' },
       {
-        label: `Safety Mode: ${settings.safetyMode === 'auto' ? '⚡ Full Auto' : settings.safetyMode === 'strict' ? '🔒 Strict' : '🛡️ Smart Guard'}`,
+        label: `Guard: ${settings.safetyMode === 'auto' ? 'Full Auto' : settings.safetyMode === 'strict' ? 'Strict' : 'Smart Guard'}`,
         submenu: [
           {
-            label: '🛡️ Smart Guard (Recommended)',
+            label: 'Smart Guard (Recommended)',
             type: 'radio',
             checked: settings.safetyMode === 'smart',
             click: () => updateSafety('smart'),
           },
           {
-            label: '⚡ Full Auto (No Prompts)',
+            label: 'Full Auto',
             type: 'radio',
             checked: settings.safetyMode === 'auto',
             click: () => updateSafety('auto'),
           },
           {
-            label: '🔒 Strict Approval',
+            label: 'Strict Approval',
             type: 'radio',
             checked: settings.safetyMode === 'strict',
             click: () => updateSafety('strict'),
@@ -233,19 +233,33 @@ function summonMascotHud() {
 }
 
 function registerIpc() {
-  ipcMain.handle('nimbus:bootstrap', async () => ({
-    state: store.getState(),
-    mcp: mcpHub.getSnapshot(),
-    agents: AGENT_ROSTER,
-    modelCatalog: MODEL_CATALOG,
-    mascotState: orchestrator.getMascotState(),
-    antigravity: await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath()),
-    platform: process.platform,
-  }));
+  ipcMain.handle('nimbus:bootstrap', async () => {
+    const settings = store.getState().settings;
+    const [modelCatalog, antigravity] = await Promise.all([
+      getDynamicModelCatalog(settings.ollamaBaseUrl),
+      detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
+        lsAddress: settings.antigravityLsAddress,
+        csrfToken: settings.antigravityCsrfToken,
+      }),
+    ]);
+    return {
+      state: store.getState(),
+      mcp: mcpHub.getSnapshot(),
+      agents: AGENT_ROSTER,
+      modelCatalog,
+      mascotState: orchestrator.getMascotState(),
+      antigravity,
+      platform: process.platform,
+    };
+  });
 
-  ipcMain.handle('nimbus:antigravity:status', () =>
-    detectAntigravityProStatus(mcpHub.getBuiltinMcpPath())
-  );
+  ipcMain.handle('nimbus:antigravity:status', () => {
+    const settings = store.getState().settings;
+    return detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
+      lsAddress: settings.antigravityLsAddress,
+      csrfToken: settings.antigravityCsrfToken,
+    });
+  });
 
   ipcMain.handle('nimbus:antigravity:registerMcp', async () => {
     const res = await registerNimbusMcpInAntigravity(mcpHub.getBuiltinMcpPath());
