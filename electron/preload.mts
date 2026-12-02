@@ -1,0 +1,90 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { IpcRendererEvent } from 'electron';
+
+/** IPC payloads are structured-cloned JSON-ish values; the main process owns their shapes. */
+type Payload = unknown;
+type Unsubscribe = () => void;
+
+function subscribe(channel: string, handler: (payload: Payload) => void): Unsubscribe {
+  const listener = (_event: IpcRendererEvent, payload: Payload): void => handler(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+contextBridge.exposeInMainWorld('nimbus', {
+  platform: process.platform,
+
+  // Bootstrap & state
+  getBootstrap: () => ipcRenderer.invoke('nimbus:bootstrap'),
+  updateSettings: (patch: Payload) => ipcRenderer.invoke('nimbus:settings:update', patch),
+  setActive: (projectId: string | undefined, threadId: string | undefined) => ipcRenderer.invoke('nimbus:active:set', { projectId, threadId }),
+
+  // Projects & Threads (workspace-free)
+  createProject: (payload: Payload) => ipcRenderer.invoke('nimbus:project:create', payload),
+  updateProject: (projectId: string, patch: Payload) => ipcRenderer.invoke('nimbus:project:update', { projectId, patch }),
+  deleteProject: (projectId: string) => ipcRenderer.invoke('nimbus:project:delete', projectId),
+  createThread: (projectId: string, title?: string) => ipcRenderer.invoke('nimbus:thread:create', { projectId, title }),
+  deleteThread: (threadId: string) => ipcRenderer.invoke('nimbus:thread:delete', threadId),
+
+  // Agent Orchestrator & Routines
+  runPrompt: (payload: Payload) => ipcRenderer.invoke('nimbus:orchestrator:run', payload),
+  cancelRun: () => ipcRenderer.invoke('nimbus:orchestrator:cancel'),
+  createRoutine: (payload: Payload) => ipcRenderer.invoke('nimbus:routines:create', payload),
+  updateRoutine: (id: string, patch: Payload) => ipcRenderer.invoke('nimbus:routines:update', { id, patch }),
+  removeRoutine: (id: string) => ipcRenderer.invoke('nimbus:routines:remove', id),
+  runRoutine: (id: string) => ipcRenderer.invoke('nimbus:routines:run', id),
+  testRoutine: (id: string) => ipcRenderer.invoke('nimbus:routines:test', id),
+  getBackgroundRunner: () => ipcRenderer.invoke('nimbus:runner:status'),
+  getApprovalGate: () => ipcRenderer.invoke('nimbus:approvalGate:status'),
+  setApprovalGate: (enabled: boolean) => ipcRenderer.invoke('nimbus:approvalGate:set', enabled),
+  setBackgroundRunner: (enabled: boolean) => ipcRenderer.invoke('nimbus:runner:set', enabled),
+  listSkills: () => ipcRenderer.invoke('nimbus:skills:list'),
+  saveSkill: (skill: Payload) => ipcRenderer.invoke('nimbus:skills:save', skill),
+  removeSkill: (name: string) => ipcRenderer.invoke('nimbus:skills:remove', name),
+  captureSkill: (threadId: string, hint?: string) => ipcRenderer.invoke('nimbus:skills:capture', { threadId, hint }),
+  promoteSkill: (payload: Payload) => ipcRenderer.invoke('nimbus:skills:promote', payload),
+
+  // MCP Hub
+  getMcpSnapshot: () => ipcRenderer.invoke('nimbus:mcp:snapshot'),
+  addMcpServer: (config: Payload) => ipcRenderer.invoke('nimbus:mcp:add', config),
+  removeMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:remove', serverId),
+  toggleMcpServer: (serverId: string, enabled: boolean) => ipcRenderer.invoke('nimbus:mcp:toggle', { serverId, enabled }),
+  reconnectMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:reconnect', serverId),
+  callMcpTool: (serverId: string, toolName: string, args?: Record<string, unknown>) =>
+    ipcRenderer.invoke('nimbus:mcp:callTool', { serverId, toolName, args }),
+  importMcpConfig: (source: Payload) => ipcRenderer.invoke('nimbus:mcp:import', source),
+  resolveApproval: (approvalId: string, decision: string) =>
+    ipcRenderer.invoke('nimbus:mcp:approve', { approvalId, decision }),
+
+  // Antigravity Pro Account Integration
+  getAntigravityStatus: () => ipcRenderer.invoke('nimbus:antigravity:status'),
+  registerInAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:registerMcp'),
+  getAntigravityBotStatus: () => ipcRenderer.invoke('nimbus:antigravity:bot:status'),
+  resetAntigravityThread: (threadId: string) => ipcRenderer.invoke('nimbus:antigravity:bot:resetThread', threadId),
+  getApprovalRules: () => ipcRenderer.invoke('nimbus:antigravity:approvalRules:get'),
+  setApprovalRules: (rules: Payload) => ipcRenderer.invoke('nimbus:antigravity:approvalRules:set', rules),
+
+  // App Installer, Permissions, Launch-at-Login & Hotkeys (Cmd+I / Ctrl+I)
+  getInstallStatus: () => ipcRenderer.invoke('nimbus:install:status'),
+  installNativeApp: () => ipcRenderer.invoke('nimbus:install:run'),
+  getPermissionsStatus: () => ipcRenderer.invoke('nimbus:permissions:status'),
+  openPrivacyPane: (pane: string) => ipcRenderer.invoke('nimbus:permissions:open', pane),
+  updateHotkeys: (payload: Payload) => ipcRenderer.invoke('nimbus:hotkeys:update', payload),
+  setLaunchAtLogin: (enabled: boolean) => ipcRenderer.invoke('nimbus:loginItem:set', enabled),
+
+  // Floating Cloud Mascot & Window Management
+  toggleMascot: (visible?: boolean) => ipcRenderer.invoke('nimbus:window:toggleMascot', visible),
+  openStudio: () => ipcRenderer.invoke('nimbus:window:openStudio'),
+  setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),
+  moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
+  openExternal: (url: string) => ipcRenderer.invoke('nimbus:openExternal', url),
+
+  // Live Event Streams
+  onStateUpdate: (cb: (payload: Payload) => void) => subscribe('nimbus:state:updated', cb),
+  onMcpStatus: (cb: (payload: Payload) => void) => subscribe('nimbus:mcp:status', cb),
+  onOrchestratorEvent: (cb: (payload: Payload) => void) => subscribe('nimbus:orchestrator:event', cb),
+  onMascotState: (cb: (payload: Payload) => void) => subscribe('nimbus:mascot:state', cb),
+  onAntigravityUsage: (cb: (payload: Payload) => void) => subscribe('nimbus:antigravity:usage', cb),
+  onApprovalRequest: (cb: (payload: Payload) => void) => subscribe('nimbus:approval:request', cb),
+  onMascotCommandToggle: (cb: (payload: Payload) => void) => subscribe('nimbus:mascot:toggleHud', cb),
+});

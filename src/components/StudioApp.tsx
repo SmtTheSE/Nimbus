@@ -38,6 +38,18 @@ import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal, SettingsModal } from './Modals';
 import { InstallWizardModal } from './InstallWizardModal';
 
+/** 'gemini-4-neon-high' -> 'Gemini 4 Neon High'; 'claude-sonnet-5-5-medium' -> 'Claude Sonnet 5.5 Medium'. */
+function modelLabel(id: string): string {
+  if (/^MODEL_PLACEHOLDER/.test(id)) return '';
+  return id
+    .replace(/-(\d+)-(\d+)(?=-|$)/, ' $1.$2')
+    .split(/[-_ ]/)
+    .filter(Boolean)
+    .map((w) => (/^\d/.test(w) ? w : w[0].toUpperCase() + w.slice(1)))
+    .join(' ')
+    .replace(/^Gemini Pro Orchestrator/, 'Orchestrator');
+}
+
 function formatBytes(bytes?: number) {
   if (!bytes) return '';
   if (bytes < 1024) return `${bytes}B`;
@@ -517,7 +529,8 @@ export const StudioApp: React.FC = () => {
                       {msg.orchestration?.antigravity && (
                         <div className="pl-2 text-[11px] text-zinc-400">
                           {msg.proactive ? 'Follow-up · ' : ''}
-                          Antigravity{msg.orchestration.antigravity.model ? ` · ${msg.orchestration.antigravity.model}` : ''} ·{' '}
+                          Antigravity{msg.orchestration.antigravity.model ? ` · ${modelLabel(msg.orchestration.antigravity.model)}` : ''}
+                          {msg.orchestration.antigravity.routing ? ` (${msg.orchestration.antigravity.routing.reason})` : ''} ·{' '}
                           {(
                             msg.orchestration.antigravity.tokens.input + msg.orchestration.antigravity.tokens.output
                           ).toLocaleString()}{' '}
@@ -683,7 +696,7 @@ export const StudioApp: React.FC = () => {
           activeModelTier={state.settings.model}
           onSelectAntigravityTier={async (tier) => {
             await window.nimbus?.updateSettings({ provider: 'antigravity-pro', model: tier });
-            showToast(`Antigravity Pro · ${tier.replace('_', ' ')}`);
+            showToast(`Model routing · ${tier}`);
           }}
           onOpenAddMcp={() => setAddMcpOpen(true)}
           onRegisterAntigravity={handleRegisterAntigravity}

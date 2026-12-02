@@ -1,0 +1,546 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+
+export type SafetyMode = 'auto' | 'smart' | 'strict';
+
+export interface ApiKeys {
+  xai: string;
+  anthropic: string;
+  openai: string;
+}
+
+export interface Settings {
+  provider: string;
+  model: string;
+  antigravityLsAddress: string;
+  antigravityCsrfToken: string;
+  apiKeys: ApiKeys;
+  ollamaBaseUrl: string;
+  safetyMode: SafetyMode;
+  sessionApprovedTools: string[];
+  mascotVisible: boolean;
+  mascotVoice: boolean;
+  mascotPersona: string;
+  globalShortcut: string;
+  studioShortcut: string;
+  launchAtLogin: boolean;
+  onboardingCompleted: boolean;
+  /** Scheduled routines pause after this many days without user activity (default 7, 0 = never). */
+  routinePauseAfterDays?: number;
+  antigravityBotModel?: string;
+  antigravityTurnTimeoutMs?: number;
+}
+
+/** A settings patch from the UI; apiKeys may be partial. */
+export type SettingsPatch = Partial<Omit<Settings, 'apiKeys'>> & { apiKeys?: Partial<ApiKeys> };
+
+export type McpTransport = 'stdio' | 'http';
+
+export interface McpServerConfig {
+  id: string;
+  name: string;
+  transport: McpTransport;
+  builtin: boolean;
+  enabled: boolean;
+  command: string;
+  args: string[];
+  url?: string;
+  headers?: Record<string, string>;
+  env: Record<string, string>;
+  description: string;
+}
+
+/** Input to upsertMcpServer: everything optional, defaults filled in. */
+export type McpServerInput = Partial<McpServerConfig>;
+
+export interface KnowledgeNote {
+  id?: string;
+  title: string;
+  content: string;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  emoji: string;
+  accent: string;
+  description: string;
+  instructions: string;
+  knowledgeNotes: KnowledgeNote[];
+  pinnedPaths: string[];
+  enabledServerIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateProjectInput {
+  name?: string;
+  emoji?: string;
+  accent?: string;
+  description?: string;
+  instructions?: string;
+}
+
+export type MessageRole = 'user' | 'assistant' | 'system';
+
+export interface Message {
+  id: string;
+  role: MessageRole;
+  content: string;
+  createdAt: string;
+  /** Run trace attached by the orchestrator (shape owned by orchestrator). */
+  orchestration: unknown;
+  attachments?: unknown[];
+  proactive?: true;
+}
+
+export interface MessageInput {
+  id?: string;
+  role: MessageRole;
+  content: string;
+  createdAt?: string;
+  orchestration?: unknown;
+  attachments?: unknown[];
+  proactive?: boolean;
+}
+
+export interface Thread {
+  id: string;
+  projectId: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: Message[];
+}
+
+export type RoutineRunStatus = 'running' | 'succeeded' | 'quiet' | 'needs_approval' | 'failed';
+export type RoutineRunSource = 'routine' | 'test' | 'schedule' | 'gateway' | (string & {});
+
+export interface RoutineRun {
+  id: string;
+  source: RoutineRunSource;
+  status: RoutineRunStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  reason: string;
+  tokens: number;
+  threadId?: string;
+}
+
+export interface Routine {
+  id: string;
+  name: string;
+  prompt: string;
+  projectId: string;
+  intervalMinutes: number;
+  /** "HH:MM" local time, or '' */
+  dailyAt?: string;
+  enabled: boolean;
+  skill?: string;
+  threadId?: string | null;
+  pausedReason?: string | null;
+  lastRunAt: string | null;
+  lastStatus: RoutineRunStatus | null;
+  runCount: number;
+  history?: RoutineRun[];
+  createdAt: string;
+}
+
+export interface AppState {
+  version: number;
+  settings: Settings;
+  mcpServers: McpServerConfig[];
+  projects: Project[];
+  threads: Thread[];
+  activeProjectId: string;
+  activeThreadId: string;
+  routines: Routine[];
+  /** Last time the user used Studio or the mascot; routines pause when the user is away. */
+  lastUserActivityAt?: string;
+}
+
+export function getDataDir(): string {
+  if (process.env.NIMBUS_DATA_DIR) return process.env.NIMBUS_DATA_DIR;
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'NimbusOrchestrator');
+  }
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'NimbusOrchestrator');
+  }
+  return path.join(os.homedir(), '.config', 'nimbus-orchestrator');
+}
+
+function uid(prefix = 'id'): string {
+  return `${prefix}_${crypto.randomBytes(5).toString('hex')}`;
+}
+
+export function createDefaultState(): AppState {
+  const now = new Date().toISOString();
+  const projMacId = 'proj_os_control';
+  const projCodeId = 'proj_code_lab';
+  const projResearchId = 'proj_mcp_hub';
+
+  const threadWelcomeId = 'thr_welcome';
+  const threadDevId = 'thr_dev_zero_path';
+
+  return {
+    version: 1,
+    settings: {
+      provider: 'antigravity-pro',
+      model: 'auto',
+      antigravityLsAddress: process.env.ANTIGRAVITY_LS_ADDRESS || '',
+      antigravityCsrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN || '',
+      apiKeys: {
+        xai: process.env.XAI_API_KEY || '',
+        anthropic: process.env.ANTHROPIC_API_KEY || '',
+        openai: process.env.OPENAI_API_KEY || '',
+      },
+      ollamaBaseUrl: 'http://localhost:11434/v1',
+      safetyMode: 'auto', // 'auto' (autonomous) | 'smart' | 'strict'
+      sessionApprovedTools: [],
+      mascotVisible: true,
+      mascotVoice: false,
+      mascotPersona: 'Nimbus — snappy, human-like coding & everyday task agent with smooth quality control.',
+      globalShortcut: 'CommandOrControl+I',
+      studioShortcut: 'CommandOrControl+Shift+I',
+      launchAtLogin: false,
+      onboardingCompleted: false,
+    },
+    mcpServers: [
+      {
+        id: 'nimbus-os-control',
+        name: 'Nimbus OS Control (Built-in)',
+        transport: 'stdio',
+        builtin: true,
+        enabled: true,
+        command: process.execPath.includes('Electron') ? 'node' : process.execPath,
+        args: ['__BUILTIN_OS_MCP__'],
+        env: {},
+        description: 'Whole macOS & Windows OS control: apps, windows, screenshots, files anywhere, clipboard, voice, scripts, shell.',
+      },
+    ],
+    projects: [
+      {
+        id: projMacId,
+        name: 'nimbus',
+        emoji: 'N',
+        accent: '#0284c7',
+        description: 'Autonomous personal desktop assistant for macOS & Windows.',
+        instructions:
+          'You are Nimbus, an autonomous human-like personal desktop assistant. Handle tasks directly on the user machine and reply in clear, warm, plain English.',
+        knowledgeNotes: [],
+        pinnedPaths: [],
+        enabledServerIds: ['nimbus-os-control'],
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: projCodeId,
+        name: 'code',
+        emoji: 'C',
+        accent: '#0d9488',
+        description: 'Workspace-free coding & build bot anywhere on disk.',
+        instructions:
+          'You are a fast, autonomous coding assistant. Inspect, edit, and verify code anywhere on the user machine cleanly and concisely.',
+        knowledgeNotes: [],
+        pinnedPaths: [],
+        enabledServerIds: ['nimbus-os-control'],
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: projResearchId,
+        name: 'ops',
+        emoji: 'O',
+        accent: '#c02678',
+        description: 'Connected MCP workflows, docs, and daily automation.',
+        instructions:
+          'You are a sharp personal operations bot connected to all user MCPs. Automate files, docs, and daily tasks smoothly.',
+        knowledgeNotes: [],
+        pinnedPaths: [],
+        enabledServerIds: ['nimbus-os-control'],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    threads: [
+      {
+        id: threadWelcomeId,
+        projectId: projMacId,
+        title: 'New Thread',
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+      },
+      {
+        id: threadDevId,
+        projectId: projCodeId,
+        title: 'Code Anywhere on Disk',
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+      },
+    ],
+    activeProjectId: projMacId,
+    activeThreadId: threadWelcomeId,
+    routines: [
+      {
+        id: 'rtn_qc_sweep',
+        name: 'Desktop QC Sweep',
+        prompt: '/qc',
+        projectId: projMacId,
+        intervalMinutes: 60,
+        enabled: false,
+        lastRunAt: null,
+        lastStatus: null,
+        runCount: 0,
+        createdAt: now,
+      },
+      {
+        id: 'rtn_sys_status',
+        name: 'System Telemetry Check',
+        prompt: 'system status',
+        projectId: projMacId,
+        intervalMinutes: 30,
+        enabled: false,
+        lastRunAt: null,
+        lastStatus: null,
+        runCount: 0,
+        createdAt: now,
+      },
+    ],
+  };
+}
+
+export class NimbusStore {
+  dataDir: string;
+  filePath: string;
+  state: AppState;
+  _saveTimer: ReturnType<typeof setTimeout> | null;
+
+  constructor(dataDir: string = getDataDir()) {
+    this.dataDir = dataDir;
+    this.filePath = path.join(this.dataDir, 'nimbus-state.json');
+    this.state = createDefaultState();
+    this._saveTimer = null;
+  }
+
+  async load(): Promise<AppState> {
+    try {
+      await fs.mkdir(this.dataDir, { recursive: true });
+      const raw = await fs.readFile(this.filePath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<AppState>;
+      const defaults = createDefaultState();
+      this.state = {
+        ...defaults,
+        ...parsed,
+        settings: {
+          ...defaults.settings,
+          ...(parsed.settings || {}),
+          apiKeys: {
+            ...defaults.settings.apiKeys,
+            ...(parsed.settings?.apiKeys || {}),
+          },
+        },
+      };
+      // Replace the old built-in persona text (only if the user never customised it)
+      if (/^Nimbus — snappy, \S+-style coding & everyday task cloud agent/.test(this.state.settings.mascotPersona || '')) {
+        this.state.settings.mascotPersona = defaults.settings.mascotPersona;
+        this.scheduleSave();
+      }
+      // Migrate legacy pre-v1.1 default shortcut
+      if (this.state.settings.globalShortcut === 'CommandOrControl+Shift+Space' && !this.state.settings.onboardingCompleted) {
+        this.state.settings.globalShortcut = 'CommandOrControl+I';
+        this.state.settings.studioShortcut = 'CommandOrControl+Shift+I';
+        this.scheduleSave();
+      }
+      // Old fixed tiers (flash_lite ran every turn on an old lite model) become automatic routing
+      if (this.state.settings.provider === 'antigravity-pro' && ['flash_lite', 'flash', 'pro', 'default', ''].includes(this.state.settings.model || '')) {
+        this.state.settings.model = 'auto';
+        this.scheduleSave();
+      }
+      // Ensure built-in OS MCP server always exists
+      if (!this.state.mcpServers.some((s) => s.id === 'nimbus-os-control')) {
+        this.state.mcpServers.unshift(defaults.mcpServers[0]);
+      }
+    } catch {
+      this.state = createDefaultState();
+      await this.saveNow();
+    }
+    return this.state;
+  }
+
+  scheduleSave(): void {
+    clearTimeout(this._saveTimer ?? undefined);
+    this._saveTimer = setTimeout(() => {
+      this.saveNow().catch((err) => console.error('[store] save failed:', err));
+    }, 150);
+  }
+
+  async saveNow(): Promise<void> {
+    await fs.mkdir(this.dataDir, { recursive: true });
+    await fs.writeFile(this.filePath, JSON.stringify(this.state, null, 2), 'utf8');
+  }
+
+  getState(): AppState {
+    return this.state;
+  }
+
+  updateSettings(patch: SettingsPatch): Settings {
+    this.state.settings = {
+      ...this.state.settings,
+      ...patch,
+      apiKeys: {
+        ...this.state.settings.apiKeys,
+        ...(patch.apiKeys || {}),
+      },
+    };
+    this.scheduleSave();
+    return this.state.settings;
+  }
+
+  createProject({ name, emoji = '☁️', accent = '#38bdf8', description = '', instructions = '' }: CreateProjectInput): { project: Project; thread: Thread } {
+    const now = new Date().toISOString();
+    const project: Project = {
+      id: uid('proj'),
+      name: name || 'New Project',
+      emoji,
+      accent,
+      description,
+      instructions: instructions || 'You are Nimbus, a helpful multi-agent OS and MCP orchestrator.',
+      knowledgeNotes: [],
+      pinnedPaths: [],
+      enabledServerIds: this.state.mcpServers.filter((s) => s.enabled).map((s) => s.id),
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.state.projects.push(project);
+    const thread = this.createThread(project.id, `${project.name} — Thread 1`);
+    this.state.activeProjectId = project.id;
+    this.state.activeThreadId = thread.id;
+    this.scheduleSave();
+    return { project, thread };
+  }
+
+  updateProject(projectId: string, patch: Partial<Project>): Project | null {
+    const idx = this.state.projects.findIndex((p) => p.id === projectId);
+    if (idx === -1) return null;
+    this.state.projects[idx] = {
+      ...this.state.projects[idx],
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    this.scheduleSave();
+    return this.state.projects[idx];
+  }
+
+  deleteProject(projectId: string): boolean {
+    if (this.state.projects.length <= 1) return false;
+    this.state.projects = this.state.projects.filter((p) => p.id !== projectId);
+    this.state.threads = this.state.threads.filter((t) => t.projectId !== projectId);
+    if (this.state.activeProjectId === projectId) {
+      const nextProj = this.state.projects[0];
+      this.state.activeProjectId = nextProj.id;
+      const nextThread = this.state.threads.find((t) => t.projectId === nextProj.id) || this.createThread(nextProj.id);
+      this.state.activeThreadId = nextThread.id;
+    }
+    this.scheduleSave();
+    return true;
+  }
+
+  createThread(projectId?: string | null, title = 'New Thread'): Thread {
+    const now = new Date().toISOString();
+    const thread: Thread = {
+      id: uid('thr'),
+      projectId: projectId || this.state.activeProjectId,
+      title,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    };
+    this.state.threads.unshift(thread);
+    this.state.activeProjectId = thread.projectId;
+    this.state.activeThreadId = thread.id;
+    this.scheduleSave();
+    return thread;
+  }
+
+  deleteThread(threadId: string): boolean {
+    const target = this.state.threads.find((t) => t.id === threadId);
+    if (!target) return false;
+    this.state.threads = this.state.threads.filter((t) => t.id !== threadId);
+    const sameProject = this.state.threads.filter((t) => t.projectId === target.projectId);
+    if (sameProject.length === 0) {
+      this.createThread(target.projectId, 'New Thread');
+    } else if (this.state.activeThreadId === threadId) {
+      this.state.activeThreadId = sameProject[0].id;
+    }
+    this.scheduleSave();
+    return true;
+  }
+
+  setActive(projectId?: string | null, threadId?: string | null): void {
+    if (projectId) this.state.activeProjectId = projectId;
+    if (threadId) {
+      this.state.activeThreadId = threadId;
+    } else if (projectId) {
+      const first = this.state.threads.find((t) => t.projectId === projectId);
+      if (first) this.state.activeThreadId = first.id;
+      else this.createThread(projectId);
+    }
+    this.scheduleSave();
+  }
+
+  appendMessage(threadId: string, message: MessageInput): Message | null {
+    const thread = this.state.threads.find((t) => t.id === threadId);
+    if (!thread) return null;
+    const msg: Message = {
+      id: message.id || uid('msg'),
+      role: message.role,
+      content: message.content,
+      createdAt: message.createdAt || new Date().toISOString(),
+      orchestration: message.orchestration || null,
+      ...(message.attachments ? { attachments: message.attachments } : {}),
+      ...(message.proactive ? { proactive: true } : {}),
+    };
+    thread.messages.push(msg);
+    thread.updatedAt = msg.createdAt;
+    if (thread.messages.length === 1 && msg.role === 'user' && (thread.title === 'New Thread' || thread.title.endsWith('Thread 1'))) {
+      thread.title = msg.content.slice(0, 44).trim() + (msg.content.length > 44 ? '…' : '');
+    }
+    this.scheduleSave();
+    return msg;
+  }
+
+  upsertMcpServer(serverConfig: McpServerInput): McpServerConfig {
+    const id = serverConfig.id || uid('mcp');
+    const record: McpServerConfig = {
+      id,
+      name: serverConfig.name || id,
+      transport: serverConfig.transport || 'stdio',
+      builtin: Boolean(serverConfig.builtin),
+      enabled: serverConfig.enabled !== false,
+      command: serverConfig.command || '',
+      args: Array.isArray(serverConfig.args) ? serverConfig.args : [],
+      url: serverConfig.url || '',
+      headers: serverConfig.headers || {},
+      env: serverConfig.env || {},
+      description: serverConfig.description || '',
+    };
+    const idx = this.state.mcpServers.findIndex((s) => s.id === id);
+    if (idx >= 0) this.state.mcpServers[idx] = record;
+    else this.state.mcpServers.push(record);
+    this.scheduleSave();
+    return record;
+  }
+
+  removeMcpServer(serverId: string): boolean {
+    const target = this.state.mcpServers.find((s) => s.id === serverId);
+    if (!target || target.builtin) return false;
+    this.state.mcpServers = this.state.mcpServers.filter((s) => s.id !== serverId);
+    this.scheduleSave();
+    return true;
+  }
+}

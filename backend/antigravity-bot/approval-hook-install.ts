@@ -1,0 +1,83 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+
+/**
+ * Installs / removes the Nimbus approval hook in Antigravity's global hooks.json, keeping any other
+ * hooks the user has. Only called when the user turns the approval gate on or off.
+ */
+export const HOOK_NAME = 'nimbus-approval-gate';
+
+export interface HookEntryOptions {
+  /** Node (or Electron run as Node) binary that runs the hook script. */
+  nodePath: string;
+  /** Compiled hook script; see compiledScript('approval-hook') in shared/paths.ts. */
+  script: string;
+  dataDir: string;
+  env?: Record<string, string>;
+}
+
+export interface HookCommand {
+  type: 'command';
+  command: string;
+  timeout: number;
+}
+
+export interface HookEntry {
+  enabled?: boolean;
+  PreToolUse: { matcher: string; hooks: HookCommand[] }[];
+}
+
+/** Antigravity's hooks.json: named entries; anything not ours is kept as-is. */
+type HooksFile = Record<string, unknown>;
+
+export interface ApprovalHookStatus {
+  installed: boolean;
+  file: string;
+}
+
+export function hooksFile(): string {
+  return process.env.NIMBUS_ANTIGRAVITY_HOOKS_FILE || path.join(os.homedir(), '.gemini', 'config', 'hooks.json');
+}
+
+const shq = (s: unknown): string => `'${String(s).replace(/'/g, `'\\''`)}'`;
+
+export function buildHookEntry({ nodePath, script, dataDir, env = {} }: HookEntryOptions): HookEntry {
+  const vars = Object.entries({ NIMBUS_DATA_DIR: dataDir, ...env })
+    .map(([k, v]) => `${k}=${shq(v)}`)
+    .join(' ');
+  return {
+    PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: `${vars} ${shq(nodePath)} ${shq(script)}`, timeout: 10 }] }],
+  };
+}
+
+async function readHooks(file: string): Promise<HooksFile> {
+  try {
+    return JSON.parse(await fs.readFile(file, 'utf8')) as HooksFile;
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException;
+    if (e.code === 'ENOENT') return {};
+    throw new Error(`Antigravity hooks.json is not valid JSON; leaving it untouched (${e.message})`);
+  }
+}
+
+async function writeHooks(file: string, data: HooksFile): Promise<void> {
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  await fs.rename(tmp, file);
+}
+
+export async function approvalHookStatus(file: string = hooksFile()): Promise<ApprovalHookStatus> {
+  const data = await readHooks(file).catch((): HooksFile => ({}));
+  const entry = data[HOOK_NAME] as { enabled?: unknown } | undefined;
+  return { installed: !!entry && entry.enabled !== false, file };
+}
+
+export async function setApprovalHook(enabled: boolean, opts: HookEntryOptions, file: string = hooksFile()): Promise<ApprovalHookStatus> {
+  const data = await readHooks(file);
+  if (enabled) data[HOOK_NAME] = buildHookEntry(opts);
+  else delete data[HOOK_NAME];
+  await writeHooks(file, data);
+  return approvalHookStatus(file);
+}

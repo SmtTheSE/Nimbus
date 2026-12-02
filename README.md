@@ -39,6 +39,8 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Approval gate enforced inside Antigravity: a PreToolUse hook (opt-in: Studio toggle or `npm run approval-gate -- on`) holds the bot's email sends, calendar invites, Drive sharing, git push, publishing and bulk deletes; Antigravity's own permission pauses become Allow once / Always allow / Deny cards; unanswered approvals expire as "no" |
 | Done | Skills: "Save this thread as a skill" has the bot write the corrected workflow as a SKILL.md in Antigravity's own skills folder (`~/.gemini/config/skills/nimbus-*`); one click turns a skill into a routine |
 | Done | Routine run history (running / done / nothing new / needs your OK / failed with a reason), Test button, own thread per routine, pause after 7 days away or 3 failures in a row |
+| Done | Model routing: each turn goes to the Gemini model that fits it (Hydrogen for quick tasks, Neon for reasoning, code and writing, the Orchestrator for long jobs), a correction moves the thread one step up, and a labeled eval set in CI keeps the router honest |
+| Done | TypeScript backend: bot, orchestrator, services, Electron main process, scripts and tests are all strict TypeScript |
 | Next | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
 | Done | Background runner: `nimbus-runner` keeps routines and the inbox going when Nimbus is quit (opt-in macOS login agent, one host at a time via a lock); catches up after sleep |
 | Next | Per-category device permissions (files, shell, mail, messages, computer use) with ask / always / never and clear refusal reasons |
@@ -120,11 +122,32 @@ npm run dev
 - **Queue, reconnect, log**: messages sent while the bot is busy wait their turn; if Antigravity restarts mid-task the bot reconnects; events (no message text) are logged to `logs/antigravity-bot.log`.
 - **Plan meter**: each reply shows the plan tokens it used; today's total is at `GET /api/antigravity/status`.
 - **Routines**: run every N minutes or **daily at HH:MM** (e.g. a morning briefing).
+- **Model routing** (`backend/antigravity-bot/model-router.ts`): see below.
+
+#### Model routing
+
+Each turn is sent to the Gemini model that fits it. The router is deterministic and every decision comes with a reason, shown under the reply (for example "Gemini 4 Neon High (Deep · reasoning)").
+
+| Route | When | Model |
+|---|---|---|
+| Quick | greetings, one-line questions, "/fast" | Gemini 4 Hydrogen (Low) |
+| Task | actions: open, find, remind, schedule, summarize, translate | Gemini 4 Hydrogen (Medium) |
+| Deep | why / compare / plan / debug / decide, code, long briefs, "think hard", "/deep" | Gemini 4 Neon (High) |
+| Long job | recurring, multi-step or end-to-end work ("every morning", "build me a site") | Orchestrator (Neon) |
+| Writing | drafts, replies, posts, rewrites | Gemini 4 Neon (Medium) |
+
+- Antigravity fixes a conversation's model when it is created, so switching models means starting a new conversation seeded with the thread's recent history. Because of that, a thread only ever moves **up** mid-task; an easy follow-up stays where it is.
+- A correction ("that's wrong", "try again", "sai rồi") moves the thread one step up the ladder, at most twice.
+- A held approval or question is always answered in the conversation that asked it.
+- Models whose plan quota is nearly used up are skipped for the nearest one that still has quota.
+- Studio modes: **Auto** (default), **Fast** (Hydrogen only) and **Max** (Neon or better). Setting `antigravityBotModel` pins every turn to one model and turns routing off.
+- `tests/model-router.test.ts` holds a labeled set of real requests (English and Vietnamese). CI fails if accuracy drops below 90% or more than 3% of requests are sent to a weaker model than they need.
 
 ```bash
 npm run agbot -- -t research "what's on my calendar today?"   # one turn, persistent thread "research"
 npm run agbot -- -t research                                  # interactive chat
 npm run agbot -- --status                                     # connection, plan, today's usage
+npm run agbot -- --mode max "plan my week"                    # routing mode: auto | fast | max (or -m <model id> to pin)
 npm run test:bot                                              # scenario tests against a fake Antigravity (no tokens)
 ```
 
@@ -151,10 +174,12 @@ For screenshots, window management, and UI keystrokes on macOS:
 
 ## Testing & Verification
 
-Run the automated MCP + Multi-Agent Orchestrator integration test suite:
+The backend is TypeScript. Node 22.18+ runs the `.ts` sources directly for tests and the CLI; `npm run build:node` compiles them to `dist-node/` for Electron, the approval hook and the background runner.
 ```bash
 npm run typecheck
+npm run build:node
 npm run build:web
+npm run test:bot   # bot, routing eval, routines, skills, runner lock (fake Antigravity, no tokens)
 npm run test:mcp
 ```
 
@@ -169,16 +194,19 @@ nimbus-orchestrator/
 │   ├── macos-control-mcp.mjs   # Compatibility alias entrypoint
 │   └── tool-risk.mjs           # Smart Guard risk classification
 ├── backend/
-│   ├── antigravity-pro.mjs     # Antigravity Pro Account & MCP config sync
+│   ├── antigravity-bot/        # Antigravity Bot: bot, model router, approvals, skills, persona
+│   ├── antigravity-pro.ts      # Antigravity Pro Account & MCP config sync
 │   ├── antigravity_bridge.py   # Optional Google Antigravity Python SDK bridge
-│   ├── mcp-hub.mjs             # Multi-MCP client hub + Smart Guard approval queue
-│   ├── orchestrator.mjs        # 5-agent orchestrator + Quality Guardian QC
-│   ├── llm-providers.mjs       # Multi-model provider catalog & tool-calling adapters
-│   └── store.mjs               # Persistent workspace-free Projects & Threads store
+│   ├── mcp-hub.ts              # Multi-MCP client hub + Smart Guard approval queue
+│   ├── orchestrator.ts         # 5-agent orchestrator + Quality Guardian QC
+│   ├── routines.ts             # Routine scheduler with run history
+│   ├── llm-providers.ts        # Multi-model provider catalog & tool-calling adapters
+│   └── store.ts                # Persistent workspace-free Projects & Threads store
 ├── electron/
-│   ├── main.mjs                # Studio IDE window, Floating Cloud Mascot overlay & Tray
-│   ├── preload.mjs             # Secure contextBridge IPC API
-│   └── tray-icon.mjs           # Programmatic cross-platform Cloud tray PNG generator
+│   ├── main.ts                 # Studio IDE window, Floating Cloud Mascot overlay & Tray
+│   ├── preload.mts             # Secure contextBridge IPC API
+│   └── tray-icon.ts            # Programmatic cross-platform Cloud tray PNG generator
+├── shared/paths.ts             # Project root and compiled script paths
 ├── src/
 │   ├── components/
 │   │   ├── CloudMascotAvatar.tsx
@@ -191,8 +219,8 @@ nimbus-orchestrator/
 │   ├── types.ts
 │   ├── index.css
 │   └── main.tsx
-└── scripts/
-    └── test-mcp.mjs            # Automated end-to-end MCP + Orchestrator test
+├── scripts/                    # agbot, nimbus-runner, approval-gate/hook, install-app, test-mcp (.ts)
+└── tests/                      # node:test suites incl. the routing eval
 ```
 
 ---

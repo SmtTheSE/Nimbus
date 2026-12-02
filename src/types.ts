@@ -104,6 +104,8 @@ export interface AntigravityTurnInfo {
   approval?: AntigravityApproval | null;
   /** The bot checked and had nothing worth reporting ([silent]). */
   silent?: boolean;
+  /** Why this model answered: the router's route and a short reason. */
+  routing?: { route: string; reason: string; escalated: boolean; switched: boolean } | null;
 }
 
 export interface AntigravityApproval {

@@ -1,0 +1,867 @@
+import { EventEmitter } from 'node:events';
+import crypto from 'node:crypto';
+import { callLLMWithTools } from './llm-providers.ts';
+import type { LlmMessage } from './llm-providers.ts';
+import { discoverAntigravityCustomizations } from './antigravity-pro.ts';
+import { AntigravityBot, BotError } from './antigravity-bot/bot.ts';
+import type { Approval, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
+import { tryFastLocalCommand } from './fast-router.ts';
+import type { FastToolResult } from './fast-router.ts';
+import {
+  runNativeCliAgent,
+  writeRuntimeMcpConfig,
+  ensureGeminiCliMcpRegistered,
+  ensureGrokCliMcpRegistered,
+} from './cli-agent-runner.ts';
+import type { CliToolStart, CliToolEnd } from './cli-agent-runner.ts';
+import type { NimbusStore, Thread, Project, Settings, Message } from './store.ts';
+import type { McpHub, HubTool, ToolRisk } from './mcp-hub.ts';
+// @ts-ignore -- mcp-server/ stays plain JS without declarations (TS7016); typed via ToolRisk below.
+import { classifyToolRisk as classifyToolRiskUntyped } from '../mcp-server/tool-risk.mjs';
+import type { RoutingMode } from './antigravity-bot/model-router.ts';
+import type { TurnRouting } from './antigravity-bot/bot.ts';
+
+/** The Antigravity model setting is the routing mode; anything else (legacy aliases) means auto. */
+export function routingModeOf(value: string | undefined): RoutingMode {
+  return value === 'fast' || value === 'max' ? value : 'auto';
+}
+
+const classifyToolRisk: (toolName: string) => ToolRisk = classifyToolRiskUntyped;
+
+export interface AgentInfo {
+  id: string;
+  name: string;
+  role: string;
+  emoji: string;
+  color: string;
+  description: string;
+}
+
+export type MascotMood = 'idle' | 'listening' | 'thinking' | 'orchestrating' | 'approval' | 'speaking' | 'success' | 'error';
+
+export interface MascotState {
+  mood: MascotMood;
+  statusText: string;
+  activeAgent: AgentInfo;
+  activeTool: string | null;
+  lastReplyPreview: string;
+}
+
+export type StepStatus = 'running' | 'done' | 'error' | 'denied';
+
+export interface TraceStep {
+  id: string;
+  agentId: string;
+  agentName: string;
+  agentEmoji: string;
+  agentColor: string;
+  serverId: string;
+  toolName: string;
+  risk: ToolRisk;
+  args: Record<string, unknown>;
+  status: StepStatus;
+  durationMs: number;
+  outputPreview: string;
+  /** Internal timing for CLI tool steps; deleted before the step completes. */
+  _startedAt?: number;
+}
+
+export interface QcCheck {
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface QcResult {
+  status: 'running' | 'verified' | 'warn' | 'error';
+  score: number;
+  checks: QcCheck[];
+  durationMs: number;
+}
+
+export interface TraceScreenshot {
+  filePath: string;
+  dataUrl: string;
+}
+
+/** Antigravity Bot details recorded on a trace (from a TurnResult, or a work-landed event). */
+export interface AntigravityTraceInfo {
+  conversationId: string;
+  reused?: boolean;
+  model?: string | null;
+  tokens: TokenCounts;
+  pending: boolean;
+  question?: boolean;
+  approval: Approval | null;
+  silent?: boolean;
+  routing?: TurnRouting | null;
+  landed?: boolean;
+}
+
+export interface OrchestrationTrace {
+  runId: string;
+  source: string;
+  provider: string;
+  model?: string;
+  startedAt: string;
+  agentsUsed: string[];
+  steps: TraceStep[];
+  screenshots: TraceScreenshot[];
+  qc: QcResult;
+  antigravity?: AntigravityTraceInfo;
+}
+
+export type OrchestratorEvent =
+  | { type: 'run_start'; threadId: string; trace: OrchestrationTrace; userMsg: Message | null }
+  | { type: 'stream'; threadId: string; text: string; trace: OrchestrationTrace }
+  | { type: 'step_start' | 'step_complete'; threadId: string; trace: OrchestrationTrace; step: TraceStep }
+  | { type: 'run_complete'; threadId: string; trace: OrchestrationTrace; assistantMsg: Message | null }
+  | { type: 'run_error'; threadId: string; trace: OrchestrationTrace; assistantMsg: Message | null; error: string }
+  | { type: 'proactive_message'; threadId: string; assistantMsg: Message | null };
+
+export interface BotNotification {
+  threadId: string;
+  title: string;
+  body: string;
+}
+
+export interface RunPromptOptions {
+  prompt: string;
+  threadId?: string | null;
+  projectId?: string | null;
+  source?: string;
+}
+
+export type RunPromptResult =
+  | { ok: true; threadId: string; userMsg: Message | null; assistantMsg: Message | null; trace: OrchestrationTrace }
+  | { ok: false; error: string; threadId: string; userMsg: Message | null; assistantMsg: Message | null; trace: OrchestrationTrace };
+
+/** Result of a traced MCP tool call (MCP Hub callTool result, or a synthesized error). */
+export interface ToolCallResult extends FastToolResult {
+  // `parsed` is the tool's JSON payload (third-party MCP output), kept `any` like FastToolResult.
+  raw?: unknown;
+}
+
+/** Fields the orchestrator keeps on threads/projects beyond the store's base types. */
+type OrchestratorThread = Thread & { cliSessions?: Record<string, string> };
+type OrchestratorProject = Project & { disabledIntegrationIds?: string[] };
+
+interface TracedToolOptions {
+  serverId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  trace: OrchestrationTrace;
+  threadId: string;
+}
+
+interface LlmLoopOptions {
+  prompt: string;
+  thread: Thread;
+  project: Project;
+  settings: Settings;
+  availableTools: HubTool[];
+  trace: OrchestrationTrace;
+  onPartialText: (text: string) => void;
+}
+
+
+export const AGENT_ROSTER: AgentInfo[] = [
+  {
+    id: 'nimbus-core',
+    name: 'Nimbus Core',
+    role: 'Lead Orchestrator',
+    emoji: '',
+    color: '#ffffff',
+    description: 'Plans tasks, routes to specialists, and synthesizes crisp responses.',
+  },
+  {
+    id: 'os-operator',
+    name: 'OS Operator',
+    role: 'macOS & Windows Control',
+    emoji: '',
+    color: '#d4d4d8',
+    description: 'Controls apps, windows, screenshots, clipboard, dark mode, voice, and OS scripts.',
+  },
+  {
+    id: 'code-architect',
+    name: 'Code Architect',
+    role: 'Workspace-Free Coding',
+    emoji: '',
+    color: '#d4d4d8',
+    description: 'Reads, writes, searches code, and runs builds/tests anywhere on disk without locking a folder.',
+  },
+  {
+    id: 'mcp-connector',
+    name: 'MCP Connector',
+    role: 'Connected MCP Hub',
+    emoji: '',
+    color: '#d4d4d8',
+    description: 'Bridges external MCP servers (Antigravity, GitHub, Gmail, Calendar, Supabase, Slack).',
+  },
+  {
+    id: 'quality-guardian',
+    name: 'Quality Guardian',
+    role: 'Quality Control',
+    emoji: '',
+    color: '#34d399',
+    description: 'Verifies tool outputs, catches errors, and validates smooth task completion.',
+  },
+];
+
+function assignAgentForTool(serverId: string, toolName: string): AgentInfo {
+  if (serverId !== 'nimbus-os-control') return AGENT_ROSTER[3]; // MCP Connector
+  if (['os_fs_list', 'os_fs_read', 'os_fs_write', 'os_fs_search', 'os_shell_exec', 'os_search_files'].includes(toolName)) {
+    return AGENT_ROSTER[2]; // Code Architect
+  }
+  return AGENT_ROSTER[1]; // OS Operator
+}
+
+function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[]): string {
+  const notesText = (project.knowledgeNotes || [])
+    .map((n) => `### Note: ${n.title}\n${n.content}`)
+    .join('\n\n');
+  const pinnedText = (project.pinnedPaths || []).length
+    ? `\nPinned reference paths (optional — you can still access anywhere on disk):\n${project.pinnedPaths.map((p) => `- ${p}`).join('\n')}`
+    : '\nNo locked workspace folder is required; operate freely across any path the user mentions.';
+
+  const toolSummary = tools.map((t) => `- ${t.fullName}: ${t.description || t.name}`).join('\n');
+
+  return [
+    `You are Nimbus, a snappy, witty, ultra-capable personal desktop & coding orchestrator operating on ${process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : process.platform}.`,
+    `Persona: ${settings.mascotPersona || 'Helpful, concise, high-signal, proactive quality control.'}`,
+    `Active Project: "${project.name}"`,
+    project.instructions ? `Project Instructions:\n${project.instructions}` : '',
+    notesText ? `Project Knowledge:\n${notesText}` : '',
+    pinnedText,
+    `\nQuality Control Protocol:`,
+    `1. Prefer calling real MCP tools rather than guessing OS state or file contents.`,
+    `2. For coding tasks, inspect files first, make clean edits, and verify results (syntax, tests, or git status) when relevant.`,
+    `3. For everyday OS tasks, execute smoothly and confirm what changed in 1-3 crisp lines.`,
+    `4. Never invent tool outputs. If a tool was denied by Smart Guard or errored, state it clearly and offer the next step.`,
+    `\nAvailable MCP Tools (${tools.length}):\n${toolSummary || '(none connected)'}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+export class NimbusOrchestrator extends EventEmitter {
+  store: NimbusStore;
+  mcpHub: McpHub;
+  activeRun: OrchestrationTrace | null;
+  _cancelActive: (() => void) | null;
+  mascotState: MascotState;
+  agBot: AntigravityBot;
+
+  constructor(store: NimbusStore, mcpHub: McpHub) {
+    super();
+    this.store = store;
+    this.mcpHub = mcpHub;
+    this.activeRun = null;
+    this._cancelActive = null;
+    this.mascotState = {
+      mood: 'idle', // idle | listening | thinking | orchestrating | approval | speaking | success | error
+      statusText: 'Ready on your desktop',
+      activeAgent: AGENT_ROSTER[0],
+      activeTool: null,
+      lastReplyPreview: '',
+    };
+
+    // Persistent human-like agent on the user's Antigravity (Google AI Pro) plan
+    this.agBot = new AntigravityBot({
+      dataDir: store.dataDir,
+      getSettings: () => this.store.getState().settings,
+    });
+    this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
+    this.agBot.on('usage', (u) => this.emit('antigravity:usage', u));
+    this.agBot.on('approval', ({ threadKey, approval }) => {
+      const what = approval.description || approval.target || approval.action;
+      this.setMascotState({ mood: 'approval', statusText: 'Needs your OK', lastReplyPreview: what.slice(0, 140) });
+      this.emit('bot:notify', { threadId: threadKey, title: 'Needs your OK', body: what.slice(0, 180) });
+    });
+    this.agBot.on('question', ({ threadKey, questions }) => {
+      this.setMascotState({ mood: 'approval', statusText: 'Needs your decision', lastReplyPreview: questions[0]?.question?.slice(0, 140) || '' });
+      this.emit('bot:notify', { threadId: threadKey, title: 'Needs your decision', body: (questions[0]?.question || '').slice(0, 180) });
+    });
+
+    this.mcpHub.on('approval:request', (req: { toolName: string }) => {
+      this.setMascotState({
+        mood: 'approval',
+        statusText: `Approve ${req.toolName}?`,
+        activeTool: req.toolName,
+      });
+    });
+    this.mcpHub.on('approval:resolved', () => {
+      if (this.activeRun) {
+        this.setMascotState({
+          mood: 'orchestrating',
+          statusText: 'Continuing orchestration…',
+        });
+      }
+    });
+  }
+
+  getMascotState(): MascotState {
+    return this.mascotState;
+  }
+
+  cancelActiveRun(): boolean {
+    if (typeof this._cancelActive === 'function') {
+      this._cancelActive();
+      this._cancelActive = null;
+      this.setMascotState({ mood: 'idle', statusText: 'Stopped' });
+      return true;
+    }
+    return false;
+  }
+
+  setMascotState(patch: Partial<MascotState>): void {
+    this.mascotState = { ...this.mascotState, ...patch };
+    this.emit('mascot:state', this.mascotState);
+  }
+
+  /**
+   * Main entrypoint for both Studio IDE and Floating Cloud Mascot.
+   */
+  async runPrompt({ prompt, threadId, projectId, source = 'studio' }: RunPromptOptions): Promise<RunPromptResult> {
+    const state = this.store.getState();
+    const resolvedThreadId = threadId || state.activeThreadId;
+    const thread: OrchestratorThread = state.threads.find((t) => t.id === resolvedThreadId) || state.threads[0];
+    const project: OrchestratorProject =
+      state.projects.find((p) => p.id === (projectId || thread?.projectId || state.activeProjectId)) ||
+      state.projects[0];
+
+    const settings = state.settings;
+    if (source === 'studio' || source === 'mascot') state.lastUserActivityAt = new Date().toISOString(); // routines pause when the user is away
+    const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
+    const startedAt = Date.now();
+
+    const userMsg = this.store.appendMessage(thread.id, {
+      role: 'user',
+      content: prompt,
+    });
+
+    const trace: OrchestrationTrace = {
+      runId,
+      source,
+      provider: settings.provider,
+      model: settings.model,
+      startedAt: new Date(startedAt).toISOString(),
+      agentsUsed: ['nimbus-core'],
+      steps: [],
+      screenshots: [],
+      qc: {
+        status: 'running',
+        score: 100,
+        checks: [],
+        durationMs: 0,
+      },
+    };
+
+    this.activeRun = trace;
+    this.emit('orchestrator:event', { type: 'run_start', threadId: thread.id, trace, userMsg });
+    this.setMascotState({
+      mood: 'thinking',
+      statusText: 'Planning orchestration…',
+      activeAgent: AGENT_ROSTER[0],
+      activeTool: null,
+    });
+
+    try {
+      const allowedServers = project.enabledServerIds?.length ? project.enabledServerIds : null;
+      const availableTools: HubTool[] = this.mcpHub.getAllTools(allowedServers);
+
+      // 1. Sub-100ms Local Natural-Language Daily & Coding Router (never touches slow cloud!)
+      const instantReply = await tryFastLocalCommand({
+        prompt,
+        trace,
+        store: this.store,
+        mcpHub: this.mcpHub,
+        execTool: (serverId: string, toolName: string, args: Record<string, unknown>) =>
+          this._executeTracedTool({ serverId, toolName, args, trace, threadId: thread.id }),
+      });
+
+      let finalReply = '';
+      const emitStream = (partialText: string): void => {
+        this.emit('orchestrator:event', { type: 'stream', threadId: thread.id, text: partialText, trace });
+      };
+
+      if (instantReply !== null) {
+        finalReply = instantReply;
+      } else if (String(settings.provider || '').startsWith('cli-')) {
+        // Native Signed-In Streaming CLI Bot (Antigravity agy / Gemini / Grok / Claude Code)
+        // Runs 100% INSIDE Nimbus with live streaming text, live MCP tool trace, and per-thread --resume!
+        this.setMascotState({
+          mood: 'orchestrating',
+          statusText: 'Working on it…',
+          activeAgent: AGENT_ROSTER[0],
+        });
+
+        const mcpConfigPath = await writeRuntimeMcpConfig(
+          this.store.dataDir,
+          this.store,
+          this.mcpHub.getBuiltinMcpPath()
+        );
+        if (settings.provider === 'cli-gemini') {
+          await ensureGeminiCliMcpRegistered(this.mcpHub.getBuiltinMcpPath());
+        } else if (settings.provider === 'cli-grok') {
+          await ensureGrokCliMcpRegistered(this.mcpHub.getBuiltinMcpPath());
+        }
+
+        const existingSessionId = thread.cliSessions?.[settings.provider] || null;
+        const stepByToolId = new Map<string, TraceStep>();
+
+        const cliRes = await runNativeCliAgent({
+          engineId: settings.provider,
+          prompt,
+          systemInstructions: project.instructions || '',
+          safetyMode: settings.safetyMode || 'smart',
+          sessionId: existingSessionId,
+          mcpConfigPath,
+          model: settings.model || 'default',
+          onPartialText: (txt: string) => {
+            emitStream(txt);
+            this.setMascotState({
+              mood: 'speaking',
+              statusText: 'Streaming reply…',
+              lastReplyPreview: txt.slice(-140),
+            });
+          },
+          onToolStart: (tool: CliToolStart) => {
+            const agent = assignAgentForTool('nimbus-os-control', tool.name);
+            if (!trace.agentsUsed.includes(agent.id)) trace.agentsUsed.push(agent.id);
+            const step: TraceStep = {
+              id: tool.id || `step_${crypto.randomBytes(3).toString('hex')}`,
+              agentId: agent.id,
+              agentName: agent.name,
+              agentEmoji: '',
+              agentColor: agent.color,
+              serverId: settings.provider,
+              toolName: tool.name,
+              risk: classifyToolRisk(tool.name),
+              args: tool.args || {},
+              status: 'running',
+              durationMs: 0,
+              outputPreview: '',
+              _startedAt: Date.now(),
+            };
+            stepByToolId.set(step.id, step);
+            trace.steps.push(step);
+            this.emit('orchestrator:event', { type: 'step_start', threadId: thread.id, trace, step });
+            this.setMascotState({
+              mood: 'orchestrating',
+              statusText: `Running ${tool.name}…`,
+              activeAgent: agent,
+              activeTool: tool.name,
+            });
+          },
+          onToolEnd: (res: CliToolEnd) => {
+            const step =
+              (res.id && stepByToolId.get(res.id)) ||
+              trace.steps.slice().reverse().find((s) => s.status === 'running');
+            if (step) {
+              step.status = res.status || 'done';
+              step.durationMs = step._startedAt ? Date.now() - step._startedAt : 0;
+              step.outputPreview = String(res.output || '').slice(0, 2000);
+              delete step._startedAt;
+              this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step });
+            }
+          },
+          registerCancel: (fn: () => void) => {
+            this._cancelActive = fn;
+          },
+        });
+
+        this._cancelActive = null;
+        if (cliRes.sessionId) {
+          thread.cliSessions = { ...(thread.cliSessions || {}), [settings.provider]: cliRes.sessionId };
+          this.store.scheduleSave();
+        }
+        finalReply = cliRes.text;
+      } else if (settings.provider === 'antigravity-pro') {
+        this.setMascotState({
+          mood: 'orchestrating',
+          statusText: 'Thinking…',
+          activeAgent: AGENT_ROSTER[0],
+        });
+        const allCustomizations = await discoverAntigravityCustomizations();
+        const disabledIds = new Set(project.disabledIntegrationIds || []);
+        const activeIntegrations = allCustomizations
+          .filter((i) => !disabledIds.has(i.id))
+          .map((i) => (i.cli ? `${i.name} (${i.cli})` : i.name));
+
+        // Include last 6 turns of Nimbus thread history so Antigravity Pro keeps natural multi-turn memory
+        const priorMessages = (thread.messages || []).slice(0, -1).slice(-6);
+        const historyContext = priorMessages
+          .map((m) => `${m.role === 'user' ? 'User' : 'Nimbus'}: ${m.content.slice(0, 350)}`)
+          .join('\n');
+
+        const agyRes = await this.agBot.runTurn({
+          threadKey: thread.id,
+          prompt,
+          botName: project.name || 'Nimbus',
+          persona: settings.mascotPersona || '',
+          instructions: project.instructions || '',
+          integrations: activeIntegrations,
+          historyContext,
+          routing: routingModeOf(settings.model),
+          title: thread.title || project.name || 'Nimbus',
+          onText: (txt) => {
+            emitStream(txt);
+            this.setMascotState({
+              mood: 'speaking',
+              statusText: 'Streaming reply…',
+              lastReplyPreview: txt.slice(-140),
+            });
+          },
+          onToolCall: (tc) => {
+            const agent = assignAgentForTool('nimbus-os-control', tc.name);
+            if (!trace.agentsUsed.includes(agent.id)) trace.agentsUsed.push(agent.id);
+            const step: TraceStep = {
+              id: tc.id,
+              agentId: agent.id,
+              agentName: agent.name,
+              agentEmoji: '',
+              agentColor: agent.color,
+              serverId: 'antigravity-pro',
+              toolName: tc.name,
+              risk: classifyToolRisk(tc.name),
+              args: tc.args || {},
+              status: 'done',
+              durationMs: 0,
+              outputPreview: '',
+            };
+            trace.steps.push(step);
+            this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step });
+            this.setMascotState({
+              mood: 'orchestrating',
+              statusText: `Ran ${tc.name}`,
+              activeAgent: agent,
+              activeTool: tc.name,
+            });
+          },
+          registerCancel: (fn: () => void) => {
+            this._cancelActive = fn;
+          },
+        });
+        this._cancelActive = null;
+        finalReply = agyRes.silent ? 'Checked: nothing needs your attention.' : agyRes.text;
+        trace.antigravity = {
+          conversationId: agyRes.conversationId,
+          reused: agyRes.reused,
+          model: agyRes.model,
+          tokens: agyRes.tokens,
+          pending: agyRes.pending,
+          question: Boolean(agyRes.question),
+          approval: agyRes.approval || null,
+          silent: Boolean(agyRes.silent),
+          routing: agyRes.routing || null,
+        };
+      } else {
+        const hasLlmKey =
+          settings.provider === 'ollama' ||
+          (settings.provider !== 'local' && Boolean((settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider]));
+
+        if (hasLlmKey) {
+          finalReply = await this._runAutonomousLlmLoop({
+            prompt,
+            thread,
+            project,
+            settings,
+            availableTools,
+            trace,
+            onPartialText: emitStream,
+          });
+        } else {
+          finalReply = this._buildLocalHelpMessage(availableTools);
+        }
+      }
+
+      // Quality Guardian verification pass
+      this._runQualityGuardian(trace, startedAt);
+
+      const assistantMsg = this.store.appendMessage(thread.id, {
+        role: 'assistant',
+        content: finalReply,
+        orchestration: trace,
+      });
+
+      this.activeRun = null;
+      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
+
+      const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Done!';
+      this.setMascotState({
+        mood: trace.qc.status === 'warn' ? 'speaking' : 'success',
+        statusText: `QC ${trace.qc.score}% • Done`,
+        activeAgent: AGENT_ROSTER[4],
+        activeTool: null,
+        lastReplyPreview: shortPreview.slice(0, 140),
+      });
+
+      // Optional Cloud Mascot voice readout
+      if (settings.mascotVoice && shortPreview) {
+        this.mcpHub
+          .callTool('nimbus-os-control', 'os_speak', { text: shortPreview.slice(0, 180) }, { skipApproval: true })
+          .catch(() => {});
+      }
+
+      setTimeout(() => {
+        if (!this.activeRun) {
+          this.setMascotState({
+            mood: 'idle',
+            statusText: 'Ready on your desktop',
+            activeAgent: AGENT_ROSTER[0],
+          });
+        }
+      }, 4500);
+
+      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
+    } catch (err) {
+      const errorMessage = (err as Error | undefined)?.message || String(err);
+      trace.qc = {
+        status: 'error',
+        score: 0,
+        checks: [{ label: 'Execution failed', ok: false, detail: errorMessage }],
+        durationMs: Date.now() - startedAt,
+      };
+      // Antigravity Bot errors are already written for the user (quota, signed out, not running, ...)
+      const content =
+        err instanceof BotError
+          ? err.message
+          : `I hit a snag while orchestrating that task:\n\n> ${errorMessage}\n\nCheck your API key / model in **Settings**, or switch to **Nimbus Instant OS Router** for zero-key desktop control.`;
+      const assistantMsg = this.store.appendMessage(thread.id, {
+        role: 'assistant',
+        content,
+        orchestration: trace,
+      });
+      this.activeRun = null;
+      this.emit('orchestrator:event', { type: 'run_error', threadId: thread.id, trace, assistantMsg, error: errorMessage });
+      this.setMascotState({
+        mood: 'error',
+        statusText: 'Hit an error',
+        lastReplyPreview: errorMessage.slice(0, 120),
+      });
+      return { ok: false, error: errorMessage, threadId: thread.id, userMsg, assistantMsg, trace };
+    }
+  }
+
+  /**
+   * Background work finished after the turn ended ("work landed"): post it into the thread
+   * like a human colleague following up, and ask the host to notify the user.
+   */
+  _onWorkLanded({ threadKey, botName, text, tokens, conversationId, approval }: WorkLandedEvent): void {
+    const state = this.store.getState();
+    const thread = state.threads.find((t) => t.id === threadKey);
+    if (!thread || !text) return;
+    const last = thread.messages[thread.messages.length - 1];
+    if (last?.role === 'assistant' && last.content === text) return;
+    const assistantMsg = this.store.appendMessage(thread.id, {
+      role: 'assistant',
+      content: text,
+      proactive: true,
+      orchestration: {
+        runId: `landed_${crypto.randomBytes(3).toString('hex')}`,
+        source: 'antigravity-bot',
+        provider: 'antigravity-pro',
+        startedAt: new Date().toISOString(),
+        agentsUsed: ['nimbus-core'],
+        steps: [],
+        screenshots: [],
+        qc: { status: 'verified', score: 100, checks: [], durationMs: 0 },
+        antigravity: { conversationId, tokens, pending: false, landed: true, approval: approval || null },
+      },
+    });
+    this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
+    const preview = text.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Done';
+    if (!this.activeRun) {
+      this.setMascotState({ mood: 'success', statusText: 'Work landed', lastReplyPreview: preview.slice(0, 140) });
+    }
+    if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180) }); // approvals notify on their own
+  }
+
+  async resetAntigravityThread(threadId: string): Promise<void> {
+    await this.agBot.resetThread(threadId);
+  }
+
+  getAntigravityApprovalRules() {
+    return this.agBot.getApprovalRules();
+  }
+
+  setAntigravityApprovalRules(rules: Parameters<AntigravityBot['setApprovalRules']>[0] | null | undefined) {
+    return this.agBot.setApprovalRules(rules || {});
+  }
+
+  getAntigravityBotStatus() {
+    return this.agBot.status();
+  }
+
+  async _runAutonomousLlmLoop({ thread, project, settings, availableTools, trace, onPartialText }: LlmLoopOptions): Promise<string> {
+    const systemPrompt = buildSystemPrompt(project, settings, availableTools);
+    // Use recent conversation history (last 14 messages)
+    // Stored messages are user/assistant turns; tool turns only exist inside this loop.
+    const convMessages: LlmMessage[] = thread.messages.slice(-14).map((m) => ({
+      role: m.role as 'user' | 'assistant',
+      content: m.content,
+    }));
+
+    const toolLookup = new Map(availableTools.map((t) => [t.fullName, t]));
+    const maxTurns = 8;
+
+    for (let turn = 0; turn < maxTurns; turn++) {
+      this.setMascotState({
+        mood: turn === 0 ? 'thinking' : 'orchestrating',
+        statusText: turn === 0 ? `Thinking (${settings.model})…` : `Synthesizing step ${turn + 1}…`,
+        activeAgent: AGENT_ROSTER[0],
+      });
+
+      const response = await callLLMWithTools({
+        provider: settings.provider,
+        model: settings.model,
+        apiKey: (settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider],
+        ollamaBaseUrl: settings.ollamaBaseUrl,
+        systemPrompt,
+        messages: convMessages,
+        tools: availableTools,
+        onPartialText,
+      });
+
+      if (!response.toolCalls || response.toolCalls.length === 0) {
+        return response.text || 'Completed.';
+      }
+
+      convMessages.push({
+        role: 'assistant',
+        content: response.text || '',
+        toolCalls: response.toolCalls,
+      });
+
+      for (const tc of response.toolCalls) {
+        const meta = toolLookup.get(tc.name);
+        if (!meta) {
+          convMessages.push({
+            role: 'tool',
+            toolCallId: tc.id,
+            name: tc.name,
+            content: `Tool ${tc.name} is not registered.`,
+          });
+          continue;
+        }
+
+        const result: ToolCallResult = await this._executeTracedTool({
+          serverId: meta.serverId,
+          toolName: meta.name,
+          args: tc.args,
+          trace,
+          threadId: thread.id,
+        });
+
+        // Strip large base64 screenshot payloads before sending back to text-only LLM tool responses
+        let llmToolText = result.text;
+        if (result.parsed?.dataUrl) {
+          const { dataUrl, ...light } = result.parsed;
+          llmToolText = JSON.stringify({ ...light, previewCaptured: true });
+        }
+
+        convMessages.push({
+          role: 'tool',
+          toolCallId: tc.id,
+          name: tc.name,
+          content: llmToolText.slice(0, 12000),
+        });
+      }
+    }
+
+    return 'Reached maximum autonomous orchestration turns (8). Ask me to continue if you want more steps.';
+  }
+
+  async _executeTracedTool({ serverId, toolName, args, trace, threadId }: TracedToolOptions): Promise<ToolCallResult> {
+    const agent = assignAgentForTool(serverId, toolName);
+    if (!trace.agentsUsed.includes(agent.id)) trace.agentsUsed.push(agent.id);
+
+    const step: TraceStep = {
+      id: `step_${crypto.randomBytes(3).toString('hex')}`,
+      agentId: agent.id,
+      agentName: agent.name,
+      agentEmoji: agent.emoji,
+      agentColor: agent.color,
+      serverId,
+      toolName,
+      risk: classifyToolRisk(toolName),
+      args,
+      status: 'running',
+      durationMs: 0,
+      outputPreview: '',
+    };
+    trace.steps.push(step);
+    this.emit('orchestrator:event', { type: 'step_start', threadId, trace, step });
+    this.setMascotState({
+      mood: 'orchestrating',
+      statusText: `${agent.name}: ${toolName}`,
+      activeAgent: agent,
+      activeTool: toolName,
+    });
+
+    try {
+      const res: ToolCallResult = await this.mcpHub.callTool(serverId, toolName, args, { agentName: agent.name });
+      step.durationMs = res.durationMs || 0;
+      step.status = res.denied ? 'denied' : res.isError ? 'error' : 'done';
+      if (res.parsed?.dataUrl) {
+        trace.screenshots.push({
+          filePath: res.parsed.filePath,
+          dataUrl: res.parsed.dataUrl,
+        });
+        const { dataUrl, ...rest } = res.parsed;
+        step.outputPreview = JSON.stringify(rest, null, 2);
+      } else {
+        step.outputPreview = (res.text || '').slice(0, 2400);
+      }
+      this.emit('orchestrator:event', { type: 'step_complete', threadId, trace, step });
+      return res;
+    } catch (err) {
+      step.status = 'error';
+      step.outputPreview = (err as Error | undefined)?.message || String(err);
+      this.emit('orchestrator:event', { type: 'step_complete', threadId, trace, step });
+      return { isError: true, text: step.outputPreview, parsed: null };
+    }
+  }
+
+  _buildLocalHelpMessage(availableTools: HubTool[]): string {
+    return [
+      `Running in **Nimbus Instant OS Router** (${availableTools.length} live OS MCP tools ready, zero API key needed).`,
+      ``,
+      `For multi-step coding & reasoning, connect **Antigravity Pro** (Fast Flash Lite), local **Ollama**, or **Grok** in **Settings**.`,
+      ``,
+      `**Instant Commands (<100ms):**`,
+      `- \`system status\` · \`list apps\` · \`screenshot\` · \`snap left\` · \`dark mode\``,
+      `- \`open github\` · \`google <query>\` · \`active tab\` · \`timer 5m break\``,
+      `- \`ls ~/Desktop\` · \`read <file>\` · \`find <name>\` · \`git status\` · \`run <cmd>\` · \`/qc\``,
+    ].join('\n');
+  }
+
+  _runQualityGuardian(trace: OrchestrationTrace, startedAt: number): void {
+    if (!trace.agentsUsed.includes('quality-guardian')) {
+      trace.agentsUsed.push('quality-guardian');
+    }
+    const totalSteps = trace.steps.length;
+    const errorSteps = trace.steps.filter((s) => s.status === 'error').length;
+    const deniedSteps = trace.steps.filter((s) => s.status === 'denied').length;
+    const checks: QcCheck[] = [
+      {
+        label: 'MCP Execution Integrity',
+        ok: errorSteps === 0,
+        detail: errorSteps === 0 ? `${totalSteps} tool call(s) clean` : `${errorSteps} tool error(s) detected`,
+      },
+      {
+        label: 'Smart Guard Compliance',
+        ok: true,
+        detail: deniedSteps > 0 ? `${deniedSteps} guarded action(s) safely blocked by user` : 'Policy enforced cleanly',
+      },
+    ];
+    const score = Math.max(40, 100 - errorSteps * 30 - deniedSteps * 10);
+    trace.qc = {
+      status: errorSteps > 0 ? 'warn' : 'verified',
+      score,
+      checks,
+      durationMs: Date.now() - startedAt,
+    };
+  }
+}

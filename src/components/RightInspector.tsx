@@ -45,7 +45,7 @@ interface Props {
   antigravity: AntigravityStatus | null;
   project: Project;
   activeModelTier: string;
-  onSelectAntigravityTier: (tier: 'flash_lite' | 'flash' | 'pro') => Promise<void>;
+  onSelectAntigravityTier: (tier: 'auto' | 'fast' | 'max') => Promise<void>;
   onOpenAddMcp: () => void;
   onRegisterAntigravity: () => Promise<void>;
   onImportMcp: (source: 'antigravity' | 'claude') => Promise<void>;
@@ -224,15 +224,15 @@ export const RightInspector: React.FC<Props> = ({
                 </span>
               </div>
               <p className="text-[11px] text-zinc-500 leading-relaxed">
-                Uses your Antigravity Google AI Pro plan tokens &amp; reasoning models with all connected customizations.
+                Auto sends quick asks to Gemini Hydrogen, reasoning and code to Gemini Neon, long jobs to the Orchestrator and writing to Neon Medium. Gemini models only. A correction moves the thread to a stronger model.
               </p>
               <div className="grid grid-cols-3 gap-1.5">
                 {[
-                  { id: 'flash_lite' as const, label: 'Flash Lite', sub: '~1s Fast' },
-                  { id: 'flash' as const, label: 'Flash', sub: 'Balanced' },
-                  { id: 'pro' as const, label: 'Pro', sub: 'Deep Reason' },
+                  { id: 'auto' as const, label: 'Auto', sub: 'Right model per task' },
+                  { id: 'fast' as const, label: 'Fast', sub: 'Hydrogen only' },
+                  { id: 'max' as const, label: 'Max', sub: 'Neon or better' },
                 ].map((tier) => {
-                  const sel = activeModelTier === tier.id;
+                  const sel = (activeModelTier === 'fast' || activeModelTier === 'max' ? activeModelTier : 'auto') === tier.id;
                   return (
                     <button
                       key={tier.id}

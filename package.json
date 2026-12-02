@@ -14,28 +14,30 @@
     "desktop-mascot",
     "ai-ide"
   ],
-  "main": "electron/main.mjs",
+  "main": "dist-node/electron/main.js",
   "type": "module",
   "bin": {
     "nimbus-os-mcp": "./mcp-server/os-control-mcp.mjs",
-    "agbot": "./scripts/agbot.mjs",
-    "nimbus-runner": "./scripts/nimbus-runner.mjs"
+    "agbot": "./dist-node/scripts/agbot.js",
+    "nimbus-runner": "./dist-node/scripts/nimbus-runner.js"
   },
   "scripts": {
     "dev:web": "vite",
     "build:web": "vite build",
-    "dev": "concurrently -k \"npm run dev:web\" \"wait-on http://localhost:5177 && ELECTRON_DEV=1 electron .\"",
-    "start": "npm run build:web && electron .",
-    "install:app": "npm run build:web && node scripts/install-app.mjs",
+    "dev": "npm run build:node && concurrently -k \"tsc -p tsconfig.node.json -w --preserveWatchOutput\" \"npm run dev:web\" \"wait-on http://localhost:5177 && ELECTRON_DEV=1 electron .\"",
+    "start": "npm run build:node && npm run build:web && electron .",
+    "install:app": "npm run build:node && npm run build:web && node dist-node/scripts/install-app.js",
     "mcp:os": "node mcp-server/os-control-mcp.mjs",
     "mcp:macos": "node mcp-server/os-control-mcp.mjs",
-    "test:mcp": "node scripts/test-mcp.mjs",
-    "typecheck": "tsc --noEmit",
-    "agbot": "node scripts/agbot.mjs",
-    "test:bot": "node --test tests/antigravity-bot.test.mjs tests/routines.test.mjs tests/skills.test.mjs tests/runner-lock.test.mjs",
+    "test:mcp": "node scripts/test-mcp.ts",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "agbot": "node scripts/agbot.ts",
+    "test:bot": "node --test tests/*.test.ts",
     "test": "npm run test:bot && npm run test:mcp",
-    "runner": "node scripts/nimbus-runner.mjs",
-    "approval-gate": "node scripts/approval-gate.mjs"
+    "runner": "node scripts/nimbus-runner.ts",
+    "approval-gate": "npm run build:node --silent && node dist-node/scripts/approval-gate.js",
+    "build:node": "tsc -p tsconfig.node.json",
+    "postinstall": "tsc -p tsconfig.node.json || true"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",
