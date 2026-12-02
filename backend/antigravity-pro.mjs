@@ -196,7 +196,10 @@ async function readAntigravityTranscript(conversationId) {
     const lines = raw.trim().split('\n');
     const toolCalls = [];
     let latestReply = '';
+    let latestReplyStep = -1;
     let latestFinalDone = false;
+    let lastSubagentInvokeStep = -1;
+    let lastSystemMessageStep = -1;
 
     for (const line of lines) {
       if (!line.trim()) continue;
@@ -206,12 +209,29 @@ async function readAntigravityTranscript(conversationId) {
       } catch {
         continue;
       }
+      const stepIdx = typeof entry.step_index === 'number' ? entry.step_index : -1;
+
+      // Track subagent completion / system wakeup messages arriving after invoke_subagent
+      if (entry.source === 'SYSTEM' || entry.type === 'SYSTEM_MESSAGE' || entry.type === 'SUBAGENT_RESULT') {
+        if (stepIdx > lastSystemMessageStep) lastSystemMessageStep = stepIdx;
+      }
+      if (
+        entry.source === 'USER_EXPLICIT' &&
+        typeof entry.content === 'string' &&
+        entry.content.includes('SYSTEM_MESSAGE')
+      ) {
+        if (stepIdx > lastSystemMessageStep) lastSystemMessageStep = stepIdx;
+      }
+
       if (entry.source === 'MODEL' && entry.type === 'PLANNER_RESPONSE') {
         if (Array.isArray(entry.tool_calls)) {
           for (let i = 0; i < entry.tool_calls.length; i++) {
             const tc = entry.tool_calls[i];
+            if (tc.name === 'invoke_subagent' || tc.name === 'run_workflow') {
+              lastSubagentInvokeStep = stepIdx;
+            }
             toolCalls.push({
-              id: `agy_${entry.step_index}_${i}`,
+              id: `agy_${stepIdx}_${i}`,
               name: tc.name || 'tool',
               args: tc.args || {},
               status: entry.status === 'DONE' ? 'done' : 'running',
@@ -220,14 +240,34 @@ async function readAntigravityTranscript(conversationId) {
         }
         if (typeof entry.content === 'string' && entry.content.trim()) {
           latestReply = entry.content.trim();
+          latestReplyStep = stepIdx;
           latestFinalDone = entry.status === 'DONE' && (!entry.tool_calls || entry.tool_calls.length === 0);
         }
       }
     }
 
-    return { latestReply, latestFinalDone, toolCalls };
+    const waitingOnSubagent =
+      lastSubagentInvokeStep >= 0 &&
+      latestReplyStep <= lastSubagentInvokeStep + 2 &&
+      lastSystemMessageStep <= lastSubagentInvokeStep;
+
+    return {
+      latestReply,
+      latestReplyStep,
+      latestFinalDone,
+      toolCalls,
+      waitingOnSubagent,
+      lastSubagentInvokeStep,
+    };
   } catch {
-    return { latestReply: '', latestFinalDone: false, toolCalls: [] };
+    return {
+      latestReply: '',
+      latestReplyStep: -1,
+      latestFinalDone: false,
+      toolCalls: [],
+      waitingOnSubagent: false,
+      lastSubagentInvokeStep: -1,
+    };
   }
 }
 
@@ -264,6 +304,7 @@ export async function runWithAntigravityPro({
   const combinedPrompt =
     `${historyBlock}${prompt}\n\n` +
     `[Nimbus Assistant Mode: ${integrationLine}` +
+    `Complete the full task end-to-end before giving your final reply (prefer direct tool calls over background subagents when possible, and if a subagent is needed wait for its result and deliver the final result/link). ` +
     `Respond in concise, warm, direct human language (like GrokBot) without dumping raw shell logs. ` +
     `${systemContext ? `Bot instructions: ${systemContext.slice(0, 260)}` : ''}]`;
 
@@ -306,13 +347,15 @@ export async function runWithAntigravityPro({
     }
 
     const started = Date.now();
-    const deadline = started + 90000;
+    const deadline = started + 180000; // up to 3 min for complex multi-step browser/Sheet tasks
     let sawRunning = false;
     let lastStreamed = '';
+    let lastReplyStepSeen = -1;
+    let idleStreak = 0;
     const seenToolIds = new Set();
 
     while (Date.now() < deadline && !cancelled) {
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 300));
 
       const [getRes, transcript] = await Promise.all([
         fetch(`http://${lsAddress}/product.v1.ConversationService/GetConversation`, {
@@ -323,7 +366,7 @@ export async function runWithAntigravityPro({
         readAntigravityTranscript(convId),
       ]);
 
-      // Stream discovered tool calls live into Nimbus orchestration card
+      // Stream discovered tool calls live into Nimbus
       if (typeof onToolCall === 'function') {
         for (const tc of transcript.toolCalls) {
           if (!seenToolIds.has(tc.id)) {
@@ -336,22 +379,42 @@ export async function runWithAntigravityPro({
       // Stream real model response text live into Nimbus
       if (transcript.latestReply && transcript.latestReply !== lastStreamed) {
         lastStreamed = transcript.latestReply;
+        lastReplyStepSeen = transcript.latestReplyStep;
+        idleStreak = 0;
         if (typeof onPartialText === 'function') onPartialText(lastStreamed);
       }
 
-      if (transcript.latestFinalDone) {
-        break;
-      }
-
+      let runState = null;
       if (getRes && getRes.ok) {
         const rawGet = await getRes.json();
         const conv = rawGet?.conversation || rawGet;
-        const runState = conv?.state?.runState;
-        if (runState === 'RUN_STATE_RUNNING') sawRunning = true;
-        if (runState === 'RUN_STATE_IDLE' && (sawRunning || lastStreamed || Date.now() - started > 2500)) {
-          break;
+        runState = conv?.state?.runState || null;
+        if (runState === 'RUN_STATE_RUNNING') {
+          sawRunning = true;
+          idleStreak = 0;
         }
-        if (runState === 'RUN_STATE_CANCELLING') break;
+      }
+
+      if (runState === 'RUN_STATE_CANCELLING') break;
+
+      // If a subagent was just invoked, DO NOT break on the interim "On it!" message — wait for the subagent result!
+      if (transcript.waitingOnSubagent) {
+        if (runState === 'RUN_STATE_IDLE') {
+          idleStreak += 1;
+          // Wait up to ~90s of idle for subagent callback before returning interim text with a follow-up watcher
+          if (idleStreak > 300) break;
+        }
+        continue;
+      }
+
+      if (transcript.latestFinalDone && runState !== 'RUN_STATE_RUNNING') {
+        break;
+      }
+
+      if (runState === 'RUN_STATE_IDLE' && (sawRunning || lastStreamed || Date.now() - started > 3000)) {
+        idleStreak += 1;
+        // Brief settle (600ms) so multi-step turns don't cut off prematurely
+        if (idleStreak >= 2) break;
       }
     }
 
@@ -361,15 +424,15 @@ export async function runWithAntigravityPro({
         conversationId: convId,
         modelTier,
         text: lastStreamed || '_Stopped by user._',
+        stillWaitingSubagent: false,
       };
     }
 
-    // One final transcript read right after idle
     const finalRead = await readAntigravityTranscript(convId);
     const finalText = finalRead.latestReply || lastStreamed;
 
-    // Cleanly archive ONLY after the turn has finished (never while active!)
-    if (autoArchive && finalText) {
+    // Only archive after completion if NO subagent is still pending
+    if (autoArchive && finalText && !finalRead.waitingOnSubagent) {
       fetch(`http://${lsAddress}/product.v1.ConversationService/UpdateConversation`, {
         method: 'POST',
         headers,
@@ -391,6 +454,8 @@ export async function runWithAntigravityPro({
       conversationId: convId,
       modelTier,
       text: finalText,
+      lastReplyStep: finalRead.latestReplyStep || lastReplyStepSeen,
+      stillWaitingSubagent: finalRead.waitingOnSubagent,
     };
   }
 
