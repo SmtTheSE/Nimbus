@@ -41,6 +41,8 @@ async function main() {
   console.log(`   ✓ Workspace-free os_fs_list(~) returned ${fsRes.parsed.count} items`);
 
   console.log('3. Testing Smart Guard approval gate on guarded tool (os_shell_exec)...');
+  // Default safety mode is 'auto' (autonomous, no prompts); the approval gate only applies in 'smart'/'strict'
+  store.updateSettings({ safetyMode: 'smart' });
   let approvalPrompted = false;
   hub.once('approval:request', (req) => {
     approvalPrompted = true;
