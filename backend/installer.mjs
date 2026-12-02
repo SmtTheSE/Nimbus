@@ -115,6 +115,7 @@ exec "${electronBin}" "${APP_ROOT}" "$@"
 `;
     const execPath = path.join(macosDir, 'Nimbus');
     await fs.writeFile(execPath, launcher, { mode: 0o755 });
+    await fs.chmod(execPath, 0o755);
 
     // Also install `nimbus` CLI into ~/.local/bin/nimbus
     await fs.mkdir(path.dirname(targets.cliPath), { recursive: true });
@@ -123,6 +124,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 nohup "${electronBin}" "${APP_ROOT}" "$@" >/dev/null 2>&1 &
 `;
     await fs.writeFile(targets.cliPath, cliScript, { mode: 0o755 });
+    await fs.chmod(targets.cliPath, 0o755);
 
     return {
       ok: true,
