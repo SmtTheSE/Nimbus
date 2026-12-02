@@ -7,11 +7,25 @@
  *  - Local Ollama / LM Studio (OpenAI-compatible)
  */
 
+import { detectInstalledCliAgents } from './cli-agent-runner.mjs';
+
 export const MODEL_CATALOG = {
+  'cli-agy': [{ id: 'default', label: 'Antigravity Bot (agy CLI · Streaming)' }],
+  'cli-gemini': [
+    { id: 'default', label: 'Gemini Bot (Signed-in CLI · Auto)' },
+    { id: 'gemini-2.5-flash', label: 'Gemini Bot · 2.5 Flash (Fast)' },
+    { id: 'gemini-2.5-pro', label: 'Gemini Bot · 2.5 Pro' },
+  ],
+  'cli-grok': [{ id: 'default', label: 'GrokBot (Signed-in grok CLI · Streaming)' }],
+  'cli-claude': [
+    { id: 'default', label: 'Claude Bot (Signed-in claude CLI · Auto)' },
+    { id: 'sonnet', label: 'Claude Bot · Sonnet' },
+    { id: 'haiku', label: 'Claude Bot · Haiku (Fast)' },
+  ],
   'antigravity-pro': [
-    { id: 'flash_lite', label: 'Antigravity Pro · Fast (Flash Lite)' },
-    { id: 'flash', label: 'Antigravity Pro · Balanced (Flash)' },
-    { id: 'pro', label: 'Antigravity Pro · Deep (Pro)' },
+    { id: 'flash_lite', label: 'Antigravity App Bridge · Flash Lite' },
+    { id: 'flash', label: 'Antigravity App Bridge · Flash' },
+    { id: 'pro', label: 'Antigravity App Bridge · Pro' },
   ],
   xai: [
     { id: 'grok-3', label: 'Grok 3 (xAI)' },
@@ -39,7 +53,22 @@ export const MODEL_CATALOG = {
  * so no Ollama model names are hardcoded.
  */
 export async function getDynamicModelCatalog(ollamaBaseUrl = 'http://localhost:11434/v1') {
-  const catalog = { ...MODEL_CATALOG };
+  const catalog = {};
+  const cliAgents = await detectInstalledCliAgents();
+
+  // Only show CLI bots that are genuinely installed on this machine (zero fake entries!)
+  for (const agent of cliAgents) {
+    if (agent.installed && MODEL_CATALOG[agent.id]) {
+      catalog[agent.id] = MODEL_CATALOG[agent.id];
+    }
+  }
+
+  // Always include Antigravity App Bridge, optional API providers, and local router
+  catalog['antigravity-pro'] = MODEL_CATALOG['antigravity-pro'];
+  catalog.xai = MODEL_CATALOG.xai;
+  catalog.anthropic = MODEL_CATALOG.anthropic;
+  catalog.openai = MODEL_CATALOG.openai;
+
   try {
     const root = ollamaBaseUrl.replace(/\/v1\/?$/, '');
     const controller = new AbortController();
@@ -53,11 +82,15 @@ export async function getDynamicModelCatalog(ollamaBaseUrl = 'http://localhost:1
         label: `Ollama · ${m.name}`,
       }));
       catalog.ollama = models;
+    } else {
+      catalog.ollama = [];
     }
   } catch {
     catalog.ollama = [];
   }
-  return catalog;
+
+  catalog.local = MODEL_CATALOG.local;
+  return { catalog, cliAgents };
 }
 
 function sanitizeJsonSchemaForGemini(schema) {

@@ -103,11 +103,15 @@ export const SettingsModal: React.FC<{
               onChange={(e) => handleProviderChange(e.target.value as ProviderId)}
               className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-950 focus:outline-none"
             >
-              <option value="antigravity-pro">Antigravity Pro Account</option>
+              <option value="cli-agy">Antigravity Bot (agy CLI · Streaming)</option>
+              <option value="cli-gemini">Gemini Bot (Signed-in CLI · Streaming)</option>
+              <option value="cli-grok">GrokBot (Signed-in grok CLI · Streaming)</option>
+              <option value="cli-claude">Claude Bot (Signed-in claude CLI · Streaming)</option>
+              <option value="antigravity-pro">Antigravity App Bridge</option>
               <option value="local">Nimbus Instant OS Router</option>
-              <option value="xai">Grok (xAI)</option>
-              <option value="anthropic">Anthropic Claude</option>
-              <option value="openai">OpenAI</option>
+              <option value="xai">Grok API (xAI)</option>
+              <option value="anthropic">Anthropic API</option>
+              <option value="openai">OpenAI API</option>
               <option value="ollama">Local Ollama</option>
             </select>
           </div>

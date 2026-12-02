@@ -133,6 +133,32 @@ export function createDefaultState() {
     ],
     activeProjectId: projMacId,
     activeThreadId: threadWelcomeId,
+    routines: [
+      {
+        id: 'rtn_qc_sweep',
+        name: 'Desktop QC Sweep',
+        prompt: '/qc',
+        projectId: projMacId,
+        intervalMinutes: 60,
+        enabled: false,
+        lastRunAt: null,
+        lastStatus: null,
+        runCount: 0,
+        createdAt: now,
+      },
+      {
+        id: 'rtn_sys_status',
+        name: 'System Telemetry Check',
+        prompt: 'system status',
+        projectId: projMacId,
+        intervalMinutes: 30,
+        enabled: false,
+        lastRunAt: null,
+        lastStatus: null,
+        runCount: 0,
+        createdAt: now,
+      },
+    ],
   };
 }
 

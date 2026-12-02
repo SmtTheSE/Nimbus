@@ -16,10 +16,13 @@ import {
 import type {
   AgentProfile,
   AntigravityStatus,
+  CliAgentInfo,
+  GatewayInfo,
   MascotState,
   McpSnapshot,
   McpToolInfo,
   Project,
+  Routine,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 
@@ -30,6 +33,9 @@ interface Props {
   onTabChange: (tab: InspectorTab) => void;
   onClose: () => void;
   agents: AgentProfile[];
+  cliAgents: CliAgentInfo[];
+  gateway: GatewayInfo | null;
+  routines: Routine[];
   mascotState: MascotState;
   mcp: McpSnapshot;
   antigravity: AntigravityStatus | null;
@@ -42,6 +48,10 @@ interface Props {
   onRemoveServer: (serverId: string) => Promise<void>;
   onCallTool: (serverId: string, toolName: string, args: Record<string, unknown>) => Promise<any>;
   onUpdateProject: (patch: Partial<Project>) => Promise<void>;
+  onCreateRoutine: (payload: { name: string; prompt: string; intervalMinutes: number; enabled: boolean }) => Promise<void>;
+  onToggleRoutine: (id: string, enabled: boolean) => Promise<void>;
+  onRunRoutine: (id: string) => Promise<void>;
+  onRemoveRoutine: (id: string) => Promise<void>;
 }
 
 export const RightInspector: React.FC<Props> = ({
@@ -49,6 +59,9 @@ export const RightInspector: React.FC<Props> = ({
   onTabChange,
   onClose,
   agents,
+  cliAgents,
+  gateway,
+  routines,
   mascotState,
   mcp,
   antigravity,
@@ -61,6 +74,10 @@ export const RightInspector: React.FC<Props> = ({
   onRemoveServer,
   onCallTool,
   onUpdateProject,
+  onCreateRoutine,
+  onToggleRoutine,
+  onRunRoutine,
+  onRemoveRoutine,
 }) => {
   const [selectedTool, setSelectedTool] = useState<McpToolInfo | null>(null);
   const [toolArgsJson, setToolArgsJson] = useState('{}');
@@ -76,6 +93,9 @@ export const RightInspector: React.FC<Props> = ({
   const [noteTitle, setNoteTitle] = useState('');
   const [noteContent, setNoteContent] = useState('');
   const [pinPathDraft, setPinPathDraft] = useState('');
+  const [rtnName, setRtnName] = useState('');
+  const [rtnPrompt, setRtnPrompt] = useState('');
+  const [rtnInterval, setRtnInterval] = useState(30);
 
   useEffect(() => {
     setInstructionsDraft(project.instructions || '');
@@ -440,12 +460,147 @@ export const RightInspector: React.FC<Props> = ({
         )}
 
         {activeTab === 'agents' && (
-          <div className="space-y-3">
-            <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 flex items-center gap-3">
-              <CloudMascotAvatar mood={mascotState.mood} size={62} className="shrink-0" />
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-zinc-950">Nimbus Live Status</div>
-                <div className="text-xs text-zinc-500 truncate mt-0.5">{mascotState.statusText}</div>
+          <div className="space-y-3.5">
+            {/* Live Mascot + Gateway Server Status */}
+            <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2.5">
+              <div className="flex items-center gap-3">
+                <CloudMascotAvatar mood={mascotState.mood} size={56} className="shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-zinc-950">Nimbus Bot Gateway</div>
+                  <div className="text-[11px] text-zinc-500 truncate mt-0.5">{mascotState.statusText}</div>
+                  {gateway?.baseUrl && (
+                    <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[10px] text-zinc-700">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      {gateway.baseUrl} · SSE
+                    </div>
+                  )}
+                </div>
+              </div>
+              {gateway?.baseUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard
+                      .writeText(
+                        `curl -s -X POST ${gateway.baseUrl}/api/run -H "Content-Type: application/json" -d '{"prompt":"system status"}'`
+                      )
+                      .catch(() => {});
+                  }}
+                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 py-1.5 text-[11px] font-medium text-zinc-700 transition"
+                >
+                  Copy Gateway curl Trigger
+                </button>
+              )}
+            </div>
+
+            {/* Detected Native Signed-In Bot Runtimes */}
+            {cliAgents.length > 0 && (
+              <div className="rounded-2xl border border-zinc-200 bg-white p-3 space-y-2">
+                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Native Streaming Bot Runtimes
+                </div>
+                <div className="space-y-1.5">
+                  {cliAgents.map((c) => (
+                    <div key={c.id} className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-zinc-800">{c.name}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                          c.installed ? 'bg-emerald-50 text-emerald-700' : 'bg-zinc-100 text-zinc-400'
+                        }`}
+                      >
+                        {c.installed ? 'Ready' : 'Not installed'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 24/7 Background Bot Routines (Grok Bot style) */}
+            <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2.5">
+              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
+                24/7 Bot Routines ({routines.length})
+              </div>
+              <div className="space-y-1.5">
+                {routines.map((r) => (
+                  <div key={r.id} className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-zinc-900 truncate">{r.name}</span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onRunRoutine(r.id)}
+                          title="Run routine now"
+                          className="p-1 rounded hover:bg-zinc-200 text-zinc-700"
+                        >
+                          <Play className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveRoutine(r.id)}
+                          title="Delete routine"
+                          className="p-1 rounded hover:bg-rose-50 text-zinc-400 hover:text-rose-600"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                        <input
+                          type="checkbox"
+                          checked={r.enabled}
+                          onChange={(e) => onToggleRoutine(r.id, e.target.checked)}
+                          title="Enable background schedule"
+                          className="accent-zinc-950 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                    <div className="text-[11px] font-mono text-zinc-500 truncate">{r.prompt}</div>
+                    <div className="text-[10px] text-zinc-400">
+                      {r.intervalMinutes > 0 ? `Every ${r.intervalMinutes}m` : 'Manual'} · {r.runCount} runs
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="space-y-1.5 pt-1 border-t border-zinc-100">
+                <input
+                  value={rtnName}
+                  onChange={(e) => setRtnName(e.target.value)}
+                  placeholder="New routine name (e.g. Morning Check)"
+                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none"
+                />
+                <input
+                  value={rtnPrompt}
+                  onChange={(e) => setRtnPrompt(e.target.value)}
+                  placeholder="Command or prompt (e.g. git status)"
+                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none"
+                />
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={rtnInterval}
+                    onChange={(e) => setRtnInterval(Number(e.target.value))}
+                    className="rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] text-zinc-700"
+                  >
+                    <option value={0}>Manual only</option>
+                    <option value={15}>Every 15m</option>
+                    <option value={30}>Every 30m</option>
+                    <option value={60}>Every 1h</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!rtnName.trim() || !rtnPrompt.trim()) return;
+                      await onCreateRoutine({
+                        name: rtnName.trim(),
+                        prompt: rtnPrompt.trim(),
+                        intervalMinutes: rtnInterval,
+                        enabled: rtnInterval > 0,
+                      });
+                      setRtnName('');
+                      setRtnPrompt('');
+                    }}
+                    className="flex-1 rounded-full bg-zinc-950 hover:bg-zinc-800 py-1 text-xs font-semibold text-white"
+                  >
+                    + Save Routine
+                  </button>
+                </div>
               </div>
             </div>
 

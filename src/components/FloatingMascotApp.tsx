@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, ExternalLink, X, Shield, Check } from 'lucide-react';
+import { ArrowUp, Square, ExternalLink, X, Shield, Check } from 'lucide-react';
 import type { MascotState, McpSnapshot, PendingApproval } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 
@@ -227,14 +227,25 @@ export const FloatingMascotApp: React.FC = () => {
               placeholder="Ask Nimbus…"
               className="flex-1 rounded-full border border-zinc-200 bg-zinc-50 px-3.5 py-2 text-xs text-zinc-950 placeholder-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none transition"
             />
-            <button
-              type="submit"
-              disabled={busy || !command.trim()}
-              aria-label="Send"
-              className="h-8 w-8 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition shrink-0"
-            >
-              <ArrowUp className="w-3.5 h-3.5 stroke-[2.25]" />
-            </button>
+            {busy ? (
+              <button
+                type="button"
+                onClick={() => window.nimbus?.cancelRun()}
+                aria-label="Stop"
+                className="h-8 w-8 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white flex items-center justify-center transition shrink-0"
+              >
+                <Square className="w-3 h-3 fill-white" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!command.trim()}
+                aria-label="Send"
+                className="h-8 w-8 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition shrink-0"
+              >
+                <ArrowUp className="w-3.5 h-3.5 stroke-[2.25]" />
+              </button>
+            )}
           </form>
         </div>
       )}

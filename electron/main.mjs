@@ -18,6 +18,8 @@ import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.mjs';
 import { getDynamicModelCatalog } from '../backend/llm-providers.mjs';
 import { detectAntigravityProStatus, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.mjs';
 import { getInstallStatus, installNativeApp } from '../backend/installer.mjs';
+import { RoutineScheduler } from '../backend/routines.mjs';
+import { NimbusGatewayServer } from '../backend/gateway-server.mjs';
 import { createCloudTrayPngBuffer } from './tray-icon.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -169,6 +171,8 @@ function toggleStudioWindow() {
 const store = new NimbusStore();
 const mcpHub = new McpHub(store);
 const orchestrator = new NimbusOrchestrator(store, mcpHub);
+const routines = new RoutineScheduler(store, orchestrator);
+const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
 
 function broadcast(channel, payload) {
   for (const win of [studioWindow, mascotWindow]) {
@@ -388,7 +392,7 @@ function summonMascotHud(toggle = false) {
 function registerIpc() {
   ipcMain.handle('nimbus:bootstrap', async () => {
     const settings = store.getState().settings;
-    const [modelCatalog, antigravity, install] = await Promise.all([
+    const [{ catalog: modelCatalog, cliAgents }, antigravity, install] = await Promise.all([
       getDynamicModelCatalog(settings.ollamaBaseUrl),
       detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
         lsAddress: settings.antigravityLsAddress,
@@ -396,18 +400,52 @@ function registerIpc() {
       }),
       getInstallStatus(),
     ]);
+
+    // Auto-select the best installed native streaming CLI bot if user is still on default bridge
+    const preferredOrder = ['cli-agy', 'cli-gemini', 'cli-grok', 'cli-claude'];
+    const bestCli = preferredOrder.find((id) => cliAgents.some((c) => c.id === id && c.installed));
+    if (bestCli && settings.provider === 'antigravity-pro' && !antigravity.conversationServiceReady) {
+      store.updateSettings({ provider: bestCli, model: 'default' });
+    }
+
     return {
       state: store.getState(),
       mcp: mcpHub.getSnapshot(),
       agents: AGENT_ROSTER,
       modelCatalog,
+      cliAgents,
       mascotState: orchestrator.getMascotState(),
       antigravity,
       install,
       permissions: getPermissionsStatus(),
       hotkeyStatus,
+      gateway: gateway.getInfo(),
       platform: process.platform,
     };
+  });
+
+  ipcMain.handle('nimbus:routines:create', (_e, payload) => {
+    const r = routines.create(payload);
+    broadcast('nimbus:state:updated', store.getState());
+    return r;
+  });
+
+  ipcMain.handle('nimbus:routines:update', (_e, { id, patch }) => {
+    const r = routines.update(id, patch);
+    broadcast('nimbus:state:updated', store.getState());
+    return r;
+  });
+
+  ipcMain.handle('nimbus:routines:remove', (_e, id) => {
+    const ok = routines.remove(id);
+    broadcast('nimbus:state:updated', store.getState());
+    return ok;
+  });
+
+  ipcMain.handle('nimbus:routines:run', async (_e, id) => {
+    const res = await routines.runNow(id, 'studio');
+    broadcast('nimbus:state:updated', store.getState());
+    return res;
   });
 
   ipcMain.handle('nimbus:install:status', () => getInstallStatus());
@@ -507,6 +545,8 @@ function registerIpc() {
     return result;
   });
 
+  ipcMain.handle('nimbus:orchestrator:cancel', () => orchestrator.cancelActiveRun());
+
   ipcMain.handle('nimbus:mcp:snapshot', () => mcpHub.getSnapshot());
 
   ipcMain.handle('nimbus:mcp:add', async (_e, config) => {
@@ -598,6 +638,10 @@ app.whenReady().then(async () => {
 
   registerGlobalShortcuts();
 
+  // Boot GrokBot-style local HTTP+SSE Gateway & 24/7 Routine Scheduler
+  gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
+  routines.start();
+
   // Boot built-in cross-platform OS MCP + all enabled external MCP servers
   mcpHub.connectAllEnabled().catch((err) => console.error('[mcpHub] connect error:', err));
 });
@@ -609,6 +653,8 @@ app.on('activate', () => {
 app.on('before-quit', async () => {
   isQuitting = true;
   globalShortcut.unregisterAll();
+  routines.stop();
+  await gateway.stop().catch(() => {});
   await store.saveNow().catch(() => {});
   await mcpHub.shutdown().catch(() => {});
 });

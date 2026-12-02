@@ -21,8 +21,13 @@ contextBridge.exposeInMainWorld('nimbus', {
   createThread: (projectId, title) => ipcRenderer.invoke('nimbus:thread:create', { projectId, title }),
   deleteThread: (threadId) => ipcRenderer.invoke('nimbus:thread:delete', threadId),
 
-  // Agent Orchestrator
+  // Agent Orchestrator & Routines
   runPrompt: (payload) => ipcRenderer.invoke('nimbus:orchestrator:run', payload),
+  cancelRun: () => ipcRenderer.invoke('nimbus:orchestrator:cancel'),
+  createRoutine: (payload) => ipcRenderer.invoke('nimbus:routines:create', payload),
+  updateRoutine: (id, patch) => ipcRenderer.invoke('nimbus:routines:update', { id, patch }),
+  removeRoutine: (id) => ipcRenderer.invoke('nimbus:routines:remove', id),
+  runRoutine: (id) => ipcRenderer.invoke('nimbus:routines:run', id),
 
   // MCP Hub
   getMcpSnapshot: () => ipcRenderer.invoke('nimbus:mcp:snapshot'),

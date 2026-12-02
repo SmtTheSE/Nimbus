@@ -1,5 +1,24 @@
 export type SafetyMode = 'smart' | 'auto' | 'strict';
-export type ProviderId = 'antigravity-pro' | 'xai' | 'anthropic' | 'openai' | 'ollama' | 'local';
+export type ProviderId =
+  | 'cli-agy'
+  | 'cli-gemini'
+  | 'cli-grok'
+  | 'cli-claude'
+  | 'antigravity-pro'
+  | 'xai'
+  | 'anthropic'
+  | 'openai'
+  | 'ollama'
+  | 'local';
+
+export interface CliAgentInfo {
+  id: string;
+  binary: string;
+  name: string;
+  tagline: string;
+  installed: boolean;
+  binPath: string | null;
+}
 export type MascotMood =
   | 'idle'
   | 'listening'
@@ -194,11 +213,33 @@ export interface HotkeyStatus {
   studioShortcut: { accelerator: string; registered: boolean };
 }
 
+export interface Routine {
+  id: string;
+  name: string;
+  prompt: string;
+  projectId: string;
+  intervalMinutes: number;
+  enabled: boolean;
+  lastRunAt: string | null;
+  lastStatus: string | null;
+  runCount: number;
+  createdAt: string;
+}
+
+export interface GatewayInfo {
+  running: boolean;
+  host: string;
+  port: number | null;
+  baseUrl: string | null;
+  sseClients: number;
+}
+
 export interface NimbusState {
   settings: NimbusSettings;
   mcpServers: McpServerStatus[];
   projects: Project[];
   threads: Thread[];
+  routines?: Routine[];
   activeProjectId: string;
   activeThreadId: string;
 }
@@ -213,11 +254,13 @@ export interface NimbusBootstrap {
   mcp: McpSnapshot;
   agents: AgentProfile[];
   modelCatalog: Record<string, ModelOption[]>;
+  cliAgents: CliAgentInfo[];
   mascotState: MascotState;
   antigravity: AntigravityStatus;
   install: InstallStatus;
   permissions: PermissionsStatus;
   hotkeyStatus: HotkeyStatus;
+  gateway: GatewayInfo;
   platform: string;
 }
 
@@ -243,6 +286,11 @@ export interface NimbusBridge {
     projectId?: string;
     source?: 'studio' | 'mascot';
   }) => Promise<{ ok: boolean; error?: string; threadId: string; trace: OrchestrationTrace }>;
+  cancelRun: () => Promise<boolean>;
+  createRoutine: (payload: { name: string; prompt: string; projectId?: string; intervalMinutes?: number; enabled?: boolean }) => Promise<Routine>;
+  updateRoutine: (id: string, patch: Partial<Routine>) => Promise<Routine>;
+  removeRoutine: (id: string) => Promise<boolean>;
+  runRoutine: (id: string) => Promise<any>;
   getMcpSnapshot: () => Promise<McpSnapshot>;
   addMcpServer: (config: Record<string, unknown>) => Promise<McpSnapshot>;
   removeMcpServer: (serverId: string) => Promise<McpSnapshot>;

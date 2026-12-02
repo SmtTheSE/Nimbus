@@ -3,6 +3,11 @@ import crypto from 'node:crypto';
 import { callLLMWithTools } from './llm-providers.mjs';
 import { runWithAntigravityPro } from './antigravity-pro.mjs';
 import { tryFastLocalCommand } from './fast-router.mjs';
+import {
+  runNativeCliAgent,
+  writeRuntimeMcpConfig,
+  ensureGeminiCliMcpRegistered,
+} from './cli-agent-runner.mjs';
 import { classifyToolRisk } from '../mcp-server/tool-risk.mjs';
 
 export const AGENT_ROSTER = [
@@ -90,6 +95,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this.store = store;
     this.mcpHub = mcpHub;
     this.activeRun = null;
+    this._cancelActive = null;
     this.mascotState = {
       mood: 'idle', // idle | listening | thinking | orchestrating | approval | speaking | success | error
       statusText: 'Ready on your desktop',
@@ -117,6 +123,16 @@ export class NimbusOrchestrator extends EventEmitter {
 
   getMascotState() {
     return this.mascotState;
+  }
+
+  cancelActiveRun() {
+    if (typeof this._cancelActive === 'function') {
+      this._cancelActive();
+      this._cancelActive = null;
+      this.setMascotState({ mood: 'idle', statusText: 'Stopped' });
+      return true;
+    }
+    return false;
   }
 
   setMascotState(patch) {
@@ -191,6 +207,94 @@ export class NimbusOrchestrator extends EventEmitter {
 
       if (instantReply !== null) {
         finalReply = instantReply;
+      } else if (String(settings.provider || '').startsWith('cli-')) {
+        // Native Signed-In Streaming CLI Bot (Antigravity agy / Gemini / GrokBot / Claude Code)
+        // Runs 100% INSIDE Nimbus with live streaming text, live MCP tool trace, and per-thread --resume!
+        this.setMascotState({
+          mood: 'orchestrating',
+          statusText: `${settings.provider.replace('cli-', '').toUpperCase()} Bot streaming…`,
+          activeAgent: AGENT_ROSTER[0],
+        });
+
+        const mcpConfigPath = await writeRuntimeMcpConfig(
+          this.store.dataDir,
+          this.store,
+          this.mcpHub.getBuiltinMcpPath()
+        );
+        if (settings.provider === 'cli-gemini') {
+          await ensureGeminiCliMcpRegistered(this.mcpHub.getBuiltinMcpPath());
+        }
+
+        const existingSessionId = thread.cliSessions?.[settings.provider] || null;
+        const stepByToolId = new Map();
+
+        const cliRes = await runNativeCliAgent({
+          engineId: settings.provider,
+          prompt,
+          systemInstructions: project.instructions || '',
+          safetyMode: settings.safetyMode || 'smart',
+          sessionId: existingSessionId,
+          mcpConfigPath,
+          model: settings.model || 'default',
+          onPartialText: (txt) => {
+            emitStream(txt);
+            this.setMascotState({
+              mood: 'speaking',
+              statusText: 'Streaming reply…',
+              lastReplyPreview: txt.slice(-140),
+            });
+          },
+          onToolStart: (tool) => {
+            const agent = assignAgentForTool('nimbus-os-control', tool.name);
+            if (!trace.agentsUsed.includes(agent.id)) trace.agentsUsed.push(agent.id);
+            const step = {
+              id: tool.id || `step_${crypto.randomBytes(3).toString('hex')}`,
+              agentId: agent.id,
+              agentName: agent.name,
+              agentEmoji: '',
+              agentColor: agent.color,
+              serverId: settings.provider,
+              toolName: tool.name,
+              risk: classifyToolRisk(tool.name),
+              args: tool.args || {},
+              status: 'running',
+              durationMs: 0,
+              outputPreview: '',
+              _startedAt: Date.now(),
+            };
+            stepByToolId.set(step.id, step);
+            trace.steps.push(step);
+            this.emit('orchestrator:event', { type: 'step_start', threadId: thread.id, trace, step });
+            this.setMascotState({
+              mood: 'orchestrating',
+              statusText: `Running ${tool.name}…`,
+              activeAgent: agent,
+              activeTool: tool.name,
+            });
+          },
+          onToolEnd: (res) => {
+            const step =
+              (res.id && stepByToolId.get(res.id)) ||
+              trace.steps.slice().reverse().find((s) => s.status === 'running');
+            if (step) {
+              step.status = res.status || 'done';
+              step.durationMs = step._startedAt ? Date.now() - step._startedAt : 0;
+              step.outputPreview = String(res.output || '').slice(0, 2000);
+              delete step._startedAt;
+              this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step });
+            }
+          },
+          registerCancel: (fn) => {
+            this._cancelActive = fn;
+          },
+        });
+
+        this._cancelActive = null;
+        if (cliRes.sessionId) {
+          thread.cliSessions = { ...(thread.cliSessions || {}), [settings.provider]: cliRes.sessionId };
+          this.store.scheduleSave();
+        }
+        finalReply = cliRes.text;
       } else if (settings.provider === 'antigravity-pro') {
         this.setMascotState({
           mood: 'orchestrating',

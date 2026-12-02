@@ -1,0 +1,462 @@
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+
+const execFileAsync = promisify(execFile);
+
+/**
+ * Extended PATH so packaged macOS Nimbus.app (launched via launchd/Spotlight)
+ * always finds Homebrew, ~/.grok/bin, ~/.local/bin, ~/.gemini/antigravity/bin, and npm binaries.
+ */
+export function getEnrichedEnv() {
+  const home = os.homedir();
+  const extraPaths =
+    process.platform === 'win32'
+      ? [
+          path.join(home, '.grok', 'bin'),
+          path.join(home, '.local', 'bin'),
+          path.join(process.env.APPDATA || '', 'npm'),
+        ]
+      : [
+          path.join(home, '.gemini', 'antigravity', 'bin'),
+          path.join(home, '.grok', 'bin'),
+          path.join(home, '.local', 'bin'),
+          path.join(home, '.bun', 'bin'),
+          '/opt/homebrew/bin',
+          '/usr/local/bin',
+          '/usr/bin',
+          '/bin',
+        ];
+  const current = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const merged = Array.from(new Set([...extraPaths, ...current])).join(path.delimiter);
+  return { ...process.env, PATH: merged };
+}
+
+const CLI_SPECS = [
+  {
+    id: 'cli-agy',
+    binary: 'agy',
+    name: 'Antigravity Bot (agy CLI)',
+    tagline: 'Signed-in Antigravity Pro headless agent',
+  },
+  {
+    id: 'cli-gemini',
+    binary: 'gemini',
+    name: 'Gemini Bot (gemini CLI)',
+    tagline: 'Signed-in Google account agent + MCP',
+  },
+  {
+    id: 'cli-grok',
+    binary: 'grok',
+    name: 'GrokBot (grok CLI)',
+    tagline: 'xAI Grok Build streaming agent + MCP',
+  },
+  {
+    id: 'cli-claude',
+    binary: 'claude',
+    name: 'Claude Bot (claude CLI)',
+    tagline: 'Anthropic Claude Code streaming agent + MCP',
+  },
+];
+
+async function findBinary(binary) {
+  const env = getEnrichedEnv();
+  try {
+    const cmd = process.platform === 'win32' ? 'where' : 'which';
+    const { stdout } = await execFileAsync(cmd, [binary], { env, timeout: 2500, windowsHide: true });
+    const found = stdout.trim().split(/\r?\n/)[0];
+    return found || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Dynamically detects all installed signed-in native coding agent CLIs on this machine.
+ */
+export async function detectInstalledCliAgents() {
+  const results = await Promise.all(
+    CLI_SPECS.map(async (spec) => {
+      const binPath = await findBinary(spec.binary);
+      return {
+        ...spec,
+        installed: Boolean(binPath),
+        binPath,
+      };
+    })
+  );
+  return results;
+}
+
+/**
+ * Generates a live runtime MCP config file containing `nimbus-os-control` plus
+ * all enabled external Stdio/HTTP MCP servers from Nimbus's MCP Hub.
+ */
+export async function writeRuntimeMcpConfig(dataDir, store, builtinMcpPath) {
+  const mcpServers = {};
+  const enabled = (store.getState().mcpServers || []).filter((s) => s.enabled);
+
+  for (const s of enabled) {
+    if (s.transport === 'http' && s.url) {
+      mcpServers[s.id] = {
+        type: 'http',
+        url: s.url,
+        ...(s.headers && Object.keys(s.headers).length ? { headers: s.headers } : {}),
+      };
+    } else {
+      const resolvedArgs = (s.args || []).map((a) => (a === '__BUILTIN_OS_MCP__' ? builtinMcpPath : a));
+      mcpServers[s.id] = {
+        command: s.builtin ? 'node' : s.command || 'node',
+        args: resolvedArgs,
+        ...(s.env && Object.keys(s.env).length ? { env: s.env } : {}),
+      };
+    }
+  }
+
+  const outPath = path.join(dataDir, 'nimbus-runtime-mcp.json');
+  await fs.mkdir(dataDir, { recursive: true });
+  await fs.writeFile(outPath, JSON.stringify({ mcpServers }, null, 2) + '\n', 'utf8');
+  return outPath;
+}
+
+/**
+ * Also ensures `~/.gemini/settings.json` has `nimbus-os-control` registered
+ * so `gemini` CLI immediately inherits Nimbus's 24-tool OS Control MCP.
+ */
+export async function ensureGeminiCliMcpRegistered(builtinMcpPath) {
+  const settingsPath = path.join(os.homedir(), '.gemini', 'settings.json');
+  try {
+    await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+    let json = {};
+    try {
+      json = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+    } catch {
+      json = {};
+    }
+    if (!json.mcpServers || typeof json.mcpServers !== 'object') json.mcpServers = {};
+    if (!json.mcpServers['nimbus-os-control']) {
+      json.mcpServers['nimbus-os-control'] = {
+        command: 'node',
+        args: [builtinMcpPath],
+      };
+      await fs.writeFile(settingsPath, JSON.stringify(json, null, 2) + '\n', 'utf8');
+    }
+  } catch {
+    // non-fatal if read-only in sandbox
+  }
+}
+
+/**
+ * Builds command + arguments for each native headless streaming CLI agent.
+ */
+function buildCliInvocation({
+  engineId,
+  binPath,
+  prompt,
+  systemInstructions,
+  safetyMode,
+  sessionId,
+  mcpConfigPath,
+  model,
+}) {
+  const cwd = os.homedir();
+
+  if (engineId === 'cli-grok') {
+    const perm = safetyMode === 'auto' ? 'auto' : safetyMode === 'strict' ? 'default' : 'acceptEdits';
+    const args = [
+      '-p',
+      prompt,
+      '--output-format',
+      'streaming-json',
+      '--include-partial-messages',
+      '--permission-mode',
+      perm,
+      '--cwd',
+      cwd,
+    ];
+    if (safetyMode === 'auto') args.push('--always-approve');
+    if (sessionId) args.push('--resume', sessionId);
+    if (systemInstructions) args.push('--rules', systemInstructions.slice(0, 1500));
+    if (model && model !== 'default') args.push('-m', model);
+    return { cmd: binPath, args, cwd };
+  }
+
+  if (engineId === 'cli-claude') {
+    const perm = safetyMode === 'auto' ? 'bypassPermissions' : safetyMode === 'strict' ? 'default' : 'acceptEdits';
+    const args = [
+      '-p',
+      prompt,
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--include-partial-messages',
+      '--permission-mode',
+      perm,
+    ];
+    if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
+    if (sessionId) args.push('--resume', sessionId);
+    if (systemInstructions) args.push('--append-system-prompt', systemInstructions.slice(0, 1500));
+    if (model && model !== 'default') args.push('--model', model);
+    return { cmd: binPath, args, cwd };
+  }
+
+  if (engineId === 'cli-gemini') {
+    const approval = safetyMode === 'auto' ? 'yolo' : safetyMode === 'strict' ? 'default' : 'auto_edit';
+    const fullPrompt = systemInstructions
+      ? `[Project Instructions: ${systemInstructions.slice(0, 900)}]\n\n${prompt}`
+      : prompt;
+    const args = ['-p', fullPrompt, '-o', 'stream-json', '--approval-mode', approval];
+    if (sessionId) args.push('--resume', sessionId);
+    if (model && model !== 'default') args.push('-m', model);
+    return { cmd: binPath, args, cwd };
+  }
+
+  // cli-agy (Antigravity CLI)
+  const fullPrompt = systemInstructions
+    ? `[Project Instructions: ${systemInstructions.slice(0, 900)}]\n\n${prompt}`
+    : prompt;
+  const args = ['-p', fullPrompt, '--output-format', 'stream-json'];
+  if (safetyMode === 'auto') args.push('--dangerously-skip-permissions');
+  if (model && model !== 'default') args.push('--model', model);
+  return { cmd: binPath, args, cwd };
+}
+
+/**
+ * Extracts text delta, final text, tool calls, and session_id from any CLI's NDJSON stream line.
+ * Handles Claude Code `stream-json`, Grok `streaming-json`, Gemini CLI `stream-json`, and Antigravity `stream-json`.
+ */
+function parseNdjsonEvent(obj) {
+  if (!obj || typeof obj !== 'object') return null;
+
+  const out = {
+    sessionId: obj.session_id || obj.sessionId || obj.conversation_id || null,
+    deltaText: '',
+    replaceText: '',
+    toolStart: null,
+    toolEnd: null,
+    isFinal: false,
+  };
+
+  // Anthropic / Claude / Grok stream_event content_block_delta
+  if (obj.type === 'stream_event' && obj.event) {
+    const ev = obj.event;
+    if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && ev.delta.text) {
+      out.deltaText = ev.delta.text;
+    } else if (ev.type === 'content_block_start' && ev.content_block?.type === 'tool_use') {
+      out.toolStart = {
+        id: ev.content_block.id || `t_${Date.now()}`,
+        name: ev.content_block.name || 'tool',
+        args: ev.content_block.input || {},
+      };
+    }
+    return out;
+  }
+
+  // Direct text delta shapes (Grok / Gemini / Agy)
+  if (obj.type === 'text_delta' || obj.type === 'content_delta' || obj.type === 'delta') {
+    if (typeof obj.delta === 'string') out.deltaText = obj.delta;
+    else if (typeof obj.text === 'string') out.deltaText = obj.text;
+    else if (typeof obj.content === 'string') out.deltaText = obj.content;
+    return out;
+  }
+
+  // Gemini CLI `message` events (role: assistant, delta: true)
+  if (obj.type === 'message' && (obj.role === 'assistant' || obj.role === 'model')) {
+    if (typeof obj.content === 'string') {
+      if (obj.delta) out.deltaText = obj.content;
+      else out.replaceText = obj.content;
+    }
+    return out;
+  }
+
+  // Claude / Grok `assistant` message with content blocks
+  if (obj.type === 'assistant' && obj.message) {
+    const content = obj.message.content;
+    if (typeof content === 'string') {
+      out.replaceText = content;
+    } else if (Array.isArray(content)) {
+      let text = '';
+      for (const blk of content) {
+        if (blk.type === 'text' && blk.text) text += blk.text;
+        if (blk.type === 'tool_use') {
+          out.toolStart = {
+            id: blk.id || `t_${Date.now()}`,
+            name: blk.name || 'tool',
+            args: blk.input || {},
+          };
+        }
+      }
+      if (text) out.replaceText = text;
+    }
+    return out;
+  }
+
+  // Tool use / tool result events (Gemini / Grok / Claude)
+  if (obj.type === 'tool_use' || obj.type === 'tool_call') {
+    out.toolStart = {
+      id: obj.tool_id || obj.id || `t_${Date.now()}`,
+      name: obj.tool_name || obj.name || 'tool',
+      args: obj.parameters || obj.input || obj.args || {},
+    };
+    return out;
+  }
+  if (obj.type === 'tool_result') {
+    out.toolEnd = {
+      id: obj.tool_id || obj.id || null,
+      name: obj.tool_name || obj.name || null,
+      status: obj.status === 'error' || obj.is_error ? 'error' : 'done',
+      output:
+        typeof obj.output === 'string'
+          ? obj.output
+          : typeof obj.content === 'string'
+            ? obj.content
+            : JSON.stringify(obj.output || obj.content || ''),
+    };
+    return out;
+  }
+
+  // Final result event
+  if (obj.type === 'result') {
+    out.isFinal = true;
+    if (typeof obj.result === 'string' && obj.result.trim()) out.replaceText = obj.result.trim();
+    else if (typeof obj.text === 'string' && obj.text.trim()) out.replaceText = obj.text.trim();
+    return out;
+  }
+
+  return out;
+}
+
+/**
+ * Spawns the selected signed-in native agent CLI in headless streaming-JSON mode,
+ * streaming live text & tool events directly into Nimbus without leaving the Nimbus UI.
+ */
+export async function runNativeCliAgent({
+  engineId,
+  prompt,
+  systemInstructions,
+  safetyMode = 'smart',
+  sessionId = null,
+  mcpConfigPath = null,
+  model = 'default',
+  onPartialText,
+  onToolStart,
+  onToolEnd,
+  registerCancel,
+}) {
+  const spec = CLI_SPECS.find((s) => s.id === engineId);
+  if (!spec) throw new Error(`Unknown CLI bot engine: ${engineId}`);
+  const binPath = await findBinary(spec.binary);
+  if (!binPath) {
+    throw new Error(`${spec.name} (\`${spec.binary}\`) is not installed on PATH. Pick another detected bot runtime in the composer.`);
+  }
+
+  const { cmd, args, cwd } = buildCliInvocation({
+    engineId,
+    binPath,
+    prompt,
+    systemInstructions,
+    safetyMode,
+    sessionId,
+    mcpConfigPath,
+    model,
+  });
+
+  return new Promise((resolve, reject) => {
+    const env = getEnrichedEnv();
+    const child = spawn(cmd, args, {
+      cwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    let cancelled = false;
+    if (typeof registerCancel === 'function') {
+      registerCancel(() => {
+        cancelled = true;
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
+      });
+    }
+
+    let stdoutBuf = '';
+    let stderrText = '';
+    let accumulatedText = '';
+    let plainFallback = '';
+    let discoveredSessionId = sessionId;
+
+    const handleLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      if (!trimmed.startsWith('{')) {
+        plainFallback += (plainFallback ? '\n' : '') + trimmed;
+        if (!accumulatedText && typeof onPartialText === 'function') {
+          onPartialText(plainFallback);
+        }
+        return;
+      }
+      try {
+        const obj = JSON.parse(trimmed);
+        const parsed = parseNdjsonEvent(obj);
+        if (!parsed) return;
+        if (parsed.sessionId) discoveredSessionId = parsed.sessionId;
+        if (parsed.toolStart && typeof onToolStart === 'function') {
+          onToolStart(parsed.toolStart);
+        }
+        if (parsed.toolEnd && typeof onToolEnd === 'function') {
+          onToolEnd(parsed.toolEnd);
+        }
+        if (parsed.deltaText) {
+          accumulatedText += parsed.deltaText;
+          if (typeof onPartialText === 'function') onPartialText(accumulatedText);
+        } else if (parsed.replaceText) {
+          // Only overwrite if longer or final so partial deltas aren't erased
+          if (parsed.isFinal || parsed.replaceText.length >= accumulatedText.length) {
+            accumulatedText = parsed.replaceText;
+            if (typeof onPartialText === 'function') onPartialText(accumulatedText);
+          }
+        }
+      } catch {
+        plainFallback += (plainFallback ? '\n' : '') + trimmed;
+      }
+    };
+
+    child.stdout.on('data', (chunk) => {
+      stdoutBuf += chunk.toString('utf8');
+      const lines = stdoutBuf.split('\n');
+      stdoutBuf = lines.pop() || '';
+      for (const l of lines) handleLine(l);
+    });
+
+    child.stderr.on('data', (chunk) => {
+      stderrText += chunk.toString('utf8');
+    });
+
+    child.on('error', (err) => reject(err));
+
+    child.on('close', (code) => {
+      if (stdoutBuf.trim()) handleLine(stdoutBuf);
+      const finalText = (accumulatedText || plainFallback).trim();
+      if (cancelled) {
+        return resolve({
+          text: finalText || '_Stopped by user._',
+          sessionId: discoveredSessionId,
+          cancelled: true,
+        });
+      }
+      if (code !== 0 && !finalText) {
+        return reject(new Error(`${spec.binary} exited ${code}: ${stderrText.trim().slice(0, 320) || 'no output'}`));
+      }
+      resolve({
+        text: finalText || 'Done.',
+        sessionId: discoveredSessionId,
+        cancelled: false,
+      });
+    });
+  });
+}

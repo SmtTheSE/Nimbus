@@ -4,6 +4,7 @@ import {
   Trash2,
   Settings,
   ArrowUp,
+  Square,
   Shield,
   Zap,
   Lock,
@@ -22,6 +23,8 @@ import {
 import type {
   AgentProfile,
   AntigravityStatus,
+  CliAgentInfo,
+  GatewayInfo,
   HotkeyStatus,
   InstallStatus,
   MascotState,
@@ -53,6 +56,8 @@ export const StudioApp: React.FC = () => {
   const [state, setState] = useState<NimbusState | null>(null);
   const [mcp, setMcp] = useState<McpSnapshot | null>(null);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
+  const [cliAgents, setCliAgents] = useState<CliAgentInfo[]>([]);
+  const [gateway, setGateway] = useState<GatewayInfo | null>(null);
   const [modelCatalog, setModelCatalog] = useState<Record<string, ModelOption[]>>({});
   const [mascotState, setMascotState] = useState<MascotState | null>(null);
   const [antigravity, setAntigravity] = useState<AntigravityStatus | null>(null);
@@ -90,6 +95,8 @@ export const StudioApp: React.FC = () => {
       setState(data.state);
       setMcp(data.mcp);
       setAgents(data.agents);
+      setCliAgents(data.cliAgents || []);
+      setGateway(data.gateway || null);
       setModelCatalog(data.modelCatalog);
       setMascotState(data.mascotState);
       setAntigravity(data.antigravity);
@@ -266,15 +273,27 @@ export const StudioApp: React.FC = () => {
             </button>
           </div>
 
-          <button
-            type="button"
-            disabled={isRunning || !promptInput.trim()}
-            onClick={() => sendPrompt()}
-            aria-label="Send message"
-            className="h-9 w-9 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition shrink-0"
-          >
-            <ArrowUp className="w-4 h-4 stroke-[2.25]" />
-          </button>
+          {isRunning ? (
+            <button
+              type="button"
+              onClick={() => window.nimbus?.cancelRun()}
+              aria-label="Stop response"
+              title="Stop active agent"
+              className="h-9 w-9 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white flex items-center justify-center transition shrink-0"
+            >
+              <Square className="w-3.5 h-3.5 fill-white" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!promptInput.trim()}
+              onClick={() => sendPrompt()}
+              aria-label="Send message"
+              className="h-9 w-9 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition shrink-0"
+            >
+              <ArrowUp className="w-4 h-4 stroke-[2.25]" />
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -624,6 +643,9 @@ export const StudioApp: React.FC = () => {
           onTabChange={setDrawerTab}
           onClose={() => setDrawerTab(null)}
           agents={agents}
+          cliAgents={cliAgents}
+          gateway={gateway}
+          routines={state.routines || []}
           mascotState={mascotState}
           mcp={mcp}
           antigravity={antigravity}
@@ -644,6 +666,20 @@ export const StudioApp: React.FC = () => {
           onUpdateProject={async (patch) => {
             await window.nimbus?.updateProject(activeProject.id, patch);
             showToast('Project saved');
+          }}
+          onCreateRoutine={async (payload) => {
+            await window.nimbus?.createRoutine({ ...payload, projectId: activeProject.id });
+            showToast(`Saved routine "${payload.name}"`);
+          }}
+          onToggleRoutine={async (id, enabled) => {
+            await window.nimbus?.updateRoutine(id, { enabled });
+          }}
+          onRunRoutine={async (id) => {
+            showToast('Running routine…');
+            await window.nimbus?.runRoutine(id);
+          }}
+          onRemoveRoutine={async (id) => {
+            await window.nimbus?.removeRoutine(id);
           }}
         />
       )}
