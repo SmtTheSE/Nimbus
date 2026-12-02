@@ -1,13 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  color-scheme: dark;
-  --bg-canvas: #000000;
-  --bg-rail: #09090b;
-  --bg-surface: #111113;
-  --bg-elevated: #18181b;
-  --border-hairline: rgba(255, 255, 255, 0.085);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  color-scheme: light;
+  --bg-canvas: #ffffff;
+  --bg-rail: #f7f7f8;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f4f4f5;
+  --border-hairline: #e4e4e7;
 }
 
 html,
@@ -16,14 +15,14 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 body.mode-studio {
-  background: #000000;
-  color: #f4f4f5;
+  background: #ffffff;
+  color: #09090b;
   overflow: hidden;
 }
 
@@ -41,10 +40,10 @@ body.mode-mascot {
   -webkit-app-region: no-drag;
 }
 
-/* Minimal monochrome scrollbars */
+/* Minimal light scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scrollbar-color: rgba(9, 9, 11, 0.16) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -53,7 +52,7 @@ body.mode-mascot {
 }
 
 *::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(9, 9, 11, 0.16);
   border-radius: 9999px;
 }
 
@@ -61,25 +60,25 @@ body.mode-mascot {
   background: transparent;
 }
 
-/* Crisp monochrome <dialog> modals */
+/* Crisp macOS-style white <dialog> sheets */
 dialog.nimbus-dialog {
-  background: #0c0c0e;
-  color: #f4f4f5;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: #ffffff;
+  color: #09090b;
+  border: 1px solid #e4e4e7;
   border-radius: 20px;
   padding: 0;
-  max-width: 560px;
+  max-width: 540px;
   width: calc(100vw - 32px);
-  box-shadow: 0 32px 100px rgba(0, 0, 0, 0.85);
+  box-shadow: 0 24px 80px rgba(9, 9, 11, 0.18), 0 2px 12px rgba(9, 9, 11, 0.06);
   margin: auto;
 }
 
 dialog.nimbus-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(10px);
+  background: rgba(9, 9, 11, 0.28);
+  backdrop-filter: blur(8px);
 }
 
-/* Sculptural Cloud Mascot motion */
+/* Cloud Mascot animations */
 @keyframes nimbus-float {
   0%, 100% {
     transform: translateY(0px);
@@ -116,16 +115,16 @@ dialog.nimbus-dialog::backdrop {
 }
 
 .animate-nimbus-float {
-  animation: nimbus-float 4.2s ease-in-out infinite;
+  animation: nimbus-float 3.8s ease-in-out infinite;
 }
 
 .animate-nimbus-spin {
-  animation: nimbus-spin 3.2s linear infinite;
+  animation: nimbus-spin 3.4s linear infinite;
   transform-origin: center;
 }
 
 .animate-nimbus-blink {
-  animation: nimbus-blink 4.8s ease-in-out infinite;
+  animation: nimbus-blink 4.6s ease-in-out infinite;
   transform-origin: center;
 }
 

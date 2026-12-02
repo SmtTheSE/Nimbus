@@ -2,10 +2,6 @@ import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, CheckCircle2, AlertCircle, Loader2, Terminal } from 'lucide-react';
 import type { OrchestrationTrace } from '../types';
 
-/**
- * Compact Grok-style "Thought / Execution" accordion.
- * Quiet monochrome pill by default; expands cleanly into tool trace + QC checks.
- */
 export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boolean }> = ({ trace, live }) => {
   const [expanded, setExpanded] = useState(Boolean(live));
   const qcOk = trace.qc.status === 'verified';
@@ -16,51 +12,51 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
-        className="inline-flex items-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.03] hover:bg-white/[0.06] px-3 py-1 text-[12px] text-zinc-400 hover:text-zinc-200 transition"
+        className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-3 py-1 text-[12px] text-zinc-600 hover:text-zinc-950 transition"
       >
         {qcRunning ? (
-          <Loader2 className="w-3.5 h-3.5 text-white animate-spin" />
+          <Loader2 className="w-3.5 h-3.5 text-zinc-900 animate-spin" />
         ) : qcOk ? (
-          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
         ) : (
-          <AlertCircle className="w-3.5 h-3.5 text-amber-400" />
+          <AlertCircle className="w-3.5 h-3.5 text-amber-600" />
         )}
-        <span className="font-medium text-zinc-300">
+        <span className="font-medium text-zinc-800">
           {qcRunning
-            ? `Orchestrating (${trace.steps.length} tool${trace.steps.length === 1 ? '' : 's'})`
+            ? `Running (${trace.steps.length} tool${trace.steps.length === 1 ? '' : 's'})`
             : `${trace.steps.length} MCP tool${trace.steps.length === 1 ? '' : 's'} · QC ${trace.qc.score}%`}
         </span>
         {trace.qc.durationMs > 0 && (
-          <span className="font-mono text-[11px] text-zinc-500">{trace.qc.durationMs}ms</span>
+          <span className="font-mono text-[11px] text-zinc-400">{trace.qc.durationMs}ms</span>
         )}
         {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
       </button>
 
       {expanded && (
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0c] p-3 space-y-2">
+        <div className="rounded-2xl border border-zinc-200 bg-[#fafafa] p-3 space-y-2">
           {trace.steps.length === 0 ? (
-            <div className="text-xs text-zinc-500">Direct reasoning turn via {trace.provider}/{trace.model}.</div>
+            <div className="text-xs text-zinc-500">Direct reasoning via {trace.provider}/{trace.model}.</div>
           ) : (
             trace.steps.map((step) => (
               <div
                 key={step.id}
-                className="rounded-xl border border-white/[0.06] bg-[#111114] p-2.5 text-xs space-y-1.5"
+                className="rounded-xl border border-zinc-200/80 bg-white p-2.5 text-xs space-y-1.5"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <Terminal className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
-                    <span className="font-mono text-zinc-100 font-medium truncate">{step.toolName}</span>
+                    <Terminal className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                    <span className="font-mono text-zinc-900 font-medium truncate">{step.toolName}</span>
                     <span className="text-[11px] text-zinc-500">· {step.agentName}</span>
                   </div>
                   <div className="flex items-center gap-2 font-mono text-[11px] shrink-0">
-                    {step.durationMs > 0 && <span className="text-zinc-500">{step.durationMs}ms</span>}
+                    {step.durationMs > 0 && <span className="text-zinc-400">{step.durationMs}ms</span>}
                     <span
                       className={
                         step.status === 'done'
-                          ? 'text-emerald-400'
+                          ? 'text-emerald-600'
                           : step.status === 'running'
-                            ? 'text-zinc-300'
-                            : 'text-rose-400'
+                            ? 'text-zinc-600'
+                            : 'text-rose-600'
                       }
                     >
                       {step.status}
@@ -68,12 +64,12 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
                   </div>
                 </div>
                 {Object.keys(step.args || {}).length > 0 && (
-                  <pre className="overflow-x-auto rounded-lg bg-black/60 px-2.5 py-1.5 font-mono text-[11px] text-zinc-400">
+                  <pre className="overflow-x-auto rounded-lg bg-zinc-50 border border-zinc-100 px-2.5 py-1.5 font-mono text-[11px] text-zinc-600">
                     {JSON.stringify(step.args)}
                   </pre>
                 )}
                 {step.outputPreview && (
-                  <pre className="max-h-40 overflow-auto rounded-lg bg-black/80 px-2.5 py-2 font-mono text-[11px] text-zinc-300">
+                  <pre className="max-h-40 overflow-auto rounded-lg bg-zinc-50 border border-zinc-100 px-2.5 py-2 font-mono text-[11px] text-zinc-800">
                     {step.outputPreview}
                   </pre>
                 )}
@@ -83,17 +79,17 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
         </div>
       )}
 
-      {/* Clean full-bleed Screenshot Preview */}
+      {/* Full-bleed Screenshot Preview */}
       {trace.screenshots && trace.screenshots.length > 0 && (
         <div className="space-y-1.5">
           {trace.screenshots.map((shot, idx) => (
-            <div key={idx} className="overflow-hidden rounded-2xl border border-white/[0.1] bg-black">
+            <div key={idx} className="overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-50">
               <img
                 src={shot.dataUrl}
                 alt="Desktop capture"
-                className="w-full max-h-80 object-contain bg-black"
+                className="w-full max-h-80 object-contain bg-zinc-100"
               />
-              <div className="border-t border-white/[0.07] px-3 py-1.5 font-mono text-[11px] text-zinc-500 truncate">
+              <div className="border-t border-zinc-200 px-3 py-1.5 font-mono text-[11px] text-zinc-500 truncate">
                 {shot.filePath}
               </div>
             </div>

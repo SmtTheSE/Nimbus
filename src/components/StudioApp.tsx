@@ -8,11 +8,6 @@ import {
   Zap,
   Lock,
   Cloud,
-  Camera,
-  Monitor,
-  Moon,
-  ShieldCheck,
-  LayoutGrid,
   Plug,
   FolderOpen,
   Bot,
@@ -62,7 +57,7 @@ export const StudioApp: React.FC = () => {
   const [isRunning, setIsRunning] = useState(false);
   const [liveTrace, setLiveTrace] = useState<OrchestrationTrace | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(null); // Collapsed by default like Grok!
+  const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -150,7 +145,7 @@ export const StudioApp: React.FC = () => {
     if (!window.nimbus) return;
     const res = await window.nimbus.registerInAntigravity();
     setAntigravity(res.status);
-    showToast(`Synced OS Control MCP to Antigravity Pro`);
+    showToast('Synced OS Control MCP to Antigravity Pro');
   };
 
   const handleImportMcp = async (source: 'antigravity' | 'claude') => {
@@ -166,8 +161,8 @@ export const StudioApp: React.FC = () => {
 
   if (!state || !mcp || !activeProject || !mascotState) {
     return (
-      <div className="h-full flex items-center justify-center bg-black text-zinc-400 gap-3">
-        <CloudMascotAvatar mood="thinking" size={52} />
+      <div className="h-full flex items-center justify-center bg-white text-zinc-500 gap-3">
+        <CloudMascotAvatar mood="thinking" size={64} />
         <span className="text-sm font-medium tracking-tight">Starting Nimbus…</span>
       </div>
     );
@@ -179,8 +174,8 @@ export const StudioApp: React.FC = () => {
   const isEmptyHero = messages.length === 0 && !isRunning;
 
   const ComposerBox = (
-    <div className="w-full max-w-3xl mx-auto">
-      <div className="rounded-[26px] border border-white/[0.11] bg-[#131316] focus-within:border-white/[0.24] transition shadow-2xl shadow-black/80">
+    <div className="w-full max-w-[720px] mx-auto">
+      <div className="rounded-[26px] border border-zinc-200/90 bg-white focus-within:border-zinc-400 transition shadow-[0_8px_32px_rgba(9,9,11,0.06),0_1px_3px_rgba(9,9,11,0.04)]">
         <textarea
           value={promptInput}
           onChange={(e) => setPromptInput(e.target.value)}
@@ -192,23 +187,22 @@ export const StudioApp: React.FC = () => {
           }}
           rows={isEmptyHero ? 3 : 2}
           placeholder="Ask Nimbus anything — code anywhere, control your OS, or run MCPs…"
-          className="w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] text-white placeholder-zinc-500 focus:outline-none"
+          className="w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] text-zinc-950 placeholder-zinc-400 focus:outline-none"
         />
         <div className="flex items-center justify-between gap-2 px-3.5 pb-3 pt-1">
           <div className="flex items-center gap-1.5 flex-wrap">
-            {/* Model selector pill */}
             <select
               value={`${state.settings.provider}::${state.settings.model}`}
               onChange={(e) => {
                 const [provider, model] = e.target.value.split('::');
                 window.nimbus?.updateSettings({ provider: provider as ProviderId, model });
               }}
-              className="rounded-full border border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.08] px-3 py-1 text-xs font-medium text-zinc-200 focus:outline-none cursor-pointer transition"
+              className="rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-800 focus:outline-none cursor-pointer transition"
             >
               {Object.entries(modelCatalog).map(([prov, models]) => (
                 <optgroup key={prov} label={prov.toUpperCase()}>
                   {models.map((m) => (
-                    <option key={`${prov}::${m.id}`} value={`${prov}::${m.id}`} className="bg-zinc-950 text-white">
+                    <option key={`${prov}::${m.id}`} value={`${prov}::${m.id}`}>
                       {m.label}
                     </option>
                   ))}
@@ -219,15 +213,15 @@ export const StudioApp: React.FC = () => {
             <button
               type="button"
               onClick={cycleSafetyMode}
-              className="inline-flex items-center gap-1 rounded-full border border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.08] px-2.5 py-1 text-[11px] text-zinc-300 transition"
+              className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-700 transition"
               title="Toggle Smart Guard / Full Auto / Strict"
             >
               {state.settings.safetyMode === 'auto' ? (
-                <Zap className="w-3 h-3 text-emerald-400" />
+                <Zap className="w-3 h-3 text-emerald-600" />
               ) : state.settings.safetyMode === 'strict' ? (
-                <Lock className="w-3 h-3 text-rose-400" />
+                <Lock className="w-3 h-3 text-rose-600" />
               ) : (
-                <Shield className="w-3 h-3 text-zinc-300" />
+                <Shield className="w-3 h-3 text-zinc-600" />
               )}
               {state.settings.safetyMode === 'auto'
                 ? 'Auto'
@@ -239,10 +233,10 @@ export const StudioApp: React.FC = () => {
             <button
               type="button"
               onClick={() => window.nimbus?.updateSettings({ mascotVoice: !state.settings.mascotVoice })}
-              className="p-1.5 rounded-full border border-white/[0.09] bg-white/[0.04] hover:bg-white/[0.08] text-zinc-400 hover:text-white transition"
+              className="p-1.5 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-500 hover:text-zinc-950 transition"
               title="Toggle Cloud Mascot voice readout"
             >
-              {state.settings.mascotVoice ? <Volume2 className="w-3.5 h-3.5 text-white" /> : <VolumeX className="w-3.5 h-3.5" />}
+              {state.settings.mascotVoice ? <Volume2 className="w-3.5 h-3.5 text-zinc-950" /> : <VolumeX className="w-3.5 h-3.5" />}
             </button>
           </div>
 
@@ -251,9 +245,9 @@ export const StudioApp: React.FC = () => {
             disabled={isRunning || !promptInput.trim()}
             onClick={() => sendPrompt()}
             aria-label="Send message"
-            className="h-9 w-9 rounded-full bg-white hover:bg-zinc-200 disabled:bg-zinc-800 disabled:text-zinc-600 text-black flex items-center justify-center transition shrink-0"
+            className="h-9 w-9 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition shrink-0"
           >
-            <ArrowUp className="w-4 h-4 stroke-[2.5]" />
+            <ArrowUp className="w-4 h-4 stroke-[2.25]" />
           </button>
         </div>
       </div>
@@ -261,43 +255,43 @@ export const StudioApp: React.FC = () => {
   );
 
   return (
-    <div className="h-full flex bg-black text-zinc-100 overflow-hidden">
-      {/* SLIM OBSIDIAN LEFT SIDEBAR */}
+    <div className="h-full flex bg-white text-zinc-950 overflow-hidden">
+      {/* SOFT ALABASTER LEFT RAIL */}
       {sidebarOpen && (
-        <aside className="w-[248px] shrink-0 border-r border-white/[0.07] bg-[#09090b] flex flex-col">
-          {/* Drag spacer for macOS traffic lights */}
-          <div className={`h-12 shrink-0 flex items-center justify-between px-3.5 app-drag ${isMac ? 'pl-20' : ''}`}>
-            <span className="text-[13px] font-semibold tracking-tight text-white">Nimbus</span>
+        <aside className="w-[252px] shrink-0 border-r border-zinc-200/80 bg-[#f7f7f8] flex flex-col">
+          {/* Drag header leaving room for macOS traffic lights */}
+          <div className={`h-13 shrink-0 flex items-center justify-between px-3.5 app-drag ${isMac ? 'pl-20' : ''}`}>
+            <span className="text-[13.5px] font-semibold tracking-tight text-zinc-950">Nimbus</span>
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
-              className="app-no-drag p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.06] transition"
+              className="app-no-drag p-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70 transition"
               title="Hide sidebar"
             >
-              <PanelLeft className="w-4 h-4" />
+              <PanelLeft className="w-4 h-4 stroke-[1.75]" />
             </button>
           </div>
 
-          {/* Primary New Thread Pill (Grok-style) */}
+          {/* Primary New Thread Button */}
           <div className="px-3 pb-3">
             <button
               type="button"
               onClick={() => window.nimbus?.createThread(activeProject.id, 'New Thread')}
-              className="w-full flex items-center justify-center gap-2 rounded-full border border-white/[0.11] bg-white/[0.04] hover:bg-white/[0.09] py-2 text-xs font-medium text-white transition"
+              className="w-full flex items-center justify-center gap-2 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 py-2 text-xs font-medium text-zinc-900 shadow-xs transition"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5 stroke-[2]" />
               New Thread
             </button>
           </div>
 
           {/* Workspace-Free Projects */}
-          <div className="px-3 pb-3 border-b border-white/[0.06] space-y-1">
+          <div className="px-3 pb-3 border-b border-zinc-200/70 space-y-1">
             <div className="flex items-center justify-between px-2 py-1">
-              <span className="text-[10.5px] font-medium uppercase tracking-wider text-zinc-500">Projects</span>
+              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">Projects</span>
               <button
                 type="button"
                 onClick={() => setNewProjectOpen(true)}
-                className="p-0.5 rounded text-zinc-500 hover:text-white transition"
+                className="p-0.5 rounded text-zinc-400 hover:text-zinc-900 transition"
                 title="New Project"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -313,13 +307,11 @@ export const StudioApp: React.FC = () => {
                     onClick={() => window.nimbus?.setActive(p.id)}
                     className={`w-full flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] transition ${
                       active
-                        ? 'bg-white/[0.09] text-white font-medium'
-                        : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                        ? 'bg-zinc-200/80 text-zinc-950 font-medium'
+                        : 'text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-950'
                     }`}
                   >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${active ? 'bg-white' : 'bg-zinc-600'}`}
-                    />
+                    <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${active ? 'bg-zinc-950' : 'bg-zinc-400'}`} />
                     <span className="truncate flex-1">{p.name}</span>
                   </button>
                 );
@@ -329,7 +321,7 @@ export const StudioApp: React.FC = () => {
 
           {/* Threads List */}
           <div className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
-            <div className="px-2 pb-1 text-[10.5px] font-medium uppercase tracking-wider text-zinc-500">
+            <div className="px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
               Threads
             </div>
             {projectThreads.map((thr) => {
@@ -339,7 +331,9 @@ export const StudioApp: React.FC = () => {
                   key={thr.id}
                   onClick={() => window.nimbus?.setActive(activeProject.id, thr.id)}
                   className={`group flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[12.5px] cursor-pointer transition ${
-                    active ? 'bg-white/[0.08] text-white font-medium' : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200'
+                    active
+                      ? 'bg-white text-zinc-950 font-medium shadow-xs border border-zinc-200/70'
+                      : 'text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-950 border border-transparent'
                   }`}
                 >
                   <span className="truncate">{thr.title}</span>
@@ -349,7 +343,7 @@ export const StudioApp: React.FC = () => {
                       e.stopPropagation();
                       window.nimbus?.deleteThread(thr.id);
                     }}
-                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-zinc-500 hover:text-rose-400 transition"
+                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-zinc-400 hover:text-rose-600 transition"
                     title="Delete thread"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -360,16 +354,16 @@ export const StudioApp: React.FC = () => {
           </div>
 
           {/* Minimal Footer */}
-          <div className="border-t border-white/[0.07] p-3 flex items-center justify-between gap-2">
+          <div className="border-t border-zinc-200/80 p-3 flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={handleRegisterAntigravity}
-              className="flex items-center gap-2 text-xs text-zinc-400 hover:text-white transition truncate"
+              className="flex items-center gap-2 text-xs font-medium text-zinc-600 hover:text-zinc-950 transition truncate"
               title="Antigravity Pro MCP sync"
             >
               <span
                 className={`h-2 w-2 rounded-full shrink-0 ${
-                  antigravity?.mcpRegistered ? 'bg-emerald-400' : 'bg-amber-400'
+                  antigravity?.mcpRegistered ? 'bg-emerald-500' : 'bg-amber-500'
                 }`}
               />
               <span className="truncate">Antigravity Pro</span>
@@ -377,39 +371,38 @@ export const StudioApp: React.FC = () => {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.07] transition"
+              className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70 transition"
               title="Settings"
             >
-              <Settings className="w-4 h-4" />
+              <Settings className="w-4 h-4 stroke-[1.75]" />
             </button>
           </div>
         </aside>
       )}
 
-      {/* MAIN GROK CANVAS */}
-      <div className="flex-1 flex flex-col min-w-0 relative">
-        {/* Ultra-minimal Header */}
+      {/* PURE WHITE MAIN CANVAS */}
+      <div className="flex-1 flex flex-col min-w-0 relative bg-white">
+        {/* Clean Minimal Header */}
         <header
-          className={`h-12 shrink-0 flex items-center justify-between px-4 app-drag ${
+          className={`h-13 shrink-0 flex items-center justify-between px-4 border-b border-zinc-100 app-drag ${
             !sidebarOpen && isMac ? 'pl-20' : ''
           } ${!isMac ? 'pr-36' : ''}`}
         >
-          <div className="flex items-center gap-2.5 app-no-drag min-w-0">
+          <div className="flex items-center gap-2 app-no-drag min-w-0">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.06] transition"
+                className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition"
               >
-                <PanelLeft className="w-4 h-4" />
+                <PanelLeft className="w-4 h-4 stroke-[1.75]" />
               </button>
             )}
-            <span className="text-xs font-medium text-zinc-300 truncate">{activeProject.name}</span>
-            <span className="text-zinc-700">/</span>
+            <span className="text-xs font-medium text-zinc-800 truncate">{activeProject.name}</span>
+            <span className="text-zinc-300">/</span>
             <span className="text-xs text-zinc-500 truncate max-w-[200px]">{activeThread?.title}</span>
           </div>
 
-          {/* Clean Right Toolbar — opens collapsible IDE Drawer on demand */}
           <div className="flex items-center gap-1 app-no-drag">
             {[
               { id: 'mcp' as InspectorTab, label: `MCP ${mcp.totalTools}`, icon: Plug },
@@ -426,75 +419,75 @@ export const StudioApp: React.FC = () => {
                   onClick={() => toggleDrawer(item.id)}
                   className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition ${
                     open
-                      ? 'bg-white text-black'
-                      : 'text-zinc-400 hover:text-white hover:bg-white/[0.07]'
+                      ? 'bg-zinc-950 text-white'
+                      : 'text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5 stroke-[1.75]" />
                   <span className="hidden md:inline">{item.label}</span>
                 </button>
               );
             })}
 
-            <div className="mx-1 h-4 w-px bg-white/[0.09]" />
+            <div className="mx-1 h-4 w-px bg-zinc-200" />
 
             <button
               type="button"
               onClick={() => window.nimbus?.toggleMascot()}
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium border transition ${
                 state.settings.mascotVisible
-                  ? 'border-white/25 bg-white/[0.08] text-white'
-                  : 'border-transparent text-zinc-500 hover:text-white hover:bg-white/[0.06]'
+                  ? 'border-zinc-300 bg-zinc-100 text-zinc-950'
+                  : 'border-transparent text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100'
               }`}
               title="Show/Hide Floating Cloud Mascot"
             >
-              <Cloud className="w-3.5 h-3.5" />
+              <Cloud className="w-3.5 h-3.5 stroke-[1.75]" />
               <span className="hidden sm:inline">Mascot</span>
             </button>
           </div>
         </header>
 
-        {/* Quiet Toast */}
+        {/* Quiet Light Toast */}
         {toast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 rounded-full border border-white/[0.14] bg-[#141417] px-4 py-1.5 text-xs text-white shadow-2xl">
+          <div className="fixed top-15 left-1/2 -translate-x-1/2 z-50 rounded-full border border-zinc-200 bg-zinc-950 px-4 py-1.5 text-xs font-medium text-white shadow-xl">
             {toast}
           </div>
         )}
 
         {/* Smart Guard Approval Strip */}
         {pendingApprovals.length > 0 && (
-          <div className="shrink-0 px-6 pt-2 space-y-2 max-w-3xl mx-auto w-full">
+          <div className="shrink-0 px-6 pt-3 space-y-2 max-w-[720px] mx-auto w-full">
             {pendingApprovals.map((apr) => (
               <div
                 key={apr.id}
-                className="rounded-2xl border border-amber-400/35 bg-[#15120a] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                className="rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
               >
                 <div className="min-w-0 space-y-0.5">
-                  <div className="text-xs font-medium text-amber-200 flex items-center gap-2">
-                    <Shield className="w-3.5 h-3.5 text-amber-400" />
-                    Approve <code className="font-mono text-white">{apr.toolName}</code>
+                  <div className="text-xs font-semibold text-amber-950 flex items-center gap-2">
+                    <Shield className="w-3.5 h-3.5 text-amber-600" />
+                    Approve <code className="font-mono text-zinc-950">{apr.toolName}</code>
                   </div>
-                  <pre className="text-[11px] font-mono text-zinc-400 truncate max-w-md">{JSON.stringify(apr.args)}</pre>
+                  <pre className="text-[11px] font-mono text-amber-900/75 truncate max-w-md">{JSON.stringify(apr.args)}</pre>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow')}
-                    className="inline-flex items-center gap-1 rounded-full bg-white hover:bg-zinc-200 px-3 py-1 text-xs font-semibold text-black"
+                    className="inline-flex items-center gap-1 rounded-full bg-zinc-950 hover:bg-zinc-800 px-3 py-1 text-xs font-semibold text-white"
                   >
                     <Check className="w-3 h-3" /> Allow
                   </button>
                   <button
                     type="button"
                     onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow_session')}
-                    className="rounded-full border border-white/[0.15] px-3 py-1 text-xs text-zinc-200 hover:bg-white/[0.08]"
+                    className="rounded-full border border-zinc-300 bg-white px-3 py-1 text-xs font-medium text-zinc-800 hover:bg-zinc-100"
                   >
                     Always
                   </button>
                   <button
                     type="button"
                     onClick={() => window.nimbus?.resolveApproval(apr.id, 'deny')}
-                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/30 px-2.5 py-1 text-xs text-rose-300 hover:bg-rose-500/10"
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50"
                   >
                     <X className="w-3 h-3" /> Deny
                   </button>
@@ -504,11 +497,11 @@ export const StudioApp: React.FC = () => {
           </div>
         )}
 
-        {/* EMPTY HERO STATE (Signature Grok Centered Composer) */}
+        {/* CENTERED WHITE HERO STATE */}
         {isEmptyHero ? (
           <div className="flex-1 flex flex-col items-center justify-center px-6 pb-16">
-            <CloudMascotAvatar mood={mascotState.mood} size={74} className="mb-4" />
-            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white mb-7 text-center">
+            <CloudMascotAvatar mood={mascotState.mood} size={92} className="mb-3" />
+            <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-zinc-950 mb-7 text-center">
               What should Nimbus handle?
             </h1>
 
@@ -520,7 +513,7 @@ export const StudioApp: React.FC = () => {
                   key={c.label}
                   type="button"
                   onClick={() => sendPrompt(c.prompt)}
-                  className="rounded-full border border-white/[0.09] bg-white/[0.03] hover:bg-white/[0.09] px-3.5 py-1.5 text-xs text-zinc-300 hover:text-white transition"
+                  className="rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 hover:border-zinc-300 px-3.5 py-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-950 transition"
                 >
                   {c.label}
                 </button>
@@ -531,16 +524,16 @@ export const StudioApp: React.FC = () => {
           <>
             {/* EDITORIAL THREAD STREAM */}
             <div className="flex-1 overflow-y-auto px-6 py-6">
-              <div className="max-w-3xl mx-auto space-y-7">
+              <div className="max-w-[720px] mx-auto space-y-7">
                 {messages.map((msg) => (
                   <div key={msg.id} className={msg.role === 'user' ? 'flex justify-end' : 'flex gap-3.5 items-start'}>
                     {msg.role === 'assistant' && (
                       <div className="mt-0.5 shrink-0">
-                        <CloudMascotAvatar mood="idle" size={28} />
+                        <CloudMascotAvatar mood="idle" size={32} />
                       </div>
                     )}
                     {msg.role === 'user' ? (
-                      <div className="max-w-[78%] rounded-3xl bg-[#18181b] border border-white/[0.08] px-4 py-2.5 text-[14.5px] leading-relaxed text-white">
+                      <div className="max-w-[78%] rounded-3xl bg-zinc-100 px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-950">
                         {msg.content}
                       </div>
                     ) : (
@@ -555,10 +548,10 @@ export const StudioApp: React.FC = () => {
                 {isRunning && liveTrace && (
                   <div className="flex gap-3.5 items-start">
                     <div className="mt-0.5 shrink-0">
-                      <CloudMascotAvatar mood={mascotState.mood} size={28} />
+                      <CloudMascotAvatar mood={mascotState.mood} size={32} />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-xs font-medium text-zinc-400">{mascotState.statusText}</div>
+                      <div className="text-xs font-medium text-zinc-500">{mascotState.statusText}</div>
                       <OrchestrationCard trace={liveTrace} live />
                     </div>
                   </div>
@@ -567,8 +560,8 @@ export const StudioApp: React.FC = () => {
               </div>
             </div>
 
-            {/* PINNED BOTTOM GROK COMPOSER */}
-            <div className="shrink-0 px-6 pb-5 pt-2 bg-gradient-to-t from-black via-black to-transparent">
+            {/* PINNED BOTTOM COMPOSER */}
+            <div className="shrink-0 px-6 pb-5 pt-2 bg-gradient-to-t from-white via-white to-transparent">
               {ComposerBox}
             </div>
           </>
@@ -606,7 +599,7 @@ export const StudioApp: React.FC = () => {
         />
       )}
 
-      {/* Modals */}
+      {/* White Sheet Modals */}
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

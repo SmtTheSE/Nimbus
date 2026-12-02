@@ -146,9 +146,9 @@ export const RightInspector: React.FC<Props> = ({
   const allTools = mcp.servers.flatMap((s) => s.tools || []);
 
   return (
-    <aside className="w-[370px] shrink-0 border-l border-white/[0.08] bg-[#09090b] flex flex-col h-full">
+    <aside className="w-[372px] shrink-0 border-l border-zinc-200/80 bg-[#fafafa] flex flex-col h-full">
       {/* Drawer Header */}
-      <div className="flex items-center justify-between border-b border-white/[0.08] px-3 py-2">
+      <div className="flex items-center justify-between border-b border-zinc-200/80 px-3 py-2.5 bg-white">
         <div className="flex items-center gap-1">
           {[
             { id: 'mcp', label: `MCP (${mcp.totalTools})` },
@@ -160,10 +160,10 @@ export const RightInspector: React.FC<Props> = ({
               key={t.id}
               type="button"
               onClick={() => onTabChange(t.id as InspectorTab)}
-              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+              className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
                 activeTab === t.id
-                  ? 'bg-white text-black'
-                  : 'text-zinc-400 hover:text-white hover:bg-white/[0.06]'
+                  ? 'bg-zinc-950 text-white'
+                  : 'text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100'
               }`}
             >
               {t.label}
@@ -174,7 +174,7 @@ export const RightInspector: React.FC<Props> = ({
           type="button"
           onClick={onClose}
           title="Close drawer"
-          className="p-1.5 rounded-lg text-zinc-500 hover:text-white hover:bg-white/[0.06] transition"
+          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-950 hover:bg-zinc-100 transition"
         >
           <X className="w-3.5 h-3.5" />
         </button>
@@ -183,24 +183,23 @@ export const RightInspector: React.FC<Props> = ({
       <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
         {activeTab === 'mcp' && (
           <>
-            {/* Antigravity Pro Sync */}
-            <div className="rounded-2xl border border-white/[0.09] bg-[#111113] p-3.5 space-y-2.5">
+            <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2.5 shadow-xs">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-white">Antigravity Pro MCP</span>
+                <span className="text-xs font-semibold text-zinc-950">Antigravity Pro MCP</span>
                 {antigravity?.mcpRegistered && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600">
                     <Check className="w-3 h-3" /> Synced
                   </span>
                 )}
               </div>
-              <p className="text-[11.5px] text-zinc-400 leading-relaxed">
+              <p className="text-[11.5px] text-zinc-500 leading-relaxed">
                 Expose all 24 macOS &amp; Windows OS control tools directly inside your Antigravity Pro account.
               </p>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
                   onClick={onRegisterAntigravity}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-white hover:bg-zinc-200 px-3 py-1.5 text-[11px] font-semibold text-black transition"
+                  className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 px-3 py-1.5 text-[11px] font-semibold text-white transition"
                 >
                   <Plug className="w-3 h-3" />
                   {antigravity?.mcpRegistered ? 'Re-sync Pro MCP' : 'Connect to Pro'}
@@ -208,14 +207,14 @@ export const RightInspector: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => onImportMcp('antigravity')}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.03] hover:bg-white/[0.08] px-2.5 py-1.5 text-[11px] text-zinc-300 transition"
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 transition"
                 >
                   <Download className="w-3 h-3" /> Import AGY
                 </button>
                 <button
                   type="button"
                   onClick={() => onImportMcp('claude')}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] bg-white/[0.03] hover:bg-white/[0.08] px-2.5 py-1.5 text-[11px] text-zinc-300 transition"
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-2.5 py-1.5 text-[11px] font-medium text-zinc-700 transition"
                 >
                   <Download className="w-3 h-3" /> Import Claude
                 </button>
@@ -223,13 +222,13 @@ export const RightInspector: React.FC<Props> = ({
             </div>
 
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                 Servers ({mcp.servers.length})
               </span>
               <button
                 type="button"
                 onClick={onOpenAddMcp}
-                className="inline-flex items-center gap-1 rounded-full border border-white/[0.1] hover:bg-white/[0.07] px-2.5 py-1 text-[11px] text-zinc-200 transition"
+                className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-800 transition"
               >
                 <Plus className="w-3 h-3" /> Add Server
               </button>
@@ -237,27 +236,27 @@ export const RightInspector: React.FC<Props> = ({
 
             <div className="space-y-2">
               {mcp.servers.map((srv) => (
-                <div key={srv.id} className="rounded-xl border border-white/[0.08] bg-[#111113] p-3 space-y-1.5">
+                <div key={srv.id} className="rounded-xl border border-zinc-200 bg-white p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span
                         className={`h-2 w-2 rounded-full shrink-0 ${
                           srv.status === 'connected'
-                            ? 'bg-emerald-400'
+                            ? 'bg-emerald-500'
                             : srv.status === 'connecting'
                               ? 'bg-zinc-400 animate-pulse'
                               : srv.status === 'error'
-                                ? 'bg-rose-400'
-                                : 'bg-zinc-600'
+                                ? 'bg-rose-500'
+                                : 'bg-zinc-300'
                         }`}
                       />
-                      <span className="text-xs font-medium text-white truncate">{srv.name}</span>
+                      <span className="text-xs font-semibold text-zinc-900 truncate">{srv.name}</span>
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
                         onClick={() => onReconnectServer(srv.id)}
-                        className="p-1 rounded hover:bg-white/[0.07] text-zinc-500 hover:text-white"
+                        className="p-1 rounded hover:bg-zinc-100 text-zinc-400 hover:text-zinc-900"
                       >
                         <RefreshCw className="w-3 h-3" />
                       </button>
@@ -265,7 +264,7 @@ export const RightInspector: React.FC<Props> = ({
                         <button
                           type="button"
                           onClick={() => onRemoveServer(srv.id)}
-                          className="p-1 rounded hover:bg-white/[0.07] text-zinc-500 hover:text-rose-400"
+                          className="p-1 rounded hover:bg-rose-50 text-zinc-400 hover:text-rose-600"
                         >
                           <Trash2 className="w-3 h-3" />
                         </button>
@@ -274,7 +273,7 @@ export const RightInspector: React.FC<Props> = ({
                         type="checkbox"
                         checked={srv.enabled}
                         onChange={(e) => onToggleServer(srv.id, e.target.checked)}
-                        className="accent-white cursor-pointer"
+                        className="accent-zinc-950 cursor-pointer"
                       />
                     </div>
                   </div>
@@ -284,14 +283,14 @@ export const RightInspector: React.FC<Props> = ({
                       {srv.status} · {srv.toolCount} tools
                     </span>
                   </div>
-                  {srv.error && <div className="text-[11px] text-rose-400 font-mono break-all">{srv.error}</div>}
+                  {srv.error && <div className="text-[11px] text-rose-600 font-mono break-all">{srv.error}</div>}
                 </div>
               ))}
             </div>
 
-            {/* Direct MCP Tool Runner */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 space-y-2.5">
-              <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+            {/* Direct MCP Tool Console */}
+            <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2.5">
+              <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                 Tool Console ({allTools.length})
               </div>
               <select
@@ -302,7 +301,7 @@ export const RightInspector: React.FC<Props> = ({
                   setToolArgsJson('{}');
                   setToolOutput(null);
                 }}
-                className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-2 text-xs text-zinc-200 focus:outline-none"
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-900 focus:outline-none"
               >
                 <option value="">Choose an MCP tool…</option>
                 {allTools.map((t) => (
@@ -314,24 +313,24 @@ export const RightInspector: React.FC<Props> = ({
 
               {selectedTool && (
                 <>
-                  <p className="text-[11px] text-zinc-400 leading-relaxed">{selectedTool.description}</p>
+                  <p className="text-[11px] text-zinc-500 leading-relaxed">{selectedTool.description}</p>
                   <textarea
                     value={toolArgsJson}
                     onChange={(e) => setToolArgsJson(e.target.value)}
                     rows={3}
-                    className="w-full rounded-xl border border-white/[0.1] bg-black p-2.5 font-mono text-[11px] text-zinc-200 focus:outline-none"
+                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 font-mono text-[11px] text-zinc-900 focus:outline-none"
                   />
                   <button
                     type="button"
                     disabled={toolBusy}
                     onClick={runDirectTool}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-white hover:bg-zinc-200 disabled:opacity-40 py-2 text-xs font-semibold text-black transition"
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:opacity-40 py-2 text-xs font-semibold text-white transition"
                   >
                     <Play className="w-3 h-3" />
                     {toolBusy ? 'Running…' : `Run ${selectedTool.name}`}
                   </button>
                   {toolOutput && (
-                    <pre className="max-h-48 overflow-auto rounded-xl border border-white/[0.08] bg-black p-2.5 font-mono text-[11px] text-zinc-300 whitespace-pre-wrap">
+                    <pre className="max-h-48 overflow-auto rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 font-mono text-[11px] text-zinc-800 whitespace-pre-wrap">
                       {toolOutput}
                     </pre>
                   )}
@@ -343,7 +342,7 @@ export const RightInspector: React.FC<Props> = ({
 
         {activeTab === 'explorer' && (
           <div className="space-y-3">
-            <div className="text-[11.5px] text-zinc-400">
+            <div className="text-[11.5px] text-zinc-500">
               Browse &amp; edit anywhere on disk — no locked workspace path.
             </div>
             <div className="flex gap-1.5">
@@ -351,12 +350,12 @@ export const RightInspector: React.FC<Props> = ({
                 value={currentDir}
                 onChange={(e) => setCurrentDir(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && loadDirectory(currentDir)}
-                className="flex-1 rounded-xl border border-white/[0.1] bg-black px-3 py-1.5 font-mono text-[11px] text-zinc-200 focus:outline-none"
+                className="flex-1 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[11px] text-zinc-900 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => loadDirectory(currentDir)}
-                className="rounded-xl bg-white hover:bg-zinc-200 px-3 text-xs font-semibold text-black"
+                className="rounded-xl bg-zinc-950 hover:bg-zinc-800 px-3 text-xs font-semibold text-white"
               >
                 Go
               </button>
@@ -367,37 +366,37 @@ export const RightInspector: React.FC<Props> = ({
                   key={p}
                   type="button"
                   onClick={() => loadDirectory(p)}
-                  className="rounded-full border border-white/[0.08] bg-white/[0.03] hover:bg-white/[0.08] px-2.5 py-0.5 font-mono text-[10px] text-zinc-300"
+                  className="rounded-full border border-zinc-200 bg-white hover:bg-zinc-100 px-2.5 py-0.5 font-mono text-[10px] text-zinc-700"
                 >
                   {p}
                 </button>
               ))}
             </div>
-            {fsStatus && <div className="text-[10px] font-mono text-zinc-500">{fsStatus}</div>}
+            {fsStatus && <div className="text-[10px] font-mono text-zinc-400">{fsStatus}</div>}
 
             {openFile ? (
-              <div className="rounded-2xl border border-white/[0.1] bg-black overflow-hidden">
-                <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-3 py-2 bg-[#111113]">
-                  <span className="font-mono text-[10.5px] text-zinc-300 truncate">{openFile.filePath}</span>
+              <div className="rounded-2xl border border-zinc-200 bg-white overflow-hidden">
+                <div className="flex items-center justify-between gap-2 border-b border-zinc-200 px-3 py-2 bg-zinc-50">
+                  <span className="font-mono text-[10.5px] text-zinc-700 truncate">{openFile.filePath}</span>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
                       onClick={() => onCallTool('nimbus-os-control', 'os_reveal_file', { targetPath: openFile.filePath })}
-                      className="p-1 rounded hover:bg-white/[0.08] text-zinc-400 hover:text-white"
+                      className="p-1 rounded hover:bg-zinc-200 text-zinc-500 hover:text-zinc-950"
                     >
                       <ExternalLink className="w-3 h-3" />
                     </button>
                     <button
                       type="button"
                       onClick={saveOpenFile}
-                      className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 text-[10px] font-semibold text-black"
+                      className="inline-flex items-center gap-1 rounded-full bg-zinc-950 px-2.5 py-0.5 text-[10px] font-semibold text-white"
                     >
                       <Save className="w-3 h-3" /> Save
                     </button>
                     <button
                       type="button"
                       onClick={() => setOpenFile(null)}
-                      className="rounded-full border border-white/[0.1] px-2 py-0.5 text-[10px] text-zinc-300"
+                      className="rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[10px] text-zinc-700"
                     >
                       Close
                     </button>
@@ -408,7 +407,7 @@ export const RightInspector: React.FC<Props> = ({
                   onChange={(e) => setOpenFile({ ...openFile, content: e.target.value, dirty: true })}
                   rows={18}
                   spellCheck={false}
-                  className="w-full bg-transparent p-3 font-mono text-[11px] leading-relaxed text-zinc-200 focus:outline-none"
+                  className="w-full bg-transparent p-3 font-mono text-[11px] leading-relaxed text-zinc-900 focus:outline-none"
                 />
               </div>
             ) : (
@@ -418,18 +417,18 @@ export const RightInspector: React.FC<Props> = ({
                     key={item.path}
                     type="button"
                     onClick={() => (item.type === 'directory' ? loadDirectory(item.path) : openFileItem(item.path))}
-                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-white/[0.06] transition"
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-zinc-200/60 transition"
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       {item.type === 'directory' ? (
-                        <Folder className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                        <Folder className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
                       ) : (
-                        <FileCode2 className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                        <FileCode2 className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                       )}
-                      <span className="truncate text-zinc-200">{item.name}</span>
+                      <span className="truncate text-zinc-800">{item.name}</span>
                     </span>
                     {item.type === 'file' && (
-                      <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                      <span className="text-[10px] font-mono text-zinc-400 shrink-0">
                         {item.size > 1024 ? `${(item.size / 1024).toFixed(1)}K` : `${item.size}B`}
                       </span>
                     )}
@@ -442,11 +441,11 @@ export const RightInspector: React.FC<Props> = ({
 
         {activeTab === 'agents' && (
           <div className="space-y-3">
-            <div className="rounded-2xl border border-white/[0.09] bg-[#111113] p-3.5 flex items-center gap-3">
-              <CloudMascotAvatar mood={mascotState.mood} size={58} className="shrink-0" />
+            <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 flex items-center gap-3">
+              <CloudMascotAvatar mood={mascotState.mood} size={62} className="shrink-0" />
               <div className="min-w-0">
-                <div className="text-xs font-semibold text-white">Nimbus Live Status</div>
-                <div className="text-xs text-zinc-400 truncate mt-0.5">{mascotState.statusText}</div>
+                <div className="text-xs font-semibold text-zinc-950">Nimbus Live Status</div>
+                <div className="text-xs text-zinc-500 truncate mt-0.5">{mascotState.statusText}</div>
               </div>
             </div>
 
@@ -457,23 +456,23 @@ export const RightInspector: React.FC<Props> = ({
                   <div
                     key={ag.id}
                     className={`rounded-xl border p-3 transition ${
-                      isActive ? 'border-white/40 bg-white/[0.07]' : 'border-white/[0.07] bg-[#111113]'
+                      isActive ? 'border-zinc-900 bg-white shadow-xs' : 'border-zinc-200 bg-white'
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <div>
-                        <div className="text-xs font-semibold text-white">{ag.name}</div>
+                        <div className="text-xs font-semibold text-zinc-950">{ag.name}</div>
                         <div className="text-[11px] text-zinc-500">{ag.role}</div>
                       </div>
                       <span
                         className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
-                          isActive ? 'bg-white text-black font-semibold' : 'bg-white/[0.06] text-zinc-400'
+                          isActive ? 'bg-zinc-950 text-white font-semibold' : 'bg-zinc-100 text-zinc-500'
                         }`}
                       >
                         {isActive ? 'ACTIVE' : 'STANDBY'}
                       </span>
                     </div>
-                    <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">{ag.description}</p>
+                    <p className="mt-1.5 text-[11px] text-zinc-500 leading-relaxed">{ag.description}</p>
                   </div>
                 );
               })}
@@ -483,29 +482,29 @@ export const RightInspector: React.FC<Props> = ({
 
         {activeTab === 'brain' && (
           <div className="space-y-3.5">
-            <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 space-y-2.5">
-              <div className="text-xs font-semibold text-white">{project.name} — Instructions</div>
+            <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2.5">
+              <div className="text-xs font-semibold text-zinc-950">{project.name} — Instructions</div>
               <textarea
                 value={instructionsDraft}
                 onChange={(e) => setInstructionsDraft(e.target.value)}
                 rows={4}
-                className="w-full rounded-xl border border-white/[0.1] bg-black p-2.5 text-xs text-zinc-200 focus:outline-none"
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 text-xs text-zinc-900 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => onUpdateProject({ instructions: instructionsDraft })}
-                className="rounded-full bg-white hover:bg-zinc-200 px-3.5 py-1.5 text-xs font-semibold text-black"
+                className="rounded-full bg-zinc-950 hover:bg-zinc-800 px-3.5 py-1.5 text-xs font-semibold text-white"
               >
                 Save Instructions
               </button>
             </div>
 
-            <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 space-y-2.5">
-              <div className="text-xs font-semibold text-white">Knowledge Notes</div>
+            <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2.5">
+              <div className="text-xs font-semibold text-zinc-950">Knowledge Notes</div>
               {(project.knowledgeNotes || []).map((n) => (
-                <div key={n.id} className="rounded-xl border border-white/[0.07] bg-black p-2.5 text-xs space-y-1">
+                <div key={n.id} className="rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 text-xs space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-medium text-white">{n.title}</span>
+                    <span className="font-semibold text-zinc-900">{n.title}</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -513,26 +512,26 @@ export const RightInspector: React.FC<Props> = ({
                           knowledgeNotes: project.knowledgeNotes.filter((x) => x.id !== n.id),
                         })
                       }
-                      className="text-zinc-500 hover:text-rose-400"
+                      className="text-zinc-400 hover:text-rose-600"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
                   </div>
-                  <p className="text-[11px] text-zinc-400">{n.content}</p>
+                  <p className="text-[11px] text-zinc-600">{n.content}</p>
                 </div>
               ))}
               <input
                 value={noteTitle}
                 onChange={(e) => setNoteTitle(e.target.value)}
                 placeholder="Note title"
-                className="w-full rounded-xl border border-white/[0.1] bg-black px-3 py-1.5 text-xs text-zinc-200 focus:outline-none"
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-3 py-1.5 text-xs text-zinc-900 focus:outline-none"
               />
               <textarea
                 value={noteContent}
                 onChange={(e) => setNoteContent(e.target.value)}
                 rows={2}
                 placeholder="Shared project context…"
-                className="w-full rounded-xl border border-white/[0.1] bg-black p-2.5 text-xs text-zinc-200 focus:outline-none"
+                className="w-full rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 text-xs text-zinc-900 focus:outline-none"
               />
               <button
                 type="button"
@@ -547,20 +546,20 @@ export const RightInspector: React.FC<Props> = ({
                   setNoteTitle('');
                   setNoteContent('');
                 }}
-                className="rounded-full border border-white/[0.12] hover:bg-white/[0.07] px-3 py-1 text-xs text-zinc-200"
+                className="rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-800"
               >
                 + Add Note
               </button>
             </div>
 
-            <div className="rounded-2xl border border-white/[0.08] bg-[#111113] p-3.5 space-y-2">
-              <div className="text-xs font-semibold text-white">Optional Pinned Paths</div>
+            <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2">
+              <div className="text-xs font-semibold text-zinc-950">Optional Pinned Paths</div>
               <div className="flex gap-1.5">
                 <input
                   value={pinPathDraft}
                   onChange={(e) => setPinPathDraft(e.target.value)}
                   placeholder="Optional path, e.g. ~/Projects"
-                  className="flex-1 rounded-xl border border-white/[0.1] bg-black px-2.5 py-1.5 font-mono text-[11px] text-zinc-200 focus:outline-none"
+                  className="flex-1 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[11px] text-zinc-900 focus:outline-none"
                 />
                 <button
                   type="button"
@@ -569,18 +568,18 @@ export const RightInspector: React.FC<Props> = ({
                     onUpdateProject({ pinnedPaths: [...(project.pinnedPaths || []), pinPathDraft.trim()] });
                     setPinPathDraft('');
                   }}
-                  className="rounded-xl border border-white/[0.12] hover:bg-white/[0.08] px-3 text-xs text-zinc-200"
+                  className="rounded-xl border border-zinc-200 bg-white hover:bg-zinc-50 px-3 text-xs font-medium text-zinc-800"
                 >
                   Pin
                 </button>
               </div>
               {(project.pinnedPaths || []).map((p) => (
-                <div key={p} className="flex items-center justify-between text-[11px] font-mono text-zinc-300 bg-black px-2.5 py-1.5 rounded-lg">
+                <div key={p} className="flex items-center justify-between text-[11px] font-mono text-zinc-700 bg-zinc-50 border border-zinc-200/70 px-2.5 py-1.5 rounded-lg">
                   <span className="truncate">{p}</span>
                   <button
                     type="button"
                     onClick={() => onUpdateProject({ pinnedPaths: project.pinnedPaths.filter((x) => x !== p) })}
-                    className="text-zinc-500 hover:text-rose-400"
+                    className="text-zinc-400 hover:text-rose-600"
                   >
                     ✕
                   </button>

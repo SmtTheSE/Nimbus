@@ -53,15 +53,15 @@ function createStudioWindow() {
     minWidth: 1020,
     minHeight: 660,
     title: 'Nimbus',
-    backgroundColor: '#000000',
+    backgroundColor: '#ffffff',
     show: false,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     ...(isMac
       ? { trafficLightPosition: { x: 14, y: 16 } }
       : {
           titleBarOverlay: {
-            color: '#000000',
-            symbolColor: '#a1a1aa',
+            color: '#ffffff',
+            symbolColor: '#18181b',
             height: 44,
           },
         }),

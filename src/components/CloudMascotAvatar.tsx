@@ -7,20 +7,20 @@ interface Props {
   className?: string;
 }
 
-const MOOD_COLORS: Record<MascotMood, { glow: string; ring: string; cheek: string; spark: string }> = {
-  idle: { glow: '#e4e4e7', ring: '#ffffff', cheek: '#f472b6', spark: '#38bdf8' },
-  listening: { glow: '#38bdf8', ring: '#38bdf8', cheek: '#fb7185', spark: '#7dd3fc' },
-  thinking: { glow: '#a1a1aa', ring: '#e4e4e7', cheek: '#f472b6', spark: '#ffffff' },
-  orchestrating: { glow: '#38bdf8', ring: '#ffffff', cheek: '#34d399', spark: '#38bdf8' },
-  approval: { glow: '#fbbf24', ring: '#f59e0b', cheek: '#fb923c', spark: '#fde68a' },
-  speaking: { glow: '#34d399', ring: '#10b981', cheek: '#f472b6', spark: '#6ee7b7' },
-  success: { glow: '#34d399', ring: '#10b981', cheek: '#f472b6', spark: '#a7f3d0' },
-  error: { glow: '#fb7185', ring: '#f43f5e', cheek: '#fda4af', spark: '#fecdd3' },
+const MOOD_COLORS: Record<MascotMood, { ring: string; cheek: string; spark: string }> = {
+  idle: { ring: '#09090b', cheek: '#f472b6', spark: '#0ea5e9' },
+  listening: { ring: '#0ea5e9', cheek: '#fb7185', spark: '#0284c7' },
+  thinking: { ring: '#18181b', cheek: '#f472b6', spark: '#6366f1' },
+  orchestrating: { ring: '#0ea5e9', cheek: '#10b981', spark: '#0ea5e9' },
+  approval: { ring: '#d97706', cheek: '#fb923c', spark: '#f59e0b' },
+  speaking: { ring: '#059669', cheek: '#f472b6', spark: '#10b981' },
+  success: { ring: '#059669', cheek: '#f472b6', spark: '#10b981' },
+  error: { ring: '#e11d48', cheek: '#fda4af', spark: '#f43f5e' },
 };
 
 /**
- * Expressive floating Nimbus Cloud Mascot — puffy luminous 3D cloud character
- * paired cleanly with the Grok obsidian interface.
+ * Expressive puffy Nimbus Cloud Mascot — crisp soft sky-alabaster volume & defined rim
+ * so it looks great on BOTH pure white Studio UI and any macOS/Windows wallpaper.
  */
 export const CloudMascotAvatar: React.FC<Props> = ({ mood = 'idle', size = 82, className = '' }) => {
   const uid = useId().replace(/:/g, '');
@@ -40,45 +40,37 @@ export const CloudMascotAvatar: React.FC<Props> = ({ mood = 'idle', size = 82, c
       aria-label={`Nimbus cloud mascot (${mood})`}
     >
       <defs>
-        <radialGradient id={`glow-${uid}`} cx="50%" cy="52%" r="50%">
-          <stop offset="0%" stopColor={palette.glow} stopOpacity="0.28" />
-          <stop offset="70%" stopColor={palette.glow} stopOpacity="0.06" />
-          <stop offset="100%" stopColor={palette.glow} stopOpacity="0" />
-        </radialGradient>
-        <linearGradient id={`cloud-${uid}`} x1="22" y1="22" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+        <linearGradient id={`cloud-${uid}`} x1="26" y1="24" x2="94" y2="90" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="58%" stopColor="#f4f4f5" />
-          <stop offset="100%" stopColor="#d4d4d8" />
+          <stop offset="60%" stopColor="#f4f8fc" />
+          <stop offset="100%" stopColor="#dde8f4" />
         </linearGradient>
-        <filter id={`shadow-${uid}`} x="-22%" y="-22%" width="144%" height="144%">
-          <feDropShadow dx="0" dy="8" stdDeviation="7" floodColor="#000000" floodOpacity="0.55" />
+        <filter id={`shadow-${uid}`} x="-24%" y="-24%" width="148%" height="148%">
+          <feDropShadow dx="0" dy="7" stdDeviation="6.5" floodColor="#0f172a" floodOpacity="0.16" />
         </filter>
       </defs>
 
-      {/* Soft ambient halo */}
-      <circle cx="60" cy="62" r="54" fill={`url(#glow-${uid})`} />
-
-      {/* Active telemetry ring when thinking/orchestrating/alert */}
+      {/* Active ring when busy/alert */}
       {(isBusy || isAlert) && (
         <circle
           cx="60"
           cy="62"
           r="46"
           stroke={palette.ring}
-          strokeWidth="1.8"
+          strokeWidth="1.75"
           strokeDasharray={isBusy ? '12 10' : undefined}
           strokeLinecap="round"
           className={isAlert ? 'animate-nimbus-ping' : 'animate-nimbus-spin'}
-          opacity="0.75"
+          opacity="0.65"
         />
       )}
 
-      {/* Orbiting MCP agent dots while orchestrating */}
+      {/* Orbiting satellites while orchestrating */}
       {isBusy && (
         <g className="animate-nimbus-spin">
-          <circle cx="60" cy="14" r="3.6" fill="#ffffff" />
-          <circle cx="106" cy="64" r="3" fill="#38bdf8" />
-          <circle cx="18" cy="76" r="3" fill="#34d399" />
+          <circle cx="60" cy="14" r="3.4" fill="#09090b" />
+          <circle cx="106" cy="64" r="2.8" fill="#0ea5e9" />
+          <circle cx="18" cy="76" r="2.8" fill="#10b981" />
         </g>
       )}
 
@@ -87,11 +79,11 @@ export const CloudMascotAvatar: React.FC<Props> = ({ mood = 'idle', size = 82, c
         <path
           d="M34 86H87C97.4934 86 106 77.9411 106 68C106 58.8 98.8 51.2 89.6 50.1C87.4 36.4 75.5 26 61.2 26C48.6 26 37.9 34 34 45.2C23.8 46.2 16 54.6 16 65C16 76.598 24.0589 86 34 86Z"
           fill={`url(#cloud-${uid})`}
-          stroke="rgba(255,255,255,0.95)"
-          strokeWidth="1.5"
+          stroke="#cbd5e1"
+          strokeWidth="1.6"
         />
 
-        {/* Little spark bolt on top */}
+        {/* Subtle spark bolt */}
         <path
           d="M62 16L58 24H63.5L60.5 31"
           stroke={palette.spark}
@@ -100,9 +92,9 @@ export const CloudMascotAvatar: React.FC<Props> = ({ mood = 'idle', size = 82, c
           strokeLinejoin="round"
         />
 
-        {/* Subtle rosy cheeks */}
-        <ellipse cx="38" cy="68" rx="5.2" ry="3.1" fill={palette.cheek} opacity="0.4" />
-        <ellipse cx="82" cy="68" rx="5.2" ry="3.1" fill={palette.cheek} opacity="0.4" />
+        {/* Soft cheeks */}
+        <ellipse cx="38" cy="68" rx="5.2" ry="3.1" fill={palette.cheek} opacity="0.34" />
+        <ellipse cx="82" cy="68" rx="5.2" ry="3.1" fill={palette.cheek} opacity="0.34" />
 
         {/* Expressive Eyes */}
         {isHappy ? (
