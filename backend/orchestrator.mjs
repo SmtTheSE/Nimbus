@@ -7,6 +7,7 @@ import {
   runNativeCliAgent,
   writeRuntimeMcpConfig,
   ensureGeminiCliMcpRegistered,
+  ensureGrokCliMcpRegistered,
 } from './cli-agent-runner.mjs';
 import { classifyToolRisk } from '../mcp-server/tool-risk.mjs';
 
@@ -212,7 +213,7 @@ export class NimbusOrchestrator extends EventEmitter {
         // Runs 100% INSIDE Nimbus with live streaming text, live MCP tool trace, and per-thread --resume!
         this.setMascotState({
           mood: 'orchestrating',
-          statusText: `${settings.provider.replace('cli-', '').toUpperCase()} Bot streaming…`,
+          statusText: 'Working on it…',
           activeAgent: AGENT_ROSTER[0],
         });
 
@@ -223,6 +224,8 @@ export class NimbusOrchestrator extends EventEmitter {
         );
         if (settings.provider === 'cli-gemini') {
           await ensureGeminiCliMcpRegistered(this.mcpHub.getBuiltinMcpPath());
+        } else if (settings.provider === 'cli-grok') {
+          await ensureGrokCliMcpRegistered(this.mcpHub.getBuiltinMcpPath());
         }
 
         const existingSessionId = thread.cliSessions?.[settings.provider] || null;

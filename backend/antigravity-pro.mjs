@@ -176,9 +176,10 @@ export async function runWithAntigravityPro({
   const lsAddress = lsAddressOverride || process.env.ANTIGRAVITY_LS_ADDRESS || '';
   const csrfToken = csrfTokenOverride || process.env.ANTIGRAVITY_CSRF_TOKEN || '';
 
-  const combinedPrompt = systemContext
-    ? `${prompt}\n\n(Context: ${systemContext.slice(0, 320)}. Reply concisely directly to the user.)`
-    : prompt;
+  const combinedPrompt =
+    `${prompt}\n\n` +
+    `(Respond in concise, natural human language like a personal assistant — no raw shell logs or technical narration. ` +
+    `${systemContext ? `Project context: ${systemContext.slice(0, 240)}` : ''})`;
 
   if (lsAddress && csrfToken) {
     const headers = {
@@ -191,9 +192,9 @@ export async function runWithAntigravityPro({
       method: 'POST',
       headers,
       body: JSON.stringify({
-        title: `[Nimbus] ${title}`.slice(0, 56),
+        title: `Nimbus · ${title}`.slice(0, 56),
         model: modelTier || 'flash_lite',
-        tags: ['nimbus-bg'],
+        tags: ['nimbus'],
         prompt: [{ text: combinedPrompt }],
       }),
     });
@@ -209,17 +210,7 @@ export async function runWithAntigravityPro({
       throw new Error('Antigravity ConversationService returned no conversation ID.');
     }
 
-    // Archive immediately so background Nimbus turns never clutter Antigravity's sidebar
-    if (autoArchive) {
-      fetch(`http://${lsAddress}/product.v1.ConversationService/UpdateConversation`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          conversationId: convId,
-          annotations: { archived: true },
-        }),
-      }).catch(() => {});
-    }
+    // Do NOT archive while running (so if Antigravity ever requires user action, it is not hidden!)
 
     let cancelled = false;
     if (typeof registerCancel === 'function') {

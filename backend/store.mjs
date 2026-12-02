@@ -40,7 +40,7 @@ export function createDefaultState() {
         openai: process.env.OPENAI_API_KEY || '',
       },
       ollamaBaseUrl: 'http://localhost:11434/v1',
-      safetyMode: 'smart', // 'smart' | 'auto' | 'strict'
+      safetyMode: 'auto', // 'auto' (GrokBot autonomous) | 'smart' | 'strict'
       sessionApprovedTools: [],
       mascotVisible: true,
       mascotVoice: false,

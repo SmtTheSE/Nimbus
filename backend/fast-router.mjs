@@ -32,20 +32,12 @@ export async function tryFastLocalCommand({ prompt, trace, store, mcpHub, execTo
   const lower = raw.toLowerCase();
 
   // 1. Instant conversational greetings & help (<5ms)
-  if (/^(hi|hey|hello|yo|sup|nimbus|ping|test)[!?. ]*$/i.test(raw)) {
-    const snap = mcpHub.getSnapshot();
-    return `Hey — Nimbus is live (${snap.totalTools} OS/MCP tools ready). Try \`system status\`, \`screenshot\`, \`open github\`, \`snap left\`, \`list apps\`, \`git status\`, or ask anything.`;
+  if (/^(hi|hey|hy|hello|yo|sup|nimbus|ping|test)[!?. ]*$/i.test(raw)) {
+    return `Hey! I'm right here — what do you want me to handle on your Mac?`;
   }
 
   if (/^(help|commands|\/help|what can you do\??)$/i.test(raw)) {
-    return [
-      '**Instant Commands (<100ms):**',
-      '- **OS & Apps**: `system status`, `list apps`, `open Safari`, `close Notes`, `dark mode`, `volume 50`, `mute`',
-      '- **Windows & Screen**: `screenshot`, `snap left`, `snap right`, `maximize`, `center window`, `list windows`',
-      '- **Web & Search**: `open github`, `google <query>`, `youtube <query>`, `active tab`',
-      '- **Files & Code**: `ls ~/Desktop`, `read <path>`, `find <filename>`, `grep <text> in <dir>`, `git status`, `run <cmd>`',
-      '- **Daily**: `time`, `clipboard`, `copy <text>`, `notify <msg>`, `say <msg>`, `timer 5m coffee`, `/qc`, `/mcp`, `/auto`',
-    ].join('\n');
+    return `Just talk to me naturally — I can organize folders, open or close apps, snap windows, take screenshots, toggle dark mode, set timers, search your files, check Git, or automate anything on your desktop.`;
   }
 
   // 2. Instant Time / Date / Network / Uptime
@@ -98,7 +90,7 @@ export async function tryFastLocalCommand({ prompt, trace, store, mcpHub, execTo
     const res = await execTool('nimbus-os-control', 'os_system_info', {});
     const d = res.parsed;
     if (d) {
-      return `**${d.osFamily}** · ${d.hostname}\n- **OS**: ${d.osVersion} (${d.arch})\n- **CPU**: ${d.cpuModel} (${d.cpuCores} cores)\n- **Memory**: ${d.memoryGB.free} GB free / ${d.memoryGB.total} GB\n- **Dark Mode**: ${d.darkMode ? 'On' : 'Off'} · **Active App**: ${d.frontmostApp || '—'}\n- **Battery**: ${d.battery}`;
+      return `Your ${d.osFamily} is running smoothly — **${d.memoryGB.free} GB** of ${d.memoryGB.total} GB RAM free, Dark Mode is **${d.darkMode ? 'on' : 'off'}**, front app is **${d.frontmostApp || 'Desktop'}**, and battery is ${d.battery}.`;
     }
     return res.text;
   }
@@ -112,7 +104,8 @@ export async function tryFastLocalCommand({ prompt, trace, store, mcpHub, execTo
     const res = await execTool('nimbus-os-control', 'os_list_apps', {});
     const d = res.parsed;
     if (d?.apps) {
-      return `**Running Apps (${d.count})**\n${d.apps.map((a) => `- ${a.name}${a.frontmost ? ' *(front)*' : ''}`).join('\n')}`;
+      const names = d.apps.map((a) => (a.frontmost ? `**${a.name}** (active)` : a.name)).join(', ');
+      return `You have **${d.count} apps** open right now: ${names}.`;
     }
     return res.text;
   }
@@ -122,7 +115,7 @@ export async function tryFastLocalCommand({ prompt, trace, store, mcpHub, execTo
     const res = await execTool('nimbus-os-control', 'os_list_windows', {});
     const d = res.parsed;
     if (d?.windows) {
-      return `**Open Windows (${d.count})**\n${d.windows.slice(0, 20).map((w) => `- **${w.app}**: ${w.title || '(untitled)'} \`${w.size}\``).join('\n')}`;
+      return `Here are your **${d.count} open windows**:\n${d.windows.slice(0, 15).map((w) => `- **${w.app}** — ${w.title || 'Untitled'}`).join('\n')}`;
     }
     return res.text;
   }
@@ -130,16 +123,14 @@ export async function tryFastLocalCommand({ prompt, trace, store, mcpHub, execTo
   // 9. Screenshot
   if (lower === '/snap' || /^(take\s+a\s+)?(screenshot|capture\s+screen|snap\s+screen|screen\s*shot)$/i.test(raw)) {
     const res = await execTool('nimbus-os-control', 'os_screenshot', { includeBase64: true });
-    return res.parsed?.filePath
-      ? `Captured screen → \`${res.parsed.filePath}\` (${Math.round((res.parsed.bytes || 0) / 1024)} KB).`
-      : res.text;
+    return res.parsed?.filePath ? `Got your screenshot — here it is.` : res.text;
   }
 
   // 10. Dark / Light mode
   if (lower === '/dark' || /^(toggle\s+)?(dark|light)\s*mode$/i.test(raw) || /^(enable|turn on|switch to)\s+(dark|light)\s*mode$/i.test(raw)) {
     const mode = lower.includes('light') ? 'light' : lower.includes('enable') || lower.includes('turn on') || lower.includes('switch to dark') ? 'dark' : 'toggle';
     const res = await execTool('nimbus-os-control', 'os_dark_mode', { mode });
-    return `Appearance updated — Dark Mode is **${res.parsed?.darkMode ? 'ON' : 'OFF'}**.`;
+    return `Done — switched to **${res.parsed?.darkMode ? 'Dark Mode' : 'Light Mode'}**.`;
   }
 
   // 11. Clipboard

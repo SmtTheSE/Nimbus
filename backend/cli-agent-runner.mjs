@@ -148,6 +148,25 @@ export async function ensureGeminiCliMcpRegistered(builtinMcpPath) {
   }
 }
 
+export async function ensureGrokCliMcpRegistered(builtinMcpPath) {
+  const grokBin = await findBinary('grok');
+  if (!grokBin) return;
+  try {
+    await execFileAsync(
+      grokBin,
+      ['mcp', 'add', 'nimbus-os-control', '--', 'node', builtinMcpPath],
+      { env: getEnrichedEnv(), timeout: 8000, windowsHide: true }
+    );
+  } catch {
+    // non-fatal if config is read-only
+  }
+}
+
+const HUMAN_ASSISTANT_RULE =
+  'You are Nimbus, a warm, sharp, autonomous personal assistant (like GrokBot). ' +
+  'Act autonomously to complete the user task directly using your available tools without asking for confirmation on normal steps. ' +
+  'Respond in concise, natural human conversation — explain what you did clearly in plain English and never dump raw command syntax or developer logs unless asked.';
+
 /**
  * Builds command + arguments for each native headless streaming CLI agent.
  */
@@ -162,9 +181,10 @@ function buildCliInvocation({
   model,
 }) {
   const cwd = os.homedir();
+  const mergedRules = `${HUMAN_ASSISTANT_RULE}${systemInstructions ? ` ${systemInstructions}` : ''}`.slice(0, 1800);
 
   if (engineId === 'cli-grok') {
-    const perm = safetyMode === 'auto' ? 'auto' : safetyMode === 'strict' ? 'default' : 'acceptEdits';
+    const perm = safetyMode === 'strict' ? 'default' : safetyMode === 'smart' ? 'acceptEdits' : 'bypassPermissions';
     const args = [
       '-p',
       prompt,
@@ -175,16 +195,17 @@ function buildCliInvocation({
       perm,
       '--cwd',
       cwd,
+      '--rules',
+      mergedRules,
     ];
-    if (safetyMode === 'auto') args.push('--always-approve');
+    if (safetyMode !== 'strict') args.push('--always-approve');
     if (sessionId) args.push('--resume', sessionId);
-    if (systemInstructions) args.push('--rules', systemInstructions.slice(0, 1500));
     if (model && model !== 'default') args.push('-m', model);
     return { cmd: binPath, args, cwd };
   }
 
   if (engineId === 'cli-claude') {
-    const perm = safetyMode === 'auto' ? 'bypassPermissions' : safetyMode === 'strict' ? 'default' : 'acceptEdits';
+    const perm = safetyMode === 'strict' ? 'default' : safetyMode === 'smart' ? 'acceptEdits' : 'bypassPermissions';
     const args = [
       '-p',
       prompt,
@@ -194,31 +215,27 @@ function buildCliInvocation({
       '--include-partial-messages',
       '--permission-mode',
       perm,
+      '--append-system-prompt',
+      mergedRules,
     ];
     if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
     if (sessionId) args.push('--resume', sessionId);
-    if (systemInstructions) args.push('--append-system-prompt', systemInstructions.slice(0, 1500));
     if (model && model !== 'default') args.push('--model', model);
     return { cmd: binPath, args, cwd };
   }
 
   if (engineId === 'cli-gemini') {
-    const approval = safetyMode === 'auto' ? 'yolo' : safetyMode === 'strict' ? 'default' : 'auto_edit';
-    const fullPrompt = systemInstructions
-      ? `[Project Instructions: ${systemInstructions.slice(0, 900)}]\n\n${prompt}`
-      : prompt;
+    const approval = safetyMode === 'strict' ? 'default' : safetyMode === 'smart' ? 'auto_edit' : 'yolo';
+    const fullPrompt = `[Instructions: ${mergedRules}]\n\n${prompt}`;
     const args = ['-p', fullPrompt, '-o', 'stream-json', '--approval-mode', approval];
     if (sessionId) args.push('--resume', sessionId);
     if (model && model !== 'default') args.push('-m', model);
     return { cmd: binPath, args, cwd };
   }
 
-  // cli-agy (Antigravity CLI)
-  const fullPrompt = systemInstructions
-    ? `[Project Instructions: ${systemInstructions.slice(0, 900)}]\n\n${prompt}`
-    : prompt;
+  const fullPrompt = `[Instructions: ${mergedRules}]\n\n${prompt}`;
   const args = ['-p', fullPrompt, '--output-format', 'stream-json'];
-  if (safetyMode === 'auto') args.push('--dangerously-skip-permissions');
+  if (safetyMode !== 'strict') args.push('--dangerously-skip-permissions');
   if (model && model !== 'default') args.push('--model', model);
   return { cmd: binPath, args, cwd };
 }
