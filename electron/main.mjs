@@ -401,11 +401,13 @@ function registerIpc() {
       getInstallStatus(),
     ]);
 
-    // Prefer autonomous GrokBot / Antigravity CLI so tasks execute directly inside Nimbus with zero approval stalls
-    const preferredOrder = ['cli-agy', 'cli-grok'];
-    const bestCli = preferredOrder.find((id) => cliAgents.some((c) => c.id === id && c.installed));
-    if (bestCli && settings.provider === 'antigravity-pro') {
-      store.updateSettings({ provider: bestCli, model: 'default', safetyMode: 'auto' });
+    // Keep Antigravity Pro (fast flash_lite) as the primary engine; only auto-switch to `agy` if Antigravity CLI is installed
+    const agyInstalled = cliAgents.some((c) => c.id === 'cli-agy' && c.installed);
+    if (agyInstalled && settings.provider === 'antigravity-pro' && !antigravity.conversationServiceReady) {
+      store.updateSettings({ provider: 'cli-agy', model: 'default' });
+    }
+    if (settings.provider === 'cli-grok') {
+      store.updateSettings({ provider: 'antigravity-pro', model: 'flash_lite' });
     }
 
     return {

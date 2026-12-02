@@ -281,9 +281,22 @@ export async function runWithAntigravityPro({
     // One final transcript read right after idle
     const finalRead = await readAntigravityTranscript(convId);
     const finalText = finalRead.latestReply || lastStreamed;
+
+    // Cleanly archive ONLY after the turn has finished (never while active!)
+    if (autoArchive && finalText) {
+      fetch(`http://${lsAddress}/product.v1.ConversationService/UpdateConversation`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          conversationId: convId,
+          annotations: { archived: true },
+        }),
+      }).catch(() => {});
+    }
+
     if (!finalText) {
       throw new Error(
-        `Antigravity Pro turn (${convId}) finished without a readable text reply. Try switching to GrokBot (\`cli-grok\`) or Antigravity Flash Lite.`
+        `Antigravity Pro turn (${convId}) finished without a readable text reply. Check your Antigravity window if it is waiting on a confirmation.`
       );
     }
 

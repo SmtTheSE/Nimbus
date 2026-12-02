@@ -169,14 +169,22 @@ export async function ensureGrokCliMcpRegistered(builtinMcpPath) {
 }
 
 const HUMAN_ASSISTANT_RULE =
-  'You are Nimbus, a warm, sharp, autonomous personal assistant (like GrokBot). ' +
-  'Act autonomously to complete the user task directly using your available tools without asking for confirmation on normal steps. ' +
-  'Respond in concise, natural human conversation — explain what you did clearly in plain English and never dump raw command syntax or developer logs unless asked.';
+  'You are Nimbus, a warm, fast, autonomous personal desktop assistant (like GrokBot). ' +
+  'Act autonomously using your tools without asking confirmation on normal tasks. ' +
+  'You have whole-OS control via the nimbus-os-control MCP tools AND direct Google Workspace CLIs on PATH (gdocs, gdrive, gsheets, gmail, gcalendar — run `<tool> --help` if needed). ' +
+  'Be fast: avoid scanning large directories blindly. ' +
+  'Reply in concise, natural plain English — no raw shell dumps or developer logs unless asked.';
+
+async function getLightweightCwd() {
+  const dir = path.join(os.tmpdir(), 'nimbus-agent-cwd');
+  await fs.mkdir(dir, { recursive: true });
+  return dir;
+}
 
 /**
  * Builds command + arguments for each native headless streaming CLI agent.
  */
-function buildCliInvocation({
+async function buildCliInvocation({
   engineId,
   binPath,
   prompt,
@@ -186,18 +194,28 @@ function buildCliInvocation({
   mcpConfigPath,
   model,
 }) {
-  const cwd = os.homedir();
+  // Never pass ~ as cwd (prevents CLI agents from indexing the entire home folder!)
+  const cwd = await getLightweightCwd();
   const mergedRules = `${HUMAN_ASSISTANT_RULE}${systemInstructions ? ` ${systemInstructions}` : ''}`.slice(0, 1800);
 
   if (engineId === 'cli-grok') {
     const perm = safetyMode === 'strict' ? 'default' : safetyMode === 'smart' ? 'acceptEdits' : 'bypassPermissions';
+    const resolvedModel = !model || model === 'default' ? 'grok-4.7-build-fast' : model;
     const args = [
       '-p',
       prompt,
+      '-m',
+      resolvedModel,
       '--output-format',
       'streaming-json',
       '--permission-mode',
       perm,
+      '--reasoning-effort',
+      'low',
+      '--no-plan',
+      '--no-memory',
+      '--max-turns',
+      '8',
       '--cwd',
       cwd,
       '--rules',
@@ -205,7 +223,6 @@ function buildCliInvocation({
     ];
     if (safetyMode !== 'strict') args.push('--always-approve');
     if (sessionId) args.push('--resume', sessionId);
-    if (model && model !== 'default') args.push('-m', model);
     return { cmd: binPath, args, cwd };
   }
 
@@ -400,7 +417,7 @@ export async function runNativeCliAgent({
     throw new Error(`${spec.name} (\`${spec.binary}\`) is not installed on PATH. Pick another detected bot runtime in the composer.`);
   }
 
-  const { cmd, args, cwd } = buildCliInvocation({
+  const { cmd, args, cwd } = await buildCliInvocation({
     engineId,
     binPath,
     prompt,
