@@ -34,7 +34,8 @@
     "agbot": "node scripts/agbot.mjs",
     "test:bot": "node --test tests/antigravity-bot.test.mjs tests/routines.test.mjs tests/skills.test.mjs tests/runner-lock.test.mjs",
     "test": "npm run test:bot && npm run test:mcp",
-    "runner": "node scripts/nimbus-runner.mjs"
+    "runner": "node scripts/nimbus-runner.mjs",
+    "approval-gate": "node scripts/approval-gate.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",

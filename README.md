@@ -36,7 +36,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Editable per-bot memory file (preferences, rules, facts, dated work log), updated when you say "remember" or correct it |
 | Done | Messages queue while the bot is busy; reconnects if Antigravity restarts; bot log at `logs/antigravity-bot.log` |
 | Done | Scenario test suite against a fake Antigravity server, run in CI on every push (no plan tokens used) |
-| Done | Approval gate enforced inside Antigravity: a PreToolUse hook (opt-in) holds the bot's email sends, calendar invites, Drive sharing, git push, publishing and bulk deletes; Antigravity's own permission pauses become Allow once / Always allow / Deny cards; unanswered approvals expire as "no" |
+| Done | Approval gate enforced inside Antigravity: a PreToolUse hook (opt-in: Studio toggle or `npm run approval-gate -- on`) holds the bot's email sends, calendar invites, Drive sharing, git push, publishing and bulk deletes; Antigravity's own permission pauses become Allow once / Always allow / Deny cards; unanswered approvals expire as "no" |
 | Done | Skills: "Save this thread as a skill" has the bot write the corrected workflow as a SKILL.md in Antigravity's own skills folder (`~/.gemini/config/skills/nimbus-*`); one click turns a skill into a routine |
 | Done | Routine run history (running / done / nothing new / needs your OK / failed with a reason), Test button, own thread per routine, pause after 7 days away or 3 failures in a row |
 | Next | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
