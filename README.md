@@ -1,4 +1,4 @@
-# ☁️ Nimbus — Antigravity Cloud Orchestrator & Whole-OS Control MCP
+# Nimbus — Antigravity Cloud Orchestrator & Whole-OS Control MCP
 
 **Open-source (MIT) cross-platform macOS & Windows AI Desktop Studio, Floating Cloud Mascot, Workspace-Free Project Threads IDE, and Whole-OS Control MCP Server.**
 
@@ -6,9 +6,44 @@ Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API ke
 
 ---
 
-## ✨ Key Features
+## Vision: Antigravity Bot
 
-- **🖥️ Cross-Platform Whole-OS Control MCP (`mcp-server/os-control-mcp.mjs`)**
+We're building **Antigravity Bot**: a personal agent that acts like a human assistant and runs entirely on your own **Antigravity (Google AI Pro) plan**, with no separate API key or token bill.
+
+Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is for everything else. You hand it a job, and it does the whole job with its tools while you do something else. It remembers every thread, follows up when background work finishes, and runs routines on a schedule. It talks like a colleague: the result first, no tool chatter, and a question only when it really needs you.
+
+**Principles**
+- **Runs on your plan.** It drives your signed-in Antigravity app locally, so every turn uses the subscription you already pay for.
+- **Persistent, not one-shot.** Each thread is a long-lived conversation with memory, not a fresh prompt every time.
+- **Does the work, then reports.** It finishes the task end to end before replying and leads with the outcome.
+- **Proactive but quiet.** It sends only real news (results, blockers, questions), never "I've started" pings.
+- **Safe by default.** It does ordinary, reversible steps on its own. It drafts and asks before anything irreversible or outward-facing: sending messages, purchases, deleting data.
+- **Local-first.** Your files, apps and screen stay on your machine and are reached through the Nimbus OS Control MCP.
+
+**Roadmap**
+
+| Status | Capability |
+| --- | --- |
+| Done | Zero-config connection to the local Antigravity language server, auto-launching Antigravity when needed |
+| Done | One persistent Antigravity conversation per thread, with follow-ups in the same conversation |
+| Done | Human persona contract (first person, verdict-first, no tool narration, asks before irreversible actions) |
+| Done | "Work landed" follow-ups: background work keeps being watched, then posted to the thread with a notification that respects your presence |
+| Done | Plan-token meter per reply and per day |
+| Done | Routines on an interval or daily at a set time; local HTTP + SSE gateway; `agbot` terminal client |
+| Next | Always-on background runner that keeps routines and watchers going when the Studio window is closed |
+| Next | Per-category device permissions (files, shell, mail, messages, computer use) with ask / always / never and clear refusal reasons |
+| Next | Verify writes: the bot confirms a side effect really happened, or says it couldn't confirm it |
+| Next | Messaging channels (Mail, Messages): read freely, send only with explicit opt-in |
+| Next | Computer use (click / type / screenshot) through an on-demand helper, with password managers and other sensitive apps blocked |
+| Later | Voice: a fast real-time talker in front, the bot working behind it, and results relayed as they land |
+| Later | Multiple bots with hand-off between them, plus routines it suggests and triggers from webhooks and apps |
+| Later | Menu-bar avatar with a working state, and a global hotkey that can pick a window or element as context |
+
+---
+
+## Key Features
+
+- **Cross-Platform Whole-OS Control MCP (`mcp-server/os-control-mcp.mjs`)**
   - 24 native tools for **macOS** (AppleScript / System Events / Spotlight / `screencapture` / `zsh`) and **Windows** (PowerShell / Win32 API / `System.Drawing` / SendKeys):
     - System telemetry (`os_system_info`), running apps (`os_list_apps`, `os_open_app`, `os_quit_app`)
     - Window management (`os_list_windows`, `os_window_manage` — maximize, left/right split, center, quadrants)
@@ -16,18 +51,18 @@ Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API ke
     - Browser active tab inspection (`os_browser_active_tab`), URL launcher (`os_open_url`), Spotlight / Windows file search (`os_search_files`)
     - Workspace-free file access anywhere on disk (`os_fs_list`, `os_fs_read`, `os_fs_write`, `os_fs_search`, `os_reveal_file`)
     - Deep automation (`os_run_automation_script`, `os_ui_type`, `os_shell_exec`)
-- **☁️ Floating Cloud Mascot HUD & Instant Hotkeys (macOS & Windows)**
+- **Floating Cloud Mascot HUD & Instant Hotkeys (macOS & Windows)**
   - Transparent, draggable, click-through always-on-top floating Cloud Mascot
-  - **`⌘I`** (macOS) / **`Ctrl+I`** (Windows) summons or toggles the Floating Cloud Mascot & Command HUD from any app
-  - **`⌘⇧I`** (macOS) / **`Ctrl+Shift+I`** (Windows) toggles the full Studio IDE window
+  - **`I`** (macOS) / **`Ctrl+I`** (Windows) summons or toggles the Floating Cloud Mascot & Command HUD from any app
+  - **`I`** (macOS) / **`Ctrl+Shift+I`** (Windows) toggles the full Studio IDE window
   - Built-in **Install & Setup Wizard** (native `~/Applications/Nimbus.app` on macOS, Start Menu & Desktop shortcuts on Windows, Launch-at-Login, macOS Privacy checks, and live hotkey switcher)
-- **🧵 Workspace-Free Projects & Threads IDE**
+- **Workspace-Free Projects & Threads IDE**
   - Works like Claude Projects + Threads — **no forced project folder path**
   - Shared per-project system instructions, knowledge notes, optional pinned paths, and live OS file browser/editor
-- **🛡️ 5-Agent Orchestration & Smooth Quality Control**
+- **5-Agent Orchestration & Smooth Quality Control**
   - `Nimbus Core` (Lead Orchestrator) • `OS Operator` • `Code Architect` • `MCP Connector` • `Quality Guardian` (QC verification badge & score on every run)
   - **Smart Guard** safety engine: auto-runs safe inspect/read tools, requests approval in both Studio IDE and the Floating Cloud Mascot for guarded writes/shell/scripts — plus an instant **Full Auto** toggle
-- **🔌 Antigravity Pro & Connected MCP Everything**
+- **Antigravity Pro & Connected MCP Everything**
   - Uses your **Antigravity Pro Account** (via `agy` CLI or local `ConversationService`, zero Gemini API key required)
   - **1-click register** `nimbus-os-control` directly into `~/.gemini/antigravity/mcp_config.json`
   - **1-click import** existing MCP servers from Antigravity or Claude Desktop (macOS & Windows)
@@ -35,7 +70,7 @@ Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API ke
 
 ---
 
-## 🚀 Quick Start (macOS & Windows)
+## Quick Start (macOS & Windows)
 
 ### Prerequisites
 - **Node.js 20+** (`node -v`)
@@ -56,13 +91,13 @@ npm run dev
 ```
 
 ### 2. Connect to Your Antigravity Pro Account (No Gemini API Key!)
-1. Inside Nimbus Studio, click **Connect OS MCP → Antigravity Pro** (bottom-left or in **Settings**).
+1. Inside Nimbus Studio, click **Connect OS MCP Antigravity Pro** (bottom-left or in **Settings**).
 2. This automatically registers `nimbus-os-control` into `~/.gemini/antigravity/mcp_config.json` while preserving all your existing MCP servers.
 3. For autonomous multi-step prompts inside Nimbus Studio & the Floating Cloud Mascot, ensure Antigravity Pro CLI (`agy`) is signed in or launch Nimbus from an Antigravity session — or switch to **Instant OS Router** (works offline immediately!) / **Grok (xAI)** / **Claude** / **Ollama**.
 
-### Antigravity Bot (Grok-Bot-style human agent on your Antigravity plan)
+### Antigravity Bot (a human-like personal agent on your Antigravity plan)
 
-`backend/antigravity-bot/` turns your signed-in Antigravity app (Google AI Pro) into a persistent personal agent, mirroring how Grok Bot works:
+`backend/antigravity-bot/` turns your signed-in Antigravity app (Google AI Pro) into a persistent personal agent that works the way a human assistant would:
 
 - **Zero config**: finds Antigravity's local language server from `~/.gemini/antigravity/daemon/hub_*.json` (or the running `language_server`), and opens Antigravity in the background if it isn't running.
 - **Persistent memory per thread**: each Nimbus thread maps to one Antigravity conversation. Follow-ups go into that same conversation, so the bot remembers the thread.
@@ -93,12 +128,12 @@ Add this to `~/.gemini/antigravity/mcp_config.json` or Claude Desktop's `claude_
 
 ### 4. macOS Permissions (First-Time Setup)
 For screenshots, window management, and UI keystrokes on macOS:
-- **System Settings → Privacy & Security → Accessibility**: allow Terminal / Electron / Nimbus
-- **System Settings → Privacy & Security → Screen Recording**: allow Terminal / Electron / Nimbus
+- **System Settings Privacy & Security Accessibility**: allow Terminal / Electron / Nimbus
+- **System Settings Privacy & Security Screen Recording**: allow Terminal / Electron / Nimbus
 
 ---
 
-## 🧪 Testing & Verification
+## Testing & Verification
 
 Run the automated MCP + Multi-Agent Orchestrator integration test suite:
 ```bash
@@ -109,7 +144,7 @@ npm run test:mcp
 
 ---
 
-## 🏗️ Project Structure
+## Project Structure
 
 ```text
 nimbus-orchestrator/
@@ -146,6 +181,6 @@ nimbus-orchestrator/
 
 ---
 
-## 📄 License
+## License
 
 Released under the [MIT License](LICENSE). Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
