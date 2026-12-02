@@ -43,8 +43,8 @@ Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API ke
 
 ### 1. Install & Launch Nimbus Desktop App
 ```bash
-git clone https://github.com/your-org/nimbus-orchestrator.git
-cd nimbus-orchestrator
+git clone https://github.com/SmtTheSE/Nimbus.git
+cd Nimbus
 npm install
 npm run install:app   # Installs ~/Applications/Nimbus.app (macOS) or Start Menu shortcut (Windows) + CLI `nimbus`
 npm start
