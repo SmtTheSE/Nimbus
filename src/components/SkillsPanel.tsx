@@ -1,0 +1,121 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { Trash2, Repeat } from 'lucide-react';
+import type { BotSkill } from '../types';
+
+interface Props {
+  /** Thread the bot just did the work in: the one whose corrections become the skill. */
+  activeThreadId?: string;
+  projectId?: string;
+}
+
+/**
+ * Trust ladder: do a task with the bot, correct it, save it as a skill, then make it a routine.
+ * Skills live in Antigravity's skills folder, so every Antigravity conversation can use them.
+ */
+export function SkillsPanel({ activeThreadId, projectId }: Props) {
+  const [skills, setSkills] = useState<BotSkill[]>([]);
+  const [hint, setHint] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [promoting, setPromoting] = useState<string | null>(null);
+  const [schedule, setSchedule] = useState<string>('daily');
+  const [dailyAt, setDailyAt] = useState('08:30');
+
+  const refresh = useCallback(async () => {
+    setSkills((await window.nimbus?.listSkills()) || []);
+  }, []);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
+
+  const capture = async () => {
+    if (!activeThreadId || !window.nimbus) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await window.nimbus.captureSkill(activeThreadId, hint.trim() || undefined);
+      setMessage(res.ok && res.skill ? { ok: true, text: `Saved ${res.skill.name}` } : { ok: false, text: res.error || 'Could not save the skill.' });
+      if (res.ok) setHint('');
+      await refresh();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const promote = async (name: string) => {
+    if (!window.nimbus) return;
+    const intervalMinutes = schedule === 'hourly' ? 60 : schedule === 'manual' || schedule === 'daily' ? 0 : Number(schedule);
+    await window.nimbus.promoteSkill({ name, projectId, intervalMinutes, dailyAt: schedule === 'daily' ? dailyAt : '' });
+    setPromoting(null);
+    setMessage({ ok: true, text: `Routine created from ${name}` });
+  };
+
+  return (
+    <div className="space-y-2.5 rounded-2xl border border-zinc-200 bg-white p-3.5">
+      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">Skills ({skills.length})</div>
+
+      <div className="space-y-1.5">
+        {skills.map((s) => (
+          <div key={s.name} className="space-y-1 rounded-xl border border-zinc-200/80 bg-zinc-50 p-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-xs font-semibold text-zinc-900">{s.name.replace(/^nimbus-/, '')}</span>
+              <div className="flex shrink-0 items-center gap-1">
+                <button type="button" onClick={() => setPromoting(promoting === s.name ? null : s.name)} title="Make it a routine" className="rounded p-1 text-zinc-700 hover:bg-zinc-200">
+                  <Repeat className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await window.nimbus?.removeSkill(s.name);
+                    refresh();
+                  }}
+                  title="Delete skill"
+                  className="rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+            <div className="line-clamp-2 text-[11px] leading-snug text-zinc-500">{s.description}</div>
+            {promoting === s.name && (
+              <div className="flex items-center gap-1.5 pt-1">
+                <select value={schedule} onChange={(e) => setSchedule(e.target.value)} className="rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[11px]">
+                  <option value="daily">Daily at…</option>
+                  <option value="hourly">Every hour</option>
+                  <option value="manual">Manual only</option>
+                </select>
+                {schedule === 'daily' && (
+                  <input type="time" value={dailyAt} onChange={(e) => setDailyAt(e.target.value)} className="rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[11px]" />
+                )}
+                <button type="button" onClick={() => promote(s.name)} className="flex-1 rounded-full bg-zinc-950 py-1 text-[11px] font-semibold text-white">
+                  Create routine
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+        {skills.length === 0 && (
+          <p className="text-[11px] leading-snug text-zinc-500">Do a task with the bot, correct it until it's right, then save it here so it does it the same way next time.</p>
+        )}
+      </div>
+
+      <div className="space-y-1.5 border-t border-zinc-100 pt-2">
+        <input
+          value={hint}
+          onChange={(e) => setHint(e.target.value)}
+          placeholder="What is this workflow for? (optional)"
+          className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none"
+        />
+        <button
+          type="button"
+          disabled={!activeThreadId || busy}
+          onClick={capture}
+          className="w-full rounded-full bg-zinc-950 py-1 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-40"
+        >
+          {busy ? 'Writing skill…' : 'Save this thread as a skill'}
+        </button>
+        {message && <p className={`text-[11px] ${message.ok ? 'text-emerald-700' : 'text-rose-600'}`}>{message.text}</p>}
+      </div>
+    </div>
+  );
+}

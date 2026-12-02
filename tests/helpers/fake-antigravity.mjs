@@ -19,13 +19,19 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  *   { idle: true }                      RUNNING -> IDLE (end of turn)
  *   { hold: true }                      stop here and stay RUNNING (e.g. waiting on ask_question)
  *   { after: ms, steps: [...] }         later, in the background: run more steps (RUNNING again)
+ *   { command: 'gmail mutate send ...', allowed: [...], denied: [...] }
+ *                                       run a shell command. If the conversation's permissionsConfig
+ *                                       says `ask` for it (and not `allow`), Antigravity holds the step
+ *                                       as WAITING until HandleCascadeUserInteraction answers; then
+ *                                       `allowed` or `denied` steps run. Unguarded commands just run.
  */
 export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 } = {}) {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'fake-antigravity-'));
   const csrfToken = crypto.randomBytes(8).toString('hex');
   const convs = new Map();
   const calls = [];
-  const options = { failFollowUp: false };
+  const options = { failFollowUp: false, nextScenario: null };
+  const ran = []; // commands that actually executed (the thing the approval gate must protect)
   let seq = 0;
 
   const transcriptFile = (id) => path.join(home, 'brain', id, '.system_generated', 'logs', 'transcript.jsonl');
@@ -45,6 +51,32 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 } = {})
       if (s.hold) return;
       if (s.idle) {
         conv.runState = 'RUN_STATE_IDLE';
+        continue;
+      }
+      if (s.mcp) {
+        // Like real Antigravity: MCP tools no grant covers are held for permission (TYPE_DEFAULT_FALLBACK)
+        conv.waiting = { stepIndex: conv.nextStep, step: { ...s, command: s.mcp, action: 'mcp' }, token };
+        return;
+      }
+      if (s.command) {
+        // Like real Antigravity: per-message permissionsConfig is ignored; the PreToolUse hook decides
+        const verdict = options.hook
+          ? await options.hook({ conversationId: conv.id, hookEventName: 'PreToolUse', toolCall: { id: `call_${conv.nextStep}`, name: 'run_command', args: { CommandLine: s.command } }, stepIdx: conv.nextStep })
+          : {};
+        if (verdict.decision === 'deny') {
+          await append(conv, { source: 'MODEL', type: 'GENERIC', status: 'ERROR', error: `permission check failed for command "${s.command}": ${verdict.reason || 'denied by hook'}` });
+          await runSteps(conv, typeof s.denied === 'function' ? s.denied('') : s.denied || [], token);
+          continue;
+        }
+        const asks = verdict.decision === 'force_ask' || (verdict.decision === 'ask' && !conv.allowedForConversation?.has(s.command.split(' ').slice(0, 3).join(' ')));
+        if (asks) {
+          conv.waiting = { stepIndex: conv.nextStep, step: s, token };
+          return; // held: stays RUNNING, nothing is written to the transcript until someone answers
+        }
+        await sleep(stepMs);
+        ran.push(s.command);
+        await append(conv, { source: 'MODEL', type: 'RUN_COMMAND', content: `$ ${s.command}\nok` });
+        await runSteps(conv, s.allowed || [], token);
         continue;
       }
       if (s.after) {
@@ -79,8 +111,9 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 } = {})
   }
 
   async function userMessage(conv, text) {
+    conv.waiting = null;
     await append(conv, { source: 'USER_EXPLICIT', type: 'USER_INPUT', content: text });
-    const name = text.match(/#scenario:([\w-]+)/)?.[1] || (/My answer:/.test(text) ? 'answer' : /temporary error/.test(text) ? 'recover' : 'reply');
+    const name = options.nextScenario || text.match(/#scenario:([\w-]+)/)?.[1] || (/My answer:/.test(text) ? 'answer' : /temporary error/.test(text) ? 'recover' : 'reply');
     const scenario = scenarios[name] || scenarios.reply;
     conv.token = Symbol(name);
     conv.runState = 'RUN_STATE_RUNNING';
@@ -105,7 +138,7 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 } = {})
           return send(200, { conversations: [...convs.values()].map((c) => ({ id: c.id })) });
         case 'CreateConversation': {
           const id = `conv-${++seq}-${crypto.randomBytes(3).toString('hex')}`;
-          const conv = { id, runState: 'RUN_STATE_IDLE', nextStep: 0, token: null, model: body.model, tags: body.tags };
+          const conv = { id, trajectoryId: `traj-${id}`, runState: 'RUN_STATE_IDLE', nextStep: 0, token: null, model: body.model, tags: body.tags, permissions: null, waiting: null };
           convs.set(id, conv);
           await fs.mkdir(path.dirname(transcriptFile(id)), { recursive: true });
           await fs.writeFile(transcriptFile(id), '');
@@ -121,7 +154,8 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 } = {})
           return send(200, { conversation: { id: body.conversationId } });
         case 'SendUserCascadeMessage': {
           const conv = convs.get(body.cascadeId);
-          if (!conv || options.failFollowUp) return send(500, { error: 'cannot deliver' });
+          if (!conv || (options.failFollowUp && conv.nextStep > 0)) return send(500, { error: 'cannot deliver' });
+          if (body.permissionsConfig) conv.permissions = body.permissionsConfig;
           await userMessage(conv, body.items?.[0]?.text || '');
           return send(200, { cascadeId: conv.id });
         }
@@ -131,6 +165,53 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 } = {})
             conv.token = null;
             conv.runState = 'RUN_STATE_IDLE';
           }
+          return send(200, {});
+        }
+        case 'GetCascadeTrajectorySteps': {
+          const conv = convs.get(body.cascadeId);
+          if (!conv) return send(404, { error: 'not found' });
+          const steps = Array.from({ length: conv.nextStep }, () => ({ type: 'CORTEX_STEP_TYPE_PLANNER_RESPONSE', status: 'CORTEX_STEP_STATUS_DONE' }));
+          if (conv.waiting) {
+            steps.push({
+              type: 'CORTEX_STEP_TYPE_RUN_COMMAND',
+              status: 'CORTEX_STEP_STATUS_WAITING',
+              metadata: { sourceTrajectoryStepInfo: { trajectoryId: conv.trajectoryId, stepIndex: conv.waiting.stepIndex, cascadeId: conv.id } },
+              ...(conv.waiting.step.action === 'mcp' ? {} : { runCommand: { commandLine: conv.waiting.step.command } }),
+              requestedInteraction: {
+                permission: {
+                  resource: { action: conv.waiting.step.action || 'command', target: conv.waiting.step.command },
+                  actionDescription: conv.waiting.step.description || '',
+                },
+              },
+            });
+          }
+          return send(200, { steps });
+        }
+        case 'HandleCascadeUserInteraction': {
+          const conv = convs.get(body.cascadeId);
+          if (!conv) return send(400, { code: 'invalid_argument', message: 'conversation id is required' });
+          const i = body.interaction || {};
+          const w = conv?.waiting;
+          if (!w) return send(500, { error: 'run state not found' });
+          if (i.trajectoryId !== conv.trajectoryId || i.stepIndex !== w.stepIndex) return send(400, { error: 'wrong step' });
+          conv.waiting = null;
+          const p = i.permission || {};
+          (async () => {
+            if (p.allow) {
+              if (p.scope === 'PERMISSION_SCOPE_CONVERSATION') (conv.allowedForConversation ||= new Set()).add(w.step.command.split(' ').slice(0, 3).join(' '));
+              ran.push(w.step.command);
+              await append(conv, { source: 'MODEL', type: 'RUN_COMMAND', content: `$ ${w.step.command}\nok` });
+              await runSteps(conv, w.step.allowed || [], w.token);
+            } else {
+              await append(conv, {
+                source: 'MODEL',
+                type: 'GENERIC',
+                status: 'ERROR',
+                error: `permission check failed for command "${w.step.command}": user denied permission. ${p.userDenyInstruction || ''}`,
+              });
+              await runSteps(conv, typeof w.step.denied === 'function' ? w.step.denied(p.userDenyInstruction || '') : w.step.denied || [], w.token);
+            }
+          })().catch(() => {});
           return send(200, {});
         }
         case 'GetUserStatus':
@@ -153,6 +234,7 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 } = {})
     calls,
     options,
     convs,
+    ran,
     callsTo: (method) => calls.filter((c) => c.method === method),
     async close() {
       for (const c of convs.values()) c.token = null;

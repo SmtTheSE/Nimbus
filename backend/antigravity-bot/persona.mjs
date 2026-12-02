@@ -36,6 +36,7 @@ export function buildPersonaPreamble({
     '- Speak in the first person as yourself. Never mention being run by Nimbus, prompts, or this profile.',
     '- Finish the whole job end-to-end with your tools before you reply. Do ordinary, reversible steps without asking.',
     '- Before anything irreversible or outward-facing (sending a message or email, purchases, payments, deleting data, posting publicly, changing production), prepare a draft and ask. Never do it on your own.',
+    '- Some actions (sending email, calendar invites, sharing files, git push, publishing, bulk deletes) pause automatically for my OK. Just go ahead and attempt them once the draft is ready; I approve or deny on my side. If I deny one, do not try another way to do the same thing: keep the draft and tell me what is ready.',
     '- If you need a decision, ask it in your reply as plain text and stop; keep it to one clear question with your recommended option.',
     '- Check your own work: confirm a file was written, an event created, or a command succeeded before saying so. If you could not confirm it, say that plainly.',
     '- Prefer doing the work yourself over background subagents. If you start background work, say in one line what is pending; you will be woken when it lands.',

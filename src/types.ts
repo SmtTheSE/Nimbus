@@ -100,6 +100,33 @@ export interface AntigravityTurnInfo {
   pending?: boolean;
   landed?: boolean;
   question?: boolean;
+  /** An outward-facing action Antigravity is holding until the user allows or denies it. */
+  approval?: AntigravityApproval | null;
+  /** The bot checked and had nothing worth reporting ([silent]). */
+  silent?: boolean;
+}
+
+export interface AntigravityApproval {
+  id: string;
+  action: string;
+  target: string;
+  description?: string;
+  reason?: string;
+  /** Rule saved when the user picks "Always allow", e.g. `command(gmail mutate send)`. */
+  pattern?: string;
+  requestedAt: string;
+  expiresAt: string;
+}
+
+export interface AntigravityApprovalRules {
+  allow: string[];
+  ask: string[];
+  deny: string[];
+  /** Built-in ask-first actions (read-only). */
+  defaults: string[];
+  /** What actually applies after the user's rules override the built-in ones. */
+  effectiveAllow?: string[];
+  effectiveAsk?: string[];
 }
 
 export interface AntigravityBotStatus {
@@ -269,9 +296,51 @@ export interface Routine {
   dailyAt?: string;
   enabled: boolean;
   lastRunAt: string | null;
-  lastStatus: string | null;
+  lastStatus: RoutineRunStatus | string | null;
   runCount: number;
   createdAt: string;
+  /** Skill this routine runs, if it was made from one. */
+  skill?: string;
+  threadId?: string | null;
+  /** Set when the routine paused itself (user away, repeated failures). */
+  pausedReason?: string | null;
+  history?: RoutineRun[];
+}
+
+export type RoutineRunStatus = 'running' | 'succeeded' | 'quiet' | 'needs_approval' | 'failed';
+
+export interface RoutineRun {
+  id: string;
+  source: string;
+  status: RoutineRunStatus;
+  startedAt: string;
+  finishedAt: string | null;
+  reason: string;
+  tokens: number;
+  threadId?: string;
+}
+
+export interface ApprovalGateStatus {
+  installed: boolean;
+  file?: string;
+  error?: string;
+  rules?: AntigravityApprovalRules;
+}
+
+export interface BackgroundRunnerStatus {
+  supported: boolean;
+  installed: boolean;
+  plist?: string;
+  loaded?: boolean;
+  detail?: string;
+}
+
+export interface BotSkill {
+  name: string;
+  description: string;
+  body: string;
+  path: string;
+  updatedAt: string;
 }
 
 export interface GatewayInfo {
@@ -339,6 +408,16 @@ export interface NimbusBridge {
   updateRoutine: (id: string, patch: Partial<Routine>) => Promise<Routine>;
   removeRoutine: (id: string) => Promise<boolean>;
   runRoutine: (id: string) => Promise<any>;
+  testRoutine: (id: string) => Promise<any>;
+  getBackgroundRunner: () => Promise<BackgroundRunnerStatus>;
+  getApprovalGate: () => Promise<ApprovalGateStatus>;
+  setApprovalGate: (enabled: boolean) => Promise<ApprovalGateStatus>;
+  setBackgroundRunner: (enabled: boolean) => Promise<BackgroundRunnerStatus>;
+  listSkills: () => Promise<BotSkill[]>;
+  saveSkill: (skill: Pick<BotSkill, 'name' | 'description' | 'body'>) => Promise<BotSkill>;
+  removeSkill: (name: string) => Promise<boolean>;
+  captureSkill: (threadId: string, hint?: string) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
+  promoteSkill: (payload: { name: string; title?: string; projectId?: string; intervalMinutes?: number; dailyAt?: string }) => Promise<Routine>;
   getMcpSnapshot: () => Promise<McpSnapshot>;
   addMcpServer: (config: Record<string, unknown>) => Promise<McpSnapshot>;
   removeMcpServer: (serverId: string) => Promise<McpSnapshot>;
@@ -353,6 +432,8 @@ export interface NimbusBridge {
   resolveApproval: (approvalId: string, decision: 'allow' | 'allow_session' | 'deny') => Promise<boolean>;
   getAntigravityStatus: () => Promise<AntigravityStatus>;
   registerInAntigravity: () => Promise<{ ok: boolean; configPath: string; status: AntigravityStatus }>;
+  getApprovalRules: () => Promise<AntigravityApprovalRules>;
+  setApprovalRules: (rules: Partial<Pick<AntigravityApprovalRules, 'allow' | 'ask' | 'deny'>>) => Promise<AntigravityApprovalRules>;
   getAntigravityBotStatus: () => Promise<AntigravityBotStatus>;
   resetAntigravityThread: (threadId: string) => Promise<{ ok: boolean }>;
   getInstallStatus: () => Promise<InstallStatus>;

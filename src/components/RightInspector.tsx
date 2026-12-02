@@ -25,6 +25,10 @@ import type {
   Routine,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { RoutineCard } from './RoutineCard';
+import { SkillsPanel } from './SkillsPanel';
+import { ApprovalGateToggle } from './ApprovalGateToggle';
+import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
 
 export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain';
 
@@ -54,6 +58,8 @@ interface Props {
   onToggleRoutine: (id: string, enabled: boolean) => Promise<void>;
   onRunRoutine: (id: string) => Promise<void>;
   onRemoveRoutine: (id: string) => Promise<void>;
+  /** Thread shown in Studio, for "Save this thread as a skill". */
+  activeThreadId?: string;
 }
 
 export const RightInspector: React.FC<Props> = ({
@@ -82,6 +88,7 @@ export const RightInspector: React.FC<Props> = ({
   onToggleRoutine,
   onRunRoutine,
   onRemoveRoutine,
+  activeThreadId,
 }) => {
   const [selectedTool, setSelectedTool] = useState<McpToolInfo | null>(null);
   const [toolArgsJson, setToolArgsJson] = useState('{}');
@@ -581,47 +588,25 @@ export const RightInspector: React.FC<Props> = ({
               </div>
             )}
 
+            <ApprovalGateToggle />
+            <SkillsPanel activeThreadId={activeThreadId} projectId={project?.id} />
+
             {/* 24/7 Background Bot Routines */}
             <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 space-y-2.5">
               <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
                 24/7 Bot Routines ({routines.length})
               </div>
+              <BackgroundRunnerToggle />
               <div className="space-y-1.5">
                 {routines.map((r) => (
-                  <div key={r.id} className="rounded-xl border border-zinc-200/80 bg-zinc-50 p-2.5 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-zinc-900 truncate">{r.name}</span>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => onRunRoutine(r.id)}
-                          title="Run routine now"
-                          className="p-1 rounded hover:bg-zinc-200 text-zinc-700"
-                        >
-                          <Play className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onRemoveRoutine(r.id)}
-                          title="Delete routine"
-                          className="p-1 rounded hover:bg-rose-50 text-zinc-400 hover:text-rose-600"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                        <input
-                          type="checkbox"
-                          checked={r.enabled}
-                          onChange={(e) => onToggleRoutine(r.id, e.target.checked)}
-                          title="Enable background schedule"
-                          className="accent-zinc-950 cursor-pointer"
-                        />
-                      </div>
-                    </div>
-                    <div className="text-[11px] font-mono text-zinc-500 truncate">{r.prompt}</div>
-                    <div className="text-[10px] text-zinc-400">
-                      {r.dailyAt ? `Daily at ${r.dailyAt}` : r.intervalMinutes > 0 ? `Every ${r.intervalMinutes}m` : 'Manual'} · {r.runCount} runs
-                    </div>
-                  </div>
+                  <RoutineCard
+                    key={r.id}
+                    routine={r}
+                    onRun={onRunRoutine}
+                    onTest={(id) => window.nimbus?.testRoutine(id)}
+                    onToggle={(id, enabled) => onToggleRoutine(id, enabled)}
+                    onRemove={onRemoveRoutine}
+                  />
                 ))}
               </div>
               <div className="space-y-1.5 pt-1 border-t border-zinc-100">

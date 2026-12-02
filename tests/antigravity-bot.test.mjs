@@ -3,7 +3,29 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { startFakeAntigravity } from './helpers/fake-antigravity.mjs';
+
+const HOOK_SCRIPT = fileURLToPath(new URL('../scripts/approval-hook.mjs', import.meta.url));
+
+/** Runs the real approval hook the way Antigravity does: payload on stdin, decision JSON on stdout. */
+function runHook(payload, hookDataDir) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [HOOK_SCRIPT], { env: { ...process.env, NIMBUS_DATA_DIR: hookDataDir } });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.on('error', reject);
+    child.on('close', () => {
+      try {
+        resolve(JSON.parse(out || '{}'));
+      } catch (err) {
+        reject(new Error(`hook printed invalid JSON: ${out}`));
+      }
+    });
+    child.stdin.end(JSON.stringify(payload));
+  });
+}
 
 /**
  * Scenario tests for Antigravity Bot against a fake Antigravity language server.
@@ -53,7 +75,54 @@ const SCENARIOS = {
     { idle: true },
     { after: 150, steps: [{ system: 'schedule fired' }, { planner: { content: 'The nightly build failed: 2 tests broke in auth.' } }, { idle: true }] },
   ],
+  quiet: [{ planner: { content: '[silent]' } }, { idle: true }],
   slow: [{ wait: 600 }, { planner: { content: 'Finally done: exported 1,240 rows.' } }, { idle: true }],
+  sendmail: [
+    { planner: { content: 'Drafted the reply to Bob.', tools: [{ name: 'run_command', args: {} }] } },
+    {
+      command: 'gmail mutate send --to bob@example.com --subject "Re: lunch" --body "Friday works"',
+      description: 'Send an email to bob@example.com',
+      allowed: [{ planner: { content: 'Sent your reply to Bob.' } }, { idle: true }],
+      denied: (why) => [{ planner: { content: /draft/i.test(why) ? 'Okay, I did not send it. It is saved as a draft for you.' : 'Okay, I did not send it.' } }, { idle: true }],
+    },
+  ],
+  readonly: [
+    { command: 'gmail search "is:unread" --max 5', allowed: [{ planner: { content: 'You have 2 unread emails.' } }, { idle: true }] },
+  ],
+  bgsend: [
+    { planner: { content: 'I will send the weekly report when it is ready.' } },
+    { idle: true },
+    {
+      after: 150,
+      steps: [
+        { system: 'report ready' },
+        {
+          command: 'gmail mutate send --to team@example.com --subject "Weekly report"',
+          allowed: [{ planner: { content: 'Weekly report sent to the team.' } }, { idle: true }],
+          denied: [{ planner: { content: 'I held the weekly report; it is waiting as a draft.' } }, { idle: true }],
+        },
+      ],
+    },
+  ],
+  writeskill: [
+    {
+      planner: {
+        content:
+          '```markdown\n---\nname: desktop-count\ndescription: >-\n  Use this skill when the user asks how many items are on their Desktop.\n---\n# Desktop count\n## Steps\n1. List ~/Desktop with os_fs_list.\n## Check before finishing\n- Count matches the listing.\n```',
+      },
+    },
+    { idle: true },
+  ],
+  mcpread: [
+    { mcp: 'nimbus-os-control/os_fs_list', allowed: [{ planner: { content: 'Your Desktop has 6 items.' } }, { idle: true }] },
+  ],
+  mcpsend: [
+    {
+      mcp: 'gmail-mcp/send_message',
+      allowed: [{ planner: { content: 'Message sent.' } }, { idle: true }],
+      denied: [{ planner: { content: 'Not sent; kept as a draft.' } }, { idle: true }],
+    },
+  ],
   remember: (text) => [{ planner: { content: text.includes('<memory>') ? 'MEMORY_SEEN' : 'NO_MEMORY' } }, { idle: true }],
 };
 
@@ -86,6 +155,8 @@ after(async () => {
 beforeEach(async () => {
   dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agbot-test-'));
   fake.options.failFollowUp = false;
+  const hookDataDir = dataDir;
+  fake.options.hook = (payload) => runHook(payload, hookDataDir);
 });
 
 function makeBot(extra = {}) {
@@ -234,7 +305,7 @@ test('the bot memory file is given to new conversations', async () => {
   await fs.writeFile(bot.memoryFile('Testy'), '## Preferences\n- Short answers');
   const res = await turn(bot, 't13', 'hi #scenario:remember');
   assert.equal(res.text, 'MEMORY_SEEN');
-  const created = fake.callsTo('CreateConversation').at(-1).body.prompt[0].text;
+  const created = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === res.conversationId).body.items[0].text;
   assert.match(created, /Short answers/);
   assert.match(created, /\[silent\]/, 'the persona explains the silent token');
 });
@@ -257,4 +328,205 @@ test('bot state survives a restart (sessions and delivered steps are persisted)'
   const second = await turn(again, 't15', 'again #scenario:recover');
   assert.equal(second.conversationId, res.conversationId);
   assert.equal(second.reused, true);
+});
+
+// ---- approval gate: outward-facing actions wait for the user, enforced by Antigravity itself ----
+
+test('the real hook gates the bot\'s own conversations and leaves every other conversation alone', async () => {
+  const bot = makeBot();
+  const res = await turn(bot, 'a0', 'hello #scenario:reply');
+  const send = { name: 'run_command', args: { CommandLine: 'AGY_ACCOUNT=me@x.com /Users/me/.gemini/config/plugins/gmail/skills/gmail/scripts/gmail mutate send --to b@x.com' } };
+  assert.equal((await runHook({ conversationId: res.conversationId, toolCall: send }, dataDir)).decision, 'force_ask');
+  assert.deepEqual(await runHook({ conversationId: 'someone-elses-conversation', toolCall: send }, dataDir), {}, 'user conversations untouched');
+  const read = { name: 'run_command', args: { CommandLine: 'gmail search "is:unread" --max 5' } };
+  assert.deepEqual(await runHook({ conversationId: res.conversationId, toolCall: read }, dataDir), {}, 'read-only commands run freely');
+  const chained = { name: 'run_command', args: { CommandLine: 'cd repo && git add -A && git push origin main' } };
+  assert.equal((await runHook({ conversationId: res.conversationId, toolCall: chained }, dataDir)).decision, 'force_ask', 'a push hidden in a chain is caught');
+  await bot.setApprovalRules({ deny: ['command(gh repo delete)'] });
+  const del = { name: 'run_command', args: { CommandLine: 'gh repo delete me/app --yes' } };
+  assert.equal((await runHook({ conversationId: res.conversationId, toolCall: del }, dataDir)).decision, 'deny');
+});
+
+test('a brand-new conversation is gated from its very first command', async () => {
+  const bot = makeBot();
+  const res = await turn(bot, 'a0b', 'send it #scenario:sendmail');
+  assert.ok(res.approval, 'the first turn of a new thread already pauses');
+  assert.equal(res.reused, false);
+});
+
+test('sending an email waits for approval, and nothing is sent until the user says yes', async () => {
+  const bot = makeBot();
+  const approvals = [];
+  bot.on('approval', (e) => approvals.push(e));
+  const res = await turn(bot, 'a1', 'reply to bob that friday works #scenario:sendmail');
+  assert.ok(res.approval, 'turn comes back with an approval request');
+  assert.match(res.text, /Needs your OK/);
+  assert.match(res.text, /gmail mutate send --to bob@example.com/);
+  assert.equal(res.approval.pattern, 'command(gmail mutate send)');
+  assert.equal(approvals.length, 1);
+  assert.ok(!fake.ran.some((c) => c.includes('bob@example.com')), 'the email was not sent before approval');
+  assert.equal(bot.pendingApprovals().length, 1);
+
+  const done = await turn(bot, 'a1', 'yes');
+  assert.match(done.text, /Sent your reply to Bob/);
+  assert.ok(fake.ran.some((c) => c.includes('bob@example.com')), 'sent after approval');
+  const answer = fake.callsTo('HandleCascadeUserInteraction').at(-1).body;
+  assert.equal(answer.interaction.permission.allow, true);
+  assert.equal(answer.interaction.permission.scope, 'PERMISSION_SCOPE_ONCE');
+  assert.equal(bot.pendingApprovals().length, 0);
+});
+
+test('saying no (with what to do instead) denies it and passes the instruction to the bot', async () => {
+  const bot = makeBot();
+  const before = fake.ran.length;
+  await turn(bot, 'a2', 'reply to bob #scenario:sendmail');
+  const res = await turn(bot, 'a2', 'no, just save it as a draft');
+  assert.match(res.text, /saved as a draft/);
+  const answer = fake.callsTo('HandleCascadeUserInteraction').at(-1).body.interaction.permission;
+  assert.equal(answer.allow, false);
+  assert.match(answer.userDenyInstruction, /save it as a draft/);
+  assert.equal(fake.ran.length, before, 'nothing ran');
+});
+
+test('"always" allows it from then on, in every new conversation, without asking again', async () => {
+  const bot = makeBot();
+  await turn(bot, 'a3', 'reply to bob #scenario:sendmail');
+  const res = await turn(bot, 'a3', 'always');
+  assert.match(res.text, /Sent your reply/);
+  const rules = await bot.getApprovalRules();
+  assert.ok(rules.allow.includes('command(gmail mutate send)'));
+  const perms = bot.permissions();
+  assert.ok(!perms.ask.includes('command(gmail mutate send)'));
+  assert.ok(perms.ask.includes('command(gmail mutate forward)'), 'other risky actions still ask');
+
+  const again = await turn(bot, 'a3b', 'reply to bob again #scenario:sendmail');
+  assert.equal(again.approval, null);
+  assert.match(again.text, /Sent your reply/);
+});
+
+test('read-only actions never ask', async () => {
+  const bot = makeBot();
+  const res = await turn(bot, 'a4', 'any unread mail? #scenario:readonly');
+  assert.equal(res.approval, null);
+  assert.match(res.text, /2 unread emails/);
+});
+
+test('decideApproval answers from an approval card (button) instead of a chat reply', async () => {
+  const bot = makeBot();
+  await turn(bot, 'a5', 'reply to bob #scenario:sendmail');
+  const res = await bot.decideApproval('a5', 'once', { botName: 'Testy', turnTimeoutMs: 3000 });
+  assert.match(res.text, /Sent your reply/);
+});
+
+test('background work that needs approval is delivered by the inbox as an approval card', async () => {
+  const bot = makeBot();
+  const landed = [];
+  bot.on('work-landed', (e) => landed.push(e));
+  await turn(bot, 'a6', 'send the weekly report when ready #scenario:bgsend');
+  bot.startInbox();
+  const ev = await waitFor(() => landed.find((e) => e.threadKey === 'a6' && e.approval));
+  bot.stopInbox();
+  assert.match(ev.text, /Needs your OK/);
+  assert.ok(!fake.ran.some((c) => c.includes('team@example.com')));
+  const res = await turn(bot, 'a6', 'yes');
+  assert.match(res.text, /Weekly report sent/);
+});
+
+test('an approval nobody answers expires as "no" — never as "yes"', async () => {
+  const bot = new AntigravityBot({
+    dataDir,
+    timings: { ...TIMINGS, approvalTtlMs: 100 },
+    launchApp: async () => false,
+    getSettings: () => ({ antigravityLsAddress: fake.address, antigravityCsrfToken: fake.csrfToken, model: 'flash' }),
+  });
+  const landed = [];
+  bot.on('work-landed', (e) => landed.push(e));
+  await turn(bot, 'a7', 'reply to bob #scenario:sendmail');
+  bot.startInbox();
+  const ev = await waitFor(() => landed.find((e) => e.threadKey === 'a7' && /did not send/.test(e.text)));
+  bot.stopInbox();
+  assert.ok(ev);
+  const answer = fake.callsTo('HandleCascadeUserInteraction').at(-1).body.interaction.permission;
+  assert.equal(answer.allow, false);
+  assert.match(answer.userDenyInstruction, /within 30 minutes/);
+  assert.ok(!fake.ran.some((c) => c.includes('bob@example.com') && c.includes('a7')));
+});
+
+// ---- skills: the bot writes down a workflow it learned, in the conversation that has the corrections ----
+
+test('captureSkill asks the bot in the same conversation and saves a valid skill', async () => {
+  const skillsDir = await fs.mkdtemp(path.join(os.tmpdir(), 'skills-'));
+  const bot = new AntigravityBot({
+    dataDir,
+    skillsDir,
+    timings: TIMINGS,
+    launchApp: async () => false,
+    getSettings: () => ({ antigravityLsAddress: fake.address, antigravityCsrfToken: fake.csrfToken, model: 'flash' }),
+  });
+  const first = await turn(bot, 's1', 'count my desktop #scenario:reply');
+  fake.options.nextScenario = 'writeskill';
+  const { skill } = await bot.captureSkill('s1', { hint: 'desktop count' });
+  fake.options.nextScenario = null;
+  assert.equal(skill.name, 'nimbus-desktop-count');
+  const sent = fake.callsTo('SendUserCascadeMessage').at(-1).body;
+  assert.equal(sent.cascadeId, first.conversationId, 'same conversation, so the corrections are in context');
+  assert.match(await fs.readFile(path.join(skillsDir, 'nimbus-desktop-count', 'SKILL.md'), 'utf8'), /Count matches the listing/);
+});
+
+test('captureSkill without any prior work says so plainly', async () => {
+  const bot = makeBot();
+  await assert.rejects(bot.captureSkill('nothing-here'), (err) => err.kind === 'no_reply' && /Do the task with me once/.test(err.message));
+});
+
+test('a [silent] reply is a quiet success, not an error', async () => {
+  const bot = makeBot();
+  fake.options.nextScenario = 'quiet';
+  const res = await turn(bot, 's3', 'check the build');
+  fake.options.nextScenario = null;
+  assert.equal(res.silent, true);
+  assert.equal(res.text, '');
+});
+
+test('approval card buttons and plain replies map to the right decision', async () => {
+  const { decisionFromText, patternFor } = await import('../backend/antigravity-bot/approvals.mjs');
+  assert.deepEqual(decisionFromText('Allow once'), { decision: 'once' });
+  assert.deepEqual(decisionFromText('Always allow'), { decision: 'always' });
+  assert.deepEqual(decisionFromText('Deny'), { decision: 'deny' });
+  assert.deepEqual(decisionFromText('ok!'), { decision: 'once' });
+  assert.deepEqual(decisionFromText('send it to Anna instead'), { decision: 'deny', instruction: 'send it to Anna instead' });
+  assert.equal(patternFor({ action: 'command', target: 'AGY_ACCOUNT=me@x.com /Users/a/.gemini/bin/gmail mutate send --to b' }), 'command(gmail mutate send)');
+});
+
+test('command matching: basenames, env prefixes, chains, and no false positives', async () => {
+  const { commandMatches } = await import('../backend/antigravity-bot/approvals.mjs');
+  assert.ok(commandMatches('/opt/bin/gmail mutate send --to x', 'command(gmail mutate send)'));
+  assert.ok(commandMatches('FOO=1 BAR="a b" git push', 'command(git push)'));
+  assert.ok(commandMatches('npm test; npm publish --access public', 'command(npm publish)'));
+  assert.ok(commandMatches('rm -rf build', 'command(rm -rf)'));
+  assert.ok(!commandMatches('gmail mutate send-draft --id 1', 'command(gmail mutate send)'), 'word boundary: send-draft is its own rule');
+  assert.ok(!commandMatches('git pushx', 'command(git push)'));
+  assert.ok(!commandMatches('echo "git push"', 'command(git push)'));
+  assert.ok(!commandMatches('git status', 'command(git push)'));
+});
+
+test('read-only Nimbus tools Antigravity holds are answered by the built-in rule, without a card', async () => {
+  const bot = makeBot();
+  const res = await turn(bot, 'm1', 'what is on my desktop #scenario:mcpread');
+  assert.equal(res.approval, null);
+  assert.match(res.text, /6 items/);
+  const ans = fake.callsTo('HandleCascadeUserInteraction').at(-1).body;
+  assert.equal(ans.interaction.permission.allow, true);
+  assert.equal(ans.cascadeId, res.conversationId);
+});
+
+test('an MCP tool no rule covers waits for the user; "Ask again" turns a built-in allow back into a card', async () => {
+  const bot = makeBot();
+  const res = await turn(bot, 'm2', 'message bob #scenario:mcpsend');
+  assert.ok(res.approval);
+  assert.equal(res.approval.pattern, 'mcp(gmail-mcp/send_message)');
+  assert.match((await turn(bot, 'm2', 'Deny')).text, /kept as a draft/);
+
+  await bot.setApprovalRules({ ask: ['mcp(nimbus-os-control/os_fs_list)'] });
+  const again = await turn(bot, 'm3', 'desktop? #scenario:mcpread');
+  assert.ok(again.approval, 'the user switched this one back to asking');
 });

@@ -18,7 +18,8 @@
   "type": "module",
   "bin": {
     "nimbus-os-mcp": "./mcp-server/os-control-mcp.mjs",
-    "agbot": "./scripts/agbot.mjs"
+    "agbot": "./scripts/agbot.mjs",
+    "nimbus-runner": "./scripts/nimbus-runner.mjs"
   },
   "scripts": {
     "dev:web": "vite",
@@ -31,8 +32,9 @@
     "test:mcp": "node scripts/test-mcp.mjs",
     "typecheck": "tsc --noEmit",
     "agbot": "node scripts/agbot.mjs",
-    "test:bot": "node --test tests/antigravity-bot.test.mjs",
-    "test": "npm run test:bot && npm run test:mcp"
+    "test:bot": "node --test tests/antigravity-bot.test.mjs tests/routines.test.mjs tests/skills.test.mjs tests/runner-lock.test.mjs",
+    "test": "npm run test:bot && npm run test:mcp",
+    "runner": "node scripts/nimbus-runner.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",

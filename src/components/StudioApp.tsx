@@ -1,3 +1,4 @@
+import { ApprovalCard } from './ApprovalCard';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
@@ -504,6 +505,14 @@ export const StudioApp: React.FC = () => {
                       <div className="max-w-[78%] rounded-[20px] bg-[#f1f1f2] px-4 py-3 text-[14px] text-zinc-900">
                         <MarkdownLite content={msg.content} />
                         {msg.orchestration && <OrchestrationCard trace={msg.orchestration} />}
+                        {msg.orchestration?.antigravity?.approval && (
+                          <ApprovalCard
+                            approval={msg.orchestration.antigravity.approval}
+                            active={idx === messages.length - 1}
+                            disabled={isRunning}
+                            onDecide={(d) => sendPrompt(d)}
+                          />
+                        )}
                       </div>
                       {msg.orchestration?.antigravity && (
                         <div className="pl-2 text-[11px] text-zinc-400">
@@ -515,6 +524,7 @@ export const StudioApp: React.FC = () => {
                           plan tokens
                           {msg.orchestration.antigravity.pending ? ' · still working in the background' : ''}
                           {msg.orchestration.antigravity.question ? ' · needs your decision' : ''}
+                          {msg.orchestration.antigravity.approval ? ' · waiting for your OK' : ''}
                         </div>
                       )}
                     </div>
@@ -665,6 +675,7 @@ export const StudioApp: React.FC = () => {
           cliAgents={cliAgents}
           gateway={gateway}
           routines={state.routines || []}
+          activeThreadId={activeThread?.id}
           mascotState={mascotState}
           mcp={mcp}
           antigravity={antigravity}

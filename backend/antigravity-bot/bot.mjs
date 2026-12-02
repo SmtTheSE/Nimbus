@@ -10,6 +10,8 @@ import {
 } from './ls-client.mjs';
 import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage } from './persona.mjs';
 import { BotLogger } from './logger.mjs';
+import { SkillStore, buildSkillCaptureMessage, extractSkillFromReply } from './skills.mjs';
+import { approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, APPROVAL_TTL_MS } from './approvals.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const today = () => new Date().toISOString().slice(0, 10);
@@ -26,7 +28,14 @@ const DEFAULT_TIMINGS = {
   launchWaitMs: 40000, // how long to wait for Antigravity to come up after opening it
   retryDelayMs: 1500, // pause before nudging Antigravity after a transient error
   inboxMaxAgeDays: 7, // stop watching conversations idle for longer than this
+  approvalCheckMs: 1200, // while a turn is stalled, how often to ask Antigravity whether it waits on an approval
+  approvalTtlMs: APPROVAL_TTL_MS, // an approval nobody answers is treated as "no" after this long
 };
+
+const DENY_DEFAULT =
+  'The user did not approve this action. Do not do it and do not try another way to do the same thing. Keep anything you prepared (for example as a draft) and tell the user what is ready for them to review.';
+const DENY_EXPIRED =
+  'Nobody approved this action within 30 minutes, so it was not run. Do not try another way. Keep anything you prepared as a draft and tell the user it is waiting for their OK.';
 
 const MEMORY_LIMIT = 6000;
 
@@ -71,14 +80,15 @@ export const FRIENDLY = {
  *         'usage' ({threadKey, tokens, totals}), 'question' ({threadKey, questions}).
  */
 export class AntigravityBot extends EventEmitter {
-  constructor({ dataDir, getSettings = () => ({}), timings = {}, launchApp = launchAntigravityApp }) {
+  constructor({ dataDir, getSettings = () => ({}), timings = {}, launchApp = launchAntigravityApp, skillsDir }) {
     super();
+    this.skills = new SkillStore(skillsDir);
     this.dataDir = dataDir;
     this.getSettings = getSettings;
     this.timings = { ...DEFAULT_TIMINGS, ...timings };
     this.launchApp = launchApp;
     this.client = null;
-    this.state = { sessions: {}, usage: {} };
+    this.state = { sessions: {}, usage: {}, approvalRules: { allow: [], ask: [], deny: [] } };
     this.log = new BotLogger(path.join(dataDir, 'logs', 'antigravity-bot.log'));
     this._loaded = null;
     this._saveTimer = null;
@@ -109,7 +119,11 @@ export class AntigravityBot extends EventEmitter {
     this._loaded ||= (async () => {
       try {
         const json = JSON.parse(await fs.readFile(this.stateFile, 'utf8'));
-        this.state = { sessions: json.sessions || {}, usage: json.usage || {} };
+        this.state = {
+          sessions: json.sessions || {},
+          usage: json.usage || {},
+          approvalRules: { allow: [], ask: [], deny: [], ...(json.approvalRules || {}) },
+        };
       } catch {
         // first run
       }
@@ -255,6 +269,7 @@ export class AntigravityBot extends EventEmitter {
     onText,
     onToolCall,
     registerCancel,
+    approvalDecision,
   }) {
     await this._load();
     this._active.add(threadKey);
@@ -273,7 +288,11 @@ export class AntigravityBot extends EventEmitter {
       if (session?.conversationId && session.model === modelTier) {
         const before = await readTranscript(session.conversationId);
         try {
-          if (session.pendingQuestion) {
+          if (session.pendingApproval) {
+            // Antigravity is holding a step for the user's OK: answer it (a free-form reply means "no, do this instead")
+            const d = approvalDecision ? { decision: approvalDecision, instruction: prompt } : decisionFromText(prompt);
+            await this._answerApproval(client, session, d.decision, d.instruction);
+          } else if (session.pendingQuestion) {
             // Antigravity is blocked on ask_question: stop that wait, then answer in plain words
             await client.cancel(session.conversationId).catch(() => {});
             await this._waitIdle(client, session.conversationId, 5000);
@@ -299,14 +318,15 @@ export class AntigravityBot extends EventEmitter {
           memoryFile: this.memoryFile(botName),
           memory: await this.readMemory(botName),
         });
+        // Create empty, record it, then send the opening message: the very first command is already gated
         const created = await client.createConversation({
           title: `${botName} · ${title || prompt}`.replace(/\s+/g, ' ').slice(0, 60),
           model: modelTier,
           tags: ['nimbus-bot', `bot:${slug(botName)}`.slice(0, 40)],
-          prompt: buildOpeningMessage({ preamble, historyContext, prompt }),
         });
         conversationId = created?.conversation?.id || created?.id;
         if (!conversationId) throw new BotError('model', 'Antigravity did not start a conversation. Try again in a moment.');
+
         session = {
           conversationId,
           model: modelTier,
@@ -317,6 +337,9 @@ export class AntigravityBot extends EventEmitter {
           tokens: zeroTokens(),
         };
         this.state.sessions[threadKey] = session;
+        // Persist before the first message: the approval hook identifies bot conversations from this file
+        await this.flush();
+        await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext, prompt }));
       }
       session.botName = botName;
       this.log.info('turn started', { threadKey, conversationId, reused, model: modelTier });
@@ -356,13 +379,21 @@ export class AntigravityBot extends EventEmitter {
         pending: result.pending,
         error: result.error?.kind,
         question: Boolean(result.pendingQuestion),
+        approval: Boolean(result.pendingApproval),
         tokens,
       });
 
-      const base = { conversationId, reused, tokens, model: result.model, cancelled, pending: false, question: null };
+      const base = { conversationId, reused, tokens, model: result.model, cancelled, pending: false, question: null, approval: null, silent: false };
       if (cancelled) {
         this._save();
         return { ...base, text: result.reply || '_Stopped._' };
+      }
+
+      if (result.pendingApproval) {
+        const approval = this._holdApproval(threadKey, session, result.pendingApproval);
+        session.deliveredStep = result.maxStep;
+        this._save();
+        return { ...base, text: formatApproval(result.reply, approval), approval };
       }
 
       if (result.pendingQuestion) {
@@ -382,6 +413,7 @@ export class AntigravityBot extends EventEmitter {
         const interim = result.reply ? `${result.reply}\n\n_${FRIENDLY.timeout}_` : FRIENDLY.timeout;
         return { ...base, text: interim, pending: true };
       }
+      if (!result.reply && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
       if (!result.reply) throw new BotError('no_reply', FRIENDLY.no_reply);
       return { ...base, text: result.reply };
     } catch (err) {
@@ -390,6 +422,137 @@ export class AntigravityBot extends EventEmitter {
     } finally {
       this._active.delete(threadKey);
     }
+  }
+
+  // ---- skills (watch → correct → save as skill → routine) ------------------------------------
+
+  /**
+   * Asks the bot, inside the thread where it learned the workflow, to write it down as a skill,
+   * then validates and saves it where Antigravity discovers skills. Returns { skill, tokens }.
+   */
+  async captureSkill(threadKey, { hint = '', ...opts } = {}) {
+    await this._load();
+    const session = this.state.sessions[threadKey];
+    if (!session?.conversationId) {
+      throw new BotError('no_reply', 'There is nothing to learn from in this thread yet. Do the task with me once, then save it as a skill.');
+    }
+    const res = await this.runTurn({
+      turnTimeoutMs: 3 * 60 * 1000,
+      ...opts,
+      threadKey,
+      botName: opts.botName || session.botName,
+      model: session.model, // same conversation: it holds the corrections
+      prompt: buildSkillCaptureMessage({ hint }),
+    });
+    const draft = extractSkillFromReply(res.text);
+    if (!draft) throw new BotError('model', "I couldn't write that skill in the right format. Try again, and say in a few words what the skill is for.");
+    const skill = await this.skills.save(draft);
+    this.log.info('skill saved', { threadKey, skill: skill.name });
+    this.emit('skill-saved', { threadKey, skill });
+    return { skill, tokens: res.tokens };
+  }
+
+  // ---- approval gate -------------------------------------------------------------------------
+
+  /** Effective approval rules (built-in ask-first list + the user's own), as the hook applies them. */
+  permissions() {
+    return buildPermissionsConfig(this.state.approvalRules);
+  }
+
+  /** Rules the user has set: `allow` (always allowed), `ask` (extra ask-first), `deny` (never). */
+  async getApprovalRules() {
+    await this._load();
+    const eff = buildPermissionsConfig(this.state.approvalRules);
+    return { ...this.state.approvalRules, defaults: buildPermissionsConfig({}).ask, effectiveAllow: eff.allow, effectiveAsk: eff.ask };
+  }
+
+  async setApprovalRules({ allow, ask, deny }) {
+    await this._load();
+    const clean = (xs, prev) => (Array.isArray(xs) ? [...new Set(xs.map((x) => String(x).trim()).filter(Boolean))] : prev);
+    const r = this.state.approvalRules;
+    this.state.approvalRules = { allow: clean(allow, r.allow), ask: clean(ask, r.ask), deny: clean(deny, r.deny) };
+    await this.flush(); // the hook reads rules from disk: apply them right away
+    return this.getApprovalRules();
+  }
+
+  /** Approvals waiting on the user, across threads (for an approvals inbox). */
+  pendingApprovals() {
+    return Object.entries(this.state.sessions)
+      .filter(([, s]) => s.pendingApproval)
+      .map(([threadKey, s]) => ({ threadKey, botName: s.botName, ...s.pendingApproval }));
+  }
+
+  /** Answer a pending approval: 'once' | 'always' | 'deny' (optionally with what to do instead). */
+  decideApproval(threadKey, decision, opts = {}) {
+    return this.runTurn({ ...opts, threadKey, prompt: opts.instruction || '', approvalDecision: decision });
+  }
+
+  async _pendingApproval(conversationId) {
+    try {
+      const steps = await this.client.getSteps(conversationId);
+      return findPendingApproval(steps);
+    } catch (err) {
+      this.log.warn('approval check failed', { conversationId, error: err.message });
+      return null;
+    }
+  }
+
+  /** Answers a held step when the user's rules already decide it. Returns true if answered. */
+  async _answerByRule(conversationId, found) {
+    const verdict = approvalVerdict(found, this.state.approvalRules);
+    if (verdict === 'ask') return false;
+    try {
+      await this.client.respondToPermission({
+        conversationId,
+        trajectoryId: found.trajectoryId,
+        stepIndex: found.stepIndex,
+        allow: verdict === 'allow',
+        scope: 'PERMISSION_SCOPE_ONCE',
+        denyInstruction: verdict === 'deny' ? 'The user set a rule that never allows this. Do not try another way.' : '',
+      });
+      this.log.info('approval answered by rule', { conversationId, verdict, action: found.action, target: found.target.slice(0, 120) });
+      return true;
+    } catch (err) {
+      this.log.warn('answering by rule failed; asking the user', { conversationId, error: err.message });
+      return false;
+    }
+  }
+
+  _holdApproval(threadKey, session, found) {
+    const now = Date.now();
+    const approval = {
+      ...found,
+      id: `${session.conversationId}:${found.stepIndex}`,
+      pattern: patternFor(found),
+      requestedAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + this.timings.approvalTtlMs).toISOString(),
+    };
+    session.pendingApproval = approval;
+    this.log.info('approval requested', { threadKey, action: approval.action, pattern: approval.pattern });
+    this.emit('approval', { threadKey, botName: session.botName, approval });
+    return approval;
+  }
+
+  async _answerApproval(client, session, decision, instruction = '', { expired = false } = {}) {
+    const a = session.pendingApproval;
+    if (!a) return;
+    const allow = decision === 'once' || decision === 'always';
+    if (decision === 'always' && a.pattern) {
+      const rules = this.state.approvalRules;
+      rules.allow = [...new Set([...rules.allow, a.pattern])];
+      await this.flush(); // the hook reads rules from disk
+    }
+    await client.respondToPermission({
+      conversationId: session.conversationId,
+      trajectoryId: a.trajectoryId,
+      stepIndex: a.stepIndex,
+      allow,
+      scope: decision === 'always' ? 'PERMISSION_SCOPE_CONVERSATION' : 'PERMISSION_SCOPE_ONCE',
+      denyInstruction: allow ? '' : expired ? DENY_EXPIRED : instruction ? `The user said no, and instead: ${instruction}` : DENY_DEFAULT,
+    });
+    session.pendingApproval = null;
+    this.log.info('approval answered', { conversationId: session.conversationId, decision, expired, pattern: a.pattern });
+    this._save();
   }
 
   async _waitIdle(client, conversationId, maxMs) {
@@ -411,6 +574,10 @@ export class AntigravityBot extends EventEmitter {
     let sawRunning = false;
     let idleStreak = 0;
     let lsFailures = 0;
+    let stalled = 0;
+    let lastMax = afterStep;
+    let lastApprovalCheck = 0;
+    let pendingApproval = null;
     let t = await readTranscript(conversationId, afterStep);
 
     while (Date.now() - started < timeoutMs && !isCancelled()) {
@@ -442,6 +609,18 @@ export class AntigravityBot extends EventEmitter {
       if (runState === 'RUN_STATE_RUNNING') {
         sawRunning = true;
         idleStreak = 0;
+        stalled = t.maxStep === lastMax ? stalled + 1 : 0;
+        lastMax = t.maxStep;
+        // A step held for approval never reaches the transcript; when progress stalls, ask Antigravity directly
+        if (stalled >= settleTicks && Date.now() - lastApprovalCheck >= this.timings.approvalCheckMs) {
+          lastApprovalCheck = Date.now();
+          pendingApproval = await this._pendingApproval(conversationId);
+          if (pendingApproval && (await this._answerByRule(conversationId, pendingApproval))) {
+            pendingApproval = null; // covered by the user's rules: carry on
+            stalled = 0;
+          }
+          if (pendingApproval) break;
+        }
         continue;
       }
       if (runState === 'RUN_STATE_CANCELLING') break;
@@ -469,7 +648,9 @@ export class AntigravityBot extends EventEmitter {
       model: t.model,
       error: t.error,
       pendingQuestion: t.pendingQuestion,
-      pending: !isCancelled() && !t.pendingQuestion && !t.error && (t.waitingOnBackground || (timedOut && !t.finalDone)),
+      pendingApproval,
+      silent: isSilentReply(t.reply),
+      pending: !isCancelled() && !pendingApproval && !t.pendingQuestion && !t.error && (t.waitingOnBackground || (timedOut && !t.finalDone)),
     };
   }
 
@@ -500,6 +681,19 @@ export class AntigravityBot extends EventEmitter {
       const maxAge = this.timings.inboxMaxAgeDays * 86400000;
       for (const [threadKey, sess] of Object.entries(this.state.sessions)) {
         if (this._active.has(threadKey) || this._chains.has(threadKey) || !sess.conversationId) continue;
+        if (sess.pendingApproval) {
+          // Waiting on the user. An approval nobody answers in time counts as "no" (never as "yes").
+          if (Date.now() > Date.parse(sess.pendingApproval.expiresAt)) {
+            const client = this.client || (await this.connect({ autoLaunch: false }).catch(() => null));
+            if (client) {
+              await this._answerApproval(client, sess, 'deny', '', { expired: true }).catch((err) =>
+                this.log.warn('expiring approval failed', { threadKey, error: err.message })
+              );
+              sess.inboxMtime = 0; // deliver whatever the bot says next
+            }
+          }
+          continue;
+        }
         let mtime;
         try {
           mtime = (await fs.stat(transcriptPath(sess.conversationId))).mtimeMs;
@@ -518,7 +712,20 @@ export class AntigravityBot extends EventEmitter {
         if (t.waitingOnBackground && !t.pendingQuestion) continue;
         const client = this.client || (await this.connect({ autoLaunch: false }).catch(() => null));
         const conv = client ? await client.getConversation(sess.conversationId).catch(() => null) : null;
-        if (conv?.state?.runState === 'RUN_STATE_RUNNING') continue; // still working: check again later
+        if (conv?.state?.runState === 'RUN_STATE_RUNNING') {
+          // Still working, unless background work is quietly held for the user's OK
+          if (Date.now() - mtime < this.timings.inboxMs * 2) continue;
+          const found = await this._pendingApproval(sess.conversationId);
+          if (!found || this._active.has(threadKey) || this._chains.has(threadKey)) continue;
+          if (await this._answerByRule(sess.conversationId, found)) continue;
+          const approval = this._holdApproval(threadKey, sess, found);
+          sess.deliveredStep = t.maxStep;
+          sess.inboxMtime = mtime;
+          this._save();
+          const lead = t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply) ? t.reply : '';
+          this.emit('work-landed', { threadKey, conversationId: sess.conversationId, botName: sess.botName, text: formatApproval(lead, approval), approval, tokens: t.tokens });
+          continue;
+        }
         if (!conv && Date.now() - mtime < this.timings.inboxQuietMs) continue; // no run state: wait for the file to go quiet
         if (this._active.has(threadKey) || this._chains.has(threadKey)) continue; // a turn started meanwhile
 
@@ -578,5 +785,24 @@ function summarizeUserStatus(raw) {
     }
   };
   walk(raw, 0);
-  return Object.keys(found).length ? found : { signedIn: true };
+  const summary = Object.keys(found).length ? found : { signedIn: true };
+  const quota = summarizeQuota(raw);
+  return quota ? { ...summary, quota } : summary;
+}
+
+/**
+ * Plan quota from GetUserStatus (no model call): the lowest remaining share across models and
+ * when it resets. `userStatus.cascadeModelConfigData.clientModelConfigs[].quotaInfo`.
+ */
+export function summarizeQuota(raw) {
+  const configs = raw?.userStatus?.cascadeModelConfigData?.clientModelConfigs;
+  if (!Array.isArray(configs)) return null;
+  let best = null;
+  for (const c of configs) {
+    const q = c?.quotaInfo;
+    if (!q || typeof q.remainingFraction !== 'number') continue;
+    if (!best || q.remainingFraction < best.remainingFraction) best = { remainingFraction: q.remainingFraction, resetTime: q.resetTime || null };
+  }
+  if (!best) return null;
+  return { remainingPercent: Math.round(best.remainingFraction * 1000) / 10, resetTime: best.resetTime };
 }

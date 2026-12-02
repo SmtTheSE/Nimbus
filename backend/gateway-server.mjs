@@ -152,6 +152,19 @@ export class NimbusGatewayServer {
         return this._sendJson(res, 200, { ok: true });
       }
 
+      // Approval rules: what the bot must ask before doing (allow / ask / deny lists)
+      if (req.method === 'GET' && p === '/api/antigravity/approval-rules') {
+        return this._sendJson(res, 200, await this.orchestrator.getAntigravityApprovalRules());
+      }
+
+      if (req.method === 'PUT' && p === '/api/antigravity/approval-rules') {
+        return this._sendJson(res, 200, await this.orchestrator.setAntigravityApprovalRules(await this._readJson(req)));
+      }
+
+      if (req.method === 'GET' && p === '/api/skills') {
+        return this._sendJson(res, 200, { skills: await this.orchestrator.agBot.skills.list() });
+      }
+
       if (req.method === 'GET' && p === '/api/routines') {
         return this._sendJson(res, 200, { routines: this.routines.list() });
       }

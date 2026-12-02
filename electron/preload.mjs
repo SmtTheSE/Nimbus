@@ -28,6 +28,16 @@ contextBridge.exposeInMainWorld('nimbus', {
   updateRoutine: (id, patch) => ipcRenderer.invoke('nimbus:routines:update', { id, patch }),
   removeRoutine: (id) => ipcRenderer.invoke('nimbus:routines:remove', id),
   runRoutine: (id) => ipcRenderer.invoke('nimbus:routines:run', id),
+  testRoutine: (id) => ipcRenderer.invoke('nimbus:routines:test', id),
+  getBackgroundRunner: () => ipcRenderer.invoke('nimbus:runner:status'),
+  getApprovalGate: () => ipcRenderer.invoke('nimbus:approvalGate:status'),
+  setApprovalGate: (enabled) => ipcRenderer.invoke('nimbus:approvalGate:set', enabled),
+  setBackgroundRunner: (enabled) => ipcRenderer.invoke('nimbus:runner:set', enabled),
+  listSkills: () => ipcRenderer.invoke('nimbus:skills:list'),
+  saveSkill: (skill) => ipcRenderer.invoke('nimbus:skills:save', skill),
+  removeSkill: (name) => ipcRenderer.invoke('nimbus:skills:remove', name),
+  captureSkill: (threadId, hint) => ipcRenderer.invoke('nimbus:skills:capture', { threadId, hint }),
+  promoteSkill: (payload) => ipcRenderer.invoke('nimbus:skills:promote', payload),
 
   // MCP Hub
   getMcpSnapshot: () => ipcRenderer.invoke('nimbus:mcp:snapshot'),
@@ -46,6 +56,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   registerInAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:registerMcp'),
   getAntigravityBotStatus: () => ipcRenderer.invoke('nimbus:antigravity:bot:status'),
   resetAntigravityThread: (threadId) => ipcRenderer.invoke('nimbus:antigravity:bot:resetThread', threadId),
+  getApprovalRules: () => ipcRenderer.invoke('nimbus:antigravity:approvalRules:get'),
+  setApprovalRules: (rules) => ipcRenderer.invoke('nimbus:antigravity:approvalRules:set', rules),
 
   // App Installer, Permissions, Launch-at-Login & Hotkeys (Cmd+I / Ctrl+I)
   getInstallStatus: () => ipcRenderer.invoke('nimbus:install:status'),

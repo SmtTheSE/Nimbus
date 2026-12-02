@@ -113,6 +113,11 @@ export class NimbusOrchestrator extends EventEmitter {
     });
     this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
     this.agBot.on('usage', (u) => this.emit('antigravity:usage', u));
+    this.agBot.on('approval', ({ threadKey, approval }) => {
+      const what = approval.description || approval.target || approval.action;
+      this.setMascotState({ mood: 'approval', statusText: 'Needs your OK', lastReplyPreview: what.slice(0, 140) });
+      this.emit('bot:notify', { threadId: threadKey, title: 'Needs your OK', body: what.slice(0, 180) });
+    });
     this.agBot.on('question', ({ threadKey, questions }) => {
       this.setMascotState({ mood: 'approval', statusText: 'Needs your decision', lastReplyPreview: questions[0]?.question?.slice(0, 140) || '' });
       this.emit('bot:notify', { threadId: threadKey, title: 'Needs your decision', body: (questions[0]?.question || '').slice(0, 180) });
@@ -166,6 +171,7 @@ export class NimbusOrchestrator extends EventEmitter {
       state.projects[0];
 
     const settings = state.settings;
+    if (source === 'studio' || source === 'mascot') state.lastUserActivityAt = new Date().toISOString(); // routines pause when the user is away
     const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
     const startedAt = Date.now();
 
@@ -378,7 +384,7 @@ export class NimbusOrchestrator extends EventEmitter {
           },
         });
         this._cancelActive = null;
-        finalReply = agyRes.text;
+        finalReply = agyRes.silent ? 'Checked: nothing needs your attention.' : agyRes.text;
         trace.antigravity = {
           conversationId: agyRes.conversationId,
           reused: agyRes.reused,
@@ -386,6 +392,8 @@ export class NimbusOrchestrator extends EventEmitter {
           tokens: agyRes.tokens,
           pending: agyRes.pending,
           question: Boolean(agyRes.question),
+          approval: agyRes.approval || null,
+          silent: Boolean(agyRes.silent),
         };
       } else {
         const hasLlmKey =
@@ -479,7 +487,7 @@ export class NimbusOrchestrator extends EventEmitter {
    * Background work finished after the turn ended ("work landed"): post it into the thread
    * like a human colleague following up, and ask the host to notify the user.
    */
-  _onWorkLanded({ threadKey, botName, text, tokens, conversationId }) {
+  _onWorkLanded({ threadKey, botName, text, tokens, conversationId, approval }) {
     const state = this.store.getState();
     const thread = state.threads.find((t) => t.id === threadKey);
     if (!thread || !text) return;
@@ -498,7 +506,7 @@ export class NimbusOrchestrator extends EventEmitter {
         steps: [],
         screenshots: [],
         qc: { status: 'verified', score: 100, checks: [], durationMs: 0 },
-        antigravity: { conversationId, tokens, pending: false, landed: true },
+        antigravity: { conversationId, tokens, pending: false, landed: true, approval: approval || null },
       },
     });
     this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
@@ -506,11 +514,19 @@ export class NimbusOrchestrator extends EventEmitter {
     if (!this.activeRun) {
       this.setMascotState({ mood: 'success', statusText: 'Work landed', lastReplyPreview: preview.slice(0, 140) });
     }
-    this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180) });
+    if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180) }); // approvals notify on their own
   }
 
   async resetAntigravityThread(threadId) {
     await this.agBot.resetThread(threadId);
+  }
+
+  getAntigravityApprovalRules() {
+    return this.agBot.getApprovalRules();
+  }
+
+  setAntigravityApprovalRules(rules) {
+    return this.agBot.setApprovalRules(rules || {});
   }
 
   getAntigravityBotStatus() {

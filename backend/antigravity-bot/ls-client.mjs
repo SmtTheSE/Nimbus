@@ -151,8 +151,32 @@ export class AntigravityLsClient {
   }
 
   /** Follow-up turn in an existing conversation (internal LS API: best-effort). */
-  sendFollowUp(conversationId, text) {
-    return this.call(LS_SVC, 'SendUserCascadeMessage', { cascadeId: conversationId, items: [{ text }] }, { timeoutMs: 20000 });
+  sendFollowUp(conversationId, text, { permissions } = {}) {
+    return this.call(
+      LS_SVC,
+      'SendUserCascadeMessage',
+      { cascadeId: conversationId, items: [{ text }], ...(permissions ? { permissionsConfig: permissions } : {}) },
+      { timeoutMs: 20000 }
+    );
+  }
+
+  /** Live trajectory steps (includes steps waiting on a permission decision, which transcripts never record). */
+  async getSteps(conversationId, stepOffset = 0) {
+    const raw = await this.call(LS_SVC, 'GetCascadeTrajectorySteps', { cascadeId: conversationId, stepOffset }, { timeoutMs: 8000 });
+    return raw?.steps || [];
+  }
+
+  /** Answer a permission prompt Antigravity is waiting on (Allow once / Allow for this conversation / Deny). */
+  respondToPermission({ conversationId, trajectoryId, stepIndex, allow, scope = 'PERMISSION_SCOPE_ONCE', denyInstruction }) {
+    // The language server's request names the conversation `cascadeId` (verified live)
+    return this.call(LS_SVC, 'HandleCascadeUserInteraction', {
+      cascadeId: conversationId,
+      interaction: {
+        trajectoryId,
+        stepIndex,
+        permission: { allow: !!allow, scope, ...(denyInstruction && !allow ? { userDenyInstruction: denyInstruction } : {}) },
+      },
+    });
   }
 
   /** Stop a running turn (internal LS API: best-effort). */

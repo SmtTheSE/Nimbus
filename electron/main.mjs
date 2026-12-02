@@ -11,6 +11,7 @@ import {
   systemPreferences,
   Notification,
   powerMonitor,
+  powerSaveBlocker,
 } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,8 +21,12 @@ import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.mjs';
 import { getDynamicModelCatalog } from '../backend/llm-providers.mjs';
 import { detectAntigravityProStatus, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.mjs';
 import { getInstallStatus, installNativeApp } from '../backend/installer.mjs';
-import { RoutineScheduler } from '../backend/routines.mjs';
+import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.mjs';
 import { NimbusGatewayServer } from '../backend/gateway-server.mjs';
+import { takeOverLock } from '../backend/runner-lock.mjs';
+import { backgroundRunnerStatus, setBackgroundRunner } from '../backend/background-runner.mjs';
+import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/approval-hook-install.mjs';
+import { getDataDir } from '../backend/store.mjs';
 import { createCloudTrayPngBuffer } from './tray-icon.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -174,6 +179,17 @@ const store = new NimbusStore();
 const mcpHub = new McpHub(store);
 const orchestrator = new NimbusOrchestrator(store, mcpHub);
 const routines = new RoutineScheduler(store, orchestrator);
+let runnerLock = null;
+// Keep the Mac awake while a routine runs, so a scheduled job is not cut off halfway
+let routineBlocker = null;
+routines.on('updated', (list) => {
+  const running = list.some((r) => r.history?.[0]?.status === 'running');
+  if (running && routineBlocker === null) routineBlocker = powerSaveBlocker.start('prevent-app-suspension');
+  if (!running && routineBlocker !== null) {
+    powerSaveBlocker.stop(routineBlocker);
+    routineBlocker = null;
+  }
+});
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
 
 function broadcast(channel, payload) {
@@ -452,6 +468,72 @@ function registerIpc() {
     return res;
   });
 
+  ipcMain.handle('nimbus:routines:test', async (_e, id) => {
+    const res = await routines.runNow(id, 'test');
+    broadcast('nimbus:state:updated', store.getState());
+    return res;
+  });
+
+  // Skills: workflows the bot learned, stored where Antigravity discovers skills
+  ipcMain.handle('nimbus:skills:list', () => orchestrator.agBot.skills.list());
+  ipcMain.handle('nimbus:skills:save', (_e, skill) => orchestrator.agBot.skills.save(skill));
+  ipcMain.handle('nimbus:skills:remove', (_e, name) => orchestrator.agBot.skills.remove(name));
+  ipcMain.handle('nimbus:skills:capture', async (_e, { threadId, hint }) => {
+    try {
+      const thread = store.getState().threads.find((t) => t.id === threadId);
+      const project = store.getState().projects.find((p) => p.id === thread?.projectId);
+      const { skill } = await orchestrator.agBot.captureSkill(threadId, { hint, botName: project?.name || 'Nimbus' });
+      return { ok: true, skill };
+    } catch (err) {
+      return { ok: false, error: err.message };
+    }
+  });
+  ipcMain.handle('nimbus:skills:promote', (_e, { name, title, projectId, intervalMinutes = 0, dailyAt = '' }) => {
+    const r = routines.create({
+      name: title || name.replace(/^nimbus-/, '').replace(/-/g, ' '),
+      prompt: routinePromptForSkill(name),
+      projectId,
+      intervalMinutes,
+      dailyAt,
+      skill: name,
+      enabled: Boolean(intervalMinutes || dailyAt),
+    });
+    broadcast('nimbus:state:updated', store.getState());
+    return r;
+  });
+
+  // Approval gate: installs Nimbus's PreToolUse hook into Antigravity's hooks.json (only on the user's toggle)
+  ipcMain.handle('nimbus:approvalGate:status', async () => ({ ...(await approvalHookStatus()), rules: await orchestrator.getAntigravityApprovalRules() }));
+  ipcMain.handle('nimbus:approvalGate:set', async (_e, enabled) => {
+    try {
+      const res = await setApprovalHook(Boolean(enabled), {
+        nodePath: process.execPath,
+        env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {},
+        script: path.join(__dirname, '..', 'scripts', 'approval-hook.mjs'),
+        dataDir: getDataDir(),
+      });
+      store.updateSettings({ approvalGate: res.installed });
+      return { ...res, rules: await orchestrator.getAntigravityApprovalRules() };
+    } catch (err) {
+      return { installed: false, error: err.message };
+    }
+  });
+
+  // "Keep working when Nimbus is closed": opt-in macOS login agent running scripts/nimbus-runner.mjs
+  ipcMain.handle('nimbus:runner:status', () => backgroundRunnerStatus());
+  ipcMain.handle('nimbus:runner:set', async (_e, enabled) => {
+    const res = await setBackgroundRunner(Boolean(enabled), {
+      nodePath: process.execPath,
+      env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {},
+      runnerScript: path.join(__dirname, '..', 'scripts', 'nimbus-runner.mjs'),
+      dataDir: getDataDir(),
+      logDir: path.join(getDataDir(), 'logs'),
+    });
+    store.updateSettings({ backgroundRunner: Boolean(res.installed) });
+    broadcast('nimbus:state:updated', store.getState());
+    return res;
+  });
+
   ipcMain.handle('nimbus:install:status', () => getInstallStatus());
   ipcMain.handle('nimbus:install:run', () => installNativeApp());
   ipcMain.handle('nimbus:permissions:status', () => getPermissionsStatus());
@@ -500,6 +582,8 @@ function registerIpc() {
     await orchestrator.resetAntigravityThread(threadId);
     return { ok: true };
   });
+  ipcMain.handle('nimbus:antigravity:approvalRules:get', () => orchestrator.getAntigravityApprovalRules());
+  ipcMain.handle('nimbus:antigravity:approvalRules:set', (_e, rules) => orchestrator.setAntigravityApprovalRules(rules));
 
   ipcMain.handle('nimbus:antigravity:registerMcp', async () => {
     const res = await registerNimbusMcpInAntigravity(mcpHub.getBuiltinMcpPath());
@@ -672,9 +756,21 @@ app.whenReady().then(async () => {
 
   registerGlobalShortcuts();
 
+  // One host runs routines and the bot inbox: take over from the background runner if it is active
+  runnerLock = await takeOverLock(getDataDir(), 'app');
+  if (!runnerLock.ok) console.warn('[nimbus] could not take the runner lock; holder:', runnerLock.holder);
+
   // Boot local HTTP+SSE Gateway & 24/7 Routine Scheduler
   gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
   routines.start();
+
+  // After sleep: catch up on due routines and results that landed meanwhile
+  powerMonitor.on('resume', () => {
+    setTimeout(() => {
+      routines._tick();
+      orchestrator.agBot.checkInbox().catch(() => {});
+    }, 5000);
+  });
 
   // Boot built-in cross-platform OS MCP + all enabled external MCP servers
   mcpHub.connectAllEnabled().catch((err) => console.error('[mcpHub] connect error:', err));
@@ -696,4 +792,5 @@ app.on('before-quit', async () => {
   await gateway.stop().catch(() => {});
   await store.saveNow().catch(() => {});
   await mcpHub.shutdown().catch(() => {});
+  runnerLock?.release();
 });
