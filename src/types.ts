@@ -90,11 +90,19 @@ export interface OrchestrationTrace {
   };
 }
 
+export interface FileAttachment {
+  name: string;
+  path?: string;
+  size?: number;
+  ext?: string;
+}
+
 export interface ThreadMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
   createdAt: string;
+  attachments?: FileAttachment[];
   orchestration?: OrchestrationTrace | null;
 }
 

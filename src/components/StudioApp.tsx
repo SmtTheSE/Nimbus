@@ -1,29 +1,23 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
-  Trash2,
-  Settings,
+  LayoutGrid,
   ArrowUp,
   Square,
-  Shield,
-  Zap,
-  Lock,
-  Cloud,
-  Plug,
-  FolderOpen,
-  Bot,
-  PanelLeft,
-  Volume2,
-  VolumeX,
-  Check,
+  FileText,
+  FileSpreadsheet,
+  File,
   X,
-  SlidersHorizontal,
-  Download,
+  Shield,
+  Check,
+  Mic,
+  Settings,
 } from 'lucide-react';
 import type {
   AgentProfile,
   AntigravityStatus,
   CliAgentInfo,
+  FileAttachment,
   GatewayInfo,
   HotkeyStatus,
   InstallStatus,
@@ -35,7 +29,6 @@ import type {
   OrchestrationTrace,
   PendingApproval,
   PermissionsStatus,
-  ProviderId,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { MarkdownLite } from './MarkdownLite';
@@ -44,13 +37,78 @@ import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal, SettingsModal } from './Modals';
 import { InstallWizardModal } from './InstallWizardModal';
 
-const QUICK_CHIPS = [
-  { label: 'System status', prompt: 'system status' },
-  { label: 'Capture screen', prompt: 'take a screenshot' },
-  { label: 'Running apps', prompt: 'list apps' },
-  { label: 'Quality check', prompt: '/qc' },
-  { label: 'Toggle dark mode', prompt: 'toggle dark mode' },
-];
+function formatBytes(bytes?: number) {
+  if (!bytes) return '';
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}kB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+}
+
+function formatTimeDivider(iso: string) {
+  try {
+    const d = new Date(iso);
+    const now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return sameDay ? `Today ${t}` : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${t}`;
+  } catch {
+    return '';
+  }
+}
+
+function extractFileCardsFromText(text: string): FileAttachment[] {
+  const matches = text.match(/(?:\/Users\/[^\s`"'()]+|[A-Za-z]:\\[^\s`"'()]+)\.(?:pdf|xlsx|xls|csv|docx|png|jpg|jpeg|zip|md|json|txt)/gi);
+  if (!matches) return [];
+  const seen = new Set<string>();
+  const list: FileAttachment[] = [];
+  for (const full of matches) {
+    if (seen.has(full)) continue;
+    seen.add(full);
+    const parts = full.split(/[\\/]/);
+    const name = parts[parts.length - 1] || full;
+    const ext = name.split('.').pop()?.toLowerCase() || '';
+    list.push({ name, path: full, ext });
+  }
+  return list.slice(0, 3);
+}
+
+const FileCard: React.FC<{ file: FileAttachment; onOpen?: () => void }> = ({ file, onOpen }) => {
+  const ext = (file.ext || file.name.split('.').pop() || '').toLowerCase();
+  const isSheet = ['xlsx', 'xls', 'csv'].includes(ext);
+  const isPdf = ext === 'pdf';
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={file.path || file.name}
+      className="flex items-center gap-3 rounded-2xl border border-zinc-200/90 bg-white hover:bg-zinc-50 px-3.5 py-2.5 text-left shadow-[0_2px_10px_rgba(0,0,0,0.03)] transition max-w-[300px]"
+    >
+      <div
+        className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+          isSheet
+            ? 'bg-emerald-50 text-emerald-600'
+            : isPdf
+              ? 'bg-rose-50 text-rose-500'
+              : 'bg-zinc-100 text-zinc-600'
+        }`}
+      >
+        {isSheet ? (
+          <FileSpreadsheet className="w-4 h-4" />
+        ) : isPdf ? (
+          <FileText className="w-4 h-4" />
+        ) : (
+          <File className="w-4 h-4" />
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-medium text-zinc-900 truncate">{file.name}</div>
+        <div className="text-[11px] text-zinc-400">
+          {file.size ? formatBytes(file.size) : ext ? ext.toUpperCase() : 'File'}
+        </div>
+      </div>
+    </button>
+  );
+};
 
 export const StudioApp: React.FC = () => {
   const [state, setState] = useState<NimbusState | null>(null);
@@ -67,11 +125,12 @@ export const StudioApp: React.FC = () => {
   const [platform, setPlatform] = useState<string>(() => window.nimbus?.platform || '');
 
   const [promptInput, setPromptInput] = useState('');
+  const [pendingFiles, setPendingFiles] = useState<FileAttachment[]>([]);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
   const [liveTrace, setLiveTrace] = useState<OrchestrationTrace | null>(null);
   const [liveStreamText, setLiveStreamText] = useState('');
   const [optimisticUserText, setOptimisticUserText] = useState<string | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -81,10 +140,12 @@ export const StudioApp: React.FC = () => {
   const [addMcpOpen, setAddMcpOpen] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLInputElement>(null);
 
   const showToast = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3200);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
   };
 
   useEffect(() => {
@@ -104,9 +165,6 @@ export const StudioApp: React.FC = () => {
       setPermissions(data.permissions);
       setHotkeyStatus(data.hotkeyStatus);
       setPlatform(data.platform);
-      if (data.state.settings.onboardingCompleted === false) {
-        setInstallOpen(true);
-      }
     });
 
     const unsubs = [
@@ -131,26 +189,51 @@ export const StudioApp: React.FC = () => {
     return () => unsubs.forEach((u) => u());
   }, []);
 
-  const activeProject = state?.projects.find((p) => p.id === state.activeProjectId) || state?.projects[0];
-  const projectThreads = (state?.threads || []).filter((t) => t.projectId === activeProject?.id);
-  const activeThread =
-    projectThreads.find((t) => t.id === state?.activeThreadId) || projectThreads[0] || state?.threads[0];
+  const activeBot = state?.projects.find((p) => p.id === state.activeProjectId) || state?.projects[0];
+  const botThreads = (state?.threads || []).filter((t) => t.projectId === activeBot?.id);
+  const activeThread = botThreads.find((t) => t.id === state?.activeThreadId) || botThreads[0] || state?.threads[0];
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeThread?.messages.length, liveTrace?.steps.length, liveStreamText, optimisticUserText]);
+  }, [activeThread?.messages.length, liveStreamText, optimisticUserText]);
+
+  const attachFiles = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const added: FileAttachment[] = [];
+    for (const f of Array.from(fileList)) {
+      const electronPath = (f as any).path as string | undefined;
+      added.push({
+        name: f.name,
+        path: electronPath,
+        size: f.size,
+        ext: f.name.split('.').pop()?.toLowerCase() || '',
+      });
+    }
+    setPendingFiles((prev) => [...prev, ...added]);
+    composerRef.current?.focus();
+  };
 
   const sendPrompt = async (customText?: string) => {
-    const text = (customText ?? promptInput).trim();
-    if (!text || isRunning || !window.nimbus) return;
-    if (!customText) setPromptInput('');
-    setOptimisticUserText(text);
+    const rawText = (customText ?? promptInput).trim();
+    if ((!rawText && pendingFiles.length === 0) || isRunning || !window.nimbus) return;
+
+    const filesPrefix =
+      pendingFiles.length > 0
+        ? `[Attached files: ${pendingFiles.map((f) => f.path || f.name).join(', ')}]\n`
+        : '';
+    const finalPrompt = `${filesPrefix}${rawText || 'Inspect the attached file(s).'}`.trim();
+
+    if (!customText) {
+      setPromptInput('');
+      setPendingFiles([]);
+    }
+    setOptimisticUserText(rawText || pendingFiles.map((f) => f.name).join(', '));
     setLiveStreamText('');
     setIsRunning(true);
     try {
       await window.nimbus.runPrompt({
-        prompt: text,
-        projectId: activeProject?.id,
+        prompt: finalPrompt,
+        projectId: activeBot?.id,
         threadId: activeThread?.id,
         source: 'studio',
       });
@@ -162,23 +245,11 @@ export const StudioApp: React.FC = () => {
     }
   };
 
-  const toggleDrawer = (tab: InspectorTab) => {
-    setDrawerTab((cur) => (cur === tab ? null : tab));
-  };
-
-  const cycleSafetyMode = async () => {
-    if (!state || !window.nimbus) return;
-    const order = ['smart', 'auto', 'strict'] as const;
-    const next = order[(order.indexOf(state.settings.safetyMode) + 1) % order.length];
-    await window.nimbus.updateSettings({ safetyMode: next });
-    showToast(`Guard: ${next === 'auto' ? 'Full Auto' : next === 'strict' ? 'Strict' : 'Smart Guard'}`);
-  };
-
   const handleRegisterAntigravity = async () => {
     if (!window.nimbus) return;
     const res = await window.nimbus.registerInAntigravity();
     setAntigravity(res.status);
-    showToast('Synced OS Control MCP to Antigravity Pro');
+    showToast('Connected OS MCP to Antigravity Pro');
   };
 
   const handleImportMcp = async (source: 'antigravity' | 'claude') => {
@@ -186,365 +257,167 @@ export const StudioApp: React.FC = () => {
     const res = await window.nimbus.importMcpConfig(source);
     if (res.ok) {
       setMcp(res.snapshot);
-      showToast(`Imported ${res.importedCount} MCP server(s) from ${source}`);
+      showToast(`Imported ${res.importedCount} MCP server(s)`);
     } else {
       showToast(res.error || `No ${source} MCP config found`);
     }
   };
 
-  if (!state || !mcp || !activeProject || !mascotState) {
+  if (!state || !mcp || !activeBot || !mascotState) {
     return (
-      <div className="h-full flex items-center justify-center bg-white text-zinc-500 gap-3">
+      <div className="h-full flex items-center justify-center bg-white">
         <CloudMascotAvatar mood="thinking" size={64} />
-        <span className="text-sm font-medium tracking-tight">Starting Nimbus…</span>
       </div>
     );
   }
 
+  const accent = activeBot.accent || '#0284c7';
+  const botShortName = activeBot.name.toLowerCase();
   const pendingApprovals: PendingApproval[] = mcp.pendingApprovals || [];
   const isMac = platform === 'darwin';
   const messages = activeThread?.messages || [];
-  const isEmptyHero = messages.length === 0 && !isRunning;
-
-  const ComposerBox = (
-    <div className="w-full max-w-[720px] mx-auto">
-      <div className="rounded-[26px] border border-zinc-200/90 bg-white focus-within:border-zinc-400 transition shadow-[0_8px_32px_rgba(9,9,11,0.06),0_1px_3px_rgba(9,9,11,0.04)]">
-        <textarea
-          value={promptInput}
-          onChange={(e) => setPromptInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              sendPrompt();
-            }
-          }}
-          rows={isEmptyHero ? 3 : 2}
-          placeholder="Ask Nimbus anything — code anywhere, control your OS, or run MCPs…"
-          className="w-full resize-none bg-transparent px-5 pt-4 pb-2 text-[15px] text-zinc-950 placeholder-zinc-400 focus:outline-none"
-        />
-        <div className="flex items-center justify-between gap-2 px-3.5 pb-3 pt-1">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <select
-              value={`${state.settings.provider}::${state.settings.model}`}
-              onChange={(e) => {
-                const [provider, model] = e.target.value.split('::');
-                window.nimbus?.updateSettings({ provider: provider as ProviderId, model });
-              }}
-              className="rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-3 py-1.5 text-xs font-medium text-zinc-800 focus:outline-none cursor-pointer transition"
-            >
-              {Object.entries(modelCatalog).map(([prov, models]) => (
-                <optgroup key={prov} label={prov.toUpperCase()}>
-                  {models.map((m) => (
-                    <option key={`${prov}::${m.id}`} value={`${prov}::${m.id}`}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={cycleSafetyMode}
-              className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-700 transition"
-              title="Toggle Smart Guard / Full Auto / Strict"
-            >
-              {state.settings.safetyMode === 'auto' ? (
-                <Zap className="w-3 h-3 text-emerald-600" />
-              ) : state.settings.safetyMode === 'strict' ? (
-                <Lock className="w-3 h-3 text-rose-600" />
-              ) : (
-                <Shield className="w-3 h-3 text-zinc-600" />
-              )}
-              {state.settings.safetyMode === 'auto'
-                ? 'Auto'
-                : state.settings.safetyMode === 'strict'
-                  ? 'Strict'
-                  : 'Smart Guard'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => window.nimbus?.updateSettings({ mascotVoice: !state.settings.mascotVoice })}
-              className="p-1.5 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-zinc-500 hover:text-zinc-950 transition"
-              title="Toggle Cloud Mascot voice readout"
-            >
-              {state.settings.mascotVoice ? <Volume2 className="w-3.5 h-3.5 text-zinc-950" /> : <VolumeX className="w-3.5 h-3.5" />}
-            </button>
-          </div>
-
-          {isRunning ? (
-            <button
-              type="button"
-              onClick={() => window.nimbus?.cancelRun()}
-              aria-label="Stop response"
-              title="Stop active agent"
-              className="h-9 w-9 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white flex items-center justify-center transition shrink-0"
-            >
-              <Square className="w-3.5 h-3.5 fill-white" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={!promptInput.trim()}
-              onClick={() => sendPrompt()}
-              aria-label="Send message"
-              className="h-9 w-9 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition shrink-0"
-            >
-              <ArrowUp className="w-4 h-4 stroke-[2.25]" />
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  );
 
   return (
-    <div className="h-full flex bg-white text-zinc-950 overflow-hidden">
-      {/* SOFT ALABASTER LEFT RAIL */}
-      {sidebarOpen && (
-        <aside className="w-[252px] shrink-0 border-r border-zinc-200/80 bg-[#f7f7f8] flex flex-col">
-          {/* Drag header leaving room for macOS traffic lights */}
-          <div className={`h-13 shrink-0 flex items-center justify-between px-3.5 app-drag ${isMac ? 'pl-20' : ''}`}>
-            <span className="text-[13.5px] font-semibold tracking-tight text-zinc-950">Nimbus</span>
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(false)}
-              className="app-no-drag p-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70 transition"
-              title="Hide sidebar"
-            >
-              <PanelLeft className="w-4 h-4 stroke-[1.75]" />
-            </button>
-          </div>
-
-          {/* Primary New Thread Button */}
-          <div className="px-3 pb-3">
-            <button
-              type="button"
-              onClick={() => window.nimbus?.createThread(activeProject.id, 'New Thread')}
-              className="w-full flex items-center justify-center gap-2 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 py-2 text-xs font-medium text-zinc-900 shadow-xs transition"
-            >
-              <Plus className="w-3.5 h-3.5 stroke-[2]" />
-              New Thread
-            </button>
-          </div>
-
-          {/* Workspace-Free Projects */}
-          <div className="px-3 pb-3 border-b border-zinc-200/70 space-y-1">
-            <div className="flex items-center justify-between px-2 py-1">
-              <span className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">Projects</span>
+    <div
+      className="h-full flex bg-white text-zinc-900 overflow-hidden"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDraggingFile(true);
+      }}
+      onDragLeave={() => setIsDraggingFile(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDraggingFile(false);
+        attachFiles(e.dataTransfer.files);
+      }}
+    >
+      {/* ULTRA-SLIM 60PX GROKBOT LEFT ICON RAIL */}
+      <aside className="w-[62px] shrink-0 border-r border-zinc-100 bg-[#fafafa] flex flex-col items-center justify-between pb-4 select-none">
+        {/* Top Bot Avatars */}
+        <div className={`flex flex-col items-center gap-2.5 w-full ${isMac ? 'pt-11' : 'pt-4'}`}>
+          {state.projects.map((bot) => {
+            const active = bot.id === activeBot.id;
+            const initial = (bot.name || 'N').slice(0, 1).toUpperCase();
+            return (
               <button
+                key={bot.id}
                 type="button"
-                onClick={() => setNewProjectOpen(true)}
-                className="p-0.5 rounded text-zinc-400 hover:text-zinc-900 transition"
-                title="New Project"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </div>
-            <div className="space-y-0.5 max-h-40 overflow-y-auto">
-              {state.projects.map((p) => {
-                const active = p.id === activeProject.id;
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => window.nimbus?.setActive(p.id)}
-                    className={`w-full flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] transition ${
-                      active
-                        ? 'bg-zinc-200/80 text-zinc-950 font-medium'
-                        : 'text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-950'
-                    }`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${active ? 'bg-zinc-950' : 'bg-zinc-400'}`} />
-                    <span className="truncate flex-1">{p.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Threads List */}
-          <div className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
-            <div className="px-2 pb-1 text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">
-              Threads
-            </div>
-            {projectThreads.map((thr) => {
-              const active = thr.id === activeThread?.id;
-              return (
-                <div
-                  key={thr.id}
-                  onClick={() => window.nimbus?.setActive(activeProject.id, thr.id)}
-                  className={`group flex items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-[12.5px] cursor-pointer transition ${
-                    active
-                      ? 'bg-white text-zinc-950 font-medium shadow-xs border border-zinc-200/70'
-                      : 'text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-950 border border-transparent'
-                  }`}
-                >
-                  <span className="truncate">{thr.title}</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      window.nimbus?.deleteThread(thr.id);
-                    }}
-                    className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-zinc-400 hover:text-rose-600 transition"
-                    title="Delete thread"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Minimal Footer */}
-          <div className="border-t border-zinc-200/80 p-3 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={handleRegisterAntigravity}
-              className="flex items-center gap-2 text-xs font-medium text-zinc-600 hover:text-zinc-950 transition truncate"
-              title="Antigravity Pro MCP sync"
-            >
-              <span
-                className={`h-2 w-2 rounded-full shrink-0 ${
-                  antigravity?.mcpRegistered ? 'bg-emerald-500' : 'bg-amber-500'
+                onClick={() => window.nimbus?.setActive(bot.id)}
+                title={bot.name}
+                className={`relative w-10 h-10 rounded-2xl flex items-center justify-center text-sm font-bold text-white transition ${
+                  active ? 'scale-105 shadow-md ring-2 ring-offset-2 ring-zinc-200' : 'opacity-80 hover:opacity-100 hover:scale-105'
                 }`}
-              />
-              <span className="truncate">Antigravity Pro</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-200/70 transition"
-              title="Settings"
-            >
-              <Settings className="w-4 h-4 stroke-[1.75]" />
-            </button>
-          </div>
-        </aside>
-      )}
-
-      {/* PURE WHITE MAIN CANVAS */}
-      <div className="flex-1 flex flex-col min-w-0 relative bg-white">
-        {/* Clean Minimal Header */}
-        <header
-          className={`h-13 shrink-0 flex items-center justify-between px-4 border-b border-zinc-100 app-drag ${
-            !sidebarOpen && isMac ? 'pl-20' : ''
-          } ${!isMac ? 'pr-36' : ''}`}
-        >
-          <div className="flex items-center gap-2 app-no-drag min-w-0">
-            {!sidebarOpen && (
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(true)}
-                className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition"
+                style={{ backgroundColor: bot.accent || '#0284c7' }}
               >
-                <PanelLeft className="w-4 h-4 stroke-[1.75]" />
+                {initial}
               </button>
-            )}
-            <span className="text-xs font-medium text-zinc-800 truncate">{activeProject.name}</span>
-            <span className="text-zinc-300">/</span>
-            <span className="text-xs text-zinc-500 truncate max-w-[200px]">{activeThread?.title}</span>
-          </div>
+            );
+          })}
+        </div>
 
-          <div className="flex items-center gap-1 app-no-drag">
-            {[
-              { id: 'mcp' as InspectorTab, label: `MCP ${mcp.totalTools}`, icon: Plug },
-              { id: 'explorer' as InspectorTab, label: 'Files', icon: FolderOpen },
-              { id: 'agents' as InspectorTab, label: 'Agents', icon: Bot },
-              { id: 'brain' as InspectorTab, label: 'Project', icon: SlidersHorizontal },
-            ].map((item) => {
-              const Icon = item.icon;
-              const open = drawerTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => toggleDrawer(item.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition ${
-                    open
-                      ? 'bg-zinc-950 text-white'
-                      : 'text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 stroke-[1.75]" />
-                  <span className="hidden md:inline">{item.label}</span>
-                </button>
-              );
-            })}
+        {/* Bottom Minimal Controls (+ New Bot, Apps/MCP Drawer, Settings) */}
+        <div className="flex flex-col items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setNewProjectOpen(true)}
+            title="New Bot"
+            className="w-9 h-9 rounded-full hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 flex items-center justify-center transition"
+          >
+            <Plus className="w-4 h-4 stroke-[1.75]" />
+          </button>
 
-            <div className="mx-1 h-4 w-px bg-zinc-200" />
+          <button
+            type="button"
+            onClick={() => setDrawerTab((cur) => (cur ? null : 'mcp'))}
+            title="MCP Hub, Files & 24/7 Routines"
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition ${
+              drawerTab ? 'bg-zinc-900 text-white' : 'hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900'
+            }`}
+          >
+            <LayoutGrid className="w-4 h-4 stroke-[1.75]" />
+          </button>
 
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title="Settings & Install"
+            className="w-9 h-9 rounded-full border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-600 hover:text-zinc-950 flex items-center justify-center transition shadow-2xs"
+          >
+            <Settings className="w-3.5 h-3.5 stroke-[1.75]" />
+          </button>
+        </div>
+      </aside>
+
+      {/* PURE WHITE GROKBOT CHAT CANVAS */}
+      <main className="flex-1 flex flex-col min-w-0 relative bg-white">
+        {/* Subtle Drag Strip + Floating Center Bot Name Pill */}
+        <div className="h-12 shrink-0 relative flex items-center justify-center px-4 app-drag">
+          <button
+            type="button"
+            onClick={() => window.nimbus?.createThread(activeBot.id, 'New Thread')}
+            title="Click to start a fresh thread with this bot"
+            className="app-no-drag inline-flex items-center gap-2 rounded-full border border-zinc-200/80 bg-white/95 hover:bg-zinc-50 px-3.5 py-1 shadow-[0_2px_12px_rgba(0,0,0,0.04)] transition"
+          >
+            <span
+              className="w-4 h-4 rounded-full inline-flex items-center justify-center text-[9px] font-bold text-white"
+              style={{ backgroundColor: accent }}
+            >
+              {activeBot.name.slice(0, 1).toUpperCase()}
+            </span>
+            <span className="text-[13px] font-medium text-zinc-800">{botShortName}</span>
+          </button>
+
+          <div className="absolute right-4 flex items-center gap-1.5 app-no-drag">
             <button
               type="button"
               onClick={() => setInstallOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 transition"
-              title="Install Native App & Configure ⌘I Hotkey"
+              className="rounded-full border border-zinc-200/80 bg-white hover:bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 transition"
             >
-              <Download className="w-3.5 h-3.5 stroke-[1.75]" />
-              <span className="hidden lg:inline">{installStatus?.appInstalled ? 'Setup' : 'Install App'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => window.nimbus?.toggleMascot()}
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium border transition ${
-                state.settings.mascotVisible
-                  ? 'border-zinc-300 bg-zinc-100 text-zinc-950'
-                  : 'border-transparent text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100'
-              }`}
-              title={`Show/Hide Floating Cloud Mascot (${isMac ? '⌘I' : 'Ctrl+I'})`}
-            >
-              <Cloud className="w-3.5 h-3.5 stroke-[1.75]" />
-              <span className="hidden sm:inline">Mascot {isMac ? '⌘I' : 'Ctrl+I'}</span>
+              Setup
             </button>
           </div>
-        </header>
+        </div>
 
-        {/* Quiet Light Toast */}
+        {/* Drag-and-drop file overlay */}
+        {isDraggingFile && (
+          <div className="pointer-events-none absolute inset-4 z-40 rounded-3xl border-2 border-dashed border-zinc-400 bg-white/90 flex items-center justify-center text-sm font-medium text-zinc-700">
+            Drop files anywhere to send to {botShortName}
+          </div>
+        )}
+
+        {/* Quiet Toast */}
         {toast && (
-          <div className="fixed top-15 left-1/2 -translate-x-1/2 z-50 rounded-full border border-zinc-200 bg-zinc-950 px-4 py-1.5 text-xs font-medium text-white shadow-xl">
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 rounded-full bg-zinc-900 px-3.5 py-1 text-xs text-white shadow-lg">
             {toast}
           </div>
         )}
 
-        {/* Smart Guard Approval Strip */}
+        {/* Smart Guard Approval (only if user switches out of Full Auto) */}
         {pendingApprovals.length > 0 && (
-          <div className="shrink-0 px-6 pt-3 space-y-2 max-w-[720px] mx-auto w-full">
+          <div className="shrink-0 px-6 pt-2 max-w-2xl mx-auto w-full space-y-2">
             {pendingApprovals.map((apr) => (
               <div
                 key={apr.id}
-                className="rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+                className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2.5 flex items-center justify-between gap-3"
               >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-xs font-semibold text-amber-950 flex items-center gap-2">
-                    <Shield className="w-3.5 h-3.5 text-amber-600" />
-                    Approve <code className="font-mono text-zinc-950">{apr.toolName}</code>
-                  </div>
-                  <pre className="text-[11px] font-mono text-amber-900/75 truncate max-w-md">{JSON.stringify(apr.args)}</pre>
+                <div className="text-xs text-amber-950 flex items-center gap-2 truncate">
+                  <Shield className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span className="truncate">Allow {apr.toolName.replace(/^os_/, '').replace(/_/g, ' ')}?</span>
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow')}
-                    className="inline-flex items-center gap-1 rounded-full bg-zinc-950 hover:bg-zinc-800 px-3 py-1 text-xs font-semibold text-white"
+                    className="inline-flex items-center gap-1 rounded-full bg-zinc-950 px-3 py-1 text-xs font-medium text-white"
                   >
                     <Check className="w-3 h-3" /> Allow
                   </button>
                   <button
                     type="button"
-                    onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow_session')}
-                    className="rounded-full border border-zinc-300 bg-white px-3 py-1 text-xs font-medium text-zinc-800 hover:bg-zinc-100"
-                  >
-                    Always
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => window.nimbus?.resolveApproval(apr.id, 'deny')}
-                    className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                    className="rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-xs text-zinc-600"
                   >
-                    <X className="w-3 h-3" /> Deny
+                    Deny
                   </button>
                 </div>
               </div>
@@ -552,91 +425,225 @@ export const StudioApp: React.FC = () => {
           </div>
         )}
 
-        {/* CENTERED WHITE HERO STATE */}
-        {isEmptyHero ? (
-          <div className="flex-1 flex flex-col items-center justify-center px-6 pb-16">
-            <CloudMascotAvatar mood={mascotState.mood} size={92} className="mb-3" />
-            <h1 className="text-2xl sm:text-[28px] font-semibold tracking-tight text-zinc-950 mb-7 text-center">
-              What should Nimbus handle?
-            </h1>
+        {/* MESSAGE STREAM (Pure GrokBot Bubble Layout) */}
+        <div className="flex-1 overflow-y-auto px-6 sm:px-10 py-4">
+          <div className="max-w-[740px] mx-auto space-y-3.5 pb-6">
+            {messages.length === 0 && !optimisticUserText && !isRunning && (
+              <div className="pt-24 flex flex-col items-center text-center space-y-3">
+                <CloudMascotAvatar mood={mascotState.mood} size={86} />
+                <div className="text-lg font-medium text-zinc-900">Message {botShortName}</div>
+                <p className="text-xs text-zinc-400 max-w-xs">
+                  Drop files or ask anything — {botShortName} handles your Mac &amp; MCP tasks automatically.
+                </p>
+              </div>
+            )}
 
-            {ComposerBox}
+            {messages.map((msg, idx) => {
+              const prev = idx > 0 ? messages[idx - 1] : null;
+              const showDivider =
+                !prev ||
+                new Date(msg.createdAt).getTime() - new Date(prev.createdAt).getTime() > 15 * 60 * 1000;
 
-            <div className="mt-4 flex flex-wrap items-center justify-center gap-2 max-w-2xl">
-              {QUICK_CHIPS.map((c) => (
-                <button
-                  key={c.label}
-                  type="button"
-                  onClick={() => sendPrompt(c.prompt)}
-                  className="rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 hover:border-zinc-300 px-3.5 py-1.5 text-xs font-medium text-zinc-600 hover:text-zinc-950 transition"
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <>
-            {/* EDITORIAL THREAD STREAM */}
-            <div className="flex-1 overflow-y-auto px-6 py-6">
-              <div className="max-w-[720px] mx-auto space-y-7">
-                {messages.map((msg) => (
-                  <div key={msg.id} className={msg.role === 'user' ? 'flex justify-end' : 'flex gap-3.5 items-start'}>
-                    {msg.role === 'assistant' && (
-                      <div className="mt-0.5 shrink-0">
-                        <CloudMascotAvatar mood="idle" size={32} />
-                      </div>
-                    )}
-                    {msg.role === 'user' ? (
-                      <div className="max-w-[78%] rounded-3xl bg-zinc-100 px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-950">
-                        {msg.content}
-                      </div>
-                    ) : (
-                      <div className="flex-1 min-w-0">
-                        <MarkdownLite content={msg.content} />
-                        {msg.orchestration && <OrchestrationCard trace={msg.orchestration} />}
-                      </div>
-                    )}
-                  </div>
-                ))}
+              // Strip internal `[Attached files: ...]` prefix from rendered user bubble and show clean FileCards
+              let displayContent = msg.content;
+              let attachedCards: FileAttachment[] = msg.attachments || [];
+              const attachMatch = msg.content.match(/^\[Attached files:\s*([^\]]+)\]\n?/);
+              if (attachMatch) {
+                displayContent = msg.content.slice(attachMatch[0].length).trim();
+                attachedCards = attachMatch[1]
+                  .split(',')
+                  .map((p) => p.trim())
+                  .filter(Boolean)
+                  .map((p) => {
+                    const name = p.split(/[\\/]/).pop() || p;
+                    return { name, path: p, ext: name.split('.').pop()?.toLowerCase() || '' };
+                  });
+              }
 
-                {optimisticUserText &&
-                  !(messages.length > 0 && messages[messages.length - 1].role === 'user' && messages[messages.length - 1].content === optimisticUserText) && (
-                    <div className="flex justify-end">
-                      <div className="max-w-[78%] rounded-3xl bg-zinc-100 px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-950">
-                        {optimisticUserText}
-                      </div>
+              const outputFiles = msg.role === 'assistant' ? extractFileCardsFromText(msg.content) : [];
+
+              return (
+                <React.Fragment key={msg.id}>
+                  {showDivider && (
+                    <div className="py-2 text-center text-[11px] font-medium text-zinc-400">
+                      {formatTimeDivider(msg.createdAt)}
                     </div>
                   )}
 
-                {isRunning && (
-                  <div className="flex gap-3.5 items-start">
-                    <div className="mt-0.5 shrink-0">
-                      <CloudMascotAvatar mood={mascotState.mood} size={32} />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      {liveStreamText ? (
-                        <MarkdownLite content={liveStreamText} />
-                      ) : (
-                        <div className="text-xs font-medium text-zinc-500 py-1">{mascotState.statusText}</div>
+                  {msg.role === 'user' ? (
+                    <div className="flex flex-col items-end gap-1.5">
+                      {attachedCards.map((f, i) => (
+                        <FileCard
+                          key={i}
+                          file={f}
+                          onOpen={() =>
+                            f.path && window.nimbus?.callMcpTool('nimbus-os-control', 'os_reveal_file', { targetPath: f.path })
+                          }
+                        />
+                      ))}
+                      {displayContent && (
+                        <div
+                          className="max-w-[74%] rounded-[20px] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-2xs"
+                          style={{ backgroundColor: accent }}
+                        >
+                          {displayContent}
+                        </div>
                       )}
-                      {liveTrace && <OrchestrationCard trace={liveTrace} live />}
                     </div>
+                  ) : (
+                    <div className="flex flex-col items-start gap-2">
+                      {outputFiles.map((f, i) => (
+                        <FileCard
+                          key={i}
+                          file={f}
+                          onOpen={() =>
+                            f.path && window.nimbus?.callMcpTool('nimbus-os-control', 'os_reveal_file', { targetPath: f.path })
+                          }
+                        />
+                      ))}
+                      <div className="max-w-[78%] rounded-[20px] bg-[#f1f1f2] px-4 py-3 text-[14px] text-zinc-900">
+                        <MarkdownLite content={msg.content} />
+                        {msg.orchestration && <OrchestrationCard trace={msg.orchestration} />}
+                      </div>
+                    </div>
+                  )}
+                </React.Fragment>
+              );
+            })}
+
+            {/* Optimistic instant user bubble */}
+            {optimisticUserText &&
+              !(
+                messages.length > 0 &&
+                messages[messages.length - 1].role === 'user' &&
+                messages[messages.length - 1].content.endsWith(optimisticUserText)
+              ) && (
+                <div className="flex justify-end">
+                  <div
+                    className="max-w-[74%] rounded-[20px] px-4 py-2.5 text-[14px] leading-relaxed text-white"
+                    style={{ backgroundColor: accent }}
+                  >
+                    {optimisticUserText}
                   </div>
-                )}
-                <div ref={bottomRef} />
+                </div>
+              )}
+
+            {/* Live GrokBot conversational response bubble */}
+            {isRunning && (
+              <div className="flex flex-col items-start gap-2">
+                <div className="max-w-[78%] rounded-[20px] bg-[#f1f1f2] px-4 py-3 text-[14px] text-zinc-800">
+                  {liveStreamText ? (
+                    <MarkdownLite content={liveStreamText} />
+                  ) : (
+                    <span className="text-zinc-500">On it…</span>
+                  )}
+                  {liveTrace && <OrchestrationCard trace={liveTrace} live />}
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* PINNED BOTTOM COMPOSER */}
-            <div className="shrink-0 px-6 pb-5 pt-2 bg-gradient-to-t from-white via-white to-transparent">
-              {ComposerBox}
-            </div>
-          </>
-        )}
-      </div>
+            <div ref={bottomRef} />
+          </div>
+        </div>
 
-      {/* COLLAPSIBLE RIGHT IDE DRAWER */}
+        {/* ULTRA-CLEAN SINGLE-LINE GROKBOT BOTTOM PILL COMPOSER */}
+        <div className="shrink-0 px-6 sm:px-10 pb-5 pt-2 bg-white">
+          <div className="max-w-[740px] mx-auto space-y-2">
+            {/* Attached file pills */}
+            {pendingFiles.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 px-2">
+                {pendingFiles.map((f, idx) => (
+                  <span
+                    key={idx}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs text-zinc-700"
+                  >
+                    <span className="truncate max-w-[180px]">{f.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                      className="text-zinc-400 hover:text-zinc-900"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendPrompt();
+              }}
+              className="flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-2.5 py-2 shadow-[0_2px_16px_rgba(0,0,0,0.04)] focus-within:border-zinc-300 transition"
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  attachFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach file"
+                className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-600 flex items-center justify-center transition shrink-0"
+              >
+                <Plus className="w-4 h-4 stroke-[2]" />
+              </button>
+
+              <input
+                ref={composerRef}
+                value={promptInput}
+                onChange={(e) => setPromptInput(e.target.value)}
+                placeholder={`Message ${botShortName}`}
+                className="flex-1 bg-transparent px-1.5 text-[14.5px] text-zinc-900 placeholder-zinc-400 focus:outline-none"
+              />
+
+              <button
+                type="button"
+                onClick={() => window.nimbus?.updateSettings({ mascotVoice: !state.settings.mascotVoice })}
+                title={state.settings.mascotVoice ? 'Voice reply ON' : 'Voice reply OFF'}
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition shrink-0 ${
+                  state.settings.mascotVoice
+                    ? 'bg-zinc-200 text-zinc-900'
+                    : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-500'
+                }`}
+              >
+                <Mic className="w-4 h-4 stroke-[1.75]" />
+              </button>
+
+              {isRunning ? (
+                <button
+                  type="button"
+                  onClick={() => window.nimbus?.cancelRun()}
+                  aria-label="Stop"
+                  className="w-8 h-8 rounded-full text-white flex items-center justify-center transition shrink-0"
+                  style={{ backgroundColor: accent }}
+                >
+                  <Square className="w-3 h-3 fill-white" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!promptInput.trim() && pendingFiles.length === 0}
+                  aria-label="Send"
+                  className="w-8 h-8 rounded-full text-white disabled:opacity-35 flex items-center justify-center transition shrink-0"
+                  style={{ backgroundColor: accent }}
+                >
+                  <ArrowUp className="w-4 h-4 stroke-[2.25]" />
+                </button>
+              )}
+            </form>
+          </div>
+        </div>
+      </main>
+
+      {/* ON-DEMAND SLIDE-OVER DRAWER (MCP, Files, Routines, Project Brain) */}
       {drawerTab && (
         <RightInspector
           activeTab={drawerTab}
@@ -649,7 +656,7 @@ export const StudioApp: React.FC = () => {
           mascotState={mascotState}
           mcp={mcp}
           antigravity={antigravity}
-          project={activeProject}
+          project={activeBot}
           onOpenAddMcp={() => setAddMcpOpen(true)}
           onRegisterAntigravity={handleRegisterAntigravity}
           onImportMcp={handleImportMcp}
@@ -664,11 +671,11 @@ export const StudioApp: React.FC = () => {
           }}
           onCallTool={(serverId, toolName, args) => window.nimbus!.callMcpTool(serverId, toolName, args)}
           onUpdateProject={async (patch) => {
-            await window.nimbus?.updateProject(activeProject.id, patch);
-            showToast('Project saved');
+            await window.nimbus?.updateProject(activeBot.id, patch);
+            showToast('Saved');
           }}
           onCreateRoutine={async (payload) => {
-            await window.nimbus?.createRoutine({ ...payload, projectId: activeProject.id });
+            await window.nimbus?.createRoutine({ ...payload, projectId: activeBot.id });
             showToast(`Saved routine "${payload.name}"`);
           }}
           onToggleRoutine={async (id, enabled) => {
@@ -684,7 +691,7 @@ export const StudioApp: React.FC = () => {
         />
       )}
 
-      {/* White Sheet Modals */}
+      {/* Sheets */}
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
@@ -693,7 +700,7 @@ export const StudioApp: React.FC = () => {
         antigravity={antigravity}
         onSave={async (patch) => {
           await window.nimbus?.updateSettings(patch);
-          showToast('Settings saved');
+          showToast('Saved');
         }}
         onRegisterAntigravity={handleRegisterAntigravity}
       />
@@ -701,7 +708,9 @@ export const StudioApp: React.FC = () => {
         open={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
         onCreate={async (payload) => {
-          await window.nimbus?.createProject(payload);
+          const palette = ['#c02678', '#0284c7', '#0d9488', '#7c3aed', '#ea580c'];
+          const accentPick = palette[state.projects.length % palette.length];
+          await window.nimbus?.createProject({ ...payload, accent: accentPick });
           showToast(`Created "${payload.name}"`);
         }}
       />
@@ -726,18 +735,17 @@ export const StudioApp: React.FC = () => {
           if (!window.nimbus) return;
           const res = await window.nimbus.installNativeApp();
           setInstallStatus(res);
-          showToast(res.message || 'Nimbus installed');
+          showToast(res.message || 'Installed');
         }}
         onUpdateHotkeys={async (payload) => {
           if (!window.nimbus) return;
           const st = await window.nimbus.updateHotkeys(payload);
           setHotkeyStatus(st);
-          showToast('Hotkeys updated live');
+          showToast('Hotkeys updated');
         }}
         onToggleLoginItem={async (enabled) => {
           if (!window.nimbus) return;
           await window.nimbus.setLaunchAtLogin(enabled);
-          showToast(enabled ? 'Will launch at login' : 'Disabled launch at login');
         }}
         onRefreshPermissions={async () => {
           if (!window.nimbus) return;
@@ -748,13 +756,12 @@ export const StudioApp: React.FC = () => {
         }}
         onRegisterAntigravity={handleRegisterAntigravity}
         onRunLiveTest={async () => {
-          if (!window.nimbus) return 'Bridge unavailable';
+          if (!window.nimbus) return 'Unavailable';
           const res = await window.nimbus.callMcpTool('nimbus-os-control', 'os_system_info', {});
           return res.text;
         }}
         onCompleteOnboarding={async () => {
           await window.nimbus?.updateSettings({ onboardingCompleted: true });
-          showToast(`Ready — press ${isMac ? '⌘I' : 'Ctrl+I'} anytime to summon Nimbus`);
         }}
       />
     </div>

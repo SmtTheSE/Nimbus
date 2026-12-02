@@ -66,19 +66,13 @@ export function createDefaultState() {
     projects: [
       {
         id: projMacId,
-        name: 'Whole OS Control',
-        emoji: '☁️',
-        accent: '#38bdf8',
-        description: 'Control macOS & Windows apps, windows, screenshots, clipboard, dark mode, and scripts from anywhere — zero folder setup.',
+        name: 'nimbus',
+        emoji: 'N',
+        accent: '#0284c7',
+        description: 'Autonomous personal desktop assistant for macOS & Windows.',
         instructions:
-          'You are Nimbus, an expert macOS and Windows OS orchestrator. Prefer fast, direct MCP tool calls to inspect and control the user desktop. Explain actions clearly and concisely.',
-        knowledgeNotes: [
-          {
-            id: 'note_1',
-            title: 'Zero-Workspace Philosophy',
-            content: 'Never force the user to pick a workspace folder. Use os_search_files, os_fs_list, and os_system_info across any path on the machine.',
-          },
-        ],
+          'You are Nimbus, an autonomous human-like personal desktop assistant. Handle tasks directly on the user machine and reply in clear, warm, plain English.',
+        knowledgeNotes: [],
         pinnedPaths: [],
         enabledServerIds: ['nimbus-os-control'],
         createdAt: now,
@@ -86,12 +80,12 @@ export function createDefaultState() {
       },
       {
         id: projCodeId,
-        name: 'Code Threads (No Path Lock)',
-        emoji: '⚡',
-        accent: '#a78bfa',
-        description: 'Claude-Projects style coding threads: drop in context, browse any file on your Mac/PC, edit code, and run commands.',
+        name: 'code',
+        emoji: 'C',
+        accent: '#0d9488',
+        description: 'Workspace-free coding & build bot anywhere on disk.',
         instructions:
-          'You are Code Architect inside Nimbus. Help inspect, edit, and build software across any directory on disk without requiring a single locked project workspace.',
+          'You are a fast, autonomous coding assistant. Inspect, edit, and verify code anywhere on the user machine cleanly and concisely.',
         knowledgeNotes: [],
         pinnedPaths: [],
         enabledServerIds: ['nimbus-os-control'],
@@ -100,12 +94,12 @@ export function createDefaultState() {
       },
       {
         id: projResearchId,
-        name: 'Connected MCP Everything',
-        emoji: '🛰️',
-        accent: '#34d399',
-        description: 'Connect GitHub, Gmail, Calendar, Slack, Supabase, or Antigravity MCP servers and orchestrate them like Grok Bot.',
+        name: 'ops',
+        emoji: 'O',
+        accent: '#c02678',
+        description: 'Connected MCP workflows, docs, and daily automation.',
         instructions:
-          'You are Nimbus MCP Connector. Combine browser context, local files, and all connected MCP servers into seamless multi-step workflows.',
+          'You are a sharp personal operations bot connected to all user MCPs. Automate files, docs, and daily tasks smoothly.',
         knowledgeNotes: [],
         pinnedPaths: [],
         enabledServerIds: ['nimbus-os-control'],
