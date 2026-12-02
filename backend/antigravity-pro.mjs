@@ -4,6 +4,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
+import { discoverLanguageServer } from './antigravity-bot/ls-client.mjs';
+
 const execFileAsync = promisify(execFile);
 
 export function getAntigravityMcpConfigPath() {
@@ -95,34 +97,16 @@ export async function detectAntigravityProStatus(builtinMcpPath, overrides = {})
     agyPath = null;
   }
 
-  const lsAddress = overrides.lsAddress || process.env.ANTIGRAVITY_LS_ADDRESS || '';
-  const csrfToken = overrides.csrfToken || process.env.ANTIGRAVITY_CSRF_TOKEN || '';
-
-  let conversationServiceReady = false;
-  let conversationServiceError = null;
-
-  if (lsAddress && csrfToken) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2000);
-      const res = await fetch(`http://${lsAddress}/product.v1.ConversationService/ListConversations`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Connect-Protocol-Version': '1',
-          'x-antigravity-csrf-token': csrfToken,
-        },
-        body: JSON.stringify({ pageSize: 1, includeArchived: false }),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-      conversationServiceReady = res.ok;
-      if (!res.ok) conversationServiceError = `HTTP ${res.status}`;
-    } catch (err) {
-      conversationServiceReady = false;
-      conversationServiceError = err?.message || 'Unreachable';
-    }
-  }
+  // Zero-config: settings/env override, then Antigravity's hub daemon files, then a running language_server
+  const client = await discoverLanguageServer({
+    address: overrides.lsAddress || '',
+    csrfToken: overrides.csrfToken || '',
+  }).catch(() => null);
+  const lsAddress = client?.address || '';
+  const conversationServiceReady = Boolean(client);
+  const conversationServiceError = client
+    ? null
+    : 'Antigravity is not running (open the Antigravity app, signed in to your Google AI Pro account)';
 
   const configPath = getAntigravityMcpConfigPath();
   let mcpRegistered = false;
@@ -144,6 +128,8 @@ export async function detectAntigravityProStatus(builtinMcpPath, overrides = {})
     conversationServiceReady,
     conversationServiceError,
     lsAddress: lsAddress || null,
+    lsSource: client?.source || null,
+    lsVersion: client?.lsVersion || null,
     mcpConfigPath: configPath,
     mcpRegistered,
     existingServers,

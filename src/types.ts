@@ -89,6 +89,27 @@ export interface OrchestrationTrace {
     checks: { label: string; ok: boolean; detail: string }[];
     durationMs: number;
   };
+  antigravity?: AntigravityTurnInfo;
+}
+
+export interface AntigravityTurnInfo {
+  conversationId: string;
+  reused?: boolean;
+  model?: string | null;
+  tokens: { input: number; output: number; cacheRead: number };
+  pending?: boolean;
+  landed?: boolean;
+}
+
+export interface AntigravityBotStatus {
+  connected: boolean;
+  source?: string;
+  address?: string;
+  lsVersion?: string | null;
+  account?: Record<string, string | number | boolean> | null;
+  sessions: number;
+  watching: number;
+  usageToday: { input: number; output: number; cacheRead: number; turns: number };
 }
 
 export interface FileAttachment {
@@ -105,6 +126,8 @@ export interface ThreadMessage {
   createdAt: string;
   attachments?: FileAttachment[];
   orchestration?: OrchestrationTrace | null;
+  /** Posted by the bot on its own after background work finished (Grok-Bot-style follow-up). */
+  proactive?: boolean;
 }
 
 export interface Thread {
@@ -178,6 +201,9 @@ export interface AntigravityStatus {
   agyPath: string | null;
   conversationServiceReady: boolean;
   lsAddress: string | null;
+  lsSource?: string | null;
+  lsVersion?: string | null;
+  conversationServiceError?: string | null;
   mcpConfigPath: string;
   mcpRegistered: boolean;
   existingServers: string[];
@@ -239,6 +265,7 @@ export interface Routine {
   prompt: string;
   projectId: string;
   intervalMinutes: number;
+  dailyAt?: string;
   enabled: boolean;
   lastRunAt: string | null;
   lastStatus: string | null;
@@ -307,7 +334,7 @@ export interface NimbusBridge {
     source?: 'studio' | 'mascot';
   }) => Promise<{ ok: boolean; error?: string; threadId: string; trace: OrchestrationTrace }>;
   cancelRun: () => Promise<boolean>;
-  createRoutine: (payload: { name: string; prompt: string; projectId?: string; intervalMinutes?: number; enabled?: boolean }) => Promise<Routine>;
+  createRoutine: (payload: { name: string; prompt: string; projectId?: string; intervalMinutes?: number; dailyAt?: string; enabled?: boolean }) => Promise<Routine>;
   updateRoutine: (id: string, patch: Partial<Routine>) => Promise<Routine>;
   removeRoutine: (id: string) => Promise<boolean>;
   runRoutine: (id: string) => Promise<any>;
@@ -325,6 +352,8 @@ export interface NimbusBridge {
   resolveApproval: (approvalId: string, decision: 'allow' | 'allow_session' | 'deny') => Promise<boolean>;
   getAntigravityStatus: () => Promise<AntigravityStatus>;
   registerInAntigravity: () => Promise<{ ok: boolean; configPath: string; status: AntigravityStatus }>;
+  getAntigravityBotStatus: () => Promise<AntigravityBotStatus>;
+  resetAntigravityThread: (threadId: string) => Promise<{ ok: boolean }>;
   getInstallStatus: () => Promise<InstallStatus>;
   installNativeApp: () => Promise<InstallStatus & { ok: boolean }>;
   getPermissionsStatus: () => Promise<PermissionsStatus>;
@@ -340,6 +369,7 @@ export interface NimbusBridge {
   onMcpStatus: (cb: (snap: McpSnapshot) => void) => () => void;
   onOrchestratorEvent: (cb: (ev: any) => void) => () => void;
   onMascotState: (cb: (ms: MascotState) => void) => () => void;
+  onAntigravityUsage: (cb: (u: { threadKey: string; tokens: AntigravityTurnInfo['tokens']; totals: AntigravityBotStatus['usageToday'] }) => void) => () => void;
   onApprovalRequest: (cb: (req: PendingApproval) => void) => () => void;
   onMascotCommandToggle: (cb: (payload: { open?: boolean }) => void) => () => void;
 }

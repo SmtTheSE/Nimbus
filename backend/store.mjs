@@ -333,6 +333,8 @@ export class NimbusStore {
       content: message.content,
       createdAt: message.createdAt || new Date().toISOString(),
       orchestration: message.orchestration || null,
+      ...(message.attachments ? { attachments: message.attachments } : {}),
+      ...(message.proactive ? { proactive: true } : {}),
     };
     thread.messages.push(msg);
     thread.updatedAt = msg.createdAt;

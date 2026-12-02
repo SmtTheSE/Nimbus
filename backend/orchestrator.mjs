@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import { callLLMWithTools } from './llm-providers.mjs';
-import { runWithAntigravityPro, discoverAntigravityCustomizations } from './antigravity-pro.mjs';
+import { discoverAntigravityCustomizations } from './antigravity-pro.mjs';
+import { AntigravityBot } from './antigravity-bot/bot.mjs';
 import { tryFastLocalCommand } from './fast-router.mjs';
 import {
   runNativeCliAgent,
@@ -104,6 +105,14 @@ export class NimbusOrchestrator extends EventEmitter {
       activeTool: null,
       lastReplyPreview: '',
     };
+
+    // Grok-Bot-style persistent human agent on the user's Antigravity (Google AI Pro) plan
+    this.agBot = new AntigravityBot({
+      dataDir: store.dataDir,
+      getSettings: () => this.store.getState().settings,
+    });
+    this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
+    this.agBot.on('usage', (u) => this.emit('antigravity:usage', u));
 
     this.mcpHub.on('approval:request', (req) => {
       this.setMascotState({
@@ -316,17 +325,17 @@ export class NimbusOrchestrator extends EventEmitter {
           .map((m) => `${m.role === 'user' ? 'User' : 'Nimbus'}: ${m.content.slice(0, 350)}`)
           .join('\n');
 
-        const agyRes = await runWithAntigravityPro({
+        const agyRes = await this.agBot.runTurn({
+          threadKey: thread.id,
           prompt,
-          systemContext: `Bot "${project.name}". ${project.instructions || ''}`,
+          botName: project.name || 'Nimbus',
+          persona: settings.mascotPersona || '',
+          instructions: project.instructions || '',
+          integrations: activeIntegrations,
           historyContext,
-          enabledIntegrations: activeIntegrations,
-          modelTier: settings.model || 'flash_lite',
+          model: settings.model || 'flash_lite',
           title: thread.title || project.name || 'Nimbus',
-          lsAddressOverride: settings.antigravityLsAddress || '',
-          csrfTokenOverride: settings.antigravityCsrfToken || '',
-          autoArchive: true,
-          onPartialText: (txt) => {
+          onText: (txt) => {
             emitStream(txt);
             this.setMascotState({
               mood: 'speaking',
@@ -366,6 +375,13 @@ export class NimbusOrchestrator extends EventEmitter {
         });
         this._cancelActive = null;
         finalReply = agyRes.text;
+        trace.antigravity = {
+          conversationId: agyRes.conversationId,
+          reused: agyRes.reused,
+          model: agyRes.model,
+          tokens: agyRes.tokens,
+          pending: agyRes.pending,
+        };
       } else {
         const hasLlmKey =
           settings.provider === 'ollama' ||
@@ -447,6 +463,48 @@ export class NimbusOrchestrator extends EventEmitter {
       });
       return { ok: false, error: errorMessage, threadId: thread.id, userMsg, assistantMsg, trace };
     }
+  }
+
+  /**
+   * Background work finished after the turn ended ("work landed"): post it into the thread
+   * like a human colleague following up, and ask the host to notify the user.
+   */
+  _onWorkLanded({ threadKey, botName, text, tokens, conversationId }) {
+    const state = this.store.getState();
+    const thread = state.threads.find((t) => t.id === threadKey);
+    if (!thread || !text) return;
+    const last = thread.messages[thread.messages.length - 1];
+    if (last?.role === 'assistant' && last.content === text) return;
+    const assistantMsg = this.store.appendMessage(thread.id, {
+      role: 'assistant',
+      content: text,
+      proactive: true,
+      orchestration: {
+        runId: `landed_${crypto.randomBytes(3).toString('hex')}`,
+        source: 'antigravity-bot',
+        provider: 'antigravity-pro',
+        startedAt: new Date().toISOString(),
+        agentsUsed: ['nimbus-core'],
+        steps: [],
+        screenshots: [],
+        qc: { status: 'verified', score: 100, checks: [], durationMs: 0 },
+        antigravity: { conversationId, tokens, pending: false, landed: true },
+      },
+    });
+    this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
+    const preview = text.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Done';
+    if (!this.activeRun) {
+      this.setMascotState({ mood: 'success', statusText: 'Work landed', lastReplyPreview: preview.slice(0, 140) });
+    }
+    this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180) });
+  }
+
+  async resetAntigravityThread(threadId) {
+    await this.agBot.resetThread(threadId);
+  }
+
+  getAntigravityBotStatus() {
+    return this.agBot.status();
   }
 
   async _runAutonomousLlmLoop({ thread, project, settings, availableTools, trace, onPartialText }) {

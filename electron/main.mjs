@@ -9,6 +9,8 @@ import {
   shell,
   nativeImage,
   systemPreferences,
+  Notification,
+  powerMonitor,
 } from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -493,6 +495,12 @@ function registerIpc() {
     });
   });
 
+  ipcMain.handle('nimbus:antigravity:bot:status', () => orchestrator.getAntigravityBotStatus());
+  ipcMain.handle('nimbus:antigravity:bot:resetThread', async (_e, threadId) => {
+    await orchestrator.resetAntigravityThread(threadId);
+    return { ok: true };
+  });
+
   ipcMain.handle('nimbus:antigravity:registerMcp', async () => {
     const res = await registerNimbusMcpInAntigravity(mcpHub.getBuiltinMcpPath());
     const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath());
@@ -626,8 +634,32 @@ mcpHub.on('approval:request', (req) => {
     mascotWindow.webContents.send('nimbus:mascot:toggleHud', { open: true });
   }
 });
-orchestrator.on('orchestrator:event', (ev) => broadcast('nimbus:orchestrator:event', ev));
+orchestrator.on('orchestrator:event', (ev) => {
+  broadcast('nimbus:orchestrator:event', ev);
+  // Routine / gateway runs and proactive "work landed" messages must show up live too
+  if (ev.type === 'proactive_message' || ev.type === 'run_complete' || ev.type === 'run_error') {
+    broadcast('nimbus:state:updated', store.getState());
+  }
+});
 orchestrator.on('mascot:state', (ms) => broadcast('nimbus:mascot:state', ms));
+orchestrator.on('antigravity:usage', (u) => broadcast('nimbus:antigravity:usage', u));
+
+// Grok-Bot-style proactive follow-up: when background work lands, ping the user like a colleague would.
+// Presence-aware: skip the OS notification if the user is already looking at that thread in Studio.
+orchestrator.on('bot:notify', ({ threadId, title, body }) => {
+  const state = store.getState();
+  const studioFocused = Boolean(studioWindow && !studioWindow.isDestroyed() && studioWindow.isFocused());
+  const idleSeconds = powerMonitor.getSystemIdleTime();
+  if (studioFocused && state.activeThreadId === threadId && idleSeconds < 60) return;
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title, body, silent: false });
+  n.on('click', () => {
+    store.setActive(undefined, threadId);
+    broadcast('nimbus:state:updated', store.getState());
+    bringAppToFront();
+  });
+  n.show();
+});
 
 app.whenReady().then(async () => {
   await store.load();
@@ -656,6 +688,8 @@ app.on('before-quit', async () => {
   isQuitting = true;
   globalShortcut.unregisterAll();
   routines.stop();
+  orchestrator.agBot.stopAll();
+  await orchestrator.agBot.flush().catch(() => {});
   await gateway.stop().catch(() => {});
   await store.saveNow().catch(() => {});
   await mcpHub.shutdown().catch(() => {});

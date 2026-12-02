@@ -44,6 +44,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   // Antigravity Pro Account Integration
   getAntigravityStatus: () => ipcRenderer.invoke('nimbus:antigravity:status'),
   registerInAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:registerMcp'),
+  getAntigravityBotStatus: () => ipcRenderer.invoke('nimbus:antigravity:bot:status'),
+  resetAntigravityThread: (threadId) => ipcRenderer.invoke('nimbus:antigravity:bot:resetThread', threadId),
 
   // App Installer, Permissions, Launch-at-Login & Hotkeys (Cmd+I / Ctrl+I)
   getInstallStatus: () => ipcRenderer.invoke('nimbus:install:status'),
@@ -65,6 +67,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   onMcpStatus: (cb) => subscribe('nimbus:mcp:status', cb),
   onOrchestratorEvent: (cb) => subscribe('nimbus:orchestrator:event', cb),
   onMascotState: (cb) => subscribe('nimbus:mascot:state', cb),
+  onAntigravityUsage: (cb) => subscribe('nimbus:antigravity:usage', cb),
   onApprovalRequest: (cb) => subscribe('nimbus:approval:request', cb),
   onMascotCommandToggle: (cb) => subscribe('nimbus:mascot:toggleHud', cb),
 });

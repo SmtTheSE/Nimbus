@@ -60,6 +60,23 @@ npm run dev
 2. This automatically registers `nimbus-os-control` into `~/.gemini/antigravity/mcp_config.json` while preserving all your existing MCP servers.
 3. For autonomous multi-step prompts inside Nimbus Studio & the Floating Cloud Mascot, ensure Antigravity Pro CLI (`agy`) is signed in or launch Nimbus from an Antigravity session — or switch to **Instant OS Router** (works offline immediately!) / **Grok (xAI)** / **Claude** / **Ollama**.
 
+### Antigravity Bot (Grok-Bot-style human agent on your Antigravity plan)
+
+`backend/antigravity-bot/` turns your signed-in Antigravity app (Google AI Pro) into a persistent personal agent, mirroring how Grok Bot works:
+
+- **Zero config**: finds Antigravity's local language server from `~/.gemini/antigravity/daemon/hub_*.json` (or the running `language_server`), and opens Antigravity in the background if it isn't running.
+- **Persistent memory per thread**: each Nimbus thread maps to one Antigravity conversation. Follow-ups go into that same conversation, so the bot remembers the thread.
+- **Human persona contract**: speaks in the first person, finishes the job before replying, leads with the result, doesn't narrate tools, sends only real news, and asks before anything irreversible.
+- **Work landed**: if work continues in the background, a watcher follows it. When it finishes, the bot posts the result into the thread and sends an OS notification (skipped if you're already looking at that thread).
+- **Plan meter**: each reply shows the plan tokens it used; today's total is at `GET /api/antigravity/status`.
+- **Routines**: run every N minutes or **daily at HH:MM** (e.g. a morning briefing).
+
+```bash
+npm run agbot -- -t research "what's on my calendar today?"   # one turn, persistent thread "research"
+npm run agbot -- -t research                                  # interactive chat
+npm run agbot -- --status                                     # connection, plan, today's usage
+```
+
 ### 3. Use `nimbus-os-control` Standalone with Any MCP Client
 Add this to `~/.gemini/antigravity/mcp_config.json` or Claude Desktop's `claude_desktop_config.json`:
 

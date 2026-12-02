@@ -31,7 +31,7 @@ export class RoutineScheduler extends EventEmitter {
     return this.store.getState().routines || [];
   }
 
-  create({ name, prompt, projectId, intervalMinutes = 0, enabled = false }) {
+  create({ name, prompt, projectId, intervalMinutes = 0, dailyAt = '', enabled = false }) {
     const state = this.store.getState();
     if (!Array.isArray(state.routines)) state.routines = [];
     const routine = {
@@ -40,6 +40,8 @@ export class RoutineScheduler extends EventEmitter {
       prompt: (prompt || '').trim(),
       projectId: projectId || state.activeProjectId,
       intervalMinutes: Math.max(0, Number(intervalMinutes) || 0),
+      // "HH:MM" local time, e.g. "08:30" for a morning briefing (Grok-Bot-style scheduled routine)
+      dailyAt: /^\d{1,2}:\d{2}$/.test(String(dailyAt || '').trim()) ? String(dailyAt).trim() : '',
       enabled: Boolean(enabled),
       lastRunAt: null,
       lastStatus: null,
@@ -96,11 +98,25 @@ export class RoutineScheduler extends EventEmitter {
   _tick() {
     const now = Date.now();
     for (const r of this.list()) {
-      if (!r.enabled || !r.intervalMinutes || r.intervalMinutes <= 0) continue;
+      if (!r.enabled) continue;
       const last = r.lastRunAt ? new Date(r.lastRunAt).getTime() : 0;
+      if (r.dailyAt && isDailyDue(r.dailyAt, last, now)) {
+        this.runNow(r.id, 'schedule').catch((err) => console.warn('[routine] error:', err));
+        continue;
+      }
+      if (!r.intervalMinutes || r.intervalMinutes <= 0) continue;
       if (now - last >= r.intervalMinutes * 60 * 1000) {
         this.runNow(r.id, 'schedule').catch((err) => console.warn('[routine] error:', err));
       }
     }
   }
+}
+
+/** True once per day after the local "HH:MM" time has passed and the routine hasn't run since then. */
+export function isDailyDue(dailyAt, lastRunMs, nowMs = Date.now()) {
+  const [h, m] = dailyAt.split(':').map(Number);
+  if (!(h >= 0 && h < 24 && m >= 0 && m < 60)) return false;
+  const slot = new Date(nowMs);
+  slot.setHours(h, m, 0, 0);
+  return nowMs >= slot.getTime() && lastRunMs < slot.getTime();
 }

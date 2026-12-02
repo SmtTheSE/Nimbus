@@ -50,7 +50,7 @@ interface Props {
   onRemoveServer: (serverId: string) => Promise<void>;
   onCallTool: (serverId: string, toolName: string, args: Record<string, unknown>) => Promise<any>;
   onUpdateProject: (patch: Partial<Project>) => Promise<void>;
-  onCreateRoutine: (payload: { name: string; prompt: string; intervalMinutes: number; enabled: boolean }) => Promise<void>;
+  onCreateRoutine: (payload: { name: string; prompt: string; intervalMinutes: number; dailyAt?: string; enabled: boolean }) => Promise<void>;
   onToggleRoutine: (id: string, enabled: boolean) => Promise<void>;
   onRunRoutine: (id: string) => Promise<void>;
   onRemoveRoutine: (id: string) => Promise<void>;
@@ -100,6 +100,7 @@ export const RightInspector: React.FC<Props> = ({
   const [rtnName, setRtnName] = useState('');
   const [rtnPrompt, setRtnPrompt] = useState('');
   const [rtnInterval, setRtnInterval] = useState(30);
+  const [rtnDailyAt, setRtnDailyAt] = useState('08:00');
 
   useEffect(() => {
     setInstructionsDraft(project.instructions || '');
@@ -618,7 +619,7 @@ export const RightInspector: React.FC<Props> = ({
                     </div>
                     <div className="text-[11px] font-mono text-zinc-500 truncate">{r.prompt}</div>
                     <div className="text-[10px] text-zinc-400">
-                      {r.intervalMinutes > 0 ? `Every ${r.intervalMinutes}m` : 'Manual'} · {r.runCount} runs
+                      {r.dailyAt ? `Daily at ${r.dailyAt}` : r.intervalMinutes > 0 ? `Every ${r.intervalMinutes}m` : 'Manual'} · {r.runCount} runs
                     </div>
                   </div>
                 ))}
@@ -646,7 +647,16 @@ export const RightInspector: React.FC<Props> = ({
                     <option value={15}>Every 15m</option>
                     <option value={30}>Every 30m</option>
                     <option value={60}>Every 1h</option>
+                    <option value={-1}>Daily at…</option>
                   </select>
+                  {rtnInterval === -1 && (
+                    <input
+                      type="time"
+                      value={rtnDailyAt}
+                      onChange={(e) => setRtnDailyAt(e.target.value)}
+                      className="rounded-xl border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] text-zinc-700"
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={async () => {
@@ -654,8 +664,9 @@ export const RightInspector: React.FC<Props> = ({
                       await onCreateRoutine({
                         name: rtnName.trim(),
                         prompt: rtnPrompt.trim(),
-                        intervalMinutes: rtnInterval,
-                        enabled: rtnInterval > 0,
+                        intervalMinutes: rtnInterval > 0 ? rtnInterval : 0,
+                        dailyAt: rtnInterval === -1 ? rtnDailyAt : '',
+                        enabled: rtnInterval !== 0,
                       });
                       setRtnName('');
                       setRtnPrompt('');

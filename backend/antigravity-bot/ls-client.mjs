@@ -1,0 +1,287 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+
+const execFileAsync = promisify(execFile);
+
+const AG_HOME = path.join(os.homedir(), '.gemini', 'antigravity');
+const DAEMON_DIR = path.join(AG_HOME, 'daemon');
+const BRAIN_DIR = path.join(AG_HOME, 'brain');
+
+const CONV_SVC = 'product.v1.ConversationService';
+const LS_SVC = 'exa.language_server_pb.LanguageServerService';
+
+function pidAlive(pid) {
+  if (!pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err?.code === 'EPERM';
+  }
+}
+
+/** Candidates from the persistent hub daemon discovery files (`daemon/hub_<port>.json`). */
+async function hubFileCandidates() {
+  const names = await fs.readdir(DAEMON_DIR).catch(() => []);
+  const out = [];
+  for (const name of names) {
+    if (!/^hub_\d+\.json$/.test(name)) continue;
+    try {
+      const full = path.join(DAEMON_DIR, name);
+      const json = JSON.parse(await fs.readFile(full, 'utf8'));
+      const stat = await fs.stat(full);
+      if (!json.httpPort || !json.csrfToken || !pidAlive(json.pid)) continue;
+      out.push({
+        source: 'hub-daemon',
+        address: `127.0.0.1:${json.httpPort}`,
+        csrfToken: json.csrfToken,
+        pid: json.pid,
+        lsVersion: json.lsVersion || null,
+        mtime: stat.mtimeMs,
+      });
+    } catch {
+      // ignore malformed file
+    }
+  }
+  return out.sort((a, b) => b.mtime - a.mtime);
+}
+
+/** Candidates from a running `language_server` launched by the Antigravity desktop app. */
+async function processCandidates() {
+  if (process.platform === 'win32') return [];
+  let stdout = '';
+  try {
+    ({ stdout } = await execFileAsync('ps', ['-axo', 'pid=,command='], { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }));
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const line of stdout.split('\n')) {
+    if (!/language_server/.test(line) || !/csrf_token/.test(line)) continue;
+    const pid = Number(line.trim().split(/\s+/)[0]);
+    const csrf = line.match(/-{1,2}csrf_token[= ](\S+)/)?.[1];
+    if (!csrf) continue;
+    const port = line.match(/-{1,2}http_server_port[= ](\d+)/)?.[1];
+    const ports = port && port !== '0' ? [Number(port)] : await listeningPorts(pid);
+    for (const p of ports) {
+      out.push({ source: 'language-server-process', address: `127.0.0.1:${p}`, csrfToken: csrf, pid, lsVersion: null, mtime: 0 });
+    }
+  }
+  return out;
+}
+
+async function listeningPorts(pid) {
+  try {
+    const { stdout } = await execFileAsync('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN'], { timeout: 3000 });
+    const ports = new Set();
+    for (const m of stdout.matchAll(/127\.0\.0\.1:(\d+)|\*:(\d+)|\[::1\]:(\d+)/g)) ports.add(Number(m[1] || m[2] || m[3]));
+    return [...ports];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * A Connect HTTP+JSON client for the local Antigravity language server.
+ * Every call here runs on the user's own signed-in Antigravity (Google AI Pro) plan quota.
+ */
+export class AntigravityLsClient {
+  constructor({ address, csrfToken, source = 'manual', pid = null, lsVersion = null }) {
+    this.address = address;
+    this.csrfToken = csrfToken;
+    this.source = source;
+    this.pid = pid;
+    this.lsVersion = lsVersion;
+  }
+
+  async call(service, method, body = {}, { timeoutMs = 15000 } = {}) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`http://${this.address}/${service}/${method}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Connect-Protocol-Version': '1',
+          'x-antigravity-csrf-token': this.csrfToken,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        const err = new Error(`${method} HTTP ${res.status}: ${text.slice(0, 240)}`);
+        err.status = res.status;
+        throw err;
+      }
+      return text ? JSON.parse(text) : {};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  ping() {
+    return this.call(CONV_SVC, 'ListConversations', { pageSize: 1, includeArchived: false }, { timeoutMs: 2500 });
+  }
+
+  createConversation({ title, model, tags, prompt }) {
+    return this.call(CONV_SVC, 'CreateConversation', {
+      ...(title ? { title } : {}),
+      ...(model ? { model } : {}),
+      ...(tags?.length ? { tags } : {}),
+      ...(prompt ? { prompt: [{ text: prompt }] } : {}),
+    });
+  }
+
+  async getConversation(conversationId) {
+    const raw = await this.call(CONV_SVC, 'GetConversation', { conversationId }, { timeoutMs: 5000 });
+    return raw?.conversation || raw;
+  }
+
+  updateConversation(conversationId, annotations) {
+    return this.call(CONV_SVC, 'UpdateConversation', { conversationId, annotations });
+  }
+
+  listConversations({ tags, pageSize = 50, includeArchived = true } = {}) {
+    return this.call(CONV_SVC, 'ListConversations', { pageSize, includeArchived, ...(tags?.length ? { tags } : {}) });
+  }
+
+  /** Follow-up turn in an existing conversation (internal LS API: best-effort). */
+  sendFollowUp(conversationId, text) {
+    return this.call(LS_SVC, 'SendUserCascadeMessage', { cascadeId: conversationId, items: [{ text }] }, { timeoutMs: 20000 });
+  }
+
+  /** Stop a running turn (internal LS API: best-effort). */
+  cancel(conversationId) {
+    return this.call(LS_SVC, 'CancelCascadeInvocation', { cascadeId: conversationId }, { timeoutMs: 5000 });
+  }
+
+  /** Signed-in account / plan info (internal LS API: best-effort). */
+  getUserStatus() {
+    return this.call(LS_SVC, 'GetUserStatus', {}, { timeoutMs: 5000 });
+  }
+}
+
+/**
+ * Finds a live Antigravity language server with zero configuration:
+ *   1. explicit override (settings / env ANTIGRAVITY_LS_ADDRESS + ANTIGRAVITY_CSRF_TOKEN)
+ *   2. persistent hub daemon files in ~/.gemini/antigravity/daemon/hub_*.json
+ *   3. a running `language_server` process started by Antigravity.app
+ * Returns the first candidate that answers ListConversations, or null.
+ */
+export async function discoverLanguageServer({ address = '', csrfToken = '' } = {}) {
+  const candidates = [];
+  const envAddr = address || process.env.ANTIGRAVITY_LS_ADDRESS || '';
+  const envCsrf = csrfToken || process.env.ANTIGRAVITY_CSRF_TOKEN || '';
+  if (envAddr && envCsrf) candidates.push({ source: address ? 'settings' : 'env', address: envAddr, csrfToken: envCsrf });
+  candidates.push(...(await hubFileCandidates()));
+  candidates.push(...(await processCandidates()));
+
+  const tried = [];
+  for (const c of candidates) {
+    const client = new AntigravityLsClient(c);
+    try {
+      await client.ping();
+      return client;
+    } catch (err) {
+      tried.push(`${c.source}@${c.address}: ${err.message}`);
+    }
+  }
+  discoverLanguageServer.lastTried = tried;
+  return null;
+}
+
+/** Opens Antigravity.app so its language server comes up (macOS). */
+export async function launchAntigravityApp() {
+  if (process.platform !== 'darwin') return false;
+  try {
+    await execFileAsync('open', ['-g', '-a', 'Antigravity'], { timeout: 8000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function transcriptPath(conversationId) {
+  return path.join(BRAIN_DIR, conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+}
+
+/**
+ * Reads Antigravity's transcript.jsonl and summarizes everything AFTER `afterStep`
+ * (so follow-up turns in a reused conversation only see their own replies).
+ *   - assistant replies / tool calls: source MODEL, type PLANNER_RESPONSE
+ *   - tool outputs: source MODEL, type GENERIC
+ *   - user prompts: source USER_EXPLICIT, type USER_INPUT (never returned as a reply)
+ */
+export async function readTranscript(conversationId, afterStep = -1) {
+  const empty = {
+    exists: false,
+    maxStep: -1,
+    reply: '',
+    replyStep: -1,
+    finalDone: false,
+    toolCalls: [],
+    toolResults: [],
+    tokens: { input: 0, output: 0, cacheRead: 0 },
+    model: null,
+    waitingOnBackground: false,
+  };
+  let raw;
+  try {
+    raw = await fs.readFile(transcriptPath(conversationId), 'utf8');
+  } catch {
+    return empty;
+  }
+  const out = { ...empty, exists: true, toolCalls: [], toolResults: [], tokens: { input: 0, output: 0, cacheRead: 0 } };
+  let lastAsyncInvokeStep = -1;
+  let lastWakeStep = -1;
+  let runningBackground = 0;
+
+  for (const line of raw.split('\n')) {
+    if (!line.trim()) continue;
+    let e;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const step = typeof e.step_index === 'number' ? e.step_index : -1;
+    if (step > out.maxStep) out.maxStep = step;
+    if (step <= afterStep) continue;
+
+    const content = typeof e.content === 'string' ? e.content : '';
+    if (e.source === 'SYSTEM' || e.type === 'SYSTEM_MESSAGE' || e.type === 'SUBAGENT_RESULT' || content.includes('SYSTEM_MESSAGE')) {
+      lastWakeStep = Math.max(lastWakeStep, step);
+    }
+
+    if (e.source === 'MODEL' && e.type === 'PLANNER_RESPONSE') {
+      out.tokens.input += Number(e.input_tokens) || 0;
+      out.tokens.output += Number(e.output_tokens) || 0;
+      out.tokens.cacheRead += Number(e.cache_read_tokens) || 0;
+      if (e.model) out.model = e.model;
+      const calls = Array.isArray(e.tool_calls) ? e.tool_calls : [];
+      calls.forEach((tc, i) => {
+        if (tc.name === 'invoke_subagent' || tc.name === 'run_workflow') lastAsyncInvokeStep = step;
+        out.toolCalls.push({ id: `ag_${step}_${i}`, step, name: tc.name || 'tool', args: tc.args || {} });
+      });
+      if (content.trim()) {
+        out.reply = content.trim();
+        out.replyStep = step;
+        out.finalDone = e.status === 'DONE' && calls.length === 0;
+      } else if (calls.length) {
+        out.finalDone = false;
+      }
+    } else if (e.source === 'MODEL' && e.type === 'GENERIC') {
+      if (e.status === 'RUNNING' && /background task/i.test(content)) runningBackground += 1;
+      out.toolResults.push({ step, status: e.status === 'ERROR' ? 'error' : e.status === 'RUNNING' ? 'running' : 'done', output: content.slice(0, 2000) });
+    }
+  }
+
+  out.waitingOnBackground =
+    lastAsyncInvokeStep >= 0 && out.replyStep <= lastAsyncInvokeStep + 2 && lastWakeStep <= lastAsyncInvokeStep;
+  out.runningBackgroundTasks = runningBackground;
+  return out;
+}

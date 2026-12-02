@@ -45,6 +45,8 @@ export class NimbusGatewayServer {
 
     this.orchestrator.on('orchestrator:event', (ev) => this._broadcastSse('orchestrator', ev));
     this.orchestrator.on('mascot:state', (ms) => this._broadcastSse('mascot', ms));
+    this.orchestrator.on('bot:notify', (n) => this._broadcastSse('notify', n));
+    this.orchestrator.on('antigravity:usage', (u) => this._broadcastSse('usage', u));
     this.mcpHub.on('status', (snap) => this._broadcastSse('mcp', { totalTools: snap.totalTools, servers: snap.servers.length }));
     this.mcpHub.on('approval:request', (req) => this._broadcastSse('approval', req));
 
@@ -138,6 +140,18 @@ export class NimbusGatewayServer {
         return this._sendJson(res, 200, { bots: this.store.getState().projects });
       }
 
+      // Antigravity Bot: connection, signed-in plan, today's plan-token usage
+      if (req.method === 'GET' && p === '/api/antigravity/status') {
+        return this._sendJson(res, 200, await this.orchestrator.getAntigravityBotStatus());
+      }
+
+      if (req.method === 'POST' && p === '/api/antigravity/reset') {
+        const body = await this._readJson(req);
+        if (!body.threadId) return this._sendJson(res, 400, { ok: false, error: 'threadId is required' });
+        await this.orchestrator.resetAntigravityThread(String(body.threadId));
+        return this._sendJson(res, 200, { ok: true });
+      }
+
       if (req.method === 'GET' && p === '/api/routines') {
         return this._sendJson(res, 200, { routines: this.routines.list() });
       }
@@ -157,6 +171,7 @@ export class NimbusGatewayServer {
           reply: result.assistantMsg?.content || '',
           qc: result.trace?.qc,
           steps: result.trace?.steps?.length || 0,
+          antigravity: result.trace?.antigravity || null,
         });
       }
 

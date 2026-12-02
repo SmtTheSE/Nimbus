@@ -17,7 +17,8 @@
   "main": "electron/main.mjs",
   "type": "module",
   "bin": {
-    "nimbus-os-mcp": "./mcp-server/os-control-mcp.mjs"
+    "nimbus-os-mcp": "./mcp-server/os-control-mcp.mjs",
+    "agbot": "./scripts/agbot.mjs"
   },
   "scripts": {
     "dev:web": "vite",
@@ -28,7 +29,8 @@
     "mcp:os": "node mcp-server/os-control-mcp.mjs",
     "mcp:macos": "node mcp-server/os-control-mcp.mjs",
     "test:mcp": "node scripts/test-mcp.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "agbot": "node scripts/agbot.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",

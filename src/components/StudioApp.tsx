@@ -505,6 +505,17 @@ export const StudioApp: React.FC = () => {
                         <MarkdownLite content={msg.content} />
                         {msg.orchestration && <OrchestrationCard trace={msg.orchestration} />}
                       </div>
+                      {msg.orchestration?.antigravity && (
+                        <div className="pl-2 text-[11px] text-zinc-400">
+                          {msg.proactive ? 'Follow-up · ' : ''}
+                          Antigravity{msg.orchestration.antigravity.model ? ` · ${msg.orchestration.antigravity.model}` : ''} ·{' '}
+                          {(
+                            msg.orchestration.antigravity.tokens.input + msg.orchestration.antigravity.tokens.output
+                          ).toLocaleString()}{' '}
+                          plan tokens
+                          {msg.orchestration.antigravity.pending ? ' · still working in the background' : ''}
+                        </div>
+                      )}
                     </div>
                   )}
                 </React.Fragment>
