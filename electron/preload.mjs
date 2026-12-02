@@ -1,0 +1,57 @@
+import { contextBridge, ipcRenderer } from 'electron';
+
+function subscribe(channel, handler) {
+  const listener = (_event, payload) => handler(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
+contextBridge.exposeInMainWorld('nimbus', {
+  platform: process.platform,
+
+  // Bootstrap & state
+  getBootstrap: () => ipcRenderer.invoke('nimbus:bootstrap'),
+  updateSettings: (patch) => ipcRenderer.invoke('nimbus:settings:update', patch),
+  setActive: (projectId, threadId) => ipcRenderer.invoke('nimbus:active:set', { projectId, threadId }),
+
+  // Projects & Threads (workspace-free)
+  createProject: (payload) => ipcRenderer.invoke('nimbus:project:create', payload),
+  updateProject: (projectId, patch) => ipcRenderer.invoke('nimbus:project:update', { projectId, patch }),
+  deleteProject: (projectId) => ipcRenderer.invoke('nimbus:project:delete', projectId),
+  createThread: (projectId, title) => ipcRenderer.invoke('nimbus:thread:create', { projectId, title }),
+  deleteThread: (threadId) => ipcRenderer.invoke('nimbus:thread:delete', threadId),
+
+  // Agent Orchestrator
+  runPrompt: (payload) => ipcRenderer.invoke('nimbus:orchestrator:run', payload),
+
+  // MCP Hub
+  getMcpSnapshot: () => ipcRenderer.invoke('nimbus:mcp:snapshot'),
+  addMcpServer: (config) => ipcRenderer.invoke('nimbus:mcp:add', config),
+  removeMcpServer: (serverId) => ipcRenderer.invoke('nimbus:mcp:remove', serverId),
+  toggleMcpServer: (serverId, enabled) => ipcRenderer.invoke('nimbus:mcp:toggle', { serverId, enabled }),
+  reconnectMcpServer: (serverId) => ipcRenderer.invoke('nimbus:mcp:reconnect', serverId),
+  callMcpTool: (serverId, toolName, args) =>
+    ipcRenderer.invoke('nimbus:mcp:callTool', { serverId, toolName, args }),
+  importMcpConfig: (source) => ipcRenderer.invoke('nimbus:mcp:import', source),
+  resolveApproval: (approvalId, decision) =>
+    ipcRenderer.invoke('nimbus:mcp:approve', { approvalId, decision }),
+
+  // Antigravity Pro Account Integration
+  getAntigravityStatus: () => ipcRenderer.invoke('nimbus:antigravity:status'),
+  registerInAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:registerMcp'),
+
+  // Floating Cloud Mascot & Window Management
+  toggleMascot: (visible) => ipcRenderer.invoke('nimbus:window:toggleMascot', visible),
+  openStudio: () => ipcRenderer.invoke('nimbus:window:openStudio'),
+  setMascotIgnoreMouse: (ignore) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),
+  moveMascotBy: (dx, dy) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
+  openExternal: (url) => ipcRenderer.invoke('nimbus:openExternal', url),
+
+  // Live Event Streams
+  onStateUpdate: (cb) => subscribe('nimbus:state:updated', cb),
+  onMcpStatus: (cb) => subscribe('nimbus:mcp:status', cb),
+  onOrchestratorEvent: (cb) => subscribe('nimbus:orchestrator:event', cb),
+  onMascotState: (cb) => subscribe('nimbus:mascot:state', cb),
+  onApprovalRequest: (cb) => subscribe('nimbus:approval:request', cb),
+  onMascotCommandToggle: (cb) => subscribe('nimbus:mascot:toggleHud', cb),
+});

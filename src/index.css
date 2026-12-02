@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #070b14;
+  --bg-surface: #0c1220;
+  --bg-elevated: #121b2e;
+  --border-subtle: rgba(148, 163, 184, 0.14);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Inter, Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+body.mode-studio {
+  background: radial-gradient(circle at 12% 0%, rgba(56, 189, 248, 0.11), transparent 42%),
+    radial-gradient(circle at 88% 100%, rgba(168, 85, 247, 0.1), transparent 45%),
+    var(--bg-canvas);
+  color: #e2e8f0;
+  overflow: hidden;
+}
+
+body.mode-mascot {
+  background: transparent !important;
+  overflow: hidden;
+  user-select: none;
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* Crisp dark scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 9999px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Native <dialog> modern styling */
+dialog.nimbus-dialog {
+  background: #0d1424;
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 18px;
+  padding: 0;
+  max-width: 620px;
+  width: calc(100vw - 32px);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.65);
+  margin: auto;
+}
+
+dialog.nimbus-dialog::backdrop {
+  background: rgba(3, 6, 14, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+/* Floating Cloud Mascot animations */
+@keyframes nimbus-float {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-6px) rotate(1.2deg);
+  }
+}
+
+@keyframes nimbus-orbit {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes nimbus-blink {
+  0%, 92%, 100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.12);
+  }
+}
+
+@keyframes nimbus-pulse-ring {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.16);
+    opacity: 0;
+  }
+}
+
+.animate-nimbus-float {
+  animation: nimbus-float 3.6s ease-in-out infinite;
+}
+
+.animate-nimbus-orbit {
+  animation: nimbus-orbit 4.5s linear infinite;
+  transform-origin: center;
+}
+
+.animate-nimbus-blink {
+  animation: nimbus-blink 4.2s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.animate-nimbus-pulse {
+  animation: nimbus-pulse-ring 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+  transform-origin: center;
+}

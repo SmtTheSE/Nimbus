@@ -1,0 +1,1100 @@
+#!/usr/bin/env node
+/**
+ * Nimbus Cross-Platform Whole-OS Control MCP Server (macOS + Windows)
+ * MIT License — works standalone with Antigravity IDE/CLI, Claude Desktop, Cursor, or Nimbus Studio.
+ */
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+
+const execFileAsync = promisify(execFile);
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
+
+function expandPath(inputPath) {
+  if (!inputPath || inputPath === '~') return os.homedir();
+  if (inputPath.startsWith('~/') || inputPath.startsWith('~\\')) {
+    return path.join(os.homedir(), inputPath.slice(2));
+  }
+  return path.resolve(inputPath);
+}
+
+async function runExec(cmd, args = [], opts = {}) {
+  const { stdout, stderr } = await execFileAsync(cmd, args, {
+    timeout: opts.timeout ?? 25000,
+    maxBuffer: 12 * 1024 * 1024,
+    cwd: opts.cwd,
+    windowsHide: true,
+    env: { ...process.env, ...(opts.env || {}) },
+  });
+  return { stdout: String(stdout ?? '').trim(), stderr: String(stderr ?? '').trim() };
+}
+
+async function runAppleScript(script) {
+  return runExec('osascript', ['-e', script]);
+}
+
+async function runPowerShell(script, opts = {}) {
+  return runExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script], opts);
+}
+
+function escapeAS(str) {
+  return String(str).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function escapePS(str) {
+  return String(str).replace(/'/g, "''");
+}
+
+function okText(data) {
+  const text = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+  return { content: [{ type: 'text', text }] };
+}
+
+function errText(error) {
+  const msg = error?.stderr || error?.message || String(error);
+  return {
+    content: [{ type: 'text', text: `Error: ${msg}` }],
+    isError: true,
+  };
+}
+
+const server = new McpServer({
+  name: 'nimbus-os-control',
+  version: '1.0.0',
+});
+
+// 1. os_system_info
+server.tool(
+  'os_system_info',
+  'Get live OS telemetry (macOS or Windows): OS version, CPU, RAM, battery, dark mode, volume, and active frontmost app.',
+  {},
+  async () => {
+    try {
+      const totalMemGB = Number((os.totalmem() / 1024 ** 3).toFixed(1));
+      const freeMemGB = Number((os.freemem() / 1024 ** 3).toFixed(1));
+      const base = {
+        osFamily: IS_MAC ? 'macOS' : IS_WIN ? 'Windows' : process.platform,
+        hostname: os.hostname(),
+        user: os.userInfo().username,
+        homeDir: os.homedir(),
+        platform: process.platform,
+        arch: os.arch(),
+        cpuModel: os.cpus()?.[0]?.model || 'Unknown CPU',
+        cpuCores: os.cpus()?.length || 0,
+        memoryGB: { total: totalMemGB, free: freeMemGB },
+        uptimeMinutes: Math.round(os.uptime() / 60),
+      };
+
+      if (IS_MAC) {
+        const [swVers, darkRes, volRes, frontRes, battRes] = await Promise.allSettled([
+          runExec('sw_vers', ['-productVersion']),
+          runAppleScript('tell application "System Events" to get dark mode of appearance preferences'),
+          runAppleScript('output volume of (get volume settings)'),
+          runAppleScript('tell application "System Events" to get name of first application process whose frontmost is true'),
+          runExec('pmset', ['-g', 'batt']),
+        ]);
+        const battLine =
+          battRes.status === 'fulfilled'
+            ? battRes.value.stdout.split('\n')[1]?.trim() || battRes.value.stdout
+            : 'Unavailable';
+        return okText({
+          ...base,
+          osVersion: swVers.status === 'fulfilled' ? `macOS ${swVers.value.stdout}` : os.release(),
+          darkMode: darkRes.status === 'fulfilled' ? darkRes.value.stdout === 'true' : null,
+          volume: volRes.status === 'fulfilled' ? Number(volRes.value.stdout) : null,
+          frontmostApp: frontRes.status === 'fulfilled' ? frontRes.value.stdout : null,
+          battery: battLine,
+        });
+      }
+
+      if (IS_WIN) {
+        const ps = `
+          $os = Get-CimInstance Win32_OperatingSystem
+          $batt = Get-CimInstance Win32_Battery | Select-Object -First 1
+          $theme = Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' -ErrorAction SilentlyContinue
+          Add-Type @"
+            using System;
+            using System.Runtime.InteropServices;
+            public class WinFg {
+              [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+              [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+            }
+"@
+          $hwnd = [WinFg]::GetForegroundWindow()
+          $pidOut = 0
+          [WinFg]::GetWindowThreadProcessId($hwnd, [ref]$pidOut) | Out-Null
+          $fgProc = Get-Process -Id $pidOut -ErrorAction SilentlyContinue
+          @{
+            osVersion = "$($os.Caption) $($os.Version)"
+            darkMode = ($theme.AppsUseLightTheme -eq 0)
+            frontmostApp = $fgProc.ProcessName
+            battery = if ($batt) { "$($batt.EstimatedChargeRemaining)% (status $($batt.BatteryStatus))" } else { "AC / Desktop" }
+          } | ConvertTo-Json -Compress
+        `;
+        const { stdout } = await runPowerShell(ps);
+        const winInfo = stdout ? JSON.parse(stdout) : {};
+        return okText({ ...base, ...winInfo, volume: null });
+      }
+
+      return okText({ ...base, osVersion: os.release() });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 2. os_list_apps
+server.tool(
+  'os_list_apps',
+  'List currently running foreground desktop applications (macOS & Windows).',
+  {},
+  async () => {
+    try {
+      if (IS_MAC) {
+        try {
+          const script = `
+            tell application "System Events"
+              set appList to {}
+              repeat with p in (every application process whose background only is false)
+                set appName to name of p
+                set isFront to frontmost of p
+                set isVis to visible of p
+                set end of appList to (appName & "||" & (isFront as string) & "||" & (isVis as string))
+              end repeat
+              set AppleScript's text item delimiters to linefeed
+              return appList as string
+            end tell
+          `;
+          const { stdout } = await runAppleScript(script);
+          const apps = stdout
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => {
+              const [name, frontmost, visible] = line.split('||');
+              return { name, frontmost: frontmost === 'true', visible: visible === 'true' };
+            });
+          return okText({ platform: 'macOS', count: apps.length, apps });
+        } catch {
+          // Graceful fallback when macOS Automation/System Events permission isn't granted yet (or headless CI)
+          const { stdout } = await runExec('ps', ['-axo', 'comm']);
+          const appNames = Array.from(
+            new Set(
+              stdout
+                .split('\n')
+                .map((line) => {
+                  const match = line.match(/\/([^/]+)\.app\/Contents\/MacOS\//);
+                  return match ? match[1] : null;
+                })
+                .filter(Boolean)
+            )
+          ).sort();
+          const apps = appNames.map((name) => ({ name, frontmost: false, visible: true }));
+          return okText({ platform: 'macOS', fallback: 'process-scan', count: apps.length, apps });
+        }
+      }
+
+      if (IS_WIN) {
+        const ps = `
+          Get-Process | Where-Object { $_.MainWindowTitle -ne '' } |
+          Select-Object @{n='name';e={$_.ProcessName}}, @{n='title';e={$_.MainWindowTitle}}, @{n='pid';e={$_.Id}} |
+          ConvertTo-Json -Compress
+        `;
+        const { stdout } = await runPowerShell(ps);
+        const raw = stdout ? JSON.parse(stdout) : [];
+        const apps = (Array.isArray(raw) ? raw : [raw]).map((p) => ({
+          name: p.name,
+          title: p.title,
+          pid: p.pid,
+          visible: true,
+          frontmost: false,
+        }));
+        return okText({ platform: 'Windows', count: apps.length, apps });
+      }
+
+      return okText({ platform: process.platform, count: 0, apps: [] });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 3. os_open_app
+server.tool(
+  'os_open_app',
+  'Launch or focus any installed desktop application by name (e.g., "Safari", "Finder", "Notes" on macOS; "notepad", "code", "msedge", "explorer" on Windows).',
+  {
+    appName: z.string().describe('Application name or executable to launch/focus'),
+  },
+  async ({ appName }) => {
+    try {
+      if (IS_MAC) {
+        await runExec('open', ['-a', appName]);
+      } else if (IS_WIN) {
+        await runPowerShell(`Start-Process -FilePath '${escapePS(appName)}'`);
+      } else {
+        await runExec('xdg-open', [appName]);
+      }
+      return okText({ status: 'opened', platform: process.platform, appName });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 4. os_quit_app
+server.tool(
+  'os_quit_app',
+  'Gracefully quit a running desktop application by name (macOS & Windows).',
+  {
+    appName: z.string().describe('Application or process name to quit'),
+  },
+  async ({ appName }) => {
+    try {
+      if (IS_MAC) {
+        await runAppleScript(`tell application "${escapeAS(appName)}" to quit`);
+      } else if (IS_WIN) {
+        const ps = `
+          $procs = Get-Process -Name '${escapePS(appName)}' -ErrorAction SilentlyContinue
+          foreach ($p in $procs) {
+            if (-not $p.CloseMainWindow()) { Stop-Process -Id $p.Id -Force }
+          }
+        `;
+        await runPowerShell(ps);
+      }
+      return okText({ status: 'quit_requested', appName });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 5. os_list_windows
+server.tool(
+  'os_list_windows',
+  'List open desktop windows with app name, title, position, and dimensions (macOS & Windows).',
+  {},
+  async () => {
+    try {
+      if (IS_MAC) {
+        const script = `
+          tell application "System Events"
+            set outLines to {}
+            repeat with p in (every application process whose visible is true)
+              set pName to name of p
+              try
+                repeat with w in (windows of p)
+                  set wName to name of w
+                  set {x, y} to position of w
+                  set {ww, wh} to size of w
+                  set end of outLines to (pName & "||" & wName & "||" & x & "," & y & "||" & ww & "x" & wh)
+                end repeat
+              end try
+            end repeat
+            set AppleScript's text item delimiters to linefeed
+            return outLines as string
+          end tell
+        `;
+        const { stdout } = await runAppleScript(script);
+        const windows = stdout
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => {
+            const [app, title, position, size] = line.split('||');
+            return { app, title, position, size };
+          });
+        return okText({ count: windows.length, windows });
+      }
+
+      if (IS_WIN) {
+        const ps = `
+          Add-Type @"
+            using System;
+            using System.Runtime.InteropServices;
+            public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+            public class WinRect {
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+            }
+"@
+          $list = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -ne '' } | ForEach-Object {
+            $r = New-Object RECT
+            [WinRect]::GetWindowRect($_.MainWindowHandle, [ref]$r) | Out-Null
+            @{
+              app = $_.ProcessName
+              title = $_.MainWindowTitle
+              position = "$($r.Left),$($r.Top)"
+              size = "$($r.Right - $r.Left)x$($r.Bottom - $r.Top)"
+            }
+          }
+          $list | ConvertTo-Json -Compress
+        `;
+        const { stdout } = await runPowerShell(ps);
+        const parsed = stdout ? JSON.parse(stdout) : [];
+        const windows = Array.isArray(parsed) ? parsed : [parsed];
+        return okText({ count: windows.length, windows });
+      }
+
+      return okText({ count: 0, windows: [] });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 6. os_window_manage
+server.tool(
+  'os_window_manage',
+  'Resize and snap a window using presets (maximize, left, right, center, top_left, top_right, custom) on macOS or Windows.',
+  {
+    appName: z.string().optional().describe('Target app/process name; defaults to active foreground window'),
+    preset: z
+      .enum(['maximize', 'left', 'right', 'center', 'top_left', 'top_right', 'custom'])
+      .default('center')
+      .describe('Window layout preset'),
+    x: z.number().optional(),
+    y: z.number().optional(),
+    width: z.number().optional(),
+    height: z.number().optional(),
+  },
+  async ({ appName, preset, x, y, width, height }) => {
+    try {
+      if (IS_MAC) {
+        const boundsRes = await runAppleScript('tell application "Finder" to get bounds of window of desktop');
+        const [sx, , sw, sh] = boundsRes.stdout.split(',').map((n) => Number(n.trim()));
+        const menuBar = 32;
+        const usableH = sh - menuBar;
+        const bounds = computePresetBounds(sx, menuBar, sw, usableH, preset, { x, y, width, height });
+        const targetExpr = appName
+          ? `application process "${escapeAS(appName)}"`
+          : `first application process whose frontmost is true`;
+        const script = `
+          tell application "System Events"
+            tell ${targetExpr}
+              set frontmost to true
+              if (count of windows) > 0 then
+                set position of window 1 to {${bounds.x}, ${bounds.y}}
+                set size of window 1 to {${bounds.width}, ${bounds.height}}
+                return name
+              else
+                error "No open windows found for target app"
+              end if
+            end tell
+          end tell
+        `;
+        const { stdout } = await runAppleScript(script);
+        return okText({ status: 'arranged', platform: 'macOS', app: stdout, preset, bounds });
+      }
+
+      if (IS_WIN) {
+        const ps = `
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type @"
+            using System;
+            using System.Runtime.InteropServices;
+            public class WinMove {
+              [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+              [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+              [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+            }
+"@
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+          $hwnd = ${
+            appName
+              ? `(Get-Process -Name '${escapePS(appName)}' -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1).MainWindowHandle`
+              : `[WinMove]::GetForegroundWindow()`
+          }
+          if (-not $hwnd -or $hwnd -eq 0) { throw "No matching window handle found" }
+          [WinMove]::ShowWindow($hwnd, 9) | Out-Null
+          $x = $area.X; $y = $area.Y; $w = $area.Width; $h = $area.Height
+          switch ('${preset}') {
+            'left' { $w = [int]($area.Width / 2) }
+            'right' { $x = $area.X + [int]($area.Width / 2); $w = [int]($area.Width / 2) }
+            'center' { $w = [int]($area.Width * 0.72); $h = [int]($area.Height * 0.8); $x = $area.X + [int](($area.Width - $w)/2); $y = $area.Y + [int](($area.Height - $h)/2) }
+            'top_left' { $w = [int]($area.Width / 2); $h = [int]($area.Height / 2) }
+            'top_right' { $x = $area.X + [int]($area.Width / 2); $w = [int]($area.Width / 2); $h = [int]($area.Height / 2) }
+            'custom' { $x = ${x ?? 100}; $y = ${y ?? 80}; $w = ${width ?? 1000}; $h = ${height ?? 700} }
+          }
+          [WinMove]::MoveWindow($hwnd, $x, $y, $w, $h, $true) | Out-Null
+          @{ x=$x; y=$y; width=$w; height=$h } | ConvertTo-Json -Compress
+        `;
+        const { stdout } = await runPowerShell(ps);
+        return okText({ status: 'arranged', platform: 'Windows', app: appName || 'foreground', preset, bounds: JSON.parse(stdout) });
+      }
+
+      return errText(new Error(`Window management not implemented on ${process.platform}`));
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+function computePresetBounds(sx, sy, sw, sh, preset, custom) {
+  let tx = sx, ty = sy, tw = sw, th = sh;
+  if (preset === 'left') {
+    tw = Math.floor(sw / 2);
+  } else if (preset === 'right') {
+    tx = sx + Math.floor(sw / 2);
+    tw = Math.floor(sw / 2);
+  } else if (preset === 'center') {
+    tw = Math.floor(sw * 0.72);
+    th = Math.floor(sh * 0.8);
+    tx = sx + Math.floor((sw - tw) / 2);
+    ty = sy + Math.floor((sh - th) / 2);
+  } else if (preset === 'top_left') {
+    tw = Math.floor(sw / 2);
+    th = Math.floor(sh / 2);
+  } else if (preset === 'top_right') {
+    tx = sx + Math.floor(sw / 2);
+    tw = Math.floor(sw / 2);
+    th = Math.floor(sh / 2);
+  } else if (preset === 'custom') {
+    tx = custom.x ?? 100;
+    ty = custom.y ?? 80;
+    tw = custom.width ?? 1000;
+    th = custom.height ?? 700;
+  }
+  return { x: tx, y: ty, width: tw, height: th };
+}
+
+// 7. os_screenshot
+server.tool(
+  'os_screenshot',
+  'Capture a desktop screenshot on macOS or Windows and return the saved file path and base64 preview.',
+  {
+    includeBase64: z.boolean().default(true).describe('Include base64 data URL preview'),
+    savePath: z.string().optional().describe('Optional custom output PNG path'),
+  },
+  async ({ includeBase64, savePath }) => {
+    try {
+      const dir = path.join(os.tmpdir(), 'nimbus-screenshots');
+      await fs.mkdir(dir, { recursive: true });
+      const filePath = savePath
+        ? expandPath(savePath)
+        : path.join(dir, `nimbus-screen-${Date.now()}.png`);
+
+      if (IS_MAC) {
+        await runExec('screencapture', ['-x', '-t', 'png', filePath]);
+      } else if (IS_WIN) {
+        const ps = `
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $gfx = [System.Drawing.Graphics]::FromImage($bmp)
+          $gfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $bmp.Save('${escapePS(filePath)}', [System.Drawing.Imaging.ImageFormat]::Png)
+          $gfx.Dispose(); $bmp.Dispose()
+        `;
+        await runPowerShell(ps);
+      } else {
+        return errText(new Error(`Screenshot unsupported on ${process.platform}`));
+      }
+
+      const stat = await fs.stat(filePath);
+      const result = { status: 'captured', filePath, bytes: stat.size };
+      if (includeBase64 && stat.size < 8 * 1024 * 1024) {
+        const buf = await fs.readFile(filePath);
+        result.dataUrl = `data:image/png;base64,${buf.toString('base64')}`;
+      }
+      return okText(result);
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 8. os_clipboard_read
+server.tool(
+  'os_clipboard_read',
+  'Read the current text contents of the OS clipboard (macOS & Windows).',
+  {},
+  async () => {
+    try {
+      const { stdout } = IS_MAC
+        ? await runExec('pbpaste')
+        : IS_WIN
+          ? await runPowerShell('Get-Clipboard -Raw')
+          : { stdout: '' };
+      return okText({ length: stdout.length, content: stdout });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 9. os_clipboard_write
+server.tool(
+  'os_clipboard_write',
+  'Write text to the OS system clipboard (macOS & Windows).',
+  {
+    text: z.string().describe('Text to copy to clipboard'),
+  },
+  async ({ text }) => {
+    try {
+      if (IS_MAC) {
+        await new Promise((resolve, reject) => {
+          const child = spawn('pbcopy');
+          child.on('error', reject);
+          child.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`pbcopy exited ${code}`))));
+          child.stdin.write(text);
+          child.stdin.end();
+        });
+      } else if (IS_WIN) {
+        await runPowerShell(`Set-Clipboard -Value '${escapePS(text)}'`);
+      }
+      return okText({ status: 'copied', length: text.length });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 10. os_notify
+server.tool(
+  'os_notify',
+  'Display a native OS desktop notification (macOS Notification Center / Windows Tray Toast).',
+  {
+    title: z.string().default('Nimbus Cloud').describe('Notification title'),
+    message: z.string().describe('Notification body'),
+    subtitle: z.string().optional().describe('Optional subtitle'),
+  },
+  async ({ title, message, subtitle }) => {
+    try {
+      if (IS_MAC) {
+        const subPart = subtitle ? ` subtitle "${escapeAS(subtitle)}"` : '';
+        await runAppleScript(
+          `display notification "${escapeAS(message)}" with title "${escapeAS(title)}"${subPart} sound name "Glass"`
+        );
+      } else if (IS_WIN) {
+        const ps = `
+          Add-Type -AssemblyName System.Windows.Forms
+          $n = New-Object System.Windows.Forms.NotifyIcon
+          $n.Icon = [System.Drawing.SystemIcons]::Information
+          $n.Visible = $true
+          $n.ShowBalloonTip(4000, '${escapePS(title)}', '${escapePS(message)}', [System.Windows.Forms.ToolTipIcon]::Info)
+          Start-Sleep -Milliseconds 500
+          $n.Dispose()
+        `;
+        await runPowerShell(ps);
+      }
+      return okText({ status: 'sent', title, message });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 11. os_speak
+server.tool(
+  'os_speak',
+  'Speak text aloud using native OS voice synthesis (macOS `say` / Windows SpeechSynthesizer).',
+  {
+    text: z.string().describe('Text to speak aloud'),
+    voice: z.string().optional().describe('Optional OS voice name'),
+    rate: z.number().min(100).max(350).optional().describe('Speaking rate (WPM on macOS)'),
+  },
+  async ({ text, voice, rate }) => {
+    try {
+      if (IS_MAC) {
+        const args = [];
+        if (voice) args.push('-v', voice);
+        if (rate) args.push('-r', String(rate));
+        args.push(text);
+        const child = spawn('say', args, { detached: true, stdio: 'ignore' });
+        child.unref();
+      } else if (IS_WIN) {
+        const ps = `
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          ${voice ? `try { $s.SelectVoice('${escapePS(voice)}') } catch {}` : ''}
+          $s.Speak('${escapePS(text)}')
+        `;
+        const child = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', ps], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        child.unref();
+      }
+      return okText({ status: 'speaking', text });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 12. os_volume_set
+server.tool(
+  'os_volume_set',
+  'Get or set OS audio output volume (0-100) or mute/unmute (macOS & Windows).',
+  {
+    volume: z.number().min(0).max(100).optional().describe('Volume percentage 0-100'),
+    muted: z.boolean().optional().describe('Mute state true/false'),
+  },
+  async ({ volume, muted }) => {
+    try {
+      if (IS_MAC) {
+        if (typeof volume === 'number') {
+          await runAppleScript(`set volume output volume ${Math.round(volume)}`);
+        }
+        if (typeof muted === 'boolean') {
+          await runAppleScript(`set volume ${muted ? 'with' : 'without'} output muted`);
+        }
+        const { stdout } = await runAppleScript(
+          'set v to get volume settings\nreturn (output volume of v as string) & "," & (output muted of v as string)'
+        );
+        const [curVol, curMuted] = stdout.split(',');
+        return okText({ volume: Number(curVol), muted: curMuted === 'true' });
+      }
+
+      if (IS_WIN) {
+        const ps = `
+          $wsh = New-Object -ComObject WScript.Shell
+          ${
+            typeof muted === 'boolean'
+              ? `$wsh.SendKeys([char]173)`
+              : typeof volume === 'number'
+                ? `1..50 | ForEach-Object { $wsh.SendKeys([char]174) }; $steps = [math]::Round(${Math.round(volume)} / 2); if ($steps -gt 0) { 1..$steps | ForEach-Object { $wsh.SendKeys([char]175) } }`
+                : ''
+          }
+          @{ status = 'updated'; requestedVolume = ${typeof volume === 'number' ? Math.round(volume) : 'null'}; requestedMuted = ${typeof muted === 'boolean' ? (muted ? '$true' : '$false') : '$null'} } | ConvertTo-Json -Compress
+        `;
+        const { stdout } = await runPowerShell(ps);
+        return okText(stdout ? JSON.parse(stdout) : { status: 'updated' });
+      }
+
+      return okText({ status: 'unsupported' });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 13. os_dark_mode
+server.tool(
+  'os_dark_mode',
+  'Get, toggle, or set OS Dark/Light appearance (macOS & Windows).',
+  {
+    mode: z.enum(['get', 'toggle', 'dark', 'light']).default('toggle'),
+  },
+  async ({ mode }) => {
+    try {
+      if (IS_MAC) {
+        if (mode === 'toggle') {
+          await runAppleScript('tell application "System Events" to tell appearance preferences to set dark mode to not dark mode');
+        } else if (mode === 'dark' || mode === 'light') {
+          await runAppleScript(`tell application "System Events" to tell appearance preferences to set dark mode to ${mode === 'dark'}`);
+        }
+        const { stdout } = await runAppleScript('tell application "System Events" to get dark mode of appearance preferences');
+        return okText({ darkMode: stdout === 'true', platform: 'macOS' });
+      }
+
+      if (IS_WIN) {
+        const ps = `
+          $path = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize'
+          $cur = (Get-ItemProperty -Path $path -Name AppsUseLightTheme -ErrorAction SilentlyContinue).AppsUseLightTheme
+          $isDark = ($cur -eq 0)
+          $targetDark = switch ('${mode}') {
+            'toggle' { -not $isDark }
+            'dark' { $true }
+            'light' { $false }
+            default { $isDark }
+          }
+          if ('${mode}' -ne 'get') {
+            $val = if ($targetDark) { 0 } else { 1 }
+            Set-ItemProperty -Path $path -Name AppsUseLightTheme -Value $val
+            Set-ItemProperty -Path $path -Name SystemUsesLightTheme -Value $val
+          }
+          @{ darkMode = $targetDark; platform = 'Windows' } | ConvertTo-Json -Compress
+        `;
+        const { stdout } = await runPowerShell(ps);
+        return okText(JSON.parse(stdout));
+      }
+
+      return okText({ darkMode: null });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 14. os_open_url
+server.tool(
+  'os_open_url',
+  'Open any URL in the default browser or a specific browser (macOS & Windows).',
+  {
+    url: z.string().url().describe('URL to open'),
+    browser: z.string().optional().describe('Optional browser name/exe'),
+  },
+  async ({ url, browser }) => {
+    try {
+      if (IS_MAC) {
+        await runExec('open', browser ? ['-a', browser, url] : [url]);
+      } else if (IS_WIN) {
+        if (browser) {
+          await runPowerShell(`Start-Process -FilePath '${escapePS(browser)}' -ArgumentList '${escapePS(url)}'`);
+        } else {
+          await runPowerShell(`Start-Process '${escapePS(url)}'`);
+        }
+      } else {
+        await runExec('xdg-open', [url]);
+      }
+      return okText({ status: 'opened', url, browser: browser || 'default' });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 15. os_browser_active_tab
+server.tool(
+  'os_browser_active_tab',
+  'Read the active browser tab title/URL (macOS: Chrome/Arc/Safari; Windows: Edge/Chrome/Brave/Firefox window title).',
+  {
+    browser: z.enum(['auto', 'Google Chrome', 'Safari', 'Arc', 'Microsoft Edge']).default('auto'),
+  },
+  async ({ browser }) => {
+    try {
+      if (IS_MAC) {
+        const candidates = browser === 'auto' ? ['Google Chrome', 'Arc', 'Safari'] : [browser];
+        for (const b of candidates) {
+          try {
+            const script =
+              b === 'Safari'
+                ? 'tell application "Safari" to if (count of documents) > 0 then return (name of current tab of front window) & "||" & (URL of current tab of front window)'
+                : `tell application "${b}" to if (count of windows) > 0 then return (title of active tab of front window) & "||" & (URL of active tab of front window)`;
+            const { stdout } = await runAppleScript(script);
+            if (stdout && stdout.includes('||')) {
+              const [title, url] = stdout.split('||');
+              return okText({ browser: b, title, url });
+            }
+          } catch {
+            // continue
+          }
+        }
+        return okText({ browser: null, message: 'No active browser window found.' });
+      }
+
+      if (IS_WIN) {
+        const ps = `
+          $p = Get-Process chrome,msedge,brave,firefox -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -ne '' } | Select-Object -First 1
+          if ($p) { @{ browser = $p.ProcessName; title = $p.MainWindowTitle; url = $null } | ConvertTo-Json -Compress }
+          else { @{ browser = $null; message = 'No active browser window found.' } | ConvertTo-Json -Compress }
+        `;
+        const { stdout } = await runPowerShell(ps);
+        return okText(JSON.parse(stdout));
+      }
+
+      return okText({ browser: null });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 16. os_search_files
+server.tool(
+  'os_search_files',
+  'Search files anywhere on the machine (Spotlight mdfind on macOS; PowerShell file search on Windows) — no workspace folder required.',
+  {
+    query: z.string().describe('Filename keyword or pattern'),
+    folder: z.string().optional().describe('Optional directory to narrow search (defaults to whole Mac on macOS or ~ on Windows)'),
+    limit: z.number().min(1).max(100).default(25),
+  },
+  async ({ query, folder, limit }) => {
+    try {
+      if (IS_MAC) {
+        const args = [];
+        if (folder) args.push('-onlyin', expandPath(folder));
+        args.push('-name', query);
+        const { stdout } = await runExec('mdfind', args);
+        const files = stdout.split('\n').filter(Boolean).slice(0, limit);
+        return okText({ query, count: files.length, files });
+      }
+
+      if (IS_WIN) {
+        const root = expandPath(folder || '~');
+        const ps = `
+          Get-ChildItem -Path '${escapePS(root)}' -Recurse -Filter '*${escapePS(query)}*' -ErrorAction SilentlyContinue |
+          Select-Object -First ${limit} -ExpandProperty FullName
+        `;
+        const { stdout } = await runPowerShell(ps);
+        const files = stdout.split(/\r?\n/).filter(Boolean).slice(0, limit);
+        return okText({ query, root, count: files.length, files });
+      }
+
+      return okText({ query, count: 0, files: [] });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 17. os_fs_list (100% cross-platform Node.js)
+server.tool(
+  'os_fs_list',
+  'List files and directories anywhere on the machine (defaults to home directory ~; workspace-free).',
+  {
+    dirPath: z.string().default('~').describe('Directory path to list'),
+    showHidden: z.boolean().default(false).describe('Include dotfiles'),
+  },
+  async ({ dirPath, showHidden }) => {
+    try {
+      const target = expandPath(dirPath);
+      const entries = await fs.readdir(target, { withFileTypes: true });
+      const items = [];
+      for (const entry of entries) {
+        if (!showHidden && entry.name.startsWith('.')) continue;
+        const fullPath = path.join(target, entry.name);
+        let size = 0;
+        let mtime = null;
+        try {
+          const st = await fs.stat(fullPath);
+          size = st.size;
+          mtime = st.mtime.toISOString();
+        } catch {
+          // ignore
+        }
+        items.push({
+          name: entry.name,
+          path: fullPath,
+          type: entry.isDirectory() ? 'directory' : 'file',
+          size,
+          mtime,
+        });
+      }
+      items.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'directory' ? -1 : 1));
+      return okText({ path: target, count: items.length, items: items.slice(0, 200) });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 18. os_fs_read (100% cross-platform)
+server.tool(
+  'os_fs_read',
+  'Read any text file on the machine with optional line range.',
+  {
+    filePath: z.string().describe('Absolute or ~-prefixed file path'),
+    startLine: z.number().min(1).optional(),
+    endLine: z.number().min(1).optional(),
+  },
+  async ({ filePath, startLine, endLine }) => {
+    try {
+      const target = expandPath(filePath);
+      const raw = await fs.readFile(target, 'utf8');
+      const lines = raw.split(/\r?\n/);
+      const start = Math.max(1, startLine ?? 1);
+      const end = Math.min(lines.length, endLine ?? Math.min(lines.length, start + 399));
+      const slice = lines.slice(start - 1, end).join('\n');
+      return okText({ filePath: target, totalLines: lines.length, range: [start, end], content: slice });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 19. os_fs_write (100% cross-platform, guarded)
+server.tool(
+  'os_fs_write',
+  'Create or overwrite a text file anywhere on the machine (creates parent directories automatically).',
+  {
+    filePath: z.string().describe('Absolute or ~-prefixed file path'),
+    content: z.string().describe('File content'),
+  },
+  async ({ filePath, content }) => {
+    try {
+      const target = expandPath(filePath);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.writeFile(target, content, 'utf8');
+      return okText({ status: 'written', filePath: target, bytes: Buffer.byteLength(content, 'utf8') });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 20. os_fs_search (cross-platform)
+server.tool(
+  'os_fs_search',
+  'Search text inside files in any folder on macOS or Windows.',
+  {
+    pattern: z.string().describe('Text or regex pattern'),
+    dirPath: z.string().default('~').describe('Directory to search'),
+    maxResults: z.number().min(1).max(100).default(30),
+  },
+  async ({ pattern, dirPath, maxResults }) => {
+    try {
+      const target = expandPath(dirPath);
+      if (IS_WIN) {
+        const ps = `
+          Get-ChildItem -Path '${escapePS(target)}' -Recurse -File -ErrorAction SilentlyContinue |
+          Where-Object { $_.FullName -notmatch 'node_modules|\\\\.git\\\\|\\\\dist\\\\' } |
+          Select-String -Pattern '${escapePS(pattern)}' -SimpleMatch |
+          Select-Object -First ${maxResults} |
+          ForEach-Object { "$($_.Path):$($_.LineNumber):$($_.Line.Trim())" }
+        `;
+        const { stdout } = await runPowerShell(ps);
+        const matches = stdout.split(/\r?\n/).filter(Boolean).slice(0, maxResults);
+        return okText({ dirPath: target, pattern, count: matches.length, matches });
+      }
+      const { stdout } = await runExec('grep', [
+        '-rnI',
+        '--exclude-dir=node_modules',
+        '--exclude-dir=.git',
+        '--exclude-dir=dist',
+        '-m',
+        String(maxResults),
+        pattern,
+        target,
+      ]).catch((err) => ({ stdout: err.stdout || '' }));
+      const matches = stdout.split('\n').filter(Boolean).slice(0, maxResults);
+      return okText({ dirPath: target, pattern, count: matches.length, matches });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 21. os_reveal_file
+server.tool(
+  'os_reveal_file',
+  'Reveal and highlight a file or folder in macOS Finder or Windows Explorer.',
+  {
+    targetPath: z.string().describe('Path to reveal'),
+  },
+  async ({ targetPath }) => {
+    try {
+      const resolved = expandPath(targetPath);
+      if (IS_MAC) {
+        await runExec('open', ['-R', resolved]);
+      } else if (IS_WIN) {
+        await runExec('explorer.exe', [`/select,${resolved}`]);
+      } else {
+        await runExec('xdg-open', [path.dirname(resolved)]);
+      }
+      return okText({ status: 'revealed', path: resolved });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 22. os_run_automation_script (guarded)
+server.tool(
+  'os_run_automation_script',
+  'Execute a native OS automation script (AppleScript on macOS; PowerShell on Windows) for deep system control.',
+  {
+    script: z.string().describe('AppleScript (macOS) or PowerShell (Windows) script to execute'),
+  },
+  async ({ script }) => {
+    try {
+      const res = IS_MAC ? await runAppleScript(script) : IS_WIN ? await runPowerShell(script) : { stdout: '', stderr: 'Unsupported OS' };
+      return okText({ status: 'ok', platform: process.platform, ...res });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 23. os_ui_type (guarded)
+server.tool(
+  'os_ui_type',
+  'Type text or send a keyboard shortcut to the focused application (macOS System Events / Windows SendKeys).',
+  {
+    text: z.string().optional().describe('Literal text to type'),
+    key: z.string().optional().describe('Single key name for shortcut (e.g. "c", "v", "space", "return")'),
+    modifiers: z.array(z.enum(['command', 'control', 'shift', 'option', 'alt'])).optional(),
+  },
+  async ({ text, key, modifiers }) => {
+    try {
+      if (IS_MAC) {
+        let script = '';
+        if (text) {
+          script = `tell application "System Events" to keystroke "${escapeAS(text)}"`;
+        } else if (key) {
+          const macMods = (modifiers || []).map((m) => (m === 'alt' ? 'option' : m));
+          const modStr = macMods.length ? ` using {${macMods.map((m) => `${m} down`).join(', ')}}` : '';
+          const keyCodes = { return: 36, enter: 36, tab: 48, space: 49, escape: 53, delete: 51 };
+          if (keyCodes[key.toLowerCase()] !== undefined) {
+            script = `tell application "System Events" to key code ${keyCodes[key.toLowerCase()]}${modStr}`;
+          } else {
+            script = `tell application "System Events" to keystroke "${escapeAS(key)}"${modStr}`;
+          }
+        } else {
+          return errText(new Error('Provide either text or key.'));
+        }
+        await runAppleScript(script);
+      } else if (IS_WIN) {
+        let sendStr = '';
+        if (text) {
+          sendStr = text.replace(/([+^%~(){}[\]])/g, '{$1}');
+        } else if (key) {
+          const mods = modifiers || [];
+          const prefix =
+            (mods.includes('control') || mods.includes('command') ? '^' : '') +
+            (mods.includes('shift') ? '+' : '') +
+            (mods.includes('alt') || mods.includes('option') ? '%' : '');
+          const map = { return: '{ENTER}', enter: '{ENTER}', tab: '{TAB}', space: ' ', escape: '{ESC}', delete: '{DEL}' };
+          sendStr = prefix + (map[key.toLowerCase()] || key);
+        } else {
+          return errText(new Error('Provide either text or key.'));
+        }
+        await runPowerShell(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${escapePS(sendStr)}')`);
+      }
+      return okText({ status: 'sent', text, key, modifiers });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 24. os_shell_exec (guarded)
+server.tool(
+  'os_shell_exec',
+  'Execute a shell command anywhere on macOS (zsh) or Windows (PowerShell), defaulting to home directory ~.',
+  {
+    command: z.string().describe('Shell command to execute'),
+    cwd: z.string().optional().describe('Optional working directory (defaults to ~)'),
+    timeoutMs: z.number().min(1000).max(60000).default(20000),
+  },
+  async ({ command, cwd, timeoutMs }) => {
+    try {
+      const workDir = expandPath(cwd || '~');
+      const res = IS_WIN
+        ? await runPowerShell(command, { cwd: workDir, timeout: timeoutMs })
+        : await runExec('/bin/zsh', ['-lc', command], { cwd: workDir, timeout: timeoutMs });
+      return okText({
+        status: 'ok',
+        platform: process.platform,
+        cwd: workDir,
+        command,
+        stdout: res.stdout.slice(0, 12000),
+        stderr: res.stderr.slice(0, 4000),
+      });
+    } catch (e) {
+      return okText({
+        status: 'error',
+        code: e.code ?? 1,
+        stdout: String(e.stdout || '').slice(0, 6000),
+        stderr: String(e.stderr || e.message || '').slice(0, 4000),
+      });
+    }
+  }
+);
+
+async function main() {
+  const transport = new StdioServerTransport();
+  await server.connect(transport);
+}
+
+main().catch((err) => {
+  console.error('[nimbus-os-control] fatal error:', err);
+  process.exit(1);
+});

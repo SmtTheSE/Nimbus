@@ -1,0 +1,52 @@
+{
+  "name": "nimbus-orchestrator",
+  "version": "1.0.0",
+  "license": "MIT",
+  "description": "Open-source Antigravity-compatible macOS & Windows Whole-Control MCP, Workspace-Free Project Threads IDE, Multi-Agent Orchestrator & Floating Cloud Mascot",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "antigravity",
+    "agent-orchestration",
+    "macos",
+    "windows",
+    "electron",
+    "desktop-mascot",
+    "ai-ide"
+  ],
+  "main": "electron/main.mjs",
+  "type": "module",
+  "bin": {
+    "nimbus-os-mcp": "./mcp-server/os-control-mcp.mjs"
+  },
+  "scripts": {
+    "dev:web": "vite",
+    "build:web": "vite build",
+    "dev": "concurrently -k \"npm run dev:web\" \"wait-on http://localhost:5177 && ELECTRON_DEV=1 electron .\"",
+    "start": "npm run build:web && electron .",
+    "mcp:os": "node mcp-server/os-control-mcp.mjs",
+    "mcp:macos": "node mcp-server/os-control-mcp.mjs",
+    "test:mcp": "node scripts/test-mcp.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.2",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "concurrently": "^9.1.2",
+    "electron": "^35.2.1",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.3",
+    "wait-on": "^8.0.3"
+  }
+}
