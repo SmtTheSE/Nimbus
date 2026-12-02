@@ -1,4 +1,15 @@
-import { app, BrowserWindow, Tray, Menu, globalShortcut, ipcMain, screen, shell, nativeImage } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  Tray,
+  Menu,
+  globalShortcut,
+  ipcMain,
+  screen,
+  shell,
+  nativeImage,
+  systemPreferences,
+} from 'electron';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NimbusStore } from '../backend/store.mjs';
@@ -6,6 +17,7 @@ import { McpHub } from '../backend/mcp-hub.mjs';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.mjs';
 import { getDynamicModelCatalog } from '../backend/llm-providers.mjs';
 import { detectAntigravityProStatus, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.mjs';
+import { getInstallStatus, installNativeApp } from '../backend/installer.mjs';
 import { createCloudTrayPngBuffer } from './tray-icon.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +30,89 @@ let studioWindow = null;
 let mascotWindow = null;
 let tray = null;
 let isQuitting = false;
+let hotkeyStatus = {
+  globalShortcut: { accelerator: 'CommandOrControl+I', registered: false },
+  studioShortcut: { accelerator: 'CommandOrControl+Shift+I', registered: false },
+};
+
+function formatAccelLabel(accel) {
+  if (!accel) return '';
+  if (process.platform === 'darwin') {
+    return accel
+      .replace(/CommandOrControl\+/gi, '⌘')
+      .replace(/Shift\+/gi, '⇧')
+      .replace(/Alt\+/gi, '⌥')
+      .replace(/Control\+/gi, '⌃');
+  }
+  return accel.replace(/CommandOrControl/gi, 'Ctrl');
+}
+
+function getPermissionsStatus() {
+  if (process.platform === 'darwin') {
+    let accessibility = false;
+    let screenRecording = 'unknown';
+    try {
+      accessibility = systemPreferences.isTrustedAccessibilityClient(false);
+    } catch {
+      accessibility = false;
+    }
+    try {
+      screenRecording = systemPreferences.getMediaAccessStatus('screen');
+    } catch {
+      screenRecording = 'unknown';
+    }
+    return {
+      platform: 'darwin',
+      accessibility,
+      screenRecording: screenRecording === 'granted',
+      screenRecordingStatus: screenRecording,
+    };
+  }
+  return {
+    platform: process.platform,
+    accessibility: true,
+    screenRecording: true,
+    screenRecordingStatus: 'granted',
+  };
+}
+
+function registerGlobalShortcuts() {
+  globalShortcut.unregisterAll();
+  const settings = store.getState().settings;
+  const mascotAccel = settings.globalShortcut || 'CommandOrControl+I';
+  const studioAccel = settings.studioShortcut || 'CommandOrControl+Shift+I';
+
+  let mascotReg = false;
+  let studioReg = false;
+
+  try {
+    mascotReg = globalShortcut.register(mascotAccel, () => summonMascotHud(true));
+  } catch (err) {
+    console.warn('[nimbus] mascot shortcut failed:', err);
+  }
+
+  try {
+    if (studioAccel && studioAccel !== mascotAccel) {
+      studioReg = globalShortcut.register(studioAccel, () => toggleStudioWindow());
+    }
+  } catch (err) {
+    console.warn('[nimbus] studio shortcut failed:', err);
+  }
+
+  hotkeyStatus = {
+    globalShortcut: { accelerator: mascotAccel, registered: mascotReg },
+    studioShortcut: { accelerator: studioAccel, registered: studioReg },
+  };
+  return hotkeyStatus;
+}
+
+function toggleStudioWindow() {
+  if (studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && studioWindow.isFocused()) {
+    studioWindow.hide();
+    return;
+  }
+  createStudioWindow();
+}
 
 const store = new NimbusStore();
 const mcpHub = new McpHub(store);
@@ -161,8 +256,12 @@ function createSystemTray() {
         click: () => toggleMascotVisibility(),
       },
       {
-        label: `Quick Command (${process.platform === 'darwin' ? '⌘⇧Space' : 'Ctrl+Shift+Space'})`,
+        label: `Quick Command (${formatAccelLabel(settings.globalShortcut || 'CommandOrControl+I')})`,
         click: () => summonMascotHud(),
+      },
+      {
+        label: `Toggle Studio (${formatAccelLabel(settings.studioShortcut || 'CommandOrControl+Shift+I')})`,
+        click: () => toggleStudioWindow(),
       },
       { type: 'separator' },
       {
@@ -223,24 +322,25 @@ function toggleMascotVisibility(explicit) {
   return target;
 }
 
-function summonMascotHud() {
+function summonMascotHud(toggle = false) {
   if (!mascotWindow || mascotWindow.isDestroyed()) {
     createMascotWindow();
   }
   mascotWindow.show();
   mascotWindow.focus();
-  mascotWindow.webContents.send('nimbus:mascot:toggleHud', { open: true });
+  mascotWindow.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true });
 }
 
 function registerIpc() {
   ipcMain.handle('nimbus:bootstrap', async () => {
     const settings = store.getState().settings;
-    const [modelCatalog, antigravity] = await Promise.all([
+    const [modelCatalog, antigravity, install] = await Promise.all([
       getDynamicModelCatalog(settings.ollamaBaseUrl),
       detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
         lsAddress: settings.antigravityLsAddress,
         csrfToken: settings.antigravityCsrfToken,
       }),
+      getInstallStatus(),
     ]);
     return {
       state: store.getState(),
@@ -249,8 +349,46 @@ function registerIpc() {
       modelCatalog,
       mascotState: orchestrator.getMascotState(),
       antigravity,
+      install,
+      permissions: getPermissionsStatus(),
+      hotkeyStatus,
       platform: process.platform,
     };
+  });
+
+  ipcMain.handle('nimbus:install:status', () => getInstallStatus());
+  ipcMain.handle('nimbus:install:run', () => installNativeApp());
+  ipcMain.handle('nimbus:permissions:status', () => getPermissionsStatus());
+  ipcMain.handle('nimbus:permissions:open', (_e, pane) => {
+    if (process.platform === 'darwin') {
+      const url =
+        pane === 'screen'
+          ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+          : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
+      return shell.openExternal(url);
+    }
+    return false;
+  });
+
+  ipcMain.handle('nimbus:hotkeys:update', (_e, { globalShortcut: gs, studioShortcut: ss }) => {
+    store.updateSettings({
+      ...(gs ? { globalShortcut: gs } : {}),
+      ...(ss ? { studioShortcut: ss } : {}),
+    });
+    const status = registerGlobalShortcuts();
+    broadcast('nimbus:state:updated', store.getState());
+    return status;
+  });
+
+  ipcMain.handle('nimbus:loginItem:set', (_e, enabled) => {
+    try {
+      app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
+    } catch (err) {
+      console.warn('[nimbus] setLoginItemSettings warning:', err);
+    }
+    store.updateSettings({ launchAtLogin: Boolean(enabled) });
+    broadcast('nimbus:state:updated', store.getState());
+    return { openAtLogin: Boolean(enabled) };
   });
 
   ipcMain.handle('nimbus:antigravity:status', () => {
@@ -404,12 +542,7 @@ app.whenReady().then(async () => {
   }
   createSystemTray();
 
-  const shortcut = store.getState().settings.globalShortcut || 'CommandOrControl+Shift+Space';
-  try {
-    globalShortcut.register(shortcut, () => summonMascotHud());
-  } catch (err) {
-    console.warn('[nimbus] globalShortcut registration failed:', err);
-  }
+  registerGlobalShortcuts();
 
   // Boot built-in cross-platform OS MCP + all enabled external MCP servers
   mcpHub.connectAllEnabled().catch((err) => console.error('[mcpHub] connect error:', err));

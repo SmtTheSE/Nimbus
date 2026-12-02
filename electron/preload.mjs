@@ -40,6 +40,14 @@ contextBridge.exposeInMainWorld('nimbus', {
   getAntigravityStatus: () => ipcRenderer.invoke('nimbus:antigravity:status'),
   registerInAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:registerMcp'),
 
+  // App Installer, Permissions, Launch-at-Login & Hotkeys (Cmd+I / Ctrl+I)
+  getInstallStatus: () => ipcRenderer.invoke('nimbus:install:status'),
+  installNativeApp: () => ipcRenderer.invoke('nimbus:install:run'),
+  getPermissionsStatus: () => ipcRenderer.invoke('nimbus:permissions:status'),
+  openPrivacyPane: (pane) => ipcRenderer.invoke('nimbus:permissions:open', pane),
+  updateHotkeys: (payload) => ipcRenderer.invoke('nimbus:hotkeys:update', payload),
+  setLaunchAtLogin: (enabled) => ipcRenderer.invoke('nimbus:loginItem:set', enabled),
+
   // Floating Cloud Mascot & Window Management
   toggleMascot: (visible) => ipcRenderer.invoke('nimbus:window:toggleMascot', visible),
   openStudio: () => ipcRenderer.invoke('nimbus:window:openStudio'),

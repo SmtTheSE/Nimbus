@@ -24,6 +24,7 @@
     "build:web": "vite build",
     "dev": "concurrently -k \"npm run dev:web\" \"wait-on http://localhost:5177 && ELECTRON_DEV=1 electron .\"",
     "start": "npm run build:web && electron .",
+    "install:app": "npm run build:web && node scripts/install-app.mjs",
     "mcp:os": "node mcp-server/os-control-mcp.mjs",
     "mcp:macos": "node mcp-server/os-control-mcp.mjs",
     "test:mcp": "node scripts/test-mcp.mjs",

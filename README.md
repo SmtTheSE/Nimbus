@@ -16,10 +16,11 @@ Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API ke
     - Browser active tab inspection (`os_browser_active_tab`), URL launcher (`os_open_url`), Spotlight / Windows file search (`os_search_files`)
     - Workspace-free file access anywhere on disk (`os_fs_list`, `os_fs_read`, `os_fs_write`, `os_fs_search`, `os_reveal_file`)
     - Deep automation (`os_run_automation_script`, `os_ui_type`, `os_shell_exec`)
-- **☁️ Floating Cloud Mascot HUD (macOS & Windows)**
-  - Transparent, draggable, click-through always-on-top desktop cloud widget (`⌘⇧Space` on macOS / `Ctrl+Shift+Space` on Windows)
-  - Expressive states (`idle`, `thinking`, `orchestrating`, `approval`, `speaking`, `success`, `error`)
-  - Control your OS, trigger Quick Actions, approve Smart Guard prompts, or jump into Studio IDE from anywhere on your screen
+- **☁️ Floating Cloud Mascot HUD & Instant Hotkeys (macOS & Windows)**
+  - Transparent, draggable, click-through always-on-top floating Cloud Mascot
+  - **`⌘I`** (macOS) / **`Ctrl+I`** (Windows) summons or toggles the Floating Cloud Mascot & Command HUD from any app
+  - **`⌘⇧I`** (macOS) / **`Ctrl+Shift+I`** (Windows) toggles the full Studio IDE window
+  - Built-in **Install & Setup Wizard** (native `~/Applications/Nimbus.app` on macOS, Start Menu & Desktop shortcuts on Windows, Launch-at-Login, macOS Privacy checks, and live hotkey switcher)
 - **🧵 Workspace-Free Projects & Threads IDE**
   - Works like Claude Projects + Threads — **no forced project folder path**
   - Shared per-project system instructions, knowledge notes, optional pinned paths, and live OS file browser/editor
@@ -45,6 +46,7 @@ Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API ke
 git clone https://github.com/your-org/nimbus-orchestrator.git
 cd nimbus-orchestrator
 npm install
+npm run install:app   # Installs ~/Applications/Nimbus.app (macOS) or Start Menu shortcut (Windows) + CLI `nimbus`
 npm start
 ```
 

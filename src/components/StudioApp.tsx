@@ -17,10 +17,13 @@ import {
   Check,
   X,
   SlidersHorizontal,
+  Download,
 } from 'lucide-react';
 import type {
   AgentProfile,
   AntigravityStatus,
+  HotkeyStatus,
+  InstallStatus,
   MascotState,
   McpSnapshot,
   ModelOption,
@@ -28,6 +31,7 @@ import type {
   NimbusState,
   OrchestrationTrace,
   PendingApproval,
+  PermissionsStatus,
   ProviderId,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
@@ -35,6 +39,7 @@ import { MarkdownLite } from './MarkdownLite';
 import { OrchestrationCard } from './OrchestrationCard';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal, SettingsModal } from './Modals';
+import { InstallWizardModal } from './InstallWizardModal';
 
 const QUICK_CHIPS = [
   { label: 'System status', prompt: 'system status' },
@@ -51,6 +56,9 @@ export const StudioApp: React.FC = () => {
   const [modelCatalog, setModelCatalog] = useState<Record<string, ModelOption[]>>({});
   const [mascotState, setMascotState] = useState<MascotState | null>(null);
   const [antigravity, setAntigravity] = useState<AntigravityStatus | null>(null);
+  const [installStatus, setInstallStatus] = useState<InstallStatus | null>(null);
+  const [permissions, setPermissions] = useState<PermissionsStatus | null>(null);
+  const [hotkeyStatus, setHotkeyStatus] = useState<HotkeyStatus | null>(null);
   const [platform, setPlatform] = useState<string>(() => window.nimbus?.platform || '');
 
   const [promptInput, setPromptInput] = useState('');
@@ -61,6 +69,7 @@ export const StudioApp: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [installOpen, setInstallOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [addMcpOpen, setAddMcpOpen] = useState(false);
 
@@ -82,7 +91,13 @@ export const StudioApp: React.FC = () => {
       setModelCatalog(data.modelCatalog);
       setMascotState(data.mascotState);
       setAntigravity(data.antigravity);
+      setInstallStatus(data.install);
+      setPermissions(data.permissions);
+      setHotkeyStatus(data.hotkeyStatus);
       setPlatform(data.platform);
+      if (data.state.settings.onboardingCompleted === false) {
+        setInstallOpen(true);
+      }
     });
 
     const unsubs = [
@@ -433,16 +448,26 @@ export const StudioApp: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => setInstallOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100 transition"
+              title="Install Native App & Configure ⌘I Hotkey"
+            >
+              <Download className="w-3.5 h-3.5 stroke-[1.75]" />
+              <span className="hidden lg:inline">{installStatus?.appInstalled ? 'Setup' : 'Install App'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => window.nimbus?.toggleMascot()}
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium border transition ${
                 state.settings.mascotVisible
                   ? 'border-zinc-300 bg-zinc-100 text-zinc-950'
                   : 'border-transparent text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100'
               }`}
-              title="Show/Hide Floating Cloud Mascot"
+              title={`Show/Hide Floating Cloud Mascot (${isMac ? '⌘I' : 'Ctrl+I'})`}
             >
               <Cloud className="w-3.5 h-3.5 stroke-[1.75]" />
-              <span className="hidden sm:inline">Mascot</span>
+              <span className="hidden sm:inline">Mascot {isMac ? '⌘I' : 'Ctrl+I'}</span>
             </button>
           </div>
         </header>
@@ -626,6 +651,50 @@ export const StudioApp: React.FC = () => {
         onAdd={async (cfg) => {
           await window.nimbus?.addMcpServer(cfg);
           showToast(`Connected "${cfg.name}"`);
+        }}
+      />
+      <InstallWizardModal
+        open={installOpen}
+        onClose={() => setInstallOpen(false)}
+        platform={platform}
+        settings={state.settings}
+        install={installStatus}
+        permissions={permissions}
+        hotkeyStatus={hotkeyStatus}
+        antigravity={antigravity}
+        onInstallApp={async () => {
+          if (!window.nimbus) return;
+          const res = await window.nimbus.installNativeApp();
+          setInstallStatus(res);
+          showToast(res.message || 'Nimbus installed');
+        }}
+        onUpdateHotkeys={async (payload) => {
+          if (!window.nimbus) return;
+          const st = await window.nimbus.updateHotkeys(payload);
+          setHotkeyStatus(st);
+          showToast('Hotkeys updated live');
+        }}
+        onToggleLoginItem={async (enabled) => {
+          if (!window.nimbus) return;
+          await window.nimbus.setLaunchAtLogin(enabled);
+          showToast(enabled ? 'Will launch at login' : 'Disabled launch at login');
+        }}
+        onRefreshPermissions={async () => {
+          if (!window.nimbus) return;
+          setPermissions(await window.nimbus.getPermissionsStatus());
+        }}
+        onOpenPrivacy={async (pane) => {
+          await window.nimbus?.openPrivacyPane(pane);
+        }}
+        onRegisterAntigravity={handleRegisterAntigravity}
+        onRunLiveTest={async () => {
+          if (!window.nimbus) return 'Bridge unavailable';
+          const res = await window.nimbus.callMcpTool('nimbus-os-control', 'os_system_info', {});
+          return res.text;
+        }}
+        onCompleteOnboarding={async () => {
+          await window.nimbus?.updateSettings({ onboardingCompleted: true });
+          showToast(`Ready — press ${isMac ? '⌘I' : 'Ctrl+I'} anytime to summon Nimbus`);
         }}
       />
     </div>

@@ -167,6 +167,31 @@ export interface NimbusSettings {
   mascotVoice: boolean;
   mascotPersona: string;
   globalShortcut: string;
+  studioShortcut?: string;
+  launchAtLogin?: boolean;
+  onboardingCompleted?: boolean;
+}
+
+export interface InstallStatus {
+  platform: string;
+  appPath: string;
+  cliPath: string;
+  appRoot: string;
+  appInstalled: boolean;
+  cliInstalled: boolean;
+  message?: string;
+}
+
+export interface PermissionsStatus {
+  platform: string;
+  accessibility: boolean;
+  screenRecording: boolean;
+  screenRecordingStatus: string;
+}
+
+export interface HotkeyStatus {
+  globalShortcut: { accelerator: string; registered: boolean };
+  studioShortcut: { accelerator: string; registered: boolean };
 }
 
 export interface NimbusState {
@@ -190,6 +215,9 @@ export interface NimbusBootstrap {
   modelCatalog: Record<string, ModelOption[]>;
   mascotState: MascotState;
   antigravity: AntigravityStatus;
+  install: InstallStatus;
+  permissions: PermissionsStatus;
+  hotkeyStatus: HotkeyStatus;
   platform: string;
 }
 
@@ -229,6 +257,12 @@ export interface NimbusBridge {
   resolveApproval: (approvalId: string, decision: 'allow' | 'allow_session' | 'deny') => Promise<boolean>;
   getAntigravityStatus: () => Promise<AntigravityStatus>;
   registerInAntigravity: () => Promise<{ ok: boolean; configPath: string; status: AntigravityStatus }>;
+  getInstallStatus: () => Promise<InstallStatus>;
+  installNativeApp: () => Promise<InstallStatus & { ok: boolean }>;
+  getPermissionsStatus: () => Promise<PermissionsStatus>;
+  openPrivacyPane: (pane: 'accessibility' | 'screen') => Promise<boolean>;
+  updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string }) => Promise<HotkeyStatus>;
+  setLaunchAtLogin: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;
   toggleMascot: (visible?: boolean) => Promise<boolean>;
   openStudio: () => Promise<boolean>;
   setMascotIgnoreMouse: (ignore: boolean) => void;

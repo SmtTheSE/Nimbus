@@ -45,7 +45,10 @@ export function createDefaultState() {
       mascotVisible: true,
       mascotVoice: false,
       mascotPersona: 'Nimbus — snappy, Grok-bot-style coding & everyday task cloud agent with smooth quality control.',
-      globalShortcut: 'CommandOrControl+Shift+Space',
+      globalShortcut: 'CommandOrControl+I',
+      studioShortcut: 'CommandOrControl+Shift+I',
+      launchAtLogin: false,
+      onboardingCompleted: false,
     },
     mcpServers: [
       {
