@@ -13,6 +13,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
 import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
+import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
 
 const execFileAsync = promisify(execFile);
 const IS_MAC = process.platform === 'darwin';
@@ -592,7 +593,12 @@ server.tool(
       } else if (IS_WIN) {
         await runPowerShell(`Set-Clipboard -Value '${escapePS(text)}'`);
       }
-      return okText({ status: 'copied', length: text.length });
+      const readBack = IS_MAC ? async () => (await runExec('pbpaste')).stdout : IS_WIN ? async () => (await runPowerShell('Get-Clipboard -Raw')).stdout : null;
+      if (readBack) {
+        const check = await verifyClipboard(text, readBack);
+        if (!check.ok) return { content: [{ type: 'text', text: `Copy NOT verified: ${check.reason}. Do not report it as copied.` }], isError: true };
+      }
+      return okText({ status: 'copied', verified: Boolean(readBack), length: text.length });
     } catch (e) {
       return errText(e);
     }
@@ -958,7 +964,9 @@ server.tool(
       const target = expandPath(filePath);
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(target, content, 'utf8');
-      return okText({ status: 'written', filePath: target, bytes: Buffer.byteLength(content, 'utf8') });
+      const check = verifyFileContent(target, content);
+      if (!check.ok) return { content: [{ type: 'text', text: `Write NOT verified: ${check.reason}. Do not report this file as saved.` }], isError: true };
+      return okText({ status: 'written', verified: true, filePath: target, bytes: check.bytes });
     } catch (e) {
       return errText(e);
     }

@@ -1,3 +1,4 @@
+import { flagUnverifiedWrites } from './write-check.ts';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -233,6 +234,7 @@ interface FollowResult {
   silent: boolean;
   pending: boolean;
   checklist: ChecklistItem[];
+  toolCalls: TranscriptToolCall[];
 }
 
 export interface ApprovalRulesView extends Required<ApprovalRules> {
@@ -688,7 +690,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       });
 
       sess.checklist = result.checklist;
-      const spoken = stripChecklist(result.reply);
+      // A reply that claims a write the disk doesn't back up gets a plain warning
+      const spoken = flagUnverifiedWrites(stripChecklist(result.reply), result.toolCalls);
       const base = {
         conversationId: convId,
         reused,
@@ -1023,6 +1026,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       silent: isSilentReply(t.reply),
       pending: !isCancelled() && !pendingApproval && !t.pendingQuestion && !t.error && (t.waitingOnBackground || (timedOut && !t.finalDone)),
       checklist: foldChecklist(t.plannerTexts, carried),
+      toolCalls: t.toolCalls,
     };
   }
 
