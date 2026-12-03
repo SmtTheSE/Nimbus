@@ -12,7 +12,7 @@ export function BackgroundRunnerToggle() {
 
   if (!status?.supported) return null;
   return (
-    <label className="flex items-start gap-2 text-[11px] leading-snug text-zinc-600">
+    <label className="flex items-start gap-2 text-[11px] leading-snug text-fg-muted">
       <input
         type="checkbox"
         disabled={busy}
@@ -25,12 +25,12 @@ export function BackgroundRunnerToggle() {
             setBusy(false);
           }
         }}
-        className="mt-0.5 cursor-pointer accent-zinc-950"
+        className="mt-0.5 cursor-pointer accent-[#3186ff]"
       />
       <span>
         Keep working when Nimbus is closed
-        <span className="block text-[10.5px] text-zinc-400">Runs routines and delivers results in the background; checks every 5 minutes.</span>
-        {status.detail && <span className="block text-[10.5px] text-rose-600">{status.detail}</span>}
+        <span className="block text-[10.5px] text-fg-faint">Runs routines and delivers results in the background; checks every 5 minutes.</span>
+        {status.detail && <span className="block text-[10.5px] text-danger-text">{status.detail}</span>}
       </span>
     </label>
   );

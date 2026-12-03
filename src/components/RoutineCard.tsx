@@ -3,11 +3,11 @@ import { Play, Trash2, FlaskConical, ChevronDown, ChevronRight } from 'lucide-re
 import type { Routine, RoutineRun, RoutineRunStatus } from '../types';
 
 const STATUS: Record<RoutineRunStatus, { label: string; cls: string }> = {
-  running: { label: 'Running', cls: 'bg-sky-100 text-sky-700' },
-  succeeded: { label: 'Done', cls: 'bg-emerald-100 text-emerald-700' },
-  quiet: { label: 'Nothing new', cls: 'bg-zinc-100 text-zinc-600' },
-  needs_approval: { label: 'Needs your OK', cls: 'bg-amber-100 text-amber-800' },
-  failed: { label: 'Failed', cls: 'bg-rose-100 text-rose-700' },
+  running: { label: 'Running', cls: 'bg-accent-tint text-accent-text' },
+  succeeded: { label: 'Done', cls: 'bg-success-tint text-success-text' },
+  quiet: { label: 'Nothing new', cls: 'bg-subtle text-fg-muted' },
+  needs_approval: { label: 'Needs your OK', cls: 'bg-warning-tint text-warning-text' },
+  failed: { label: 'Failed', cls: 'bg-danger-tint text-danger-text' },
 };
 
 const when = (iso: string | null) => {
@@ -25,14 +25,14 @@ function StatusBadge({ status }: { status: RoutineRunStatus | string | null }) {
 
 function RunRow({ run }: { run: RoutineRun }) {
   return (
-    <div className="flex flex-col gap-0.5 border-t border-zinc-100 pt-1 first:border-t-0 first:pt-0">
-      <div className="flex items-center gap-1.5 text-[10.5px] text-zinc-500">
+    <div className="flex flex-col gap-0.5 border-t border-hairline pt-1 first:border-t-0 first:pt-0">
+      <div className="flex items-center gap-1.5 text-[10.5px] text-fg-muted">
         <StatusBadge status={run.status} />
         <span>{when(run.startedAt)}</span>
-        {run.source === 'test' && <span className="text-zinc-400">· test</span>}
-        {run.tokens > 0 && <span className="text-zinc-400">· {run.tokens.toLocaleString()} tokens</span>}
+        {run.source === 'test' && <span className="text-fg-faint">· test</span>}
+        {run.tokens > 0 && <span className="text-fg-faint">· {run.tokens.toLocaleString()} tokens</span>}
       </div>
-      {run.reason && <div className="text-[10.5px] leading-snug text-zinc-600">{run.reason}</div>}
+      {run.reason && <div className="text-[10.5px] leading-snug text-fg-muted">{run.reason}</div>}
     </div>
   );
 }
@@ -52,17 +52,17 @@ export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: P
   const schedule = r.dailyAt ? `Daily at ${r.dailyAt}` : r.intervalMinutes > 0 ? `Every ${r.intervalMinutes}m` : 'Manual';
 
   return (
-    <div className="space-y-1.5 rounded-xl border border-zinc-200/80 bg-zinc-50 p-2.5">
+    <div className="space-y-1.5 rounded-xl border border-hairline bg-raised p-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-xs font-semibold text-zinc-900">{r.name}</span>
+        <span className="truncate text-xs font-semibold text-fg">{r.name}</span>
         <div className="flex shrink-0 items-center gap-1">
-          <button type="button" onClick={() => onTest(r.id)} title="Test run (does not count toward auto-pause)" className="rounded p-1 text-zinc-700 hover:bg-zinc-200">
+          <button type="button" onClick={() => onTest(r.id)} title="Test run (does not count toward auto-pause)" className="rounded p-1 text-fg-muted hover:bg-hover">
             <FlaskConical className="h-3 w-3" />
           </button>
-          <button type="button" onClick={() => onRun(r.id)} title="Run now" className="rounded p-1 text-zinc-700 hover:bg-zinc-200">
+          <button type="button" onClick={() => onRun(r.id)} title="Run now" className="rounded p-1 text-fg-muted hover:bg-hover">
             <Play className="h-3 w-3" />
           </button>
-          <button type="button" onClick={() => onRemove(r.id)} title="Delete routine" className="rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600">
+          <button type="button" onClick={() => onRemove(r.id)} title="Delete routine" className="rounded p-1 text-fg-faint hover:bg-danger-tint hover:text-danger-text">
             <Trash2 className="h-3 w-3" />
           </button>
           <input
@@ -70,19 +70,19 @@ export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: P
             checked={r.enabled && !r.pausedReason}
             onChange={(e) => onToggle(r.id, e.target.checked)}
             title={r.pausedReason ? 'Resume' : 'Run on schedule'}
-            className="cursor-pointer accent-zinc-950"
+            className="cursor-pointer accent-[#3186ff]"
           />
         </div>
       </div>
-      <div className="truncate font-mono text-[11px] text-zinc-500">{r.skill ? `skill: ${r.skill}` : r.prompt}</div>
-      <div className="flex items-center gap-1.5 text-[10px] text-zinc-400">
+      <div className="truncate font-mono text-[11px] text-fg-muted">{r.skill ? `skill: ${r.skill}` : r.prompt}</div>
+      <div className="flex items-center gap-1.5 text-[10px] text-fg-faint">
         <span>{schedule}</span>
         <span>· {r.runCount} runs</span>
         {r.lastRunAt && <span>· last {when(r.lastRunAt)}</span>}
         <StatusBadge status={r.lastStatus} />
       </div>
       {r.pausedReason && (
-        <div className="flex items-start justify-between gap-2 rounded-lg bg-amber-50 px-2 py-1.5 text-[10.5px] leading-snug text-amber-800">
+        <div className="flex items-start justify-between gap-2 rounded-lg bg-warning-tint px-2 py-1.5 text-[10.5px] leading-snug text-warning-text">
           <span>{r.pausedReason}</span>
           <button type="button" onClick={() => onToggle(r.id, true)} className="shrink-0 font-semibold underline">
             Resume
@@ -91,7 +91,7 @@ export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: P
       )}
       {history.length > 0 && (
         <div>
-          <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-0.5 text-[10.5px] text-zinc-500 hover:text-zinc-800">
+          <button type="button" onClick={() => setOpen(!open)} className="flex items-center gap-0.5 text-[10.5px] text-fg-muted hover:text-fg">
             {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
             Run history
           </button>

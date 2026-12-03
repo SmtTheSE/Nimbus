@@ -29,23 +29,23 @@ export function ApprovalCard({ approval, active, disabled, onDecide }: Props) {
   const title = approval.description || (approval.action === 'command' ? 'Run a command' : approval.action);
 
   return (
-    <div className="mt-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-3 text-[13px] text-zinc-800">
+    <div className="mt-3 rounded-2xl border-[0.8px] border-warning bg-warning-tint p-3 text-[13px] text-fg">
       <div className="mb-1.5 flex items-center justify-between gap-3">
-        <span className="font-semibold">Needs your OK · {title}</span>
-        {active && !expired && <span className="text-[11px] text-zinc-500">expires in {left} min</span>}
+        <span className="font-semibold"><span className="text-warning-text">Needs your OK</span> · {title}</span>
+        {active && !expired && <span className="text-[11px] text-fg-muted">expires in {left} min</span>}
       </div>
       {approval.target && (
-        <pre className="mb-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-white/80 px-2.5 py-2 font-mono text-[12px] text-zinc-700">
+        <pre className="mb-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg border-[0.8px] border-hairline bg-canvas px-2.5 py-2 font-mono text-[12px] text-fg">
           {approval.target}
         </pre>
       )}
-      {approval.reason && <p className="mb-2 text-[12px] text-zinc-500">{approval.reason}</p>}
+      {approval.reason && <p className="mb-2 text-[12px] text-fg-muted">{approval.reason}</p>}
       {active && !expired ? (
         <div className="flex flex-wrap gap-2">
           <button
             disabled={disabled}
             onClick={() => onDecide('Allow once')}
-            className="rounded-full bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white disabled:opacity-40"
+            className="rounded-full bg-accent hover:opacity-90 px-3 py-1.5 text-[12px] font-medium text-on-accent disabled:opacity-40 transition"
           >
             Allow once
           </button>
@@ -53,21 +53,21 @@ export function ApprovalCard({ approval, active, disabled, onDecide }: Props) {
             disabled={disabled || !approval.pattern}
             title={approval.pattern ? `Saves the rule ${approval.pattern}` : undefined}
             onClick={() => onDecide('Always allow')}
-            className="rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-[12px] font-medium disabled:opacity-40"
+            className="rounded-full border-[0.8px] border-hairline bg-canvas hover:bg-hover px-3 py-1.5 text-[12px] font-medium text-fg disabled:opacity-40 transition"
           >
             Always allow
           </button>
           <button
             disabled={disabled}
             onClick={() => onDecide('Deny')}
-            className="rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-[12px] font-medium text-red-600 disabled:opacity-40"
+            className="rounded-full border-[0.8px] border-hairline bg-canvas hover:bg-danger-tint px-3 py-1.5 text-[12px] font-medium text-danger-text disabled:opacity-40 transition"
           >
             Deny
           </button>
-          <span className="self-center text-[11px] text-zinc-400">or reply with what to do instead</span>
+          <span className="self-center text-[11px] text-fg-muted">or reply with what to do instead</span>
         </div>
       ) : (
-        <p className="text-[11px] text-zinc-400">{expired && active ? 'Expired: not run.' : 'Answered.'}</p>
+        <p className="text-[11px] text-fg-muted">{expired && active ? 'Expired: not run.' : 'Answered.'}</p>
       )}
     </div>
   );

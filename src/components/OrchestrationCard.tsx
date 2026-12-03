@@ -16,8 +16,8 @@ const STATUS_LABEL: Record<ChecklistStatus, string> = {
 const JobChecklist: React.FC<{ items: ChecklistItem[] }> = ({ items }) => {
   const done = items.filter((item) => item.status === 'completed').length;
   return (
-    <div className="mt-2.5 rounded-2xl border border-zinc-200/80 bg-white px-3 py-2">
-      <div className="mb-1.5 text-[11px] text-zinc-400">{done} of {items.length}</div>
+    <div className="mt-2.5 rounded-2xl border-[0.8px] border-hairline bg-canvas px-3 py-2">
+      <div className="mb-1.5 text-[11px] text-fg-muted">{done} of {items.length}</div>
       <ul className="space-y-1" aria-label="Job checklist">
         {items.map((item) => {
           const current = item.status === 'in_progress';
@@ -27,12 +27,12 @@ const JobChecklist: React.FC<{ items: ChecklistItem[] }> = ({ items }) => {
             <li key={item.id} className="flex items-start gap-2 text-[12.5px] leading-snug">
               <span
                 className={`mt-[3px] inline-block h-3 w-3 shrink-0 rounded-[3px] border ${
-                  current ? 'border-zinc-900 bg-zinc-900' : finished ? 'border-zinc-400 bg-zinc-400' : 'border-zinc-300 bg-transparent'
+                  current ? 'border-accent bg-accent animate-pulse' : finished ? 'border-success bg-success' : dropped ? 'border-fg-faint bg-transparent' : 'border-fg-faint bg-transparent'
                 }`}
                 aria-hidden
               />
               <span className="sr-only">{STATUS_LABEL[item.status]}: </span>
-              <span className={dropped || finished ? 'text-zinc-400' : current ? 'font-medium text-zinc-900' : 'text-zinc-600'}>
+              <span className={dropped || finished ? 'text-fg-muted' : current ? 'font-medium text-fg' : 'text-fg'}>
                 <span className={dropped ? 'line-through' : undefined}>{item.content}</span>
               </span>
             </li>
@@ -73,11 +73,11 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1.5 text-[11.5px] text-zinc-400 hover:text-zinc-700 transition"
+          className="inline-flex items-center gap-1.5 text-[11.5px] text-fg-muted hover:text-fg transition"
         >
           {live ? (
             <>
-              <Loader2 className="w-3 h-3 animate-spin" />
+              <Loader2 className="w-3 h-3 animate-spin text-accent" />
               <span>Working…</span>
             </>
           ) : (
@@ -92,17 +92,21 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
       )}
 
       {expanded && hasSteps && (
-        <div className="rounded-2xl border border-zinc-200/80 bg-[#fafafa] p-2.5 space-y-1.5">
+        <div className="rounded-2xl border-[0.8px] border-hairline bg-canvas p-2.5 space-y-1.5">
           {trace.steps.map((step) => (
-            <div key={step.id} className="rounded-xl bg-white border border-zinc-200/70 px-3 py-2 text-xs space-y-1">
+            <div key={step.id} className="rounded-xl bg-raised border-[0.8px] border-hairline px-3 py-2 text-xs space-y-1">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-zinc-800 truncate">{step.toolName.replace(/^os_/, '').replace(/_/g, ' ')}</span>
-                <span className="text-[11px] text-zinc-400 shrink-0">
+                <span className="font-medium text-fg truncate">{step.toolName.replace(/^os_/, '').replace(/_/g, ' ')}</span>
+                <span
+                  className={`text-[11px] font-medium shrink-0 ${
+                    step.status === 'done' ? 'text-success-text' : step.status === 'running' ? 'text-accent-text' : 'text-danger-text'
+                  }`}
+                >
                   {step.status === 'done' ? 'Done' : step.status === 'running' ? 'Running' : 'Issue'}
                 </span>
               </div>
               {step.outputPreview && (
-                <pre className="max-h-28 overflow-auto rounded-lg bg-zinc-50 px-2 py-1.5 font-mono text-[10.5px] text-zinc-600">
+                <pre className="max-h-28 overflow-auto rounded-lg bg-subtle px-2 py-1.5 font-mono text-[10.5px] text-fg-muted">
                   {step.outputPreview}
                 </pre>
               )}
@@ -119,8 +123,8 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
 const ScreenshotList: React.FC<{ shots: OrchestrationTrace['screenshots'] }> = ({ shots }) => (
   <div className="mt-2.5 space-y-1.5">
     {shots.map((shot, idx) => (
-      <div key={idx} className="overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-50">
-        <img src={shot.dataUrl} alt="Desktop capture" className="w-full max-h-80 object-contain bg-zinc-100" />
+      <div key={idx} className="overflow-hidden rounded-2xl border-[0.8px] border-hairline bg-raised">
+        <img src={shot.dataUrl} alt="Desktop capture" className="w-full max-h-80 object-contain bg-subtle" />
       </div>
     ))}
   </div>
