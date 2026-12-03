@@ -63,6 +63,7 @@ import type {
   Project,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { DraggableMascot } from './DraggableMascot';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
 import { LiveThinkingStatus, OrchestrationCard } from './OrchestrationCard';
@@ -183,6 +184,35 @@ export const StudioApp: React.FC = () => {
   const [optimisticUserText, setOptimisticUserText] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [petIndex, setPetIndex] = useState(0);
+  const [heroDragging, setHeroDragging] = useState(false);
+  const [botOrder, setBotOrder] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem('nimbus.botOrder.v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [railDrag, setRailDrag] = useState<{
+    botId: string;
+    x: number;
+    y: number;
+    tilt: number;
+    targetIndex: number;
+  } | null>(null);
+  const railDragRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    botId: string;
+    startX: number;
+    startY: number;
+    lastX: number;
+    tilt: number;
+    targetIndex: number;
+  } | null>(null);
+  const suppressBotClickUntilRef = useRef(0);
+  const botSlotRefs = useRef(new Map<string, HTMLDivElement>());
   const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(() => loadSavedDrawerTab());
   const [drawerWidth, setDrawerWidth] = useState<number>(() => loadSavedDrawerWidth());
   const [creatingThread, setCreatingThread] = useState(false);
@@ -586,6 +616,84 @@ export const StudioApp: React.FC = () => {
     }
   };
 
+  const orderedProjectsRef = useRef<Project[]>([]);
+  const computeOrderedProjects = (projects: Project[], order: string[]): Project[] => {
+    if (!order.length) return projects;
+    const rank = new Map(order.map((id, i) => [id, i]));
+    return [...projects].sort((a, b) => {
+      const ra = rank.has(a.id) ? rank.get(a.id)! : Number.MAX_SAFE_INTEGER;
+      const rb = rank.has(b.id) ? rank.get(b.id)! : Number.MAX_SAFE_INTEGER;
+      return ra - rb;
+    });
+  };
+  orderedProjectsRef.current = state ? computeOrderedProjects(state.projects, botOrder) : [];
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const s = railDragRef.current;
+      if (!s || !s.active) return;
+      const dx = e.clientX - s.startX;
+      const dy = e.clientY - s.startY;
+      if (!s.moved) {
+        if (Math.hypot(dx, dy) <= 6) return;
+        s.moved = true;
+      }
+      const vx = e.clientX - s.lastX;
+      s.lastX = e.clientX;
+      s.tilt = s.tilt * 0.6 + Math.max(-14, Math.min(14, vx * 0.85)) * 0.4;
+
+      const list = orderedProjectsRef.current;
+      let targetIndex = list.length - 1;
+      for (let i = 0; i < list.length; i += 1) {
+        const el = botSlotRefs.current.get(list[i].id);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (e.clientY < r.top + r.height / 2) {
+          targetIndex = i;
+          break;
+        }
+      }
+      s.targetIndex = targetIndex;
+      setRailDrag({
+        botId: s.botId,
+        x: e.clientX,
+        y: e.clientY,
+        tilt: Number(s.tilt.toFixed(2)),
+        targetIndex,
+      });
+    };
+
+    const onUp = () => {
+      const s = railDragRef.current;
+      if (!s || !s.active) return;
+      railDragRef.current = null;
+      setRailDrag(null);
+      if (!s.moved) return;
+      suppressBotClickUntilRef.current = Date.now() + 220;
+      const ids = orderedProjectsRef.current.map((p) => p.id);
+      const from = ids.indexOf(s.botId);
+      if (from === -1) return;
+      const next = ids.filter((id) => id !== s.botId);
+      const insertAt = Math.max(0, Math.min(next.length, s.targetIndex > from ? s.targetIndex - 1 : s.targetIndex));
+      next.splice(insertAt, 0, s.botId);
+      setBotOrder(next);
+      try {
+        localStorage.setItem('nimbus.botOrder.v1', JSON.stringify(next));
+      } catch {
+        /* storage unavailable */
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, []);
+
   if (!state || !mcp || !activeBot || !mascotState) {
     return (
       <div className="h-full flex items-center justify-center bg-canvas">
@@ -720,30 +828,62 @@ export const StudioApp: React.FC = () => {
 
         <div role="separator" aria-label="Chat actions and bots" className="my-2 w-6 border-t border-hairline" />
 
-        {/* Bot switcher tiles + Bots button */}
+        {/* Bot switcher tiles + Bots button (drag bots to reorder) */}
         <nav aria-label="Bots" className="flex flex-col items-center gap-3 w-full py-1">
-          {state.projects.map((bot) => {
+          {orderedProjectsRef.current.map((bot, botIdx) => {
             const active = bot.id === activeBot.id;
             const st = botStatus(bot.id, state.threads, runningThreads);
             const popoverOpen = mascotPopoverBotId === bot.id;
+            const isBeingDragged = railDrag?.botId === bot.id;
+            const showDropBefore = Boolean(railDrag && !isBeingDragged && railDrag.targetIndex === botIdx);
             return (
               <div
                 key={bot.id}
-                ref={popoverOpen ? mascotPopoverRef : undefined}
+                ref={(node) => {
+                  if (node) botSlotRefs.current.set(bot.id, node);
+                  else botSlotRefs.current.delete(bot.id);
+                  if (popoverOpen) (mascotPopoverRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
+                }}
                 className="group/bot relative flex items-center justify-center"
               >
+                {showDropBefore && (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute -top-2 left-1/2 h-0.5 w-8 -translate-x-1/2 rounded-full bg-accent"
+                  />
+                )}
                 <button
                   type="button"
+                  onPointerDown={(e) => {
+                    if (e.button !== 0 || orderedProjectsRef.current.length < 2) return;
+                    railDragRef.current = {
+                      active: true,
+                      moved: false,
+                      botId: bot.id,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      lastX: e.clientX,
+                      tilt: 0,
+                      targetIndex: botIdx,
+                    };
+                  }}
                   onClick={() => {
+                    if (Date.now() < suppressBotClickUntilRef.current) return;
                     const lastThreadId = loadLastThreadsByBot()[bot.id];
                     const nextThreadId = st.status === 'waiting' && st.threadId ? st.threadId : lastThreadId;
                     window.nimbus?.setActive(bot.id, nextThreadId);
                   }}
-                  title={`${displayNameOf(bot)} · ${st.label}`}
+                  title={`${displayNameOf(bot)} · ${st.label}${orderedProjectsRef.current.length > 1 ? ' · Drag to reorder' : ''}`}
                   aria-label={`${displayNameOf(bot)}, ${st.label}`}
                   aria-current={active ? 'true' : undefined}
                   style={active ? ({ '--bot-ring': bot.accent || 'var(--accent)' } as React.CSSProperties) : undefined}
-                  className={`relative flex leading-none rounded-2xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                  className={`relative flex leading-none rounded-2xl transition-[opacity,transform,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    isBeingDragged
+                      ? 'opacity-35 scale-95 cursor-grabbing'
+                      : orderedProjectsRef.current.length > 1
+                        ? 'cursor-grab'
+                        : 'cursor-pointer'
+                  } ${
                     active ? 'nimbus-active-bot-ring' : 'hover:bg-hover'
                   }`}
                 >
@@ -1117,18 +1257,34 @@ export const StudioApp: React.FC = () => {
                     className="nimbus-brand-glow pointer-events-none absolute -inset-6 rounded-full"
                   />
                   <div className="relative">
-                    <CloudMascotAvatar
-                      mood={effectiveMascotMood}
-                      size={108}
-                      interactive
-                      accent={accent}
-                      look={activeLook}
-                      onPet={() => {
-                        const msg = petGreetings[petIndex % petGreetings.length];
-                        setPetIndex((i) => i + 1);
-                        showToast(msg);
+                    <DraggableMascot
+                      mode="spring-back"
+                      maxRadius={120}
+                      ariaLabel={`Drag or click ${botDisplayName}`}
+                      onDragStart={() => setHeroDragging(true)}
+                      onDragEnd={(info) => {
+                        setHeroDragging(false);
+                        if (info.distance >= 28) {
+                          const msg = petGreetings[petIndex % petGreetings.length];
+                          setPetIndex((i) => i + 1);
+                          showToast(msg);
+                        }
                       }}
-                    />
+                    >
+                      <CloudMascotAvatar
+                        mood={heroDragging ? 'speaking' : effectiveMascotMood}
+                        size={108}
+                        interactive
+                        hovered={heroDragging}
+                        accent={accent}
+                        look={activeLook}
+                        onPet={() => {
+                          const msg = petGreetings[petIndex % petGreetings.length];
+                          setPetIndex((i) => i + 1);
+                          showToast(msg);
+                        }}
+                      />
+                    </DraggableMascot>
                   </div>
                 </div>
                 <h1 className="mt-4 text-2xl font-semibold tracking-tight text-fg">
@@ -1512,6 +1668,29 @@ export const StudioApp: React.FC = () => {
           showToast('Nimbus is ready!');
         }}
       />
+
+      {railDrag && (() => {
+        const draggedBot = orderedProjectsRef.current.find((p) => p.id === railDrag.botId);
+        if (!draggedBot) return null;
+        const st = botStatus(draggedBot.id, state.threads, runningThreads);
+        return (
+          <div
+            aria-hidden
+            style={{
+              position: 'fixed',
+              left: railDrag.x,
+              top: railDrag.y,
+              transform: `translate(-50%, -50%) scale(1.1) rotate(${railDrag.tilt}deg)`,
+              pointerEvents: 'none',
+              zIndex: 9999,
+            }}
+            className="flex items-center gap-2 rounded-2xl border border-hairline bg-canvas/95 p-1.5 pr-3 shadow-2xl backdrop-blur-xl"
+          >
+            <BotAvatar botId={draggedBot.id} accent={draggedBot.accent} status={st.status} size={36} active ring={false} />
+            <span className="text-xs font-semibold text-fg">{displayNameOf(draggedBot)}</span>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Play,
   RefreshCw,
+  GripVertical,
 } from 'lucide-react';
 import type {
   AntigravityStatus,
@@ -18,6 +19,7 @@ import type {
 } from '../types';
 import { BOT_TEMPLATES } from '../../shared/bot-templates.ts';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { DraggableMascot } from './DraggableMascot';
 import { tint } from './BotAvatar';
 
 interface Props {
@@ -78,11 +80,41 @@ export const InstallWizardModal: React.FC<Props> = ({
   onTryPrompt,
 }) => {
   const ref = useRef<HTMLDialogElement>(null);
+  const teamDockRef = useRef<HTMLDivElement>(null);
+  const promptDockRef = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState(0);
   const [connecting, setConnecting] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [addingBotId, setAddingBotId] = useState<string | null>(null);
   const [pickedBotId, setPickedBotId] = useState<string | null>(null);
+  const [triedDragMascot, setTriedDragMascot] = useState(false);
+  const [mascotDragging, setMascotDragging] = useState(false);
+
+  // Pointer-based drag state for Step 1 (drag a bot into the team dock) & Step 2 (drag a prompt onto Nimbus)
+  const [dragCard, setDragCard] = useState<{
+    kind: 'bot' | 'prompt';
+    id: string;
+    label: string;
+    accent?: string;
+    x: number;
+    y: number;
+    tilt: number;
+    overTarget: boolean;
+  } | null>(null);
+  const suppressClickUntilRef = useRef(0);
+  const dragSessionRef = useRef<{
+    active: boolean;
+    moved: boolean;
+    kind: 'bot' | 'prompt';
+    id: string;
+    label: string;
+    prompt?: string;
+    accent?: string;
+    startX: number;
+    startY: number;
+    lastX: number;
+    tilt: number;
+  } | null>(null);
 
   const isMac = platform === 'darwin';
   const agReady = Boolean(antigravity?.ready || antigravity?.conversationServiceReady || antigravity?.mcpRegistered);
@@ -92,10 +124,90 @@ export const InstallWizardModal: React.FC<Props> = ({
     if (!el) return;
     if (open && !el.open) {
       setStep(0);
+      setTriedDragMascot(false);
+      setDragCard(null);
+      dragSessionRef.current = null;
       el.showModal();
     }
     if (!open && el.open) el.close();
   }, [open]);
+
+  // Global pointer tracking for dragging onboarding bot cards / starter prompt cards smoothly
+  useEffect(() => {
+    const isOverEl = (el: HTMLElement | null, x: number, y: number): boolean => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return x >= r.left - 12 && x <= r.right + 12 && y >= r.top - 12 && y <= r.bottom + 12;
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const s = dragSessionRef.current;
+      if (!s || !s.active) return;
+      const dx = e.clientX - s.startX;
+      const dy = e.clientY - s.startY;
+      if (!s.moved) {
+        if (Math.hypot(dx, dy) <= 6) return;
+        s.moved = true;
+      }
+      const vx = e.clientX - s.lastX;
+      s.lastX = e.clientX;
+      s.tilt = s.tilt * 0.6 + Math.max(-12, Math.min(12, vx * 0.7)) * 0.4;
+      const targetEl = s.kind === 'bot' ? teamDockRef.current : promptDockRef.current;
+      const overTarget = isOverEl(targetEl, e.clientX, e.clientY);
+      setDragCard({
+        kind: s.kind,
+        id: s.id,
+        label: s.label,
+        accent: s.accent,
+        x: e.clientX,
+        y: e.clientY,
+        tilt: Number(s.tilt.toFixed(2)),
+        overTarget,
+      });
+    };
+
+    const onUp = (e: PointerEvent) => {
+      const s = dragSessionRef.current;
+      if (!s || !s.active) return;
+      dragSessionRef.current = null;
+      setDragCard(null);
+      if (!s.moved) return;
+      suppressClickUntilRef.current = Date.now() + 200;
+      const targetEl = s.kind === 'bot' ? teamDockRef.current : promptDockRef.current;
+      if (isOverEl(targetEl, e.clientX, e.clientY)) {
+        if (s.kind === 'bot') {
+          void handlePickTemplate(s.id);
+        } else if (s.prompt) {
+          void handleRunStarter(s.prompt);
+        }
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  });
+
+  const startCardDrag = (
+    e: React.PointerEvent,
+    payload: { kind: 'bot' | 'prompt'; id: string; label: string; prompt?: string; accent?: string }
+  ) => {
+    if (e.button !== 0 || addingBotId !== null) return;
+    dragSessionRef.current = {
+      active: true,
+      moved: false,
+      ...payload,
+      startX: e.clientX,
+      startY: e.clientY,
+      lastX: e.clientX,
+      tilt: 0,
+    };
+  };
 
   // Poll Antigravity status on Step 0 while waiting
   useEffect(() => {
@@ -207,7 +319,39 @@ export const InstallWizardModal: React.FC<Props> = ({
         {step === 0 && (
           <div className="px-6 pt-2 pb-6 space-y-5 animate-nimbus-msg-in">
             <div className="flex flex-col items-center text-center space-y-2">
-              <CloudMascotAvatar mood={agReady ? 'success' : 'idle'} size={84} interactive />
+              <DraggableMascot
+                mode="spring-back"
+                maxRadius={90}
+                ariaLabel="Drag Nimbus around to try its floating physics"
+                onDragStart={() => setMascotDragging(true)}
+                onDragEnd={(info) => {
+                  setMascotDragging(false);
+                  if (info.distance >= 20) setTriedDragMascot(true);
+                }}
+              >
+                <CloudMascotAvatar
+                  mood={mascotDragging ? 'speaking' : triedDragMascot || agReady ? 'success' : 'idle'}
+                  size={84}
+                  interactive
+                  hovered={mascotDragging}
+                />
+              </DraggableMascot>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                  triedDragMascot
+                    ? 'border-success/40 bg-success-tint text-success-text'
+                    : 'border-hairline bg-raised text-fg-muted'
+                }`}
+              >
+                {triedDragMascot ? (
+                  <>
+                    <Check className="h-3 w-3 stroke-[2.5]" />
+                    Nice flight — drag Nimbus to any corner on your screen
+                  </>
+                ) : (
+                  'Try grabbing & dragging Nimbus around'
+                )}
+              </span>
               <h2 className="text-xl font-semibold tracking-tight text-fg">Connect Antigravity</h2>
               <p className="text-sm text-fg-muted max-w-sm">
                 Nimbus uses your signed-in Antigravity account and connected tools automatically.
@@ -288,33 +432,73 @@ export const InstallWizardModal: React.FC<Props> = ({
             <div className="text-center space-y-1">
               <h2 className="text-xl font-semibold tracking-tight text-fg">Pick a bot</h2>
               <p className="text-sm text-fg-muted">
-                Start with Nimbus as-is, or add a specialist bot with its own tools and memory.
+                Click a specialist bot — or drag one into your team dock below.
               </p>
             </div>
 
-            <div className="grid max-h-[42vh] grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
-              {BOT_TEMPLATES.slice(0, 6).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  disabled={addingBotId !== null}
-                  onClick={() => void handlePickTemplate(t.id)}
-                  className="flex items-start gap-2.5 rounded-2xl border border-hairline bg-raised p-3 text-left transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 cursor-pointer"
-                >
-                  <span
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-                    style={{ backgroundColor: tint(t.accent, 0.16) }}
+            <div className="grid max-h-[36vh] grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
+              {BOT_TEMPLATES.slice(0, 6).map((t) => {
+                const isBeingDragged = dragCard?.kind === 'bot' && dragCard.id === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    disabled={addingBotId !== null}
+                    onPointerDown={(e) =>
+                      startCardDrag(e, { kind: 'bot', id: t.id, label: t.name, accent: t.accent })
+                    }
+                    onClick={() => {
+                      if (Date.now() < suppressClickUntilRef.current) return;
+                      void handlePickTemplate(t.id);
+                    }}
+                    className={`group flex items-start gap-2.5 rounded-2xl border border-hairline bg-raised p-3 text-left transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 select-none ${
+                      isBeingDragged ? 'opacity-40 scale-[0.98] cursor-grabbing' : 'cursor-grab'
+                    }`}
                   >
-                    <CloudMascotAvatar size={34} accent={t.accent} />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-fg truncate">
-                      {addingBotId === t.id ? `Adding ${t.name}…` : t.name}
+                    <span
+                      className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-transform group-hover:scale-105"
+                      style={{ backgroundColor: tint(t.accent, 0.16) }}
+                    >
+                      <CloudMascotAvatar size={34} accent={t.accent} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <div className="text-xs font-semibold text-fg truncate">
+                          {addingBotId === t.id ? `Adding ${t.name}…` : t.name}
+                        </div>
+                        <GripVertical className="h-3.5 w-3.5 shrink-0 text-fg-faint opacity-60 group-hover:opacity-100" aria-hidden />
+                      </div>
+                      <div className="text-xs text-fg-muted line-clamp-2">{t.tagline}</div>
                     </div>
-                    <div className="text-xs text-fg-muted line-clamp-2">{t.tagline}</div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Interactive drag-and-drop Team Dock */}
+            <div
+              ref={teamDockRef}
+              className={`flex items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed px-4 py-3 text-xs font-medium transition-all duration-150 ${
+                dragCard?.kind === 'bot' && dragCard.overTarget
+                  ? 'border-accent bg-accent-tint text-accent-text scale-[1.01]'
+                  : dragCard?.kind === 'bot'
+                    ? 'border-accent/50 bg-raised text-fg'
+                    : 'border-hairline bg-surface text-fg-muted'
+              }`}
+            >
+              <CloudMascotAvatar
+                mood={dragCard?.kind === 'bot' && dragCard.overTarget ? 'success' : dragCard?.kind === 'bot' ? 'listening' : 'idle'}
+                size={28}
+                accent={dragCard?.accent}
+                bare
+              />
+              <span>
+                {dragCard?.kind === 'bot' && dragCard.overTarget
+                  ? `Drop to add ${dragCard.label} to your team!`
+                  : dragCard?.kind === 'bot'
+                    ? `Drag ${dragCard.label} here to hire it`
+                    : 'Drop any bot here to add it to your desktop team'}
+              </span>
             </div>
 
             <div className="flex items-center justify-between pt-1">
@@ -343,27 +527,75 @@ export const InstallWizardModal: React.FC<Props> = ({
             <div className="text-center space-y-1">
               <h2 className="text-xl font-semibold tracking-tight text-fg">Try your first request</h2>
               <p className="text-sm text-fg-muted">
-                Click any prompt below to run it right away, or jump straight into chat.
+                Click any prompt — or drag one onto Nimbus below to kick it off.
               </p>
             </div>
 
             <div className="space-y-2">
-              {STARTER_PROMPTS.map((item) => (
-                <button
-                  key={item.title}
-                  type="button"
-                  onClick={() => void handleRunStarter(item.prompt)}
-                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-raised px-4 py-3 text-left transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-fg">{item.title}</div>
-                    <div className="text-xs text-fg-muted truncate">{item.desc}</div>
-                  </div>
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-tint text-accent-text">
-                    <Play className="h-4 w-4 stroke-[1.75]" />
-                  </span>
-                </button>
-              ))}
+              {STARTER_PROMPTS.map((item) => {
+                const isBeingDragged = dragCard?.kind === 'prompt' && dragCard.id === item.title;
+                return (
+                  <button
+                    key={item.title}
+                    type="button"
+                    onPointerDown={(e) =>
+                      startCardDrag(e, { kind: 'prompt', id: item.title, label: item.title, prompt: item.prompt })
+                    }
+                    onClick={() => {
+                      if (Date.now() < suppressClickUntilRef.current) return;
+                      void handleRunStarter(item.prompt);
+                    }}
+                    className={`group flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-raised px-4 py-3 text-left transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent select-none ${
+                      isBeingDragged ? 'opacity-40 scale-[0.98] cursor-grabbing' : 'cursor-grab'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <GripVertical className="h-3.5 w-3.5 shrink-0 text-fg-faint opacity-50 group-hover:opacity-100" aria-hidden />
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-fg">{item.title}</div>
+                        <div className="text-xs text-fg-muted truncate">{item.desc}</div>
+                      </div>
+                    </div>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-tint text-accent-text">
+                      <Play className="h-4 w-4 stroke-[1.75]" />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Interactive Nimbus drop target for starter requests */}
+            <div
+              ref={promptDockRef}
+              className={`flex items-center gap-3 rounded-2xl border-2 border-dashed px-4 py-2.5 transition-all duration-150 ${
+                dragCard?.kind === 'prompt' && dragCard.overTarget
+                  ? 'border-accent bg-accent-tint scale-[1.01]'
+                  : dragCard?.kind === 'prompt'
+                    ? 'border-accent/50 bg-raised'
+                    : 'border-hairline bg-surface'
+              }`}
+            >
+              <CloudMascotAvatar
+                mood={
+                  dragCard?.kind === 'prompt' && dragCard.overTarget
+                    ? 'orchestrating'
+                    : dragCard?.kind === 'prompt'
+                      ? 'listening'
+                      : 'idle'
+                }
+                size={40}
+                bare
+              />
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-fg">
+                  {dragCard?.kind === 'prompt' && dragCard.overTarget
+                    ? `Drop to run “${dragCard.label}”`
+                    : 'Drop a request on Nimbus'}
+                </div>
+                <div className="text-[11px] text-fg-muted">
+                  Just like dropping files or tasks onto the floating mascot on your desktop.
+                </div>
+              </div>
             </div>
 
             {/* Live Setup Checklist */}
@@ -398,6 +630,34 @@ export const InstallWizardModal: React.FC<Props> = ({
                 <ArrowRight className="h-4 w-4 stroke-[1.75]" />
               </button>
             </div>
+          </div>
+        )}
+
+        {/* Floating lifted drag ghost while dragging a bot or prompt card */}
+        {dragCard && (
+          <div
+            aria-hidden
+            style={{
+              position: 'fixed',
+              left: dragCard.x,
+              top: dragCard.y,
+              transform: `translate(-50%, -50%) scale(${dragCard.overTarget ? 1.06 : 1.02}) rotate(${dragCard.tilt}deg)`,
+              pointerEvents: 'none',
+              zIndex: 9999,
+            }}
+            className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-xs font-semibold shadow-2xl backdrop-blur-xl transition-colors ${
+              dragCard.overTarget
+                ? 'border-accent bg-accent text-on-accent'
+                : 'border-hairline bg-canvas/95 text-fg'
+            }`}
+          >
+            <CloudMascotAvatar
+              mood={dragCard.overTarget ? 'success' : 'speaking'}
+              size={24}
+              accent={dragCard.accent}
+              bare
+            />
+            <span>{dragCard.label}</span>
           </div>
         )}
       </div>
