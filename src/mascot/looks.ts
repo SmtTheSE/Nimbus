@@ -119,6 +119,25 @@ export function useMascotLook(botId: string | undefined): MascotLook | undefined
   return look;
 }
 
+/** Live map of all per-bot mascot looks (re-reads on same-window and cross-window changes). */
+export function useAllMascotLooks(): Record<string, MascotLook> {
+  const [all, setAll] = useState<Record<string, MascotLook>>(() => readAll());
+  useEffect(() => {
+    setAll(readAll());
+    const refresh = () => setAll(readAll());
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === MASCOT_STORAGE_KEY) refresh();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener(CHANGE_EVENT, refresh);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener(CHANGE_EVENT, refresh);
+    };
+  }, []);
+  return all;
+}
+
 /** Convenience: [look, set, reset] bound to one bot. */
 export function useMascotLookEditor(botId: string | undefined) {
   const look = useMascotLook(botId);

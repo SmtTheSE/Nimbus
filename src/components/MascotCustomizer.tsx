@@ -181,7 +181,11 @@ export const MascotCustomizer: React.FC<Props> = ({
   const shapeRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  useEffect(() => setNameDraft(look?.name ?? ''), [look?.name, currentBotId]);
+  useEffect(() => setNameDraft(look?.name ?? ''), [currentBotId]);
+  useEffect(() => {
+    const saved = look?.name ?? '';
+    setNameDraft((cur) => (cur.trim() === saved ? cur : saved));
+  }, [look?.name]);
 
   // Preview cycles through moods (held on idle when reduced motion is on, or paused when user picks a mood chip).
   const reduced = usePrefersReducedMotion();
@@ -294,7 +298,12 @@ export const MascotCustomizer: React.FC<Props> = ({
           value={nameDraft}
           maxLength={MASCOT_NAME_MAX}
           placeholder={botName}
-          onChange={(e) => setNameDraft(e.target.value)}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setNameDraft(raw);
+            const v = raw.trim().slice(0, MASCOT_NAME_MAX);
+            if ((look?.name ?? '') !== v) save({ name: v || undefined });
+          }}
           onBlur={commitName}
           onKeyDown={(e) => {
             if (e.key === 'Enter') (e.target as HTMLInputElement).blur();

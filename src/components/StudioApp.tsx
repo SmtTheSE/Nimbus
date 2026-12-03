@@ -63,7 +63,7 @@ import type {
   Project,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
-import { useMascotLook } from '../mascot/looks';
+import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
 import { LiveThinkingStatus, OrchestrationCard } from './OrchestrationCard';
 import { HandoffChip } from './HandoffChip';
@@ -340,8 +340,10 @@ export const StudioApp: React.FC = () => {
   }, []);
 
   const activeBot = state?.projects.find((p) => p.id === state.activeProjectId) || state?.projects[0];
-  // The empty-chat home and header show the active bot's customized mascot, same as the rail and floating cloud.
+  // The empty-chat home, header, composer, and rail reflect each bot's customized mascot look and name.
+  const allMascotLooks = useAllMascotLooks();
   const activeLook = useMascotLook(activeBot?.id);
+  const displayNameOf = (bot: { id: string; name: string }) => allMascotLooks[bot.id]?.name || bot.name;
   const botThreads = (state?.threads || []).filter((t) => t.projectId === activeBot?.id);
   const activeThread = botThreads.find((t) => t.id === state?.activeThreadId) || botThreads[0];
 
@@ -593,7 +595,8 @@ export const StudioApp: React.FC = () => {
   }
 
   const accent = activeBot.accent || 'var(--accent)';
-  const botShortName = activeBot.name.toLowerCase();
+  const botDisplayName = activeLook?.name || activeBot.name;
+  const botShortName = botDisplayName;
   const activeStatus = botStatus(activeBot.id, state.threads, runningThreads);
   const pendingApprovals: PendingApproval[] = mcp.pendingApprovals || [];
   const isMac = platform === 'darwin';
@@ -620,12 +623,12 @@ export const StudioApp: React.FC = () => {
   const isEmptyChat = messages.length === 0 && !optimisticUserText && !isRunning;
   const commands: PaletteCommand[] = [
     { id: 'new', label: 'New chat', detail: 'Ctrl+Shift+O', disabled: isRunning || creatingThread, run: createChat },
-    ...state.projects.map((bot) => ({ id: `bot:${bot.id}`, label: `Switch bot: ${bot.name}`, detail: 'Bot', disabled: isRunning, run: async () => {
+    ...state.projects.map((bot) => ({ id: `bot:${bot.id}`, label: `Switch bot: ${displayNameOf(bot)}`, detail: 'Bot', disabled: isRunning, run: async () => {
       if (!window.nimbus) throw new Error('Nimbus is unavailable');
       setState(await window.nimbus.setActive(bot.id));
     } })),
     { id: 'theme', label: 'Change theme', detail: 'System / Light / Dark', run: () => { themePickerRef.current?.querySelector<HTMLButtonElement>('[data-theme-trigger]')?.click(); } },
-    { id: 'mascot', label: 'Customize mascot', detail: activeBot.name, run: () => { setMascotPopoverBotId(activeBot.id); } },
+    { id: 'mascot', label: 'Customize mascot', detail: botDisplayName, run: () => { setMascotPopoverBotId(activeBot.id); } },
     { id: 'skills', label: 'Open Skills', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('skills'); } },
     { id: 'routines', label: 'Open Routines', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('routines'); } },
     { id: 'mcp', label: 'Open MCP', detail: 'Panel', run: () => openPanel('mcp') },
@@ -663,7 +666,7 @@ export const StudioApp: React.FC = () => {
       {separateTitleBar && (
         <TitleStrip
           botId={activeBot.id}
-          botName={activeBot.name}
+          botName={botDisplayName}
           botAccent={accent}
           chatTitle={activeThread && activeThread.messages.length > 0 ? threadTitle(activeThread, metadata[activeThread.id]) : undefined}
           platform={platform}
@@ -736,8 +739,8 @@ export const StudioApp: React.FC = () => {
                     const nextThreadId = st.status === 'waiting' && st.threadId ? st.threadId : lastThreadId;
                     window.nimbus?.setActive(bot.id, nextThreadId);
                   }}
-                  title={`${bot.name} · ${st.label}`}
-                  aria-label={`${bot.name}, ${st.label}`}
+                  title={`${displayNameOf(bot)} · ${st.label}`}
+                  aria-label={`${displayNameOf(bot)}, ${st.label}`}
                   aria-current={active ? 'true' : undefined}
                   style={active ? ({ '--bot-ring': bot.accent || 'var(--accent)' } as React.CSSProperties) : undefined}
                   className={`relative flex leading-none rounded-2xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
@@ -750,7 +753,7 @@ export const StudioApp: React.FC = () => {
                 {active && (
                   <button
                     type="button"
-                    aria-label={`Customize ${bot.name} mascot`}
+                    aria-label={`Customize ${displayNameOf(bot)} mascot`}
                     title="Customize mascot"
                     aria-haspopup="dialog"
                     aria-expanded={popoverOpen}
@@ -826,7 +829,7 @@ export const StudioApp: React.FC = () => {
         threads={botThreads.filter((thread) => !pendingThreadIds.has(thread.id))}
         metadata={metadata}
         activeThreadId={activeThread?.id}
-        botName={activeBot.name}
+        botName={botDisplayName}
         disabled={isRunning || creatingThread}
         onSelect={selectChat}
         onNewChat={() => void createChat()}
@@ -841,7 +844,7 @@ export const StudioApp: React.FC = () => {
         <div className={`h-12 shrink-0 relative flex items-center justify-between gap-2 pl-4 ${separateTitleBar || isMac || drawerTab ? 'pr-4' : 'pr-36'} ${separateTitleBar ? '' : 'app-drag'}`}>
           <div className="min-w-0 inline-flex items-center gap-2 px-1 text-fg select-none">
             <BotAvatar botId={activeBot.id} accent={accent} status={activeStatus.status} size={20} />
-            <span className="truncate text-sm font-medium text-fg">{activeBot.name}</span>
+            <span className="truncate text-sm font-medium text-fg">{botDisplayName}</span>
             <span
               className={`shrink-0 text-xs ${
                 activeStatus.status === 'waiting' ? 'text-warning-text' : activeStatus.status === 'working' ? 'text-accent-text' : 'text-fg-muted'
@@ -1376,7 +1379,7 @@ export const StudioApp: React.FC = () => {
                   <button
                     type="button"
                     disabled={isRunning || creatingThread || botManagerBusy}
-                    aria-label={`Configure ${bot.name}`}
+                    aria-label={`Configure ${displayNameOf(bot)}`}
                     onClick={async () => {
                       setBotManagerBusy(true);
                       try {
@@ -1396,7 +1399,7 @@ export const StudioApp: React.FC = () => {
                       className="h-2.5 w-2.5 shrink-0 rounded-full"
                       style={{ backgroundColor: bot.accent || 'var(--accent)' }}
                     />
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{bot.name}</span>
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{displayNameOf(bot)}</span>
                     <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-medium text-fg-muted">
                       Configure
                     </span>

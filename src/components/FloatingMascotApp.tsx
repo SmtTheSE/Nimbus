@@ -19,7 +19,7 @@ import { useRunningThreads } from '../lib/useRunningThreads';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { LiveThinkingStatus, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
 import { useFollowSavedTheme } from '../theme';
-import { useMascotLook } from '../mascot/looks';
+import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 
 type PlacementSide = 'above' | 'below' | 'left' | 'right';
 type AnchorH = 'left' | 'right';
@@ -647,6 +647,7 @@ export const FloatingMascotApp: React.FC = () => {
   const bots = nimbusState?.projects || [];
   const activeBot = bots.find((p) => p.id === nimbusState?.activeProjectId) || bots[0];
   // Per-bot mascot look and name (set in the Mascot customizer; updates live via the storage event).
+  const allMascotLooks = useAllMascotLooks();
   const mascotLook = useMascotLook(activeBot?.id);
   const botName = mascotLook?.name || activeBot?.name || 'Nimbus';
 
@@ -731,19 +732,20 @@ export const FloatingMascotApp: React.FC = () => {
               {bots.map((bot) => {
                 const st = botStatus(bot.id, nimbusState?.threads || [], runningThreads);
                 const active = bot.id === activeBot?.id;
+                const label = allMascotLooks[bot.id]?.name || bot.name;
                 return (
                   <button
                     key={bot.id}
                     type="button"
                     onClick={() => window.nimbus?.setActive(bot.id, st.status === 'waiting' && st.threadId ? st.threadId : undefined)}
-                    title={`${bot.name} · ${st.label}`}
-                    aria-label={`${bot.name}, ${st.label}`}
+                    title={`${label} · ${st.label}`}
+                    aria-label={`${label}, ${st.label}`}
                     className={`flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5 text-[11px] font-medium transition ${
                       active ? 'bg-accent text-on-accent' : 'bg-subtle text-fg hover:bg-hover'
                     }`}
                   >
                     <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={22} active={active} />
-                    {bot.name}
+                    {label}
                   </button>
                 );
               })}
