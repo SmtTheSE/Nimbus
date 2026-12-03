@@ -1208,7 +1208,24 @@ let stopDrivingOverlay: (() => void) | null = null;
 // Windows groups the taskbar button, pins and notifications under this id (the installer's appId).
 if (process.platform === 'win32') app.setAppUserModelId('io.github.smtthese.nimbus');
 
+// A second launch focuses the app that is already open, instead of a second iconless copy.
+const primaryInstance = app.requestSingleInstanceLock();
+if (!primaryInstance) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    bringAppToFront();
+    const studio = studioWindow && !studioWindow.isDestroyed() ? studioWindow : null;
+    if (studio) {
+      if (studio.isMinimized()) studio.restore();
+      studio.show();
+      studio.focus();
+    }
+  });
+}
+
 app.whenReady().then(async () => {
+  if (!primaryInstance) return;
   // A real app in the Dock. The packaged app uses its bundle icon; run from source, use the mascot too.
   if (process.platform === 'darwin' && app.dock) {
     void app.dock.show();
