@@ -73,3 +73,79 @@ export function flagUnverifiedWrites(reply: string, calls: WriteCall[], home?: s
   const lines = problems.slice(0, 5).map((p) => `- ${p}`).join('\n');
   return `${reply}\n\n⚠️ Not verified: I checked the disk and something doesn't match.\n${lines}\nTreat that work as not done until it is checked again.`;
 }
+
+// ---- sends and calendar events ------------------------------------------------------------------
+//
+// Antigravity's Workspace tools make the event or send the mail, so Nimbus cannot read the result
+// back from disk. What it can check is the tool's own answer: a calendar create or a mail send that
+// worked reports an id (event id, message id, link). Messages sent through AppleScript report
+// nothing on success, so a clean exit is their confirmation. A reply that says something was sent
+// or scheduled in a turn that ran no tools at all is flagged too.
+
+export interface WriteResult {
+  step: number;
+  status: 'error' | 'running' | 'done';
+  output: string;
+  error: string | null;
+}
+
+export interface CallWithStep extends WriteCall {
+  step: number;
+}
+
+type SendKind = 'event' | 'mail' | 'message';
+
+/** What an outward action is, from its command line or MCP tool name; null for anything else. */
+export function sendKindOf(call: WriteCall): { kind: SendKind; what: string } | null {
+  const line = str(call.args.CommandLine) || str(call.args.commandLine) || '';
+  if (line) {
+    if (/\bgcalendar\s+mutate\s+(create|quick-add|recurring|update)\b/.test(line)) return { kind: 'event', what: 'the calendar event' };
+    if (/\bgmail\s+mutate\s+(send|reply|forward)\b/.test(line)) return { kind: 'mail', what: 'the email' };
+    if (/application\s+"Messages"[\s\S]*\bsend\b/i.test(line)) return { kind: 'message', what: 'the message' };
+    if (/application\s+"(Mail|Microsoft Outlook)"[\s\S]*\bsend\b/i.test(line)) return { kind: 'message', what: 'the email' };
+    return null;
+  }
+  const tool = `${str(call.args.ToolName) || str(call.args.toolName) || ''} ${call.name}`.toLowerCase();
+  if (/(create|insert|quick_add|update)_?event/.test(tool)) return { kind: 'event', what: 'the calendar event' };
+  if (/send_?(message|mail|email)|reply_?(to_)?(message|mail|email)|forward/.test(tool)) return { kind: 'mail', what: 'the message' };
+  return null;
+}
+
+const ID_EVIDENCE = /["']?\b(id|eventId|event_id|messageId|message_id|threadId|thread_id|htmlLink|iCalUID)\b["']?\s*[:=]|\b(created|sent|scheduled|updated|queued|delivered)\b/i;
+const FAILURE = /\b(error|failed|failure|denied|not found|invalid|unauthori[sz]ed|forbidden|exception)\b/i;
+const SEND_CLAIM = /\bI(?:'ve| have)?\s+(?:just\s+|already\s+)?(?:sent|emailed|replied|texted|scheduled|invited|booked|added (?:it|the event|this) to your calendar|created (?:an? |the )?(?:event|invite|meeting))\b|\b(?:has|have) been (?:sent|scheduled|booked)\b/i;
+
+/** Problems with this turn's sends and calendar changes. Empty means nothing to flag. */
+export function findUnconfirmedSends(reply: string, calls: CallWithStep[], results: WriteResult[]): string[] {
+  const problems: string[] = [];
+  const used = new Set<number>();
+  const sorted = [...results].sort((a, b) => a.step - b.step);
+  let outward = 0;
+  for (const c of [...calls].sort((a, b) => a.step - b.step)) {
+    const s = sendKindOf(c);
+    // Every tool call consumes the next result after it, so results stay paired with their calls
+    const idx = sorted.findIndex((r, i) => !used.has(i) && r.step > c.step);
+    if (idx >= 0) used.add(idx);
+    if (!s) continue;
+    outward++;
+    const r = idx >= 0 ? sorted[idx] : null;
+    if (!r || r.status === 'running') continue; // still going: the inbox delivers the outcome later
+    const text = `${r.output}\n${r.error || ''}`;
+    if (r.status === 'error' || r.error) problems.push(`${s.what} did not go through: ${(r.error || r.output).trim().slice(0, 160) || 'the tool reported an error'}`);
+    else if (s.kind !== 'message' && !ID_EVIDENCE.test(text)) problems.push(`${s.what} was not confirmed: the tool's answer has no ${s.kind === 'event' ? 'event' : 'message'} id`);
+    else if (s.kind === 'message' && FAILURE.test(text)) problems.push(`${s.what} may not have been sent: ${text.trim().slice(0, 160)}`);
+  }
+  if (!outward && !calls.length && !results.length && SEND_CLAIM.test(reply)) {
+    problems.push('the reply says something was sent or scheduled, but no tool ran in this turn');
+  }
+  return problems;
+}
+
+/** Appends a plain warning when a send or calendar change is not confirmed. */
+export function flagUnconfirmedSends(reply: string, calls: CallWithStep[], results: WriteResult[]): string {
+  if (!reply) return reply;
+  const problems = findUnconfirmedSends(reply, calls, results);
+  if (!problems.length) return reply;
+  const lines = problems.slice(0, 5).map((p) => `- ${p}`).join('\n');
+  return `${reply}\n\n⚠️ Not confirmed:\n${lines}\nCheck it before you count on it.`;
+}

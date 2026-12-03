@@ -12,3 +12,4 @@ export function runTrashPlan(
   plan: { paths: string[] },
   opts?: { platform?: NodeJS.Platform; home?: string; trashDir?: string; runner?: (...args: unknown[]) => unknown },
 ): { moved: { from: string; to: string }[]; failed: { path: string; error: string }[] };
+export function trashCommand(paths: string[], opts?: { platform?: NodeJS.Platform | string; isDir?: (p: string) => boolean }): string;

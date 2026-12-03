@@ -14,6 +14,7 @@ import os from 'node:os';
 import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
 import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
 import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
+import { controlRefusal, markDriving, macPointerScript, winPointerScript } from './computer-use.mjs';
 
 const execFileAsync = promisify(execFile);
 const IS_MAC = process.platform === 'darwin';
@@ -89,12 +90,49 @@ function permissionRefusal(toolName, args) {
   return { content: [{ type: 'text', text: `Permission denied: ${v.agentReason}${note}` }], isError: true };
 }
 
-// Every tool registered below goes through the check: the handler is always the last argument
+/** The app that would receive clicks and keys right now ('' when it cannot be told). */
+async function frontAppName() {
+  try {
+    if (IS_MAC) {
+      const { stdout } = await execFileAsync('osascript', ['-e', 'tell application "System Events" to get name of first application process whose frontmost is true'], { timeout: 4000 });
+      return stdout.trim();
+    }
+    if (IS_WIN) {
+      const ps = `Add-Type -Namespace Nimbus -Name Fg -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(System.IntPtr h, out int p);'; $p = 0; [Nimbus.Fg]::GetWindowThreadProcessId([Nimbus.Fg]::GetForegroundWindow(), [ref]$p) | Out-Null; (Get-Process -Id $p).ProcessName`;
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 6000 });
+      return stdout.trim();
+    }
+  } catch {
+    /* unknown front app: the take-over check still applies */
+  }
+  return '';
+}
+
+/** Tools that drive the computer: gated by take-over and sensitive apps, and shown as "driving". */
+const CONTROL_TOOLS = new Set(['os_pointer', 'os_ui_type', 'os_window_manage']);
+
+async function controlGuard(name, args) {
+  if (!CONTROL_TOOLS.has(name)) return null;
+  const app = await frontAppName();
+  const reason = controlRefusal(DATA_DIR, app);
+  if (reason) {
+    audit(DATA_DIR, { source: 'mcp-server', tool: name, decision: 'deny', code: 'computer-use', key: 'computer.control', target: app || 'screen' });
+    return { content: [{ type: 'text', text: `Not done: ${reason}` }], isError: true };
+  }
+  try {
+    markDriving(DATA_DIR, { action: name === 'os_pointer' ? String(args?.action || 'pointer') : name.replace('os_', ''), app });
+  } catch {
+    /* the overlay is a courtesy; never block the action on it */
+  }
+  return null;
+}
+
+// Every tool registered below goes through the checks: the handler is always the last argument
 const registerTool = server.tool.bind(server);
 server.tool = (name, ...rest) => {
   const handler = rest.pop();
   if (typeof handler !== 'function') throw new Error(`tool ${name} has no handler`);
-  return registerTool(name, ...rest, async (args, extra) => permissionRefusal(name, args) ?? handler(args, extra));
+  return registerTool(name, ...rest, async (args, extra) => permissionRefusal(name, args) ?? (await controlGuard(name, args)) ?? handler(args, extra));
 };
 
 let cachedOsVersion = null;
@@ -542,7 +580,7 @@ server.tool(
       }
 
       const stat = await fs.stat(filePath);
-      const result = { status: 'captured', filePath, bytes: stat.size };
+      const result = { status: 'captured', filePath, bytes: stat.size, note: 'To click something in this image, pass its x, y in these pixels to os_pointer.' };
       if (includeBase64 && stat.size < 8 * 1024 * 1024) {
         const buf = await fs.readFile(filePath);
         result.dataUrl = `data:image/png;base64,${buf.toString('base64')}`;
@@ -1103,6 +1141,42 @@ server.tool(
       }
       return okText({ status: 'sent', text, key, modifiers });
     } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// os_pointer (guarded): clicks and scrolls for apps with no API
+server.tool(
+  'os_pointer',
+  'Move, click, double-click, right-click, drag or scroll the mouse. Take an os_screenshot first and pass x, y in that screenshot\'s pixels (space "screenshot", the default); they are converted to screen points. Refused while the user has taken over, and never in password managers.',
+  {
+    action: z.enum(['move', 'click', 'double_click', 'right_click', 'drag', 'scroll']),
+    x: z.number().describe('X of the target, in screenshot pixels unless space is "points"'),
+    y: z.number().describe('Y of the target'),
+    toX: z.number().optional().describe('Drag end X'),
+    toY: z.number().optional().describe('Drag end Y'),
+    dx: z.number().optional().describe('Scroll lines right (negative: left)'),
+    dy: z.number().optional().describe('Scroll lines down (negative: up)'),
+    space: z.enum(['screenshot', 'points']).default('screenshot'),
+  },
+  async (args) => {
+    try {
+      if (args.action === 'drag' && (args.toX === undefined || args.toY === undefined)) return errText(new Error('A drag needs toX and toY.'));
+      if (IS_MAC) {
+        const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', macPointerScript(args)], { timeout: 10000 });
+        return okText({ status: 'done', action: args.action, at: JSON.parse(stdout.trim() || '{}') });
+      }
+      if (IS_WIN) {
+        await runPowerShell(winPointerScript(args));
+        return okText({ status: 'done', action: args.action, at: { x: args.x, y: args.y } });
+      }
+      return errText(new Error(`Pointer control is not supported on ${process.platform}`));
+    } catch (e) {
+      const msg = String(e?.message || e);
+      if (/not allowed|assistive|accessibility|1002|-25211/i.test(msg)) {
+        return errText(new Error('macOS blocked the click: give Nimbus Accessibility access in System Settings > Privacy & Security > Accessibility.'));
+      }
       return errText(e);
     }
   }

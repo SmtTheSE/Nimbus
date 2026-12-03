@@ -1,4 +1,4 @@
-import { flagUnverifiedWrites } from './write-check.ts';
+import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,6 +18,7 @@ import type {
   TokenCounts,
   TranscriptError,
   TranscriptToolCall,
+  TranscriptToolResult,
 } from './ls-client.ts';
 import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage } from './persona.ts';
 import { BotLogger } from './logger.ts';
@@ -235,6 +236,7 @@ interface FollowResult {
   pending: boolean;
   checklist: ChecklistItem[];
   toolCalls: TranscriptToolCall[];
+  toolResults: TranscriptToolResult[];
 }
 
 export interface ApprovalRulesView extends Required<ApprovalRules> {
@@ -691,7 +693,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
 
       sess.checklist = result.checklist;
       // A reply that claims a write the disk doesn't back up gets a plain warning
-      const spoken = flagUnverifiedWrites(stripChecklist(result.reply), result.toolCalls);
+      // Sends and calendar changes must be confirmed by the tool's own answer
+      const spoken = flagUnconfirmedSends(flagUnverifiedWrites(stripChecklist(result.reply), result.toolCalls), result.toolCalls, result.toolResults);
       const base = {
         conversationId: convId,
         reused,
@@ -1027,6 +1030,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       pending: !isCancelled() && !pendingApproval && !t.pendingQuestion && !t.error && (t.waitingOnBackground || (timedOut && !t.finalDone)),
       checklist: foldChecklist(t.plannerTexts, carried),
       toolCalls: t.toolCalls,
+      toolResults: t.toolResults,
     };
   }
 

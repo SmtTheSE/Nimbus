@@ -33,6 +33,7 @@ import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/
 import { getDataDir } from '../backend/store.ts';
 import type { SettingsPatch } from '../backend/store.ts';
 import { createCloudTrayPngBuffer } from './tray-icon.ts';
+import { startDrivingOverlay } from './driving-overlay.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy } from '../mcp-server/permissions.mjs';
 
@@ -862,6 +863,8 @@ orchestrator.on('bot:notify', ({ threadId, title, body }: BotNotifyEvent) => {
   n.show();
 });
 
+let stopDrivingOverlay: (() => void) | null = null;
+
 app.whenReady().then(async () => {
   await store.load();
   registerIpc();
@@ -899,6 +902,16 @@ app.whenReady().then(async () => {
 
   // Always-on inbox: deliver Antigravity Bot results that land after a turn (subagents, schedules, slow jobs)
   orchestrator.agBot.startInbox();
+
+  // "Nimbus is driving" frame and the take-over key while the bot clicks or types
+  stopDrivingOverlay = startDrivingOverlay({
+    dataDir: getDataDir(),
+    cancelRun: () => orchestrator.cancelActiveRun(),
+    notify: (title, body) => {
+      if (Notification.isSupported()) new Notification({ title, body, silent: false }).show();
+    },
+    formatAccel: formatAccelLabel,
+  });
 });
 
 app.on('activate', () => {
@@ -907,6 +920,7 @@ app.on('activate', () => {
 
 app.on('before-quit', async () => {
   isQuitting = true;
+  stopDrivingOverlay?.();
   globalShortcut.unregisterAll();
   routines.stop();
   orchestrator.agBot.stopAll();

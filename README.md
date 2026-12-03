@@ -64,6 +64,9 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Edit draft on approval cards: the original is denied and never runs, the bot re-issues the action with your text, and the new card says whether it carries your edit |
 | Done | Safe deletes: a bot's `rm`, `rmdir`, `unlink` or PowerShell `Remove-Item` / `del` run through `os_shell_exec` moves files to the Trash (macOS Trash, Windows Recycle Bin) and says so; `shred`, `srm`, `find -delete`, patterns, chained commands and over-broad targets like `~` are refused with a reason |
 | Done | Verified writes: `os_fs_write` and `os_clipboard_write` read the result back and return an error ("Write NOT verified") on a mismatch; a reply that says a file was saved, or whose write tool call left no matching file, gets a plain "Not verified" warning. Checked: files. Calendar events and messages are made by Antigravity's Workspace tools and are not read back yet |
+| Done | Computer use: `os_pointer` clicks, double-clicks, right-clicks, drags and scrolls at the pixels the bot saw in `os_screenshot` (macOS CoreGraphics, Windows user32; needs Accessibility permission on macOS); while the bot drives, a click-through frame and a "Nimbus is clicking in X" label show on screen, and ⌘⇧. (or Ctrl+Alt+Space) takes over: the running turn stops and every later click, type or window move is refused until you message the bot again; password managers, Keychain Access and the system password prompt are never clicked or typed into |
+| Done | Deletes through Antigravity's own shell tool: the hook stops the `rm` / `Remove-Item` and gives the bot the exact command that moves the same files to the Trash instead (Finder on macOS, Recycle Bin on Windows, `gio trash` on Linux); Finder deletes in AppleScript count as file changes in device permissions |
+| Done | Sends and events are confirmed: a reply about a sent mail, a sent message or a created event is marked "Not confirmed" when the tool failed, returned no message or event id, or never ran at all |
 
 **Landing page promises vs. today**
 
@@ -79,9 +82,9 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 | Bot library: start from Inbox Manager, Research Analyst, Meeting Prep, Desktop Pilot | Done | |
 | Approval card with "Send" and "Edit draft" | Done | |
 | Bot status at a glance: working, idle, waiting for you | Done | |
-| Clicks, types and exports in apps with no API, with "you can take over" | Partial: AppleScript, typing and screenshots; no pointer clicks, no visible take-over state | 2 |
-| Nothing deleted for good without asking: old files go to the Trash | Done for `os_shell_exec`; deletes run by Antigravity's own shell tool are still only gated by the hook | 2 |
-| Writes are checked: files, events and messages really exist afterwards | Partial: files and clipboard are read back and unmatched claims are flagged; events and messages are not | 2 |
+| Clicks, types and exports in apps with no API, with "you can take over" | Done: pointer clicks and scrolling, a "Nimbus is driving" overlay and a take-over key; not yet run end to end on a clean machine | 2 |
+| Nothing deleted for good without asking: old files go to the Trash | Done for `os_shell_exec` and Antigravity's own shell tool | |
+| Writes are checked: files, events and messages really exist afterwards | Partial: files and clipboard are read back; events and mail are confirmed by the id the tool returns and Messages by a clean exit, not by reading them back | 2 |
 | Routines every morning, every Friday, or when a file shows up | Partial: interval and daily only; no weekly / weekday schedule, no folder or mail triggers | 3 |
 | Spots work before you ask (due dates, unanswered threads, renewals) and offers to handle it | Missing: routines run only what you scheduled | 3 |
 | Bots pass work along (@Inbox Bot) and every handoff shows in the thread | Missing | 4 |
@@ -94,8 +97,7 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 
 | Phase | Work | Done when |
 | --- | --- | --- |
-| 2. Computer use | On-demand helper for pointer clicks, scrolling and screenshot-grounded actions; a visible "bot is driving" overlay with one-key take-over that pauses the bot; password managers and other sensitive apps blocked | The Numbers to PDF example from the landing page works on a clean machine; pressing the take-over key stops the next action |
-| 2. Finish safe deletes and verified writes | Route deletes from Antigravity's own shell tool to the Trash too (not only `os_shell_exec`); read back calendar events and sent messages after they are made, and flag a mismatch | A delete through either path lands in the Trash; a created event or sent message that cannot be found afterwards is reported, not claimed |
+| 2. Prove computer use and read-backs end to end | Run the Numbers to PDF example on a clean Mac and on Windows; read a created event and a sent mail back by id from the Workspace tools instead of trusting the returned id | The example works with the overlay up and the take-over key stops it; a missing event or mail is reported, not claimed |
 | 3. Better schedules | Weekly and weekday schedules; triggers when a file lands in a watched folder or a matching email arrives | "Every Friday 5 PM" and "when a PDF lands in Downloads" routines run in the scheduler tests |
 | 3. Initiative | A quiet daily scan of mail, calendar and files for due dates, unanswered threads and renewals; each finding becomes an offer card ("Want me to…?") and nothing runs without a yes | Offers are deduplicated, rate-limited, can be muted per bot, and stay silent when there is nothing new |
 | 4. Hand-offs | @mention another bot in a thread; the receiving bot works in its own thread and replies back; handoffs show in both threads, with loop and depth limits | Files Bot to Inbox Bot handoff runs in a scenario test; a cycle between two bots is stopped |

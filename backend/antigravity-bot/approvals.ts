@@ -19,6 +19,7 @@
  */
 import { classifyCommand, classifyMcpCall, classifyToolCall, decide, unsafeToRemember, DEFAULT_MODES } from '../../mcp-server/permissions.mjs';
 import type { PermissionAction, PermissionDecision, PermissionModes } from '../../mcp-server/permissions.mjs';
+import { planShellDelete, trashCommand } from '../../mcp-server/safe-delete.mjs';
 
 /** Rule lists the user keeps: `command(...)` / `mcp(server/tool)` patterns. */
 export interface ApprovalRules {
@@ -429,7 +430,25 @@ export function scopeOf(state: HookState, conversationId: string | undefined): {
 }
 
 /** Decides a tool call as Antigravity's PreToolUse hook sees it (any tool, not just run_command). */
-export function hookVerdict(payload: HookPayload, state: HookState, modes: PermissionModes = DEFAULT_MODES, ctx: { dataDir?: string; home?: string } = {}): CallVerdict | null {
+/**
+ * Deletes in Antigravity's own shell never remove files for good. A plain `rm` / `Remove-Item` is
+ * refused, and the refusal hands the model the exact command that moves the same files to the
+ * Trash; deletes that can only be permanent (shred, find -delete, patterns, chains) are refused
+ * with the reason. A delete the settings already refuse stays refused as it was.
+ */
+export function trashInstead(v: CallVerdict, line: string, opts: { platform?: string; cwd?: string; home?: string } = {}): CallVerdict {
+  if (!line || v.decision === 'deny') return v;
+  const plan = planShellDelete(line, opts as { platform?: NodeJS.Platform; cwd?: string; home?: string });
+  if (plan.kind === 'none') return v;
+  if (plan.kind === 'refuse') {
+    return { ...v, decision: 'deny', code: 'trash', reason: `Not run: ${plan.reason}`, agentReason: `Not run: ${plan.reason}` };
+  }
+  const cmd = trashCommand(plan.paths, { platform: opts.platform });
+  const agentReason = `Nimbus keeps deletes recoverable, so this delete was not run. Move the same files to the Trash with exactly this command, then carry on:\n${cmd}`;
+  return { ...v, decision: 'deny', code: 'trash', reason: 'A delete was turned into a move to the Trash.', agentReason };
+}
+
+export function hookVerdict(payload: HookPayload, state: HookState, modes: PermissionModes = DEFAULT_MODES, ctx: { dataDir?: string; home?: string; platform?: string } = {}): CallVerdict | null {
   const name = String(payload.toolCall?.name || 'run_command');
   const args = (payload.toolCall?.args || {}) as Record<string, unknown>;
   const actions = classifyToolCall(name, args, { ...ctx, cwd: payload.cwd });
@@ -442,7 +461,8 @@ export function hookVerdict(payload: HookPayload, state: HookState, modes: Permi
       ? { kind: 'mcp', target: `${String(args.ServerName || args.serverName || '')}/${String(args.ToolName || args.toolName || '')}` }
       : { kind: 'other', target: '' };
   const { scope, botName } = scopeOf(state, payload.conversationId);
-  return applyScope(evaluateCall(actions, call, state.approvalRules || {}, modes), scope, botName, line);
+  const v = applyScope(evaluateCall(actions, call, state.approvalRules || {}, modes), scope, botName, line);
+  return trashInstead(v, line, { platform: ctx.platform, cwd: payload.cwd, home: ctx.home });
 }
 
 /**

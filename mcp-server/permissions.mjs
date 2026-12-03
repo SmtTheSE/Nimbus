@@ -427,6 +427,12 @@ export function classifyAppleScript(script) {
   if (app('Mail') || app('Microsoft Outlook')) actions.push({ key: /\b(send|reply|forward|delete|move|make new outgoing message)\b/i.test(s) ? 'mail.send' : 'mail.read', target: 'Mail app' });
   if (app('Messages')) actions.push({ key: /\bsend\b/i.test(s) ? 'messages.send' : 'messages.read', target: 'Messages app' });
   if (app('System Events')) actions.push({ key: /\b(keystroke|key code|click|perform action|set value)\b/i.test(s) ? 'computer.control' : 'computer.see', target: 'System Events' });
+  if (app('Finder') && /\b(delete|move|duplicate|make new|set name)\b/i.test(s)) {
+    // Finder changes files (moving them to the Trash included): the same checks as any file change
+    const files = [...s.matchAll(/POSIX file\s+"((?:[^"\\]|\\.)*)"/gi)].map((m) => m[1].replace(/\\(.)/g, '$1'));
+    if (files.length) for (const f of files) actions.push(...classifyPath(f, 'change'));
+    else actions.push({ key: 'files.change', target: 'Finder' });
+  }
   if (/do shell script/i.test(s)) actions.push({ key: 'shell.run', target: 'do shell script', opaque: true });
   return actions;
 }
@@ -599,6 +605,7 @@ const OS_TOOLS = {
   os_clipboard_read: () => [{ key: 'computer.see', target: 'clipboard' }],
   os_browser_active_tab: () => [{ key: 'computer.see', target: 'active browser tab' }],
   os_clipboard_write: () => [{ key: 'computer.control', target: 'clipboard' }],
+  os_pointer: (a) => [{ key: 'computer.control', target: `${a?.action || 'pointer'} at ${a?.x ?? '?'},${a?.y ?? '?'}` }],
   os_ui_type: (a) => [{ key: 'computer.control', target: a?.text ? 'typing text' : `key ${a?.key || ''}`.trim() }],
   os_window_manage: () => [{ key: 'computer.control', target: 'windows' }],
   os_quit_app: (a) => [{ key: 'computer.control', target: `quit ${a?.appName || a?.name || 'app'}` }],

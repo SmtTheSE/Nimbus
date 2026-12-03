@@ -130,3 +130,28 @@ export function runTrashPlan(plan, opts = {}) {
   }
   return { moved, failed };
 }
+
+const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const asString = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+const psString = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+/**
+ * The command that moves `paths` to the Trash on `platform`, for a bot whose own shell would have
+ * deleted them for good: Finder on macOS, the Recycle Bin on Windows, `gio trash` elsewhere.
+ * `isDir` tells files from folders on Windows (the call differs).
+ */
+export function trashCommand(paths, { platform = process.platform, isDir = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } } } = {}) {
+  if (platform === 'darwin') {
+    const list = paths.map((p) => `POSIX file ${asString(p)}`).join(', ');
+    return `osascript -e ${shQuote(`tell application "Finder" to delete {${list}}`)}`;
+  }
+  if (platform === 'win32') {
+    const calls = paths.map((p) =>
+      isDir(p)
+        ? `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(${psString(p)},'OnlyErrorDialogs','SendToRecycleBin')`
+        : `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(${psString(p)},'OnlyErrorDialogs','SendToRecycleBin')`
+    );
+    return `Add-Type -AssemblyName Microsoft.VisualBasic; ${calls.join('; ')}`;
+  }
+  return `gio trash ${paths.map(shQuote).join(' ')}`;
+}

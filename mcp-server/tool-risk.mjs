@@ -29,6 +29,7 @@ export const GUARDED_TOOLS = new Set([
   'os_quit_app',
   'os_run_automation_script',
   'os_ui_type',
+  'os_pointer',
   'os_shell_exec',
 ]);
 

@@ -137,6 +137,8 @@ const SCENARIOS: Record<string, Scenario> = {
       ],
     },
   ],
+  // The model says it sent mail without running anything
+  claimsend: [{ planner: { content: "Done. I've sent the email to Bob." } }, { idle: true }],
   readonly: [
     { command: 'gmail search "is:unread" --max 5', allowed: [{ planner: { content: 'You have 2 unread emails.' } }, { idle: true }] },
   ],
@@ -619,6 +621,16 @@ test('draftOf picks the prose a person would rewrite', async () => {
   assert.ok(draftMatches('send --body "It\'s \\"fine\\"  now"', 'It\'s "fine" now'));
   assert.deepEqual(decisionFromText('Edited draft:\nNew text'), { decision: 'deny', editedDraft: 'New text' });
   assert.deepEqual(decisionFromText('Edited draft:'), { decision: 'deny', instruction: 'Edited draft:' }, 'an empty edit is not an edit');
+});
+
+test('a reply that says it sent mail when nothing ran is marked not confirmed', async () => {
+  const bot = makeBot();
+  const res = await turn(bot, 'cs1', 'tell bob friday works #scenario:claimsend');
+  assert.match(res.text, /I've sent the email to Bob\.\n\n⚠️ Not confirmed:/);
+  const real = await turn(bot, 'cs2', 'reply to bob #scenario:sendmail');
+  const sent = await turn(bot, 'cs2', 'yes');
+  assert.ok(real.approval);
+  assert.doesNotMatch(sent.text, /Not confirmed/, 'a send that actually ran is not accused of being made up');
 });
 
 // ---- skills: the bot writes down a workflow it learned, in the conversation that has the corrections ----
