@@ -147,23 +147,27 @@ const SectionHead: React.FC<{ eyebrow: string; title: string; body?: string; rig
   </div>
 );
 
-const Card: React.FC<{ title: string; body: string; children?: React.ReactNode; className?: string }> = ({ title, body, children, className = '' }) => (
-  <div className={`flex flex-col overflow-hidden rounded-[28px] bg-[#efeee9] ${className}`}>
-    <div className="px-7 pt-7">
-      <h3 className="text-[21px] font-medium tracking-[-0.02em] text-[#0a0a0a]">{title}</h3>
-      <p className="mt-2 max-w-[440px] text-[14.5px] leading-[1.55] text-zinc-500">{body}</p>
+/** White card: mascot badge, title and one line of copy, then a small live example in a tinted well. */
+const Card: React.FC<{ title: string; body: string; children?: React.ReactNode; className?: string; bot?: Bot }> = ({ title, body, children, className = '', bot }) => (
+  <div className={`flex flex-col rounded-[22px] border border-black/[0.07] bg-white p-2 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:shadow-[0_14px_36px_rgba(30,41,99,0.08)] ${className}`}>
+    <div className="flex items-start gap-3 px-4 pb-4 pt-4">
+      {bot && <BotFace bot={bot} size={38} />}
+      <div>
+        <h3 className="text-[18px] font-semibold tracking-[-0.015em] text-[#0a0a0a]">{title}</h3>
+        <p className="mt-1 text-[14px] leading-[1.55] text-zinc-500">{body}</p>
+      </div>
     </div>
-    <div className="relative mt-7 flex-1 pl-7">{children}</div>
+    <div className="relative flex-1 rounded-[16px] bg-gradient-to-b from-sky-50 to-indigo-50/50 p-4">{children}</div>
   </div>
 );
 
 const Panel: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => (
-  <div className={`rounded-tl-2xl border border-black/[0.06] bg-white shadow-[0_8px_30px_rgba(15,23,42,0.06)] ${className}`}>{children}</div>
+  <div className={`rounded-xl border border-black/[0.06] bg-white shadow-[0_2px_8px_rgba(15,23,42,0.04)] ${className}`}>{children}</div>
 );
 
 const Tag: React.FC<{ children: React.ReactNode; tone?: 'plain' | 'amber' | 'green' }> = ({ children, tone = 'plain' }) => (
   <span
-    className={`whitespace-nowrap rounded-md border px-1.5 py-px text-[10.5px] font-medium ${
+    className={`whitespace-nowrap rounded-full border px-2 py-px text-[10.5px] font-medium ${
       tone === 'amber'
         ? 'border-amber-200 bg-amber-50 text-amber-700'
         : tone === 'green'
@@ -259,18 +263,16 @@ export const WebInstallPage: React.FC = () => {
   };
 
   const jobCard = (j: (typeof JOBS)[number]) => (
-    <div key={j.t} className="flex flex-col overflow-hidden rounded-[28px] bg-[#efeee9]">
-      <div className="flex items-start justify-between gap-3 px-6 pt-6">
-        <div>
-          <h3 className="text-[20px] font-medium tracking-[-0.02em]">{j.t}</h3>
-          <p className="mt-1.5 text-[14px] leading-[1.55] text-zinc-500">{j.d}</p>
-        </div>
+    <div key={j.t} className="flex flex-col rounded-[22px] border border-black/[0.07] bg-white p-2 transition hover:shadow-[0_14px_36px_rgba(30,41,99,0.08)]">
+      <div className="flex items-center gap-3 px-4 pt-4">
         <BotFace bot={j.b} size={40} />
+        <h3 className="text-[18px] font-semibold tracking-[-0.015em]">{j.t}</h3>
       </div>
-      <div className="mt-5 pb-6 pl-6">
-        <div className="rounded-l-2xl border border-black/[0.06] bg-white shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
+      <p className="px-4 pb-4 pt-2.5 text-[14px] leading-[1.55] text-zinc-500">{j.d}</p>
+      <div className="mt-auto rounded-[16px] bg-gradient-to-b from-sky-50 to-indigo-50/50 p-3">
+        <Panel className="py-0.5">
           <RowList rows={j.rows} />
-        </div>
+        </Panel>
       </div>
     </div>
   );
@@ -520,8 +522,8 @@ export const WebInstallPage: React.FC = () => {
             title="More than a chat window."
             body="A chatbot tells you the steps. A Nimbus bot takes them: in your apps, on your files and in your Google account, while your computer is on."
           />
-          <div className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-2">
-            <Card title="Spots work before you ask" body="Due dates, unanswered threads, renewals: it raises them and offers to handle them.">
+          <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <Card bot={BOTS[0]} title="Spots work before you ask" body="Due dates, unanswered threads, renewals: it raises them and offers to handle them.">
               <Panel className="p-4">
                 <div className="flex items-start gap-2.5">
                   <BotFace bot={BOTS[0]} size={28} />
@@ -543,7 +545,7 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card title="Clicks, types and exports for you" body="It works the apps on your screen, including the ones with no API at all.">
+            <Card bot={BOTS[3]} title="Clicks, types and exports for you" body="It works the apps on your screen, including the ones with no API at all.">
               <Panel className="p-4">
                 <div className="flex items-center justify-between text-[13px]">
                   <span className="font-medium">Computer</span>
@@ -570,7 +572,7 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card title="Routines on a schedule" body="Any request can repeat: every morning, every Friday, or when a file shows up.">
+            <Card bot={BOTS[1]} title="Routines on a schedule" body="Any request can repeat: every morning, every Friday, or when a file shows up.">
               <Panel className="p-4">
                 <div className="flex items-center justify-between text-[13px]">
                   <span className="flex items-center gap-2 font-medium">
@@ -586,7 +588,7 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card title="Fluent in Google Workspace" body="Gmail, Docs, Sheets, Calendar and Drive, through the account you already signed in with.">
+            <Card bot={BOTS[0]} title="Fluent in Google Workspace" body="Gmail, Docs, Sheets, Calendar and Drive, through the account you already signed in with.">
               <Panel className="divide-y divide-black/[0.05] text-[13.5px]">
                 {[
                   ['Gmail', '3 replies drafted', 'green'],
@@ -603,7 +605,7 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card title="Bots pass work along" body="One bot can hand a piece to another, and every handoff shows up in your thread.">
+            <Card bot={BOTS[2]} title="Bots pass work along" body="One bot can hand a piece to another, and every handoff shows up in your thread.">
               <Panel className="space-y-3 p-4 text-[13.5px]">
                 <div className="flex items-start gap-2.5">
                   <BotFace bot={BOTS[2]} size={26} />
@@ -619,8 +621,8 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card title="Remembers how you like it" body="Mention a preference once and it sticks, across every thread.">
-              <div className="mr-7 flex h-[180px] flex-col justify-between rounded-t-2xl bg-gradient-to-b from-violet-100 to-violet-50 p-4">
+            <Card bot={BOTS[4]} title="Remembers how you like it" body="Mention a preference once and it sticks, across every thread.">
+              <div className="flex h-[170px] flex-col justify-between">
                 <div className="self-end rounded-2xl bg-white px-3.5 py-2 text-[13.5px] shadow-sm">FYI, Alex only reads PDFs.</div>
                 <div className="flex items-center gap-2 text-[13px] text-zinc-500">
                   <CloudMascotAvatar mood="thinking" size={28} />
@@ -634,39 +636,33 @@ export const WebInstallPage: React.FC = () => {
         {/* USE CASES */}
         <section className="mx-auto max-w-[1240px] px-5 pt-28 sm:px-6">
           <SectionHead eyebrow="Real requests" title="Say it once. It gets done." body="The chores people hand their bots in the first week." />
-          <div className="mt-12 space-y-5">
+          <div className="mt-12 space-y-4">
             {USE_CASES.map((u) => (
-              <div key={u.tag} className="grid grid-cols-1 gap-8 overflow-hidden rounded-[28px] bg-[#efeee9] p-7 lg:grid-cols-2 lg:p-9">
-                <div className="flex flex-col justify-between gap-8">
+              <div key={u.tag} className="grid grid-cols-1 gap-2 rounded-[22px] border border-black/[0.07] bg-white p-2 lg:grid-cols-[1fr_1.1fr]">
+                <div className="flex flex-col justify-between gap-6 p-5 lg:p-6">
                   <div>
-                    <div className="flex items-center gap-2 text-[13px] text-zinc-500">
-                      <BotFace bot={u.bot} size={24} />
-                      {u.tag}
+                    <div className="flex items-center gap-2.5">
+                      <BotFace bot={u.bot} size={34} />
+                      <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[12px] font-medium text-zinc-600">{u.tag}</span>
                     </div>
-                    <h3 className="mt-4 text-[24px] font-medium tracking-[-0.02em]">{u.title}</h3>
-                    <p className="mt-2 max-w-[440px] text-[15px] leading-[1.6] text-zinc-500">{u.body}</p>
+                    <h3 className="mt-4 text-[22px] font-semibold tracking-[-0.02em]">{u.title}</h3>
+                    <p className="mt-2 max-w-[440px] text-[14.5px] leading-[1.6] text-zinc-500">{u.body}</p>
                   </div>
-                  <div className="grid grid-cols-2 gap-6 text-[14px]">
-                    <div>
-                      <div className="text-[12px] text-zinc-400">Without Nimbus</div>
-                      <div className="mt-1 text-zinc-500">{u.before}</div>
-                    </div>
-                    <div>
-                      <div className="text-[12px] text-zinc-400">With Nimbus</div>
-                      <div className="mt-1 text-[16px] font-medium">{u.after}</div>
-                    </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                    <span className="rounded-full bg-zinc-100 px-3 py-1 text-zinc-500 line-through decoration-zinc-300">{u.before}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-zinc-300" />
+                    <span className="rounded-full bg-emerald-50 px-3 py-1 font-medium text-emerald-700">{u.after}</span>
                   </div>
                 </div>
-                <div className="relative pb-16 lg:-mr-9">
-                  <div className="rounded-l-2xl border border-black/[0.06] bg-white p-1 shadow-[0_8px_30px_rgba(15,23,42,0.06)]">
+                <div className="flex flex-col gap-3 rounded-[16px] bg-gradient-to-b from-sky-50 to-indigo-50/50 p-4 sm:p-5">
+                  <Panel className="py-1">
                     <RowList label="This morning" rows={u.rows} />
-                  </div>
-                  <div className="absolute bottom-0 right-4 max-w-[290px] rounded-2xl border border-black/[0.06] bg-white p-3.5 shadow-[0_14px_40px_rgba(15,23,42,0.12)] lg:right-16">
-                    <div className="flex items-center gap-2 text-[13px] font-medium">
-                      <BotFace bot={u.bot} size={22} />
-                      {u.bot.name}
+                  </Panel>
+                  <div className="flex items-start gap-2.5">
+                    <BotFace bot={u.bot} size={26} />
+                    <div className="rounded-2xl rounded-tl-md border border-black/[0.06] bg-white px-3.5 py-2.5 text-[13.5px] leading-snug text-zinc-700 shadow-[0_2px_8px_rgba(15,23,42,0.04)]">
+                      {u.note}
                     </div>
-                    <p className="mt-1 text-[13px] leading-snug text-zinc-500">{u.note}</p>
                   </div>
                 </div>
               </div>
@@ -691,26 +687,29 @@ export const WebInstallPage: React.FC = () => {
               </a>
             }
           />
-          <div className="mt-12 grid grid-cols-1 gap-5 lg:grid-cols-[1fr_1fr_0.9fr]">
-            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:col-span-2">{JOBS.map(jobCard)}</div>
-            <div className="hidden flex-col items-center justify-center lg:flex">
-              <div className="w-full max-w-[300px] rounded-[40px] border-[6px] border-[#1a1a1a] bg-white p-4 shadow-[0_30px_80px_rgba(15,23,42,0.14)]">
-                <div className="mx-auto h-5 w-24 rounded-full bg-[#1a1a1a]" />
-                <div className="mt-4 flex items-center gap-2 text-[13px] font-medium">
-                  <BotFace bot={BOTS[0]} size={24} /> Inbox Bot
-                </div>
-                <div className="mt-3 space-y-2.5 text-[13px] leading-snug">
-                  <div className="rounded-2xl bg-zinc-100 px-3 py-2">Drafted a reply to Northwind: &ldquo;Thanks, the renewal works for us at the same seat count.&rdquo;</div>
-                  <div className="flex gap-1.5">
+          <div className="mt-12 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1fr_0.9fr]">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-2">{JOBS.map(jobCard)}</div>
+            <div className="hidden flex-col overflow-hidden rounded-[22px] border border-black/[0.07] bg-gradient-to-b from-sky-100 via-indigo-50 to-white p-5 lg:flex">
+              <div className="flex items-center justify-between text-[12.5px]">
+                <span className="font-medium text-zinc-600">Floating bot</span>
+                <span className="rounded-full bg-white px-2.5 py-0.5 font-medium text-zinc-500 shadow-sm">{shortcut} from any app</span>
+              </div>
+              <div className="relative mt-6 flex flex-1 flex-col items-center">
+                <div className="w-full rounded-2xl rounded-bl-md border border-black/[0.06] bg-white p-3.5 text-[13px] leading-snug shadow-[0_14px_36px_rgba(30,41,99,0.12)]">
+                  <div className="flex items-center gap-2 font-medium">
+                    <BotFace bot={BOTS[0]} size={22} /> Inbox Bot
+                  </div>
+                  <p className="mt-2 text-zinc-700">Drafted a reply to Northwind: &ldquo;Thanks, the renewal works for us at the same seat count.&rdquo;</p>
+                  <div className="mt-2.5 flex gap-1.5">
                     <span className="rounded-full bg-[#0a0a0a] px-3 py-1 text-[12px] text-white">Send</span>
                     <span className="rounded-full border border-zinc-200 px-3 py-1 text-[12px]">Edit</span>
                   </div>
-                  <div className="ml-auto w-fit max-w-[85%] rounded-2xl bg-[#0a0a0a] px-3 py-2 text-white">send it, then do the same for the other two</div>
-                  <div className="w-fit rounded-2xl bg-zinc-100 px-3 py-2">Sent. Working on the other two.</div>
                 </div>
-                <div className="mt-4 rounded-full border border-zinc-200 px-3 py-2 text-[12.5px] text-zinc-400">Message Inbox Bot</div>
+                <div className="mt-2 self-end rounded-2xl rounded-br-md bg-[#0a0a0a] px-3 py-2 text-[13px] text-white">send it, then do the other two</div>
+                <div className="landing-drift mt-auto pt-4">
+                  <CloudMascotAvatar mood="speaking" size={150} interactive />
+                </div>
               </div>
-              <p className="mt-4 text-center text-[13px] text-zinc-500">The floating bot, {shortcut} from any app</p>
             </div>
           </div>
         </section>
@@ -718,12 +717,12 @@ export const WebInstallPage: React.FC = () => {
         {/* SECURITY */}
         <section id="security" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
           <SectionHead eyebrow="Privacy and control" title="Your computer, your rules." body="Nimbus runs on your machine. You decide what each bot may touch; the rest stays out of reach." />
-          <div className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-3">
+          <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-3">
             <Card title="Local by design" body="Bots work locally through your signed-in Antigravity app. There is no Nimbus server for your files to pass through.">
               <Panel>
                 <RowList label="This computer" rows={[['Inbox Bot', 'working'], ['Files Bot', 'idle'], ['Docs Bot', 'working']]} />
               </Panel>
-              <div className="mb-6 mt-4 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[12px] text-zinc-500">
+              <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[12px] text-zinc-500">
                 <Lock className="h-3 w-3" /> Local only · open source
               </div>
             </Card>
@@ -747,7 +746,7 @@ export const WebInstallPage: React.FC = () => {
                   </div>
                 ))}
               </Panel>
-              <div className="relative -mt-4 mb-6 ml-auto mr-6 w-[230px] rounded-2xl border border-black/[0.06] bg-white p-3 shadow-[0_14px_40px_rgba(15,23,42,0.12)]">
+              <div className="relative -mt-3 ml-auto mr-1 w-[220px] rounded-2xl border border-black/[0.06] bg-white p-3 shadow-[0_14px_40px_rgba(15,23,42,0.12)]">
                 <div className="text-[12px] text-zinc-400">Inbox Bot asks</div>
                 <div className="mt-0.5 text-[13px] font-medium">Send 3 replies?</div>
                 <div className="mt-2 flex gap-1.5 text-[12px]">
