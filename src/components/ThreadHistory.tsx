@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Archive, ChevronDown, MessageSquare, MoreHorizontal, PanelLeftClose, Pin, Search, SquarePen, X } from 'lucide-react';
 import type { Thread } from '../types';
 import { searchThreads, threadGroup, threadPreview, threadTitle, updateThreadMeta, type ThreadMetadata } from '../threadMeta';
+import { showToast } from './Toast';
 
 interface Props {
   open: boolean;
@@ -58,17 +59,61 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
 
   const closeMenu = (id: string) => { setMenuId(null); actionRefs.current.get(id)?.focus(); };
   const patch = (id: string, value: Parameters<typeof updateThreadMeta>[1]) => {
-    try { updateThreadMeta(id, value); closeMenu(id); }
-    catch { onError('Could not save chat details. Check local storage and try again.'); }
+    const prev = metadata[id] || {};
+    try {
+      updateThreadMeta(id, value);
+      closeMenu(id);
+      if (typeof value.archived === 'boolean') {
+        showToast({
+          text: value.archived ? 'Archived chat' : 'Restored chat from archive',
+          durationMs: 6000,
+          action: {
+            label: 'Undo',
+            onClick: () => {
+              try { updateThreadMeta(id, { archived: prev.archived }); } catch { /* ignore */ }
+            },
+          },
+        });
+      }
+    } catch {
+      onError('Could not save chat details. Check local storage and try again.');
+    }
   };
   const saveTitle = (id: string) => {
     if (!title.trim()) { onError('Enter a name for this chat.'); renameRef.current?.focus(); return; }
-    try { updateThreadMeta(id, { title: title.trim() }); setEditingId(null); requestAnimationFrame(() => rowRefs.current.get(id)?.focus()); }
-    catch { onError('Could not rename this chat. Try again.'); }
+    const prevTitle = metadata[id]?.title;
+    try {
+      updateThreadMeta(id, { title: title.trim() });
+      setEditingId(null);
+      requestAnimationFrame(() => rowRefs.current.get(id)?.focus());
+      showToast({
+        text: `Renamed to “${title.trim()}”`,
+        durationMs: 6000,
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            try { updateThreadMeta(id, { title: prevTitle }); } catch { /* ignore */ }
+          },
+        },
+      });
+    } catch {
+      onError('Could not rename this chat. Try again.');
+    }
   };
 
   return (
-    <div className={`shrink-0 overflow-hidden transition-[width] duration-200 motion-reduce:transition-none ${open ? 'w-64' : 'w-0'}`} inert={!open}>
+    <>
+      {open && (
+        <div
+          aria-hidden
+          onClick={onClose}
+          className="fixed inset-0 z-30 bg-fg/20 backdrop-blur-[1px] min-[900px]:hidden"
+        />
+      )}
+      <div
+        className={`shrink-0 overflow-hidden transition-[width] duration-200 motion-reduce:transition-none max-[899px]:fixed max-[899px]:inset-y-0 max-[899px]:left-[62px] max-[899px]:z-40 max-[899px]:shadow-2xl ${open ? 'w-64' : 'w-0'}`}
+        inert={!open}
+      >
       <aside ref={panelRef} id="chat-history" aria-label={`${botName} chat history`} className="flex h-full w-64 flex-col border-r border-hairline bg-rail text-fg" onKeyDown={(event) => {
         if (event.key === 'Escape' && !editingId && !menuId && !confirmId) { event.stopPropagation(); onClose(); }
       }}>
@@ -153,5 +198,6 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
         </nav>
       </aside>
     </div>
+    </>
   );
 }

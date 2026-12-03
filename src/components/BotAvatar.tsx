@@ -1,12 +1,16 @@
 import React from 'react';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { moodFor, type BotStatus } from '../lib/botStatus';
+import { useMascotLook } from '../mascot/looks';
 
 interface Props {
+  botId?: string;
   accent?: string;
   status: BotStatus;
   size?: number;
   active?: boolean;
+  /** Draws an inset accent ring when active. Defaults to true; pass false in the rail where an outer ring is used. */
+  ring?: boolean;
 }
 
 /** Hex colour to rgba with alpha (falls back to a neutral tint). */
@@ -20,20 +24,28 @@ export function tint(hex: string | undefined, alpha: number): string {
 const DOT: Record<BotStatus, string> = { waiting: 'bg-warning', working: 'bg-accent', idle: '' };
 
 /** A bot's face: the mascot on its own colour, wearing its status. */
-export function BotAvatar({ accent, status, size = 40, active = false }: Props) {
+export function BotAvatar({ botId, accent, status, size = 40, active = false, ring = true }: Props) {
+  const look = useMascotLook(botId);
+
   return (
     <span
-      className="relative inline-flex shrink-0 items-center justify-center rounded-2xl transition"
+      className="relative inline-flex shrink-0 items-center justify-center rounded-2xl transition-colors"
       style={{
         width: size,
         height: size,
         backgroundColor: tint(accent, active ? 0.22 : 0.13),
-        boxShadow: active ? `inset 0 0 0 2px ${tint(accent, 0.75)}` : undefined,
+        boxShadow: ring && active ? `inset 0 0 0 2px ${tint(accent, 0.75)}` : undefined,
       }}
     >
-      <CloudMascotAvatar mood={moodFor(status)} size={Math.round(size * 0.86)} accent={accent} />
+      <CloudMascotAvatar
+        mood={moodFor(status)}
+        size={Math.round(size * 0.86)}
+        accent={accent}
+        look={look}
+        bare={size <= 48}
+      />
       {status !== 'idle' && (
-        <span className="absolute -right-0.5 -top-0.5 flex h-3 w-3">
+        <span className="absolute -right-1 -top-1 z-20 flex h-3 w-3 pointer-events-none">
           {status === 'working' && <span className={`absolute inset-0 rounded-full ${DOT[status]} animate-ping opacity-60`} />}
           <span className={`relative h-3 w-3 rounded-full border-2 border-rail ${DOT[status]}`} />
         </span>

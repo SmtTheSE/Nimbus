@@ -1,5 +1,7 @@
 import React, { useId, useRef, useState } from 'react';
 import type { MascotMood } from '../types';
+import { luminance, shade, type MascotLook } from '../mascot/looks';
+import { FACE_ORIGIN, SHAPES_BY_ID } from '../mascot/shapes';
 
 interface Props {
   mood?: MascotMood;
@@ -11,6 +13,12 @@ interface Props {
   accent?: string;
   /** Optional click callback when interactive. */
   onPet?: () => void;
+  /** Per-bot custom look (shape, colour, uploaded image). Omit for the default cloud. */
+  look?: MascotLook;
+  /** Tiny-avatar mode: drops aura, shadow, floating decorations, and drop-shadow filter. */
+  bare?: boolean;
+  /** Floating mood decorations (thought puffs, sparkles, "?" badge). Defaults to true. */
+  decorations?: boolean;
 }
 
 interface MoodPalette {
@@ -50,6 +58,9 @@ export const CloudMascotAvatar: React.FC<Props> = ({
   interactive = false,
   accent,
   onPet,
+  look,
+  bare = false,
+  decorations = true,
 }) => {
   const uid = useId().replace(/:/g, '');
   const svgRef = useRef<SVGSVGElement>(null);
@@ -59,7 +70,31 @@ export const CloudMascotAvatar: React.FC<Props> = ({
 
   const basePalette = MOOD_PALETTES[mood] || MOOD_PALETTES.idle;
   const sparkColor = accent && (mood === 'idle' || mood === 'listening') ? accent : basePalette.spark;
-  const compact = size <= 44;
+  const compact = bare || size <= 44;
+
+  // Custom look: shape + colour. With no look (or classic without colour) everything below is unchanged.
+  const shape = SHAPES_BY_ID[look?.shape ?? 'classic'] || SHAPES_BY_ID.classic;
+  const isClassic = shape.id === 'classic';
+  const bodyColor = look?.color;
+  const hasImage = Boolean(look?.imageDataUrl);
+  const lum = bodyColor ? luminance(bodyColor) : 1;
+  const darkBody = Boolean(bodyColor) && lum < 0.16;
+  // Light bodies (yellow, white) get a darker outline so they stay visible on light backgrounds.
+  // Very dark bodies (black, brown) get a lighter outline so they stay visible on dark backgrounds.
+  const bodyStroke = bodyColor
+    ? shade(bodyColor, lum > 0.55 ? -0.48 : lum < 0.06 ? 0.32 : -0.3)
+    : basePalette.rim;
+  const bodyStops = bodyColor
+    ? [shade(bodyColor, 0.42), shade(bodyColor, 0.14), bodyColor, shade(bodyColor, -0.1)]
+    : ['var(--mascot-body-0)', 'var(--mascot-body-1)', 'var(--mascot-body-2)', 'var(--mascot-body-3)'];
+  const faceTransform =
+    shape.face.scale === 1 && shape.face.x === FACE_ORIGIN.x && shape.face.y === FACE_ORIGIN.y
+      ? undefined
+      : `translate(${shape.face.x} ${shape.face.y}) scale(${shape.face.scale}) translate(${-FACE_ORIGIN.x} ${-FACE_ORIGIN.y})`;
+  // Dark bodies flip the face to light ink so the eyes and mouth stay visible.
+  const faceVars = darkBody
+    ? ({ '--m-ink': '#f4f3f1', '--m-iris-1': '#e6e5e3', '--m-iris-2': '#cfcfcc', '--m-glint': '#1e1d1d' } as React.CSSProperties)
+    : undefined;
 
   const effectiveMood: MascotMood = petted ? 'success' : mood;
   const isThinking = effectiveMood === 'thinking';
@@ -107,15 +142,16 @@ export const CloudMascotAvatar: React.FC<Props> = ({
       onPointerLeave={handlePointerLeave}
       onClick={handleClick}
       className={`select-none overflow-visible ${interactive ? 'cursor-pointer' : ''} ${className}`}
+      style={faceVars}
       aria-label={`Nimbus cloud mascot (${effectiveMood})`}
     >
       <defs>
         {/* Soft plush cloud body gradient */}
         <radialGradient id={`body-${uid}`} cx="44%" cy="32%" r="68%" fx="40%" fy="26%">
-          <stop offset="0%" stopColor="var(--mascot-body-0)" />
-          <stop offset="58%" stopColor="var(--mascot-body-1)" />
-          <stop offset="88%" stopColor="var(--mascot-body-2)" />
-          <stop offset="100%" stopColor="var(--mascot-body-3)" />
+          <stop offset="0%" stopColor={bodyStops[0]} />
+          <stop offset="58%" stopColor={bodyStops[1]} />
+          <stop offset="88%" stopColor={bodyStops[2]} />
+          <stop offset="100%" stopColor={bodyStops[3]} />
         </radialGradient>
 
         {/* Warm ambient halo behind cloud */}
@@ -144,10 +180,15 @@ export const CloudMascotAvatar: React.FC<Props> = ({
 
         {/* Subtle lower iris gleam */}
         <linearGradient id={`iris-${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--mascot-ink)" />
-          <stop offset="72%" stopColor="var(--mascot-iris-1)" />
-          <stop offset="100%" stopColor="var(--mascot-iris-2)" />
+          <stop offset="0%" stopColor="var(--m-ink, var(--mascot-ink))" />
+          <stop offset="72%" stopColor="var(--m-iris-1, var(--mascot-iris-1))" />
+          <stop offset="100%" stopColor="var(--m-iris-2, var(--mascot-iris-2))" />
         </linearGradient>
+
+        {/* Uploaded avatar is clipped to a circle */}
+        <clipPath id={`clip-${uid}`}>
+          <circle cx="60" cy="63" r="34" />
+        </clipPath>
 
         {/* Soft plush drop shadow */}
         <filter id={`shadow-${uid}`} x="-26%" y="-24%" width="152%" height="156%">
@@ -207,8 +248,24 @@ export const CloudMascotAvatar: React.FC<Props> = ({
           className={isBusy ? 'animate-nimbus-float-busy' : 'animate-nimbus-float'}
           filter={compact ? undefined : `url(#shadow-${uid})`}
         >
+          {hasImage ? (
+            <g>
+              <circle cx="60" cy="63" r="34" fill="var(--mascot-body-1)" />
+              <image
+                href={look!.imageDataUrl}
+                x="26"
+                y="29"
+                width="68"
+                height="68"
+                preserveAspectRatio="xMidYMid slice"
+                clipPath={`url(#clip-${uid})`}
+              />
+              <circle cx="60" cy="63" r="34" stroke={basePalette.rim} strokeWidth={compact ? '2.2' : '1.6'} />
+            </g>
+          ) : (
+          <>
           {/* Cute little plush arm nubs tucked at lower sides */}
-          {!compact && (
+          {!compact && isClassic && (
             <>
               <ellipse
                 cx="22"
@@ -217,7 +274,7 @@ export const CloudMascotAvatar: React.FC<Props> = ({
                 ry="4.6"
                 transform={isThinking ? 'rotate(-24 22 69)' : 'rotate(-16 22 73)'}
                 fill={`url(#body-${uid})`}
-                stroke={basePalette.rim}
+                stroke={bodyStroke}
                 strokeWidth="1.25"
                 className={isHappy ? 'animate-nimbus-wave-left' : undefined}
               />
@@ -228,22 +285,24 @@ export const CloudMascotAvatar: React.FC<Props> = ({
                 ry="4.6"
                 transform={isThinking ? 'rotate(24 98 69)' : 'rotate(16 98 73)'}
                 fill={`url(#body-${uid})`}
-                stroke={basePalette.rim}
+                stroke={bodyStroke}
                 strokeWidth="1.25"
                 className={isHappy ? 'animate-nimbus-wave-right' : undefined}
               />
             </>
           )}
 
-          {/* Sculpted chubby marshmallow cloud silhouette */}
+          {/* Body silhouette (classic cloud or chosen shape) */}
           <path
-            d="M34 90H86C98.2 90 107 81.2 107 69.8C107 59.6 99.6 51.4 89.6 49.8C87.8 35.4 75.8 25 61 25C49.6 25 39.8 31.4 35.1 40.9C32.7 39.9 30 39.4 27.2 39.8C18.5 41 12.5 49 13.3 58C13.6 61.5 14.9 64.7 16.9 67.3C14.7 70.1 13.8 73.7 14.5 77.6C16.1 85.1 23.8 90 34 90Z"
+            d={shape.path}
             fill={`url(#body-${uid})`}
-            stroke={basePalette.rim}
-            strokeWidth={compact ? '2.2' : '1.45'}
+            stroke={bodyStroke}
+            strokeWidth={compact ? '2.2' : bodyColor && lum > 0.55 ? '1.9' : '1.45'}
             strokeLinejoin="round"
           />
 
+          {isClassic ? (
+            <>
           {/* Soft glossy top-left cloud highlight crescent */}
           <path
             d="M44 37.5C48.5 32.5 55.5 30 62.5 30.8"
@@ -257,12 +316,25 @@ export const CloudMascotAvatar: React.FC<Props> = ({
           {/* Tiny cute hair-curl / cloud puff tuft on crown */}
           <path
             d="M58.5 25.5C58 20.5 62.8 18 65.8 20.8C67.5 22.3 66.8 25.4 64.2 26.1"
-            stroke={basePalette.rim}
+            stroke={bodyStroke}
             strokeWidth="1.5"
             strokeLinecap="round"
             fill="var(--mascot-highlight)"
           />
+            </>
+          ) : (
+            <ellipse
+              cx={shape.shine.x}
+              cy={shape.shine.y}
+              rx={shape.shine.r}
+              ry={shape.shine.r * 0.7}
+              transform={`rotate(-30 ${shape.shine.x} ${shape.shine.y})`}
+              fill="var(--mascot-highlight)"
+              opacity={bodyColor ? 0.45 : 0.85}
+            />
+          )}
 
+          <g transform={faceTransform}>
           {/* Soft rosy cheeks (boosted when petted or happy) */}
           <ellipse
             cx="36.5"
@@ -288,14 +360,14 @@ export const CloudMascotAvatar: React.FC<Props> = ({
           {/* EXPRESSIVE EYES */}
           {isHappy ? (
             /* Super joyful curved crescent eyes ^ ^ */
-            <g stroke="var(--mascot-ink)" strokeWidth="3.3" strokeLinecap="round" fill="none">
+            <g stroke="var(--m-ink, var(--mascot-ink))" strokeWidth="3.3" strokeLinecap="round" fill="none">
               <path d="M40.5 63.5C42.6 58.2 49.4 58.2 51.5 63.5" />
               <path d="M68.5 63.5C70.6 58.2 77.4 58.2 79.5 63.5" />
             </g>
           ) : effectiveMood === 'error' ? (
             /* Cute apologetic > < eyes + tiny sweat drop */
             <g>
-              <g stroke="var(--mascot-ink)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" fill="none">
+              <g stroke="var(--m-ink, var(--mascot-ink))" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" fill="none">
                 <path d="M41.5 58.5L49 62.5L41.5 66.5" />
                 <path d="M78.5 58.5L71 62.5L78.5 66.5" />
               </g>
@@ -318,13 +390,13 @@ export const CloudMascotAvatar: React.FC<Props> = ({
                   /* Twinkling 4-point star catchlight when orchestrating */
                   <path
                     d="M46 57.6L47.1 60.5L50 61.6L47.1 62.7L46 65.6L44.9 62.7L42 61.6L44.9 60.5Z"
-                    fill="var(--mascot-highlight)"
+                    fill="var(--m-glint, var(--mascot-highlight))"
                     className="animate-nimbus-sparkle"
                   />
                 ) : (
                   <>
-                    <circle cx="44.1" cy="59.6" r="2.2" fill="var(--mascot-highlight)" />
-                    <circle cx="48.1" cy="64.6" r="1" fill="var(--mascot-highlight)" opacity="0.88" />
+                    <circle cx="44.1" cy="59.6" r="2.2" fill="var(--m-glint, var(--mascot-highlight))" />
+                    <circle cx="48.1" cy="64.6" r="1" fill="var(--m-glint, var(--mascot-highlight))" opacity="0.88" />
                   </>
                 )}
               </g>
@@ -335,14 +407,14 @@ export const CloudMascotAvatar: React.FC<Props> = ({
                 {isOrchestrating ? (
                   <path
                     d="M74 57.6L75.1 60.5L78 61.6L75.1 62.7L74 65.6L72.9 62.7L70 61.6L72.9 60.5Z"
-                    fill="var(--mascot-highlight)"
+                    fill="var(--m-glint, var(--mascot-highlight))"
                     className="animate-nimbus-sparkle"
                     style={{ animationDelay: '0.25s' }}
                   />
                 ) : (
                   <>
-                    <circle cx="72.1" cy="59.6" r="2.2" fill="var(--mascot-highlight)" />
-                    <circle cx="76.1" cy="64.6" r="1" fill="var(--mascot-highlight)" opacity="0.88" />
+                    <circle cx="72.1" cy="59.6" r="2.2" fill="var(--m-glint, var(--mascot-highlight))" />
+                    <circle cx="76.1" cy="64.6" r="1" fill="var(--m-glint, var(--mascot-highlight))" opacity="0.88" />
                   </>
                 )}
               </g>
@@ -359,11 +431,11 @@ export const CloudMascotAvatar: React.FC<Props> = ({
 
           {/* EXPRESSIVE MOUTH */}
           {effectiveMood === 'approval' ? (
-            <ellipse cx="60" cy="72.5" rx="3.4" ry="4" fill="var(--mascot-ink)" />
+            <ellipse cx="60" cy="72.5" rx="3.4" ry="4" fill="var(--m-ink, var(--mascot-ink))" />
           ) : effectiveMood === 'error' ? (
             <path
               d="M54.5 74C56.2 71.8 58.2 71.8 60 73.5C61.8 71.8 63.8 71.8 65.5 74"
-              stroke="var(--mascot-ink)"
+              stroke="var(--m-ink, var(--mascot-ink))"
               strokeWidth="2.5"
               strokeLinecap="round"
               strokeLinejoin="round"
@@ -372,7 +444,7 @@ export const CloudMascotAvatar: React.FC<Props> = ({
             /* Tiny cute thoughtful side-curl mouth */
             <path
               d="M56.5 72.2C58.8 71 61.6 71.2 63.5 72.8"
-              stroke="var(--mascot-ink)"
+              stroke="var(--m-ink, var(--mascot-ink))"
               strokeWidth="2.5"
               strokeLinecap="round"
             />
@@ -383,7 +455,7 @@ export const CloudMascotAvatar: React.FC<Props> = ({
               cy="72.5"
               rx="4.6"
               ry="3.6"
-              fill="var(--mascot-ink)"
+              fill="var(--m-ink, var(--mascot-ink))"
               className="animate-nimbus-talk"
             />
           ) : effectiveMood === 'success' ? (
@@ -391,8 +463,8 @@ export const CloudMascotAvatar: React.FC<Props> = ({
             <g>
               <path
                 d="M52.5 70.2C54.5 76.6 65.5 76.6 67.5 70.2Z"
-                fill="var(--mascot-ink)"
-                stroke="var(--mascot-ink)"
+                fill="var(--m-ink, var(--mascot-ink))"
+                stroke="var(--m-ink, var(--mascot-ink))"
                 strokeWidth="1.8"
                 strokeLinejoin="round"
               />
@@ -402,18 +474,21 @@ export const CloudMascotAvatar: React.FC<Props> = ({
             /* Adorable soft cat-cloud smile :3 */
             <path
               d="M53.5 70.5C55.2 73.6 58.2 73.6 60 71.4C61.8 73.6 64.8 73.6 66.5 70.5"
-              stroke="var(--mascot-ink)"
+              stroke="var(--m-ink, var(--mascot-ink))"
               strokeWidth="2.5"
               strokeLinecap="round"
               strokeLinejoin="round"
             />
+          )}
+          </g>
+          </>
           )}
         </g>
 
         {/* FLOATING MOOD DECORATIONS (outside main drop shadow so they stay airy) */}
 
         {/* 3 Cute Rising Thought Puffs when thinking */}
-        {isThinking && !compact && (
+        {isThinking && !compact && decorations && (
           <g>
             <circle
               cx="88"
@@ -447,7 +522,7 @@ export const CloudMascotAvatar: React.FC<Props> = ({
         )}
 
         {/* Twinkling pastel sparkles while orchestrating or celebrating */}
-        {(isOrchestrating || effectiveMood === 'success' || petted) && !compact && (
+        {(isOrchestrating || effectiveMood === 'success' || petted) && !compact && decorations && (
           <g>
             <path
               d="M20 26L21.6 30.4L26 32L21.6 33.6L20 38L18.4 33.6L14 32L18.4 30.4Z"
@@ -473,7 +548,7 @@ export const CloudMascotAvatar: React.FC<Props> = ({
         )}
 
         {/* Cute floating "?" badge when awaiting approval */}
-        {effectiveMood === 'approval' && !compact && (
+        {effectiveMood === 'approval' && !compact && decorations && (
           <g className="animate-nimbus-puff">
             <circle cx="96" cy="24" r="9.5" fill="var(--warning-tint)" stroke="var(--warning)" strokeWidth="1.4" />
             <text

@@ -5,6 +5,18 @@ import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { Composer } from './Composer';
 import { ToastStack, dismissToast, showToast as pushToast } from './Toast';
 import { removeThreadMeta, threadTitle, useThreadMeta } from '../threadMeta';
+import {
+  loadLastThreadsByBot,
+  loadSavedDrawerTab,
+  loadSavedDrawerWidth,
+  loadSavedHistoryOpen,
+  saveDrawerTab,
+  saveDrawerWidth,
+  saveHistoryOpen,
+  saveLastThreadForBot,
+  useDensity,
+} from '../layoutPrefs';
+import { SettingsPage, type SettingsSection } from './SettingsPage';
 import { BotAvatar } from './BotAvatar';
 import { botStatus } from '../lib/botStatus';
 import { useRunningThreads } from '../lib/useRunningThreads';
@@ -23,6 +35,10 @@ import {
   PanelLeft,
   Search,
   X,
+  Monitor,
+  Plug,
+  AppWindow,
+  Pencil,
 } from 'lucide-react';
 import type {
   AgentProfile,
@@ -48,8 +64,9 @@ import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { MarkdownLite } from './MarkdownLite';
 import { LiveThinkingStatus, OrchestrationCard } from './OrchestrationCard';
 import { RightInspector, type InspectorTab } from './RightInspector';
-import { AddMcpModal, NewProjectModal, SettingsModal } from './Modals';
-import { BotLibraryModal } from './BotLibraryModal';
+import { AddMcpModal, NewProjectModal } from './Modals';
+import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
+import { MascotCustomizer } from './MascotCustomizer';
 import { InstallWizardModal } from './InstallWizardModal';
 
 /** 'gemini-4-neon-high' -> 'Gemini 4 Neon High'; 'claude-sonnet-5-5-medium' -> 'Claude Sonnet 5.5 Medium'. */
@@ -161,7 +178,8 @@ export const StudioApp: React.FC = () => {
   const [optimisticUserText, setOptimisticUserText] = useState<string | null>(null);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [petIndex, setPetIndex] = useState(0);
-  const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(null);
+  const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(() => loadSavedDrawerTab());
+  const [drawerWidth, setDrawerWidth] = useState<number>(() => loadSavedDrawerWidth());
   const [creatingThread, setCreatingThread] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [panelTarget, setPanelTarget] = useState<'skills' | 'routines' | null>(null);
@@ -169,19 +187,28 @@ export const StudioApp: React.FC = () => {
   const [historyPinned, setHistoryPinned] = useState(() => {
     try { return localStorage.getItem('nimbus.historyPinned') === 'true'; } catch { return false; }
   });
-  const [historyOpen, setHistoryOpen] = useState(historyPinned);
+  const [historyOpen, setHistoryOpen] = useState(() => historyPinned || loadSavedHistoryOpen());
   const [pendingThreadIds, setPendingThreadIds] = useState<Set<string>>(new Set());
+  const [pendingRoutineIds, setPendingRoutineIds] = useState<Set<string>>(new Set());
+  const [pendingServerIds, setPendingServerIds] = useState<Set<string>>(new Set());
   const deleteTimers = useRef(new Map<string, { timer: number; toastId: string }>());
+  const routineTimers = useRef(new Map<string, { timer: number; toastId: string }>());
+  const serverTimers = useRef(new Map<string, { timer: number; toastId: string }>());
   const runningRef = useRef(isRunning);
   runningRef.current = isRunning;
   /** Threads with a turn running now, across every bot (drives each bot's status). */
   const runningThreads = useRunningThreads();
+  useDensity();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>('account');
   const [installOpen, setInstallOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [botManagerBusy, setBotManagerBusy] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [botsInitialTab, setBotsInitialTab] = useState<BotsTab>('library');
+  const [mascotPopoverBotId, setMascotPopoverBotId] = useState<string | null>(null);
+  const mascotPopoverRef = useRef<HTMLDivElement>(null);
   const [addMcpOpen, setAddMcpOpen] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -197,8 +224,63 @@ export const StudioApp: React.FC = () => {
     pushToast({ text: msg });
   };
 
+  const showActionError = (msg: string) => {
+    const lower = msg.toLowerCase();
+    if (/antigravity.*not running|launch antigravity|antigravity isn/.test(lower)) {
+      pushToast({
+        text: msg,
+        tone: 'danger',
+        durationMs: 7000,
+        action: { label: 'Open Antigravity', onClick: () => { void window.nimbus?.launchAntigravity(); } },
+      });
+      return;
+    }
+    if (/not connected|connect|session|mcp/.test(lower)) {
+      pushToast({
+        text: msg,
+        tone: 'danger',
+        durationMs: 7000,
+        action: { label: 'Reconnect', onClick: () => { void handleRegisterAntigravity(); } },
+      });
+      return;
+    }
+    pushToast({ text: msg, tone: 'danger', durationMs: 6000 });
+  };
+
+  const openSettings = (sec: SettingsSection = 'account') => {
+    setSettingsSection(sec);
+    setSettingsOpen(true);
+  };
+
+  useEffect(() => { saveHistoryOpen(historyOpen); }, [historyOpen]);
+  useEffect(() => { saveDrawerTab(drawerTab); }, [drawerTab]);
+  useEffect(() => { saveDrawerWidth(drawerWidth); }, [drawerWidth]);
+
+  useEffect(() => {
+    if (!mascotPopoverBotId) return;
+    const onDown = (e: MouseEvent) => {
+      if (mascotPopoverRef.current && !mascotPopoverRef.current.contains(e.target as Node)) {
+        setMascotPopoverBotId(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMascotPopoverBotId(null);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [mascotPopoverBotId]);
+
   useEffect(() => () => {
     for (const { timer, toastId } of deleteTimers.current.values()) { window.clearTimeout(timer); dismissToast(toastId); }
+    for (const { timer, toastId } of routineTimers.current.values()) { window.clearTimeout(timer); dismissToast(toastId); }
+    for (const { timer, toastId } of serverTimers.current.values()) { window.clearTimeout(timer); dismissToast(toastId); }
   }, []);
 
   useEffect(() => {
@@ -253,6 +335,76 @@ export const StudioApp: React.FC = () => {
   const activeBot = state?.projects.find((p) => p.id === state.activeProjectId) || state?.projects[0];
   const botThreads = (state?.threads || []).filter((t) => t.projectId === activeBot?.id);
   const activeThread = botThreads.find((t) => t.id === state?.activeThreadId) || botThreads[0];
+
+  useEffect(() => {
+    if (activeBot?.id && activeThread?.id) {
+      saveLastThreadForBot(activeBot.id, activeThread.id);
+    }
+  }, [activeBot?.id, activeThread?.id]);
+
+  const scheduleRemoveRoutine = (id: string) => {
+    if (routineTimers.current.has(id)) return;
+    const target = (state?.routines || []).find((r) => r.id === id);
+    setPendingRoutineIds((ids) => new Set(ids).add(id));
+    const restore = () => setPendingRoutineIds((ids) => { const next = new Set(ids); next.delete(id); return next; });
+    const toastId = pushToast({
+      text: `Deleted routine${target ? ` “${target.name}”` : ''}`,
+      durationMs: 6000,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          const pending = routineTimers.current.get(id);
+          if (!pending) return;
+          window.clearTimeout(pending.timer);
+          routineTimers.current.delete(id);
+          restore();
+        },
+      },
+    });
+    const timer = window.setTimeout(async () => {
+      routineTimers.current.delete(id);
+      dismissToast(toastId);
+      try {
+        await window.nimbus?.removeRoutine(id);
+      } catch {
+        restore();
+        showActionError('Could not delete routine. Try again.');
+      }
+    }, 6000);
+    routineTimers.current.set(id, { timer, toastId });
+  };
+
+  const scheduleRemoveServer = (id: string) => {
+    if (serverTimers.current.has(id)) return;
+    const target = mcp?.servers.find((s) => s.id === id);
+    setPendingServerIds((ids) => new Set(ids).add(id));
+    const restore = () => setPendingServerIds((ids) => { const next = new Set(ids); next.delete(id); return next; });
+    const toastId = pushToast({
+      text: `Removed MCP server${target ? ` “${target.name}”` : ''}`,
+      durationMs: 6000,
+      action: {
+        label: 'Undo',
+        onClick: () => {
+          const pending = serverTimers.current.get(id);
+          if (!pending) return;
+          window.clearTimeout(pending.timer);
+          serverTimers.current.delete(id);
+          restore();
+        },
+      },
+    });
+    const timer = window.setTimeout(async () => {
+      serverTimers.current.delete(id);
+      dismissToast(toastId);
+      try {
+        await window.nimbus?.removeMcpServer(id);
+      } catch {
+        restore();
+        showActionError('Could not remove MCP server. Try again.');
+      }
+    }, 6000);
+    serverTimers.current.set(id, { timer, toastId });
+  };
 
   const closeHistory = () => { setHistoryOpen(false); historyToggleRef.current?.focus(); };
   const openHistory = () => {
@@ -394,10 +546,20 @@ export const StudioApp: React.FC = () => {
         source: 'studio',
       });
       if (!result.ok) throw new Error(result.error || 'The reply failed');
-    } catch {
+    } catch (err: any) {
       if (!customText) setPromptInput((current) => current || rawText);
       setPendingFiles((current) => [...pendingFiles, ...current]);
-      showToast('Could not complete the reply. Your attachments are kept so you can try again.');
+      const detail = err?.message || 'Could not complete the reply.';
+      if (/antigravity/i.test(detail)) {
+        showActionError(detail);
+      } else {
+        pushToast({
+          text: detail,
+          tone: 'danger',
+          durationMs: 7000,
+          action: { label: 'Retry', onClick: () => { void sendPrompt(rawText); } },
+        });
+      }
     } finally {
       runningRef.current = false;
       setIsRunning(false);
@@ -466,6 +628,7 @@ export const StudioApp: React.FC = () => {
       setState(await window.nimbus.setActive(bot.id));
     } })),
     { id: 'theme', label: 'Change theme', detail: 'System / Light / Dark', run: () => { themePickerRef.current?.querySelector<HTMLButtonElement>('[data-theme-trigger]')?.click(); } },
+    { id: 'mascot', label: 'Customize mascot', detail: activeBot.name, run: () => { setMascotPopoverBotId(activeBot.id); } },
     { id: 'skills', label: 'Open Skills', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('skills'); } },
     { id: 'routines', label: 'Open Routines', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('routines'); } },
     { id: 'mcp', label: 'Open MCP', detail: 'Panel', run: () => openPanel('mcp') },
@@ -540,30 +703,76 @@ export const StudioApp: React.FC = () => {
 
         <div role="separator" aria-label="Chat actions and bots" className="my-2 w-6 border-t border-hairline" />
 
-        {/* Bot switcher tiles + Manage bots button */}
-        <nav aria-label="Bots" className="flex flex-col items-center gap-1.5 w-full">
+        {/* Bot switcher tiles + Bots button */}
+        <nav aria-label="Bots" className="flex flex-col items-center gap-3 w-full py-1">
           {state.projects.map((bot) => {
             const active = bot.id === activeBot.id;
             const st = botStatus(bot.id, state.threads, runningThreads);
+            const popoverOpen = mascotPopoverBotId === bot.id;
             return (
-              <button
+              <div
                 key={bot.id}
-                type="button"
-                onClick={() => {
-                  window.nimbus?.setActive(bot.id, st.status === 'waiting' && st.threadId ? st.threadId : undefined);
-                }}
-                title={`${bot.name} · ${st.label}`}
-                aria-label={`${bot.name}, ${st.label}`}
-                aria-current={active ? 'true' : undefined}
-                className={`relative rounded-2xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${active ? 'scale-105' : 'opacity-85 hover:opacity-100 hover:scale-105'}`}
+                ref={popoverOpen ? mascotPopoverRef : undefined}
+                className="group/bot relative flex items-center justify-center"
               >
-                <BotAvatar accent={bot.accent} status={st.status} active={active} />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lastThreadId = loadLastThreadsByBot()[bot.id];
+                    const nextThreadId = st.status === 'waiting' && st.threadId ? st.threadId : lastThreadId;
+                    window.nimbus?.setActive(bot.id, nextThreadId);
+                  }}
+                  title={`${bot.name} · ${st.label}`}
+                  aria-label={`${bot.name}, ${st.label}`}
+                  aria-current={active ? 'true' : undefined}
+                  style={active ? ({ '--bot-ring': bot.accent || 'var(--accent)' } as React.CSSProperties) : undefined}
+                  className={`relative flex leading-none rounded-2xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                    active ? 'nimbus-active-bot-ring' : 'hover:bg-hover'
+                  }`}
+                >
+                  <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} active={active} ring={false} />
+                </button>
+
+                {active && (
+                  <button
+                    type="button"
+                    aria-label={`Customize ${bot.name} mascot`}
+                    title="Customize mascot"
+                    aria-haspopup="dialog"
+                    aria-expanded={popoverOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMascotPopoverBotId((cur) => (cur === bot.id ? null : bot.id));
+                    }}
+                    className={`absolute -bottom-1.5 -right-1.5 z-20 flex h-5 w-5 items-center justify-center rounded-full border-[0.8px] shadow-sm transition-[background-color,color,border-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:-translate-y-px hover:-translate-y-px cursor-pointer ${
+                      popoverOpen
+                        ? 'border-accent bg-accent text-on-accent'
+                        : 'border-hairline bg-surface text-fg hover:border-accent hover:bg-accent hover:text-on-accent focus-visible:border-accent focus-visible:bg-accent focus-visible:text-on-accent'
+                    }`}
+                  >
+                    <Pencil className="h-3 w-3 stroke-[1.75]" aria-hidden />
+                  </button>
+                )}
+
+                {popoverOpen && (
+                  <div className="nimbus-rollout absolute left-full top-0 ml-3 z-50">
+                    <MascotCustomizer
+                      botId={bot.id}
+                      bots={state.projects.map((p) => ({ id: p.id, name: p.name }))}
+                      showBotPicker={false}
+                      onClose={() => setMascotPopoverBotId(null)}
+                    />
+                  </div>
+                )}
+              </div>
             );
           })}
           <button
             type="button"
-            onClick={() => setLibraryOpen(true)}
+            onClick={() => {
+              setBotsInitialTab('library');
+              setLibraryOpen(true);
+            }}
             title="Bots: add or manage"
             aria-label="Bots: add or manage"
             className="w-9 h-9 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
@@ -843,7 +1052,16 @@ export const StudioApp: React.FC = () => {
                       <span className="inline-block ml-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
                     </div>
                   )}
-                  {liveTrace && <OrchestrationCard trace={liveTrace} live />}
+                  {liveTrace && (
+                    <OrchestrationCard
+                      trace={liveTrace}
+                      live
+                      startedAt={runStartedAt}
+                      onStop={() => {
+                        window.nimbus?.cancelRun().catch(() => showActionError('Could not stop the reply.'));
+                      }}
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -882,28 +1100,60 @@ export const StudioApp: React.FC = () => {
                     />
                   </div>
                 </div>
-                <h1 className="mt-4 text-[28px] font-[525] tracking-tight text-fg">Hey, I&apos;m {botShortName}</h1>
-                <p className="mt-2 text-[14px] text-fg-muted max-w-sm leading-relaxed">
+                <h1 className="mt-4 text-2xl font-semibold tracking-tight text-fg">
+                  {new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening'}. What should {botShortName} do?
+                </h1>
+                <p className="mt-2 text-sm text-fg-muted max-w-md leading-relaxed">
                   {activeBot.description ||
                     `Drop a file or ask anything. I handle your ${isMac ? 'Mac' : 'computer'} and connected apps.`}
                 </p>
 
-                {/* Lightweight starter chips */}
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-4 max-w-md">
+                {/* Suggestion cards with icons (V1) */}
+                <div className="grid w-full max-w-xl grid-cols-1 gap-2 pt-5 sm:grid-cols-2">
                   {[
-                    { label: 'See what’s on my screen', prompt: 'Take a quick look at my screen and summarize what I have open.' },
-                    { label: 'Check connected apps', prompt: 'What Google & MCP integrations are connected right now?' },
-                    { label: 'Organize my open apps', prompt: 'List my running apps and open windows.' },
-                  ].map((chip) => (
-                    <button
-                      key={chip.label}
-                      type="button"
-                      onClick={() => sendPrompt(chip.prompt)}
-                      className="h-10 inline-flex items-center rounded-full border-[0.8px] border-hairline bg-transparent px-4 text-[14px] font-medium text-fg-muted transition-[background-color,border-color,color,transform] duration-150 hover:bg-hover hover:border-fg-faint hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:text-fg active:scale-[0.97] active:bg-subtle"
-                    >
-                      {chip.label}
-                    </button>
-                  ))}
+                    {
+                      label: 'See what’s on my screen',
+                      sub: 'Summarize open windows and tabs',
+                      prompt: 'Take a quick look at my screen and summarize what I have open.',
+                      Icon: Monitor,
+                    },
+                    {
+                      label: 'Check connected apps',
+                      sub: 'See your Google & MCP tools',
+                      prompt: 'What Google & MCP integrations are connected right now?',
+                      Icon: Plug,
+                    },
+                    {
+                      label: 'Organize my open apps',
+                      sub: 'List running apps and windows',
+                      prompt: 'List my running apps and open windows.',
+                      Icon: AppWindow,
+                    },
+                    {
+                      label: 'Summarize a file',
+                      sub: 'Drop any PDF, doc, or sheet here',
+                      prompt: 'Help me summarize a document on my Desktop.',
+                      Icon: FileText,
+                    },
+                  ].map((card) => {
+                    const Icon = card.Icon;
+                    return (
+                      <button
+                        key={card.label}
+                        type="button"
+                        onClick={() => sendPrompt(card.prompt)}
+                        className="flex items-start gap-3 rounded-2xl border border-hairline bg-surface p-3 text-left transition hover:bg-hover hover:border-fg-faint/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-[0.98] cursor-pointer"
+                      >
+                        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-raised text-accent-text">
+                          <Icon className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium text-fg truncate">{card.label}</span>
+                          <span className="block text-xs text-fg-muted truncate">{card.sub}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -950,13 +1200,15 @@ export const StudioApp: React.FC = () => {
           onTabChange={setDrawerTab}
           onClose={() => setDrawerTab(null)}
           platform={platform}
+          width={drawerWidth}
+          onWidthChange={setDrawerWidth}
           agents={agents}
           cliAgents={cliAgents}
           gateway={gateway}
-          routines={state.routines || []}
+          routines={(state.routines || []).filter((r) => !pendingRoutineIds.has(r.id))}
           activeThreadId={activeThread?.id}
           mascotState={mascotState}
-          mcp={mcp}
+          mcp={{ ...mcp, servers: mcp.servers.filter((s) => !pendingServerIds.has(s.id)) }}
           antigravity={antigravity}
           project={activeBot}
           activeModelTier={state.settings.model}
@@ -974,7 +1226,7 @@ export const StudioApp: React.FC = () => {
             await window.nimbus?.reconnectMcpServer(id);
           }}
           onRemoveServer={async (id) => {
-            await window.nimbus?.removeMcpServer(id);
+            scheduleRemoveServer(id);
           }}
           onCallTool={(serverId, toolName, args) => window.nimbus!.callMcpTool(serverId, toolName, args)}
           onUpdateProject={async (patch) => {
@@ -993,7 +1245,7 @@ export const StudioApp: React.FC = () => {
             await window.nimbus?.runRoutine(id);
           }}
           onRemoveRoutine={async (id) => {
-            await window.nimbus?.removeRoutine(id);
+            scheduleRemoveRoutine(id);
           }}
         />
         </div>
@@ -1011,21 +1263,73 @@ export const StudioApp: React.FC = () => {
         onError={showToast}
       />
       <ToastStack />
-      {/* Sheets */}
-      <SettingsModal
+      {/* Unified Settings Page (U6) */}
+      <SettingsPage
         open={settingsOpen}
+        initialSection={settingsSection}
         onClose={() => setSettingsOpen(false)}
+        platform={platform}
         settings={state.settings}
         modelCatalog={modelCatalog}
         antigravity={antigravity}
-        onSave={async (patch) => {
+        install={installStatus}
+        permissions={permissions}
+        projects={state.projects}
+        activeProject={activeBot}
+        mcp={{ ...mcp, servers: mcp.servers.filter((s) => !pendingServerIds.has(s.id)) }}
+        routines={(state.routines || []).filter((r) => !pendingRoutineIds.has(r.id))}
+        hasSentMessage={state.threads.some((t) => t.messages.length > 0)}
+        onSaveSettings={async (patch) => {
           await window.nimbus?.updateSettings(patch);
           showToast('Saved');
         }}
         onRegisterAntigravity={handleRegisterAntigravity}
+        onLaunchAntigravity={async () => {
+          await window.nimbus?.launchAntigravity();
+        }}
+        onOpenOnboarding={() => setInstallOpen(true)}
+        onOpenBotLibrary={() => {
+          setBotsInitialTab('library');
+          setLibraryOpen(true);
+        }}
+        onOpenBotMascot={() => {
+          setBotsInitialTab('mascot');
+          setLibraryOpen(true);
+        }}
+        onConfigureBot={async (botId) => {
+          await switchBot(botId);
+          openPanel('brain');
+        }}
+        onOpenAddMcp={() => setAddMcpOpen(true)}
+        onImportMcp={handleImportMcp}
+        onToggleServer={async (id, en) => {
+          await window.nimbus?.toggleMcpServer(id, en);
+        }}
+        onReconnectServer={async (id) => {
+          await window.nimbus?.reconnectMcpServer(id);
+          showToast('Reconnected');
+        }}
+        onRemoveServer={scheduleRemoveServer}
+        onUpdateProject={async (patch) => {
+          await window.nimbus?.updateProject(activeBot.id, patch);
+          showToast('Updated');
+        }}
+        onCreateRoutine={async (payload) => {
+          await window.nimbus?.createRoutine({ ...payload, projectId: activeBot.id });
+          showToast('Routine saved');
+        }}
+        onToggleRoutine={async (id, enabled) => {
+          await window.nimbus?.updateRoutine(id, { enabled });
+        }}
+        onRunRoutine={async (id) => {
+          showToast('Running routine…');
+          await window.nimbus?.runRoutine(id);
+        }}
+        onRemoveRoutine={scheduleRemoveRoutine}
       />
       <BotLibraryModal
         open={libraryOpen}
+        initialTab={botsInitialTab}
         onClose={() => setLibraryOpen(false)}
         onScratch={() => setNewProjectOpen(true)}
         onAdd={async (templateId) => {
@@ -1035,6 +1339,15 @@ export const StudioApp: React.FC = () => {
           showToast(`Added ${res.project.name}. Try the first request below.`);
           setTimeout(() => composerRef.current?.focus(), 60);
         }}
+        renderMascot={() => (
+          <div className="flex justify-center">
+            <MascotCustomizer
+              botId={activeBot.id}
+              bots={state.projects.map((p) => ({ id: p.id, name: p.name }))}
+              className="shadow-none"
+            />
+          </div>
+        )}
         renderManage={(openLibrary) => (
           <div>
             <ul className="max-h-[54vh] space-y-1.5 overflow-y-auto pr-0.5">
@@ -1114,6 +1427,14 @@ export const StudioApp: React.FC = () => {
         permissions={permissions}
         hotkeyStatus={hotkeyStatus}
         antigravity={antigravity}
+        onAddBotTemplate={async (templateId) => {
+          const res = await window.nimbus?.addBotFromTemplate(templateId);
+          if (!res) return;
+          showToast(`Added ${res.project.name}`);
+        }}
+        onTryPrompt={(prompt) => {
+          void sendPrompt(prompt);
+        }}
         onInstallApp={async () => {
           if (!window.nimbus) return;
           const res = await window.nimbus.installNativeApp();

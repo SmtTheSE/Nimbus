@@ -66,6 +66,9 @@ interface Props {
   activeThreadId?: string;
   /** Host OS platform (e.g. 'darwin', 'win32', 'linux') for titlebar caption clearance. */
   platform?: string;
+  /** Resizable drawer width (300–560px). */
+  width?: number;
+  onWidthChange?: (width: number) => void;
 }
 
 export const RightInspector: React.FC<Props> = ({
@@ -96,9 +99,28 @@ export const RightInspector: React.FC<Props> = ({
   onRemoveRoutine,
   activeThreadId,
   platform,
+  width = 372,
+  onWidthChange,
 }) => {
   const isMac = (platform || window.nimbus?.platform || '') === 'darwin';
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!onWidthChange) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = width;
+    const onMove = (ev: PointerEvent) => {
+      const next = Math.min(560, Math.max(300, Math.round(startW + (startX - ev.clientX))));
+      onWidthChange(next);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   useEffect(() => {
     tabRefs.current[activeTab]?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
@@ -195,7 +217,26 @@ export const RightInspector: React.FC<Props> = ({
   const allTools = mcp.servers.flatMap((s) => s.tools || []);
 
   return (
-    <aside className="w-[372px] shrink-0 border-l border-hairline bg-rail flex flex-col h-full min-h-0 overflow-hidden">
+    <>
+      <div
+        aria-hidden
+        onClick={onClose}
+        className="fixed inset-0 z-30 bg-fg/20 backdrop-blur-[1px] min-[900px]:hidden"
+      />
+      <aside
+        style={{ width }}
+        className="relative shrink-0 border-l border-hairline bg-rail flex flex-col h-full min-h-0 overflow-hidden max-[899px]:fixed max-[899px]:inset-y-0 max-[899px]:right-0 max-[899px]:z-40 max-[899px]:max-w-[92vw] max-[899px]:shadow-2xl"
+      >
+        {onWidthChange && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize inspector panel"
+            title="Drag to resize panel"
+            onPointerDown={startResize}
+            className="hidden min-[900px]:block absolute left-0 inset-y-0 z-20 w-1.5 cursor-col-resize hover:bg-accent/40 active:bg-accent/60 transition-colors"
+          />
+        )}
       {/* Title strip: the same height as the window buttons. On Windows/Linux the right padding is the buttons'
           real width (Window Controls Overlay env vars), never less than 150px, so nothing slides under them. */}
       <div
@@ -967,5 +1008,6 @@ export const RightInspector: React.FC<Props> = ({
         )}
       </div>
     </aside>
+    </>
   );
 };

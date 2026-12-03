@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Sparkles } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Sparkles, Square } from 'lucide-react';
 import type { ChecklistItem, ChecklistStatus, MascotMood, OrchestrationTrace, TraceStep } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 
@@ -226,17 +226,27 @@ const JobChecklist: React.FC<{ items: ChecklistItem[]; live?: boolean }> = ({ it
   );
 };
 
-const StepRow: React.FC<{ step: TraceStep }> = ({ step }) => {
+const StepRow: React.FC<{ step: TraceStep; defaultOpen?: boolean }> = ({ step, defaultOpen = false }) => {
+  const [open, setOpen] = useState(defaultOpen);
   const isRunning = step.status === 'running';
   const isDone = step.status === 'done';
   const dur = formatDuration(step.durationMs);
+  const hasOutput = Boolean(step.outputPreview);
 
   return (
-    <div className="rounded-xl bg-surface border border-hairline px-3 py-2 text-xs space-y-1.5 transition">
-      <div className="flex items-center justify-between gap-2">
+    <div className="rounded-xl bg-surface border border-hairline text-xs transition overflow-hidden">
+      <button
+        type="button"
+        disabled={!hasOutput}
+        onClick={() => hasOutput && setOpen((v) => !v)}
+        aria-expanded={hasOutput ? open : undefined}
+        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition ${
+          hasOutput ? 'hover:bg-hover cursor-pointer' : 'cursor-default'
+        }`}
+      >
         <div className="flex items-center gap-2 min-w-0">
           <span
-            className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full ${
+            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
               isDone
                 ? 'bg-success-tint text-success-text'
                 : isRunning
@@ -245,19 +255,20 @@ const StepRow: React.FC<{ step: TraceStep }> = ({ step }) => {
             }`}
           >
             {isDone ? (
-              <Check className="w-2.5 h-2.5 stroke-[2.75]" />
+              <Check className="w-3 h-3 stroke-[2.25]" />
             ) : (
               <span className={`h-1.5 w-1.5 rounded-full ${isRunning ? 'bg-accent animate-pulse' : 'bg-danger'}`} />
             )}
           </span>
           <span className="font-medium text-fg truncate">{humanizeToolAction(step.toolName, isRunning)}</span>
         </div>
-        <span className="text-[11px] tabular-nums text-fg-faint shrink-0">
-          {isRunning ? 'Working…' : dur || (isDone ? 'Done' : 'Issue')}
+        <span className="inline-flex items-center gap-1 text-xs tabular-nums text-fg-muted shrink-0">
+          <span>{isRunning ? 'Working…' : dur || (isDone ? 'Done' : 'Issue')}</span>
+          {hasOutput && (open ? <ChevronDown className="w-3.5 h-3.5 stroke-[1.75]" /> : <ChevronRight className="w-3.5 h-3.5 stroke-[1.75]" />)}
         </span>
-      </div>
-      {step.outputPreview && (
-        <pre className="max-h-28 overflow-auto rounded-lg bg-raised px-2.5 py-1.5 font-mono text-[10.5px] text-fg-muted leading-relaxed">
+      </button>
+      {hasOutput && open && (
+        <pre className="max-h-36 overflow-auto border-t border-hairline bg-raised px-3 py-2 font-mono text-xs text-fg-muted leading-relaxed whitespace-pre-wrap break-words">
           {step.outputPreview}
         </pre>
       )}
@@ -266,17 +277,31 @@ const StepRow: React.FC<{ step: TraceStep }> = ({ step }) => {
 };
 
 /**
- * Human-first activity indicator:
+ * Live & completed activity indicator:
+ * - While running (`live`): shows steps live in the reply box, each collapsible, with elapsed time and Stop.
+ * - When finished: folds into a "Show steps (n)" toggle.
  * - A long job shows its sleek checklist + progress bar.
- * - Hidden on a plain reply (no checklist, no steps) so the chat feels like talking to a person.
- * - Quiet expandable pill ("Handled N actions") on tool-using turns, with humanized step labels.
- * - Renders desktop screenshots inline cleanly.
  */
-export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boolean }> = ({ trace, live }) => {
+export const OrchestrationCard: React.FC<{
+  trace: OrchestrationTrace;
+  live?: boolean;
+  startedAt?: number;
+  onStop?: () => void;
+}> = ({ trace, live, startedAt, onStop }) => {
   const [expanded, setExpanded] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const items = trace.checklist || [];
   const hasSteps = trace.steps.length > 0;
   const hasShots = Boolean(trace.screenshots && trace.screenshots.length > 0);
+
+  useEffect(() => {
+    if (!live) return;
+    const origin = startedAt || Date.now();
+    const tick = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - origin) / 1000)));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [live, startedAt]);
 
   if (items.length > 0) {
     return (
@@ -291,31 +316,49 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
 
   const totalDur = formatDuration(trace.qc?.durationMs);
   const runningStep = [...trace.steps].reverse().find((s) => s.status === 'running');
+  const elapsedLabel = formatElapsed(elapsedSec);
+  const showStepsList = live ? hasSteps : expanded && hasSteps;
 
   return (
     <div className="mt-2.5 space-y-2">
-      {hasSteps && (
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface hover:bg-hover px-2.5 py-1 text-[11.5px] font-medium text-fg-muted hover:text-fg shadow-2xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
-        >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              live || runningStep ? 'bg-accent animate-pulse' : 'bg-success'
-            }`}
-          />
-          <span>
-            {live && runningStep
-              ? humanizeToolAction(runningStep.toolName, true)
-              : `Handled ${trace.steps.length} action${trace.steps.length === 1 ? '' : 's'}`}
-          </span>
-          {!live && totalDur && <span className="text-fg-faint font-normal tabular-nums">· {totalDur}</span>}
-          {expanded ? <ChevronDown className="w-3 h-3 text-fg-faint" /> : <ChevronRight className="w-3 h-3 text-fg-faint" />}
-        </button>
+      {live ? (
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-raised px-3 py-2">
+          <div className="flex min-w-0 items-center gap-2 text-xs">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-accent animate-pulse" />
+            <span className="truncate font-medium text-fg">
+              {runningStep ? humanizeToolAction(runningStep.toolName, true) : 'Working…'}
+            </span>
+            {elapsedLabel && (
+              <span className="shrink-0 font-mono text-xs tabular-nums text-fg-muted">{elapsedLabel}</span>
+            )}
+          </div>
+          {onStop && (
+            <button
+              type="button"
+              onClick={onStop}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-danger-tint px-2.5 py-1 text-xs font-semibold text-danger-text hover:opacity-90 transition cursor-pointer"
+            >
+              <Square className="h-3 w-3 fill-current" /> Stop
+            </button>
+          )}
+        </div>
+      ) : (
+        hasSteps && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-expanded={expanded}
+            className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface hover:bg-hover px-3 py-1 text-xs font-medium text-fg-muted hover:text-fg shadow-2xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-success" />
+            <span>{expanded ? `Hide steps (${trace.steps.length})` : `Show steps (${trace.steps.length})`}</span>
+            {totalDur && <span className="text-fg-muted font-normal tabular-nums">· {totalDur}</span>}
+            {expanded ? <ChevronDown className="w-3.5 h-3.5 stroke-[1.75]" /> : <ChevronRight className="w-3.5 h-3.5 stroke-[1.75]" />}
+          </button>
+        )
       )}
 
-      {expanded && hasSteps && (
+      {showStepsList && (
         <div className="rounded-2xl border border-hairline bg-rail p-2 space-y-1.5 animate-nimbus-msg-in">
           {trace.steps.map((step) => (
             <StepRow key={step.id} step={step} />

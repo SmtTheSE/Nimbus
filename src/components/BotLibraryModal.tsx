@@ -26,7 +26,7 @@ export function scopeWords(t: Pick<BotTemplate, 'scope'>): string[] {
   return words;
 }
 
-type BotsTab = 'library' | 'manage';
+export type BotsTab = 'library' | 'manage' | 'mascot';
 
 interface Props {
   open: boolean;
@@ -36,46 +36,50 @@ interface Props {
   onScratch: () => void;
   /** Optional Manage tab body; receives a callback to switch back to Library / Add. */
   renderManage?: (openLibrary: () => void) => React.ReactNode;
+  /** Optional Mascot customizer tab body. */
+  renderMascot?: () => React.ReactNode;
   initialTab?: BotsTab;
 }
 
-/** The unified Bots dialog: pick a ready-made bot from the library, or manage existing bots. */
+/** The unified Bots dialog: pick a ready-made bot, manage existing bots, or customize mascots. */
 export function BotLibraryModal({
   open,
   onClose,
   onAdd,
   onScratch,
   renderManage,
+  renderMascot,
   initialTab = 'library',
 }: Props) {
   const { ref, handleBackdropClick, handleCancel, handleKeyDown } = useModalRef(open, onClose);
   const [adding, setAdding] = useState<string | null>(null);
   const [tab, setTab] = useState<BotsTab>(initialTab);
-  const tabRefs = useRef<Record<BotsTab, HTMLButtonElement | null>>({ library: null, manage: null });
+  const tabRefs = useRef<Record<BotsTab, HTMLButtonElement | null>>({ library: null, manage: null, mascot: null });
   const baseId = useId();
 
   useEffect(() => {
     if (open) setTab(initialTab);
   }, [open, initialTab]);
 
-  const hasManage = Boolean(renderManage);
   const tabs: { id: BotsTab; label: string }[] = [
-    { id: 'library', label: 'Library / Add' },
-    { id: 'manage', label: 'Manage' },
+    { id: 'library', label: 'Library' },
+    ...(renderManage ? [{ id: 'manage' as const, label: 'Manage' }] : []),
+    ...(renderMascot ? [{ id: 'mascot' as const, label: 'Mascot' }] : []),
   ];
+  const hasTabs = tabs.length > 1;
 
   const onTabKeyDown = (e: React.KeyboardEvent) => {
-    if (!hasManage) return;
+    if (!hasTabs) return;
+    const idx = tabs.findIndex((t) => t.id === tab);
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
       e.preventDefault();
-      const next: BotsTab =
+      const nextIdx =
         e.key === 'Home'
-          ? 'library'
+          ? 0
           : e.key === 'End'
-            ? 'manage'
-            : tab === 'library'
-              ? 'manage'
-              : 'library';
+            ? tabs.length - 1
+            : (idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      const next = tabs[nextIdx].id;
       setTab(next);
       tabRefs.current[next]?.focus();
     }
@@ -95,12 +99,18 @@ export function BotLibraryModal({
         <div className="mb-4 flex items-start justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-[15px] font-semibold text-fg">
-              {tab === 'manage' ? 'Manage bots' : 'Pick a bot, give it a job'}
+              {tab === 'manage'
+                ? 'Manage bots'
+                : tab === 'mascot'
+                  ? 'Customize mascot'
+                  : 'Pick a bot, give it a job'}
             </h2>
             <p className="text-xs text-fg-muted">
               {tab === 'manage'
                 ? 'Choose a bot to edit its instructions, knowledge, and settings.'
-                : 'Each bot comes with its role, the access its job needs, and routines you can switch on later. Anything outside its job, it asks first.'}
+                : tab === 'mascot'
+                  ? 'Pick a shape, colour, name, or custom image for any bot.'
+                  : 'Each bot comes with its role, the access its job needs, and routines you can switch on later. Anything outside its job, it asks first.'}
             </p>
           </div>
           <button
@@ -113,7 +123,7 @@ export function BotLibraryModal({
           </button>
         </div>
 
-        {hasManage && (
+        {hasTabs && (
           <div
             role="tablist"
             aria-label="Bots sections"
@@ -149,8 +159,8 @@ export function BotLibraryModal({
         {tab === 'library' && (
           <div
             id={`${baseId}-panel-library`}
-            role={hasManage ? 'tabpanel' : undefined}
-            aria-labelledby={hasManage ? `${baseId}-tab-library` : undefined}
+            role={hasTabs ? 'tabpanel' : undefined}
+            aria-labelledby={hasTabs ? `${baseId}-tab-library` : undefined}
           >
             <div className="grid max-h-[58vh] grid-cols-1 gap-2.5 overflow-y-auto pr-0.5 sm:grid-cols-2">
               {BOT_TEMPLATES.map((t) => (
@@ -216,13 +226,24 @@ export function BotLibraryModal({
           </div>
         )}
 
-        {hasManage && tab === 'manage' && (
+        {renderManage && tab === 'manage' && (
           <div
             id={`${baseId}-panel-manage`}
             role="tabpanel"
             aria-labelledby={`${baseId}-tab-manage`}
           >
-            {renderManage?.(() => setTab('library'))}
+            {renderManage(() => setTab('library'))}
+          </div>
+        )}
+
+        {renderMascot && tab === 'mascot' && (
+          <div
+            id={`${baseId}-panel-mascot`}
+            role="tabpanel"
+            aria-labelledby={`${baseId}-tab-mascot`}
+            className="max-h-[62vh] overflow-y-auto py-1"
+          >
+            {renderMascot()}
           </div>
         )}
       </div>

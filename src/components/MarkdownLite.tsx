@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Copy, Check, RotateCcw, ThumbsUp, ThumbsDown } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Copy, Check, RotateCcw, ThumbsUp, ThumbsDown, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react';
 
 const openLink = (e: React.MouseEvent, url: string) => {
   e.preventDefault();
@@ -55,8 +55,15 @@ function renderInline(text: string): React.ReactNode[] {
   });
 }
 
+const COLLAPSE_LINES = 20;
+
 const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => {
   const [copied, setCopied] = useState(false);
+  const lines = code.split('\n');
+  const isLong = lines.length > COLLAPSE_LINES;
+  const [expanded, setExpanded] = useState(false);
+  const shownCode = isLong && !expanded ? lines.slice(0, COLLAPSE_LINES).join('\n') : code;
+
   const copy = () => {
     navigator.clipboard.writeText(code).catch(() => {});
     setCopied(true);
@@ -64,20 +71,32 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
   };
   return (
     <div className="my-3 overflow-hidden rounded-2xl border border-hairline bg-canvas">
-      <div className="flex items-center justify-between border-b border-hairline bg-raised px-3.5 py-1.5 text-[11px] text-fg-muted">
+      <div className="flex items-center justify-between border-b border-hairline bg-raised px-3.5 py-1.5 text-xs text-fg-muted">
         <span className="font-mono uppercase tracking-wider">{lang || 'text'}</span>
         <button
           type="button"
           onClick={copy}
           className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
         >
-          {copied ? <Check className="w-3 h-3 text-success-text" /> : <Copy className="w-3 h-3" />}
+          {copied ? <Check className="w-3.5 h-3.5 stroke-[1.75] text-success-text" /> : <Copy className="w-3.5 h-3.5 stroke-[1.75]" />}
           <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
       </div>
       <pre className="overflow-x-auto p-3.5 font-mono text-[13px] leading-relaxed text-fg">
-        <code>{code}</code>
+        <code>{shownCode}</code>
       </pre>
+      {isLong && (
+        <div className="border-t border-hairline bg-raised px-3.5 py-1.5">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-accent-text hover:bg-hover transition cursor-pointer"
+          >
+            {expanded ? <ChevronUp className="h-3.5 w-3.5 stroke-[1.75]" /> : <ChevronDown className="h-3.5 w-3.5 stroke-[1.75]" />}
+            <span>{expanded ? 'Show less' : `Show more (${lines.length - COLLAPSE_LINES} more lines)`}</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };
@@ -247,8 +266,38 @@ function renderProseLines(prose: string, keyPrefix: string): React.ReactNode[] {
   return out;
 }
 
+function extractPreviewLinks(content: string): { url: string; host: string; isImage: boolean }[] {
+  const matches = content.match(/https?:\/\/[^\s<>()"'\]]+/g);
+  if (!matches) return [];
+  const seen = new Set<string>();
+  const out: { url: string; host: string; isImage: boolean }[] = [];
+  for (const raw of matches) {
+    const clean = raw.replace(/[.,;:!?)]+$/, '');
+    if (seen.has(clean)) continue;
+    seen.add(clean);
+    try {
+      const u = new URL(clean);
+      const isImage = /\.(png|jpe?g|gif|webp|svg)$/i.test(u.pathname);
+      out.push({ url: clean, host: u.hostname.replace(/^www\./, ''), isImage });
+    } catch {
+      // ignore invalid URLs
+    }
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
 export const MarkdownLite: React.FC<{ content: string }> = ({ content }) => {
-  const segments = content.split(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g);
+  const [expandedLong, setExpandedLong] = useState(false);
+  const allLines = useMemo(() => content.split('\n'), [content]);
+  const hasCodeFence = content.includes('```');
+  const isVeryLongProse = !hasCodeFence && allLines.length > COLLAPSE_LINES + 4;
+  const visibleContent = isVeryLongProse && !expandedLong ? allLines.slice(0, COLLAPSE_LINES).join('\n') : content;
+  const links = useMemo(() => extractPreviewLinks(content), [content]);
+  const imageLinks = links.filter((l) => l.isImage);
+  const webLinks = links.filter((l) => !l.isImage);
+
+  const segments = visibleContent.split(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g);
   const blocks: React.ReactNode[] = [];
 
   for (let i = 0; i < segments.length; i += 3) {
@@ -265,7 +314,51 @@ export const MarkdownLite: React.FC<{ content: string }> = ({ content }) => {
     }
   }
 
-  return <div className="text-[15px] text-fg">{blocks}</div>;
+  return (
+    <div className="text-[14px] text-fg space-y-2">
+      <div>{blocks}</div>
+      {isVeryLongProse && (
+        <button
+          type="button"
+          onClick={() => setExpandedLong((v) => !v)}
+          className="inline-flex items-center gap-1 rounded-full border border-hairline bg-raised px-3 py-1 text-xs font-medium text-accent-text hover:bg-hover transition cursor-pointer"
+        >
+          {expandedLong ? <ChevronUp className="h-3.5 w-3.5 stroke-[1.75]" /> : <ChevronDown className="h-3.5 w-3.5 stroke-[1.75]" />}
+          <span>{expandedLong ? 'Show less' : `Show more (${allLines.length - COLLAPSE_LINES} more lines)`}</span>
+        </button>
+      )}
+      {imageLinks.length > 0 && (
+        <div className="flex flex-wrap gap-2 pt-1">
+          {imageLinks.map((img) => (
+            <button
+              key={img.url}
+              type="button"
+              onClick={(e) => openLink(e, img.url)}
+              className="overflow-hidden rounded-xl border border-hairline bg-raised hover:opacity-90 transition cursor-pointer"
+            >
+              <img src={img.url} alt={img.host} className="h-24 max-w-[180px] object-cover" loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+      {webLinks.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-1">
+          {webLinks.map((link) => (
+            <a
+              key={link.url}
+              href={link.url}
+              title={link.url}
+              onClick={(e) => openLink(e, link.url)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-raised px-2.5 py-1 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg transition"
+            >
+              <ExternalLink className="h-3.5 w-3.5 stroke-[1.75] text-accent-text" />
+              <span className="max-w-[160px] truncate">{link.host}</span>
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 };
 
 /**

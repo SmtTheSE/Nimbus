@@ -18,6 +18,7 @@ import { useRunningThreads } from '../lib/useRunningThreads';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { LiveThinkingStatus, ThinkingDots } from './OrchestrationCard';
 import { useFollowSavedTheme } from '../theme';
+import { useMascotLook } from '../mascot/looks';
 
 export const FloatingMascotApp: React.FC = () => {
   useFollowSavedTheme();
@@ -177,7 +178,9 @@ export const FloatingMascotApp: React.FC = () => {
 
   const bots = nimbusState?.projects || [];
   const activeBot = bots.find((p) => p.id === nimbusState?.activeProjectId) || bots[0];
-  const botName = activeBot?.name || 'Nimbus';
+  // Per-bot mascot look and name (set in the Mascot customizer; updates live via the storage event).
+  const mascotLook = useMascotLook(activeBot?.id);
+  const botName = mascotLook?.name || activeBot?.name || 'Nimbus';
 
   const isWorkingMood = busy || mascotState.mood === 'thinking' || mascotState.mood === 'orchestrating';
   const showWhisper = !hudOpen && approvals.length === 0 && (isWorkingMood || Boolean(whisperText));
@@ -196,7 +199,7 @@ export const FloatingMascotApp: React.FC = () => {
           {/* Header with mini live Cloud Mascot */}
           <div className="flex items-center justify-between px-4 py-2.5 border-b border-hairline bg-surface">
             <div className="flex items-center gap-2 min-w-0">
-              <CloudMascotAvatar mood={effectiveMood} size={24} className="shrink-0" accent={activeBot?.accent} />
+              <CloudMascotAvatar mood={effectiveMood} size={24} className="shrink-0" accent={activeBot?.accent} look={mascotLook} />
               <span className="text-xs font-semibold tracking-tight text-fg">{botName}</span>
               {isWorkingMood ? (
                 <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-accent-text truncate">
@@ -437,7 +440,7 @@ export const FloatingMascotApp: React.FC = () => {
           className="relative transition-transform duration-200 ease-out group-hover:scale-[1.04]"
           style={{ transform: `rotate(${dragTilt}deg)` }}
         >
-          <CloudMascotAvatar mood={effectiveMood} size={92} interactive />
+          <CloudMascotAvatar mood={effectiveMood} size={92} interactive look={mascotLook} />
           {approvals.length > 0 && (
             <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-warning text-[10px] font-bold text-on-warning shadow ring-2 ring-surface">
               {approvals.length}
