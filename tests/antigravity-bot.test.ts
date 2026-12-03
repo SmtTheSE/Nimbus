@@ -78,7 +78,8 @@ const SCENARIOS: Record<string, Scenario> = {
   background: [
     { planner: { content: 'Started the competitor research; I will report back.', tools: [{ name: 'invoke_subagent', args: {} }] } },
     { idle: true },
-    { after: 250, steps: [{ system: 'subagent finished' }, { planner: { content: 'Research done: 3 competitors cut prices this week.' } }, { idle: true }] },
+    // Well past backgroundIdleTicks x pollMs even on Windows' coarse timers, so the turn always hands off first
+    { after: 1200, steps: [{ system: 'subagent finished' }, { planner: { content: 'Research done: 3 competitors cut prices this week.' } }, { idle: true }] },
   ],
   silentwake: [
     { planner: { content: 'Reminder set for 5pm.' } },
@@ -345,7 +346,7 @@ test('background work is handed to the inbox and delivered later as work-landed'
   assert.equal(res.pending, true);
   assert.match(res.text, /Started the competitor research/);
   bot.startInbox();
-  const ev = await waitFor(() => landed.find((e) => e.threadKey === 't6'));
+  const ev = await waitFor(() => landed.find((e) => e.threadKey === 't6'), 6000);
   assert.match(ev.text, /3 competitors cut prices/);
   bot.stopInbox();
 });
