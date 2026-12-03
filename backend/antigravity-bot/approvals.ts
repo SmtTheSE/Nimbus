@@ -55,11 +55,17 @@ export interface Approval extends PendingApproval {
   pattern: string;
   requestedAt: string;
   expiresAt: string;
+  /** The part the user can rewrite before it goes out (a message body, else the whole action). */
+  draft?: string;
+  /** Set when this action follows an edit: whether it carries the user's text. */
+  draftCheck?: { expected: string; matches: boolean };
 }
 
 export interface DecisionFromText {
   decision: ApprovalDecision;
   instruction?: string;
+  /** The user rewrote the draft: the original is denied and the bot re-issues it with this text. */
+  editedDraft?: string;
 }
 
 /** What Antigravity's PreToolUse hook sends on stdin (only the fields Nimbus reads). */
@@ -71,7 +77,7 @@ export interface HookPayload {
 
 /** The slice of the bot's state file the hook reads. */
 export interface HookState {
-  sessions?: Record<string, { conversationId?: string | null }>;
+  sessions?: Record<string, { conversationId?: string | null; botName?: string; scope?: string[] | null }>;
   approvalRules?: ApprovalRules;
 }
 
@@ -244,20 +250,85 @@ export function patternFor(approval: Pick<PendingApproval, 'action' | 'target' |
 }
 
 /** Card text for chat surfaces that cannot render buttons. */
-export function formatApproval(lead: string, approval: Pick<PendingApproval, 'action' | 'target' | 'description' | 'reason'>): string {
+export function formatApproval(lead: string, approval: Pick<PendingApproval, 'action' | 'target' | 'description' | 'reason'> & Pick<Approval, 'draftCheck'>): string {
   const what = approval.description || (approval.action === 'command' ? 'run this command' : approval.action);
   const lines: string[] = [];
   if (lead) lines.push(lead.trim(), '');
   lines.push(`**Needs your OK:** ${what}`);
   if (approval.target) lines.push('```', approval.target.slice(0, 800), '```');
   if (approval.reason) lines.push(`_${approval.reason}_`);
+  if (approval.draftCheck && !approval.draftCheck.matches) lines.push('', '**This is not the text you wrote.** Check it before you allow it, or edit it again.');
   lines.push('', 'Reply **yes** to allow once, **always** to allow this from now on, or **no** (you can say what to do instead).');
   return lines.join('\n');
 }
 
+// ---- edit before send -------------------------------------------------------------------------
+
+/** Prefix the approval card sends when the user rewrote the draft. */
+export const EDITED_DRAFT_PREFIX = 'Edited draft:';
+
+/** The quoted strings in a command line, unescaped (double and single quotes). */
+function quotedStrings(line: string): string[] {
+  const out: string[] = [];
+  const re = /"((?:[^"\\]|\\.)*)"|'([^']*)'/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line))) out.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2]);
+  return out;
+}
+
+/** Text fields an MCP call carries in its JSON arguments (body, text, message, content...). */
+function jsonTexts(target: string): string[] {
+  const start = target.indexOf('{');
+  if (start < 0) return [];
+  try {
+    const args = JSON.parse(target.slice(start)) as Record<string, unknown>;
+    return Object.values(args).filter((v): v is string => typeof v === 'string');
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The part of a held action a person would want to rewrite: the longest piece of prose in it
+ * (an email body, a message, a post), else the whole action. Short values (addresses, flags) never qualify.
+ */
+export function draftOf(target: string = ''): string {
+  const prose = [...quotedStrings(target), ...jsonTexts(target)].filter((t) => t.trim().length >= 8 && /\s/.test(t.trim()));
+  if (!prose.length) return target;
+  return prose.reduce((a, b) => (b.length > a.length ? b : a));
+}
+
+const norm = (t: string): string => t.replace(/\\(.)/g, '$1').replace(/["'`]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** True when `target` carries the user's edited text (quotes, escapes and spacing aside). */
+export function draftMatches(target: string, draft: string): boolean {
+  const want = norm(draft);
+  return want.length > 0 && norm(target).includes(want);
+}
+
+/** True when the "edit" changed nothing, so it is a plain yes. */
+export function draftUnchanged(original: string, edited: string): boolean {
+  return norm(original) === norm(edited);
+}
+
+/** What the bot is told when the user rewrote the draft: the original never runs. */
+export function editedDraftInstruction(original: string, edited: string): string {
+  return [
+    'The user edited this before it went out, so the original was NOT run and must not be.',
+    'Do the same action again with the user\'s text in place of the original, exactly as written, with no additions, signature or rewording.',
+    `Original text:\n<<<\n${original}\n>>>`,
+    `User's text:\n<<<\n${edited}\n>>>`,
+  ].join('\n');
+}
+
 /** Maps a plain chat reply to a decision. Anything else counts as "no, do this instead". */
 export function decisionFromText(text: string = ''): DecisionFromText {
-  const t = text.trim().toLowerCase().replace(/[.!]+$/, '');
+  const raw = text.trim();
+  if (raw.toLowerCase().startsWith(EDITED_DRAFT_PREFIX.toLowerCase())) {
+    const editedDraft = raw.slice(EDITED_DRAFT_PREFIX.length).replace(/^[ \t]*\n?/, '').trimEnd();
+    if (editedDraft) return { decision: 'deny', editedDraft };
+  }
+  const t = raw.toLowerCase().replace(/[.!]+$/, '');
   if (/^(y|yes|ok|okay|approve|approved|allow|allow once|go|go ahead|do it|send it|sure)$/.test(t)) return { decision: 'once' };
   if (/^(always|always allow|allow always|yes always)$/.test(t)) return { decision: 'always' };
   if (/^(n|no|nope|deny|denied|don'?t|stop|cancel)$/.test(t)) return { decision: 'deny' };
@@ -312,6 +383,51 @@ export function ownsConversation(state: HookState, conversationId: string | unde
   return !!conversationId && Object.values(state.sessions || {}).some((s) => s.conversationId === conversationId);
 }
 
+/**
+ * Why a call falls outside a bot's scope, or null when the job covers it.
+ *
+ * A scope lists device actions (`mail.read`, `files.change`, ...) and the programs the bot runs as
+ * command patterns (`command(gdocs)`). Each simple command in a shell line is checked on its own:
+ * whatever it does (read mail, change files...) must be in scope, and a program that does nothing
+ * Nimbus can name (curl, python, gdocs) must match a pattern, unless the scope has `shell.run`.
+ * A pattern names the program; it never adds actions (`command(gmail)` does not allow sending).
+ */
+export function outsideScope(actions: PermissionAction[], scope: readonly string[], line: string = ''): { key: string; target: string } | null {
+  const keys = new Set(scope);
+  if (!line) {
+    const out = actions.find((a) => !keys.has(a.key));
+    return out ? { key: out.key, target: out.target } : null;
+  }
+  const patterns = scope.filter((x) => x.startsWith('command('));
+  for (const seg of commandSegments(line)) {
+    const specific = classifyCommand(seg).filter((a) => a.key !== 'shell.run');
+    const out = specific.find((a) => !keys.has(a.key));
+    if (out) return { key: out.key, target: out.target };
+    if (!specific.length && !keys.has('shell.run') && !patterns.some((p) => commandMatches(seg, p))) return { key: 'shell.run', target: seg.slice(0, 200) };
+  }
+  return null;
+}
+
+/**
+ * A bot's scope: what its job covers (e.g. an inbox bot reads and sends mail with the gmail tool).
+ * Scope only tightens: an action the settings allow but the job does not cover is asked first.
+ * It never loosens a setting, and a rule the user saved with "Always allow" still wins.
+ */
+export function applyScope(v: CallVerdict, scope: readonly string[] | null | undefined, botName: string = 'This bot', line: string = ''): CallVerdict {
+  if (!scope || v.decision !== 'allow' || v.code === 'rule:allow') return v;
+  const out = outsideScope(v.actions, scope, line);
+  if (!out) return v;
+  const what = out.key === 'shell.run' ? `running ${out.target.split(/\s+/)[0] || 'this program'}` : out.key.replace('.', ': ');
+  const reason = `${botName}'s job does not include ${what}, so it asks first.`;
+  return { ...v, decision: 'ask', code: 'scope', key: out.key, target: out.target, reason, agentReason: reason };
+}
+
+/** The scope of the bot that owns `conversationId`, if it has one. */
+export function scopeOf(state: HookState, conversationId: string | undefined): { scope: string[] | null; botName?: string } {
+  const s = Object.values(state.sessions || {}).find((x) => !!conversationId && x.conversationId === conversationId);
+  return { scope: s?.scope || null, botName: s?.botName };
+}
+
 /** Decides a tool call as Antigravity's PreToolUse hook sees it (any tool, not just run_command). */
 export function hookVerdict(payload: HookPayload, state: HookState, modes: PermissionModes = DEFAULT_MODES, ctx: { dataDir?: string; home?: string } = {}): CallVerdict | null {
   const name = String(payload.toolCall?.name || 'run_command');
@@ -325,7 +441,8 @@ export function hookVerdict(payload: HookPayload, state: HookState, modes: Permi
     : lower === 'mcp_tool' || lower === 'call_mcp_tool'
       ? { kind: 'mcp', target: `${String(args.ServerName || args.serverName || '')}/${String(args.ToolName || args.toolName || '')}` }
       : { kind: 'other', target: '' };
-  return evaluateCall(actions, call, state.approvalRules || {}, modes);
+  const { scope, botName } = scopeOf(state, payload.conversationId);
+  return applyScope(evaluateCall(actions, call, state.approvalRules || {}, modes), scope, botName, line);
 }
 
 /**

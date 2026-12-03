@@ -21,7 +21,8 @@ import { NimbusStore } from '../backend/store.ts';
 import { McpHub } from '../backend/mcp-hub.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
-import { detectAntigravityProStatus, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
+import { detectAntigravityProStatus, discoverAntigravityCustomizations, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
+import { addBotFromTemplate } from '../backend/bot-library.ts';
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
@@ -703,6 +704,13 @@ function registerIpc(): void {
     const res = store.createProject(payload);
     broadcast('nimbus:state:updated', store.getState());
     return res;
+  });
+
+  ipcMain.handle('nimbus:library:add', async (_e: IpcMainInvokeEvent, { templateId }: { templateId: string }) => {
+    const integrations = await discoverAntigravityCustomizations().catch(() => []);
+    const added = addBotFromTemplate(templateId, { store, routines, integrations });
+    broadcast('nimbus:state:updated', store.getState());
+    return { project: added.project, thread: added.thread, routines: added.routines, firstRun: added.template.firstRun };
   });
 
   ipcMain.handle('nimbus:project:update', (_e: IpcMainInvokeEvent, { projectId, patch }: { projectId: string; patch: any }) => {

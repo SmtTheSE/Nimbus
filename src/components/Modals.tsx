@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Check, Plug } from 'lucide-react';
 import type { AntigravityStatus, ModelOption, NimbusSettings, ProviderId, SafetyMode } from '../types';
 
-function useModalRef(open: boolean, onClose: () => void) {
+export function useModalRef(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = ref.current;
@@ -283,8 +283,8 @@ export const NewProjectModal: React.FC<{
       <div className="p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-hairline pb-3.5">
           <div>
-            <h2 className="text-[15px] font-semibold text-fg">New Project</h2>
-            <p className="text-xs text-fg-muted">Organize threads and instructions without locking a folder path.</p>
+            <h2 className="text-[15px] font-semibold text-fg">New bot from scratch</h2>
+            <p className="text-xs text-fg-muted">Give it a name and a job. It gets its own threads and memory.</p>
           </div>
           <button type="button" onClick={onClose} className="p-1.5 rounded-lg hover:bg-hover text-fg-muted">
             <X className="w-4 h-4" />

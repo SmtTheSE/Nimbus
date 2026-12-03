@@ -506,6 +506,7 @@ export class NimbusOrchestrator extends EventEmitter {
           persona: settings.mascotPersona || '',
           instructions: project.instructions || '',
           integrations: activeIntegrations,
+          scope: project.scope?.length ? project.scope : null,
           historyContext,
           routing: routingModeOf(settings.model),
           title: thread.title || project.name || 'Nimbus',

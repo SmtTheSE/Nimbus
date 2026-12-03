@@ -22,7 +22,7 @@ import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildA
 import { BotLogger } from './logger.ts';
 import { SkillStore, buildSkillCaptureMessage, extractSkillFromReply } from './skills.ts';
 import type { Skill } from './skills.ts';
-import { approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, APPROVAL_TTL_MS } from './approvals.ts';
+import { applyScope, approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, draftOf, draftMatches, draftUnchanged, editedDraftInstruction, APPROVAL_TTL_MS } from './approvals.ts';
 import type { Approval, ApprovalDecision, ApprovalRules, PendingApproval, PermissionsConfig } from './approvals.ts';
 import { routeTurn, exhaustedModels } from './model-router.ts';
 import { loadPolicy, audit } from '../../mcp-server/permissions.mjs';
@@ -105,6 +105,10 @@ export interface BotSession {
   deliveredStep: number;
   tokens: TokenCounts;
   pendingApproval?: Approval | null;
+  /** The text the user wrote in "Edit draft": the next held action is checked against it. */
+  expectedDraft?: string | null;
+  /** Device actions this bot's job covers; the approval hook asks before anything else. */
+  scope?: string[] | null;
   pendingQuestion?: PendingQuestion | null;
   /** Transcript mtime the inbox last handled. */
   inboxMtime?: number;
@@ -174,6 +178,8 @@ export interface TurnOptions {
   registerCancel?: (cancel: () => void) => void;
   /** Answer to a pending approval; without it, the prompt text is read as the answer. */
   approvalDecision?: ApprovalDecision;
+  /** Device actions this bot's job covers (from its template). Anything else is asked first. */
+  scope?: string[] | null;
 }
 
 /** What a finished turn returns. */
@@ -528,6 +534,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     onChecklist,
     registerCancel,
     approvalDecision,
+    scope = null,
   }: TurnOptions): Promise<TurnResult> {
     await this._load();
     this._active.add(threadKey);
@@ -559,12 +566,16 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       let reused = false;
 
       if (session?.conversationId && session.model === modelTier) {
+        if (JSON.stringify(session.scope || null) !== JSON.stringify(scope)) {
+          session.scope = scope;
+          await this.flush(); // the hook reads the scope from disk before the next command runs
+        }
         const before = await readTranscript(session.conversationId);
         try {
           if (session.pendingApproval) {
             // Antigravity is holding a step for the user's OK: answer it (a free-form reply means "no, do this instead")
             const d = approvalDecision ? { decision: approvalDecision, instruction: prompt } : decisionFromText(prompt);
-            await this._answerApproval(client, session, d.decision, d.instruction);
+            await this._answerApproval(client, session, d.decision, d.instruction, { editedDraft: 'editedDraft' in d ? d.editedDraft : undefined });
           } else if (session.pendingQuestion) {
             // Antigravity is blocked on ask_question: stop that wait, then answer in plain words
             await client.cancel(session.conversationId).catch(() => {});
@@ -610,6 +621,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           deliveredStep: -1,
           tokens: zeroTokens(),
           escalations: decision?.escalated ? (previous?.escalations || 0) + 1 : 0,
+          scope,
         };
         this.state.sessions[threadKey] = session;
         // Persist before the first message: the approval hook identifies bot conversations from this file
@@ -814,7 +826,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   /** Answers a held step when the user's rules already decide it. Returns true if answered. */
   private async _answerByRule(conversationId: string, found: PendingApproval): Promise<boolean> {
     const policy = loadPolicy(this.dataDir);
-    const v = approvalVerdict(found, this.state.approvalRules, policy.modes);
+    const owner = Object.values(this.state.sessions).find((x) => x.conversationId === conversationId);
+    const v = applyScope(approvalVerdict(found, this.state.approvalRules, policy.modes), owner?.scope, owner?.botName, found.action === 'command' ? found.target : '');
     audit(this.dataDir, { source: 'bot', conversationId, tool: `${found.action}:${found.target}`, decision: v.decision, code: v.code, key: v.key, target: v.target });
     if (v.decision === 'ask') return false;
     const verdict = v.decision;
@@ -844,7 +857,13 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       pattern: patternFor(found),
       requestedAt: new Date(now).toISOString(),
       expiresAt: new Date(now + this.timings.approvalTtlMs).toISOString(),
+      draft: draftOf(found.target),
     };
+    if (session.expectedDraft) {
+      // The user rewrote the last draft: say plainly whether this one carries their text
+      approval.draftCheck = { expected: session.expectedDraft, matches: draftMatches(found.target, session.expectedDraft) };
+      session.expectedDraft = null;
+    }
     session.pendingApproval = approval;
     this.log.info('approval requested', { threadKey, action: approval.action, pattern: approval.pattern });
     this.emit('approval', { threadKey, botName: session.botName, approval });
@@ -856,10 +875,22 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     session: BotSession,
     decision: ApprovalDecision,
     instruction: string = '',
-    { expired = false }: { expired?: boolean } = {}
+    { expired = false, editedDraft }: { expired?: boolean; editedDraft?: string } = {}
   ): Promise<void> {
     const a = session.pendingApproval;
     if (!a) return;
+    if (editedDraft !== undefined) {
+      const original = a.draft ?? draftOf(a.target);
+      if (draftUnchanged(original, editedDraft)) {
+        decision = 'once'; // nothing was changed: the user sent it as it was
+      } else {
+        // Never run the original: deny it and have the bot re-issue the action with the user's text.
+        // The re-issued action is held again (it is the same kind of action) and checked against the edit.
+        decision = 'deny';
+        instruction = '';
+        session.expectedDraft = editedDraft;
+      }
+    }
     const allow = decision === 'once' || decision === 'always';
     if (decision === 'always' && a.pattern) {
       const rules = this.state.approvalRules;
@@ -872,7 +903,15 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       stepIndex: a.stepIndex,
       allow,
       scope: decision === 'always' ? 'PERMISSION_SCOPE_CONVERSATION' : 'PERMISSION_SCOPE_ONCE',
-      denyInstruction: allow ? '' : expired ? DENY_EXPIRED : instruction ? `The user said no, and instead: ${instruction}` : DENY_DEFAULT,
+      denyInstruction: allow
+        ? ''
+        : expired
+          ? DENY_EXPIRED
+          : session.expectedDraft && editedDraft !== undefined
+            ? editedDraftInstruction(a.draft ?? draftOf(a.target), editedDraft)
+            : instruction
+              ? `The user said no, and instead: ${instruction}`
+              : DENY_DEFAULT,
     });
     session.pendingApproval = null;
     this.log.info('approval answered', { conversationId: session.conversationId, decision, expired, pattern: a.pattern });

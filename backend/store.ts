@@ -71,6 +71,11 @@ export interface Project {
   knowledgeNotes: KnowledgeNote[];
   pinnedPaths: string[];
   enabledServerIds: string[];
+  disabledIntegrationIds?: string[];
+  /** Library template this bot was made from (shared/bot-templates.ts). */
+  templateId?: string;
+  /** What this bot's job covers (device actions and programs); anything else is asked first. */
+  scope?: string[];
   createdAt: string;
   updatedAt: string;
 }

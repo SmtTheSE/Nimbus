@@ -55,6 +55,10 @@ export interface Project {
   pinnedPaths: string[];
   enabledServerIds: string[];
   disabledIntegrationIds?: string[];
+  /** Library template this bot was made from. */
+  templateId?: string;
+  /** What this bot's job covers (device actions and programs); anything else is asked first. */
+  scope?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -129,6 +133,10 @@ export interface AntigravityApproval {
   pattern?: string;
   requestedAt: string;
   expiresAt: string;
+  /** The part the user can rewrite before it goes out (a message body, else the whole action). */
+  draft?: string;
+  /** Set when this action follows the user's edit: whether it carries their text. */
+  draftCheck?: { expected: string; matches: boolean };
 }
 
 /** Device permission modes: Always, Ask first, or Never. */
@@ -435,6 +443,8 @@ export interface NimbusBridge {
   getBootstrap: () => Promise<NimbusBootstrap>;
   updateSettings: (patch: Partial<NimbusSettings>) => Promise<NimbusSettings>;
   setActive: (projectId?: string, threadId?: string) => Promise<NimbusState>;
+  /** Adds a bot from the library; its routines start switched off. Returns the suggested first request. */
+  addBotFromTemplate: (templateId: string) => Promise<{ project: Project; thread: Thread; routines: Routine[]; firstRun: string }>;
   createProject: (payload: {
     name: string;
     emoji?: string;

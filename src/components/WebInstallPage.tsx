@@ -1,21 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  ArrowRight,
-  ArrowUp,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Download,
-  FileSpreadsheet,
-  FileText,
-  RotateCcw,
-  Shield,
-  X,
-} from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowRight, ArrowUpRight, Check, Copy, Download, Lock, Mic, Plus, Search } from 'lucide-react';
 import type { MascotMood } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
-import { ThinkingDots } from './OrchestrationCard';
+
+/**
+ * Public landing page (GitHub Pages, or the app opened without the Electron bridge).
+ * Structure: hero, live app mockup, bot cast row, hello banner, capability bento, use cases,
+ * ready-made bots, security, plan strip, closing CTA, footer.
+ */
 
 const REPO_URL = 'https://github.com/SmtTheSE/Nimbus';
 const RELEASES_URL = 'https://github.com/SmtTheSE/Nimbus/releases/latest';
@@ -26,159 +18,9 @@ const DOWNLOADS = {
   macIntel: `${DOWNLOAD_BASE}/Nimbus-mac-x64.dmg`,
   win: `${DOWNLOAD_BASE}/Nimbus-win-x64.exe`,
 };
-
-const HERO_POINTS = ['Uses your Google AI plan, no API keys', 'Asks before anything leaves your computer', 'Free and open source'];
-
-const HERO_MOODS: MascotMood[] = ['idle', 'listening', 'thinking', 'orchestrating', 'success'];
-
-const HERO_CARDS = [
-  { label: 'Done', tone: 'text-emerald-700', dot: 'bg-emerald-500', title: 'Inbox cleared: 41 archived, 3 replies drafted', pos: 'left-0 top-0', action: '' },
-  { label: 'Needs your OK', tone: 'text-amber-700', dot: 'bg-amber-500', title: 'Send q4-pricing.pdf to Alex?', pos: 'right-0 top-[16%]', action: 'Send' },
-  { label: 'Every morning', tone: 'text-sky-700', dot: 'bg-sky-500', title: 'Your 8:30 brief is ready', pos: 'right-[8%] bottom-0', action: '' },
-];
-
-const MOOD_TILES: { mood: MascotMood; title: string; body: string }[] = [
-  { mood: 'listening', title: 'Listens', body: 'One shortcut from any app' },
-  { mood: 'thinking', title: 'Plans', body: 'Breaks the job into steps' },
-  { mood: 'orchestrating', title: 'Works', body: 'Mail, files, docs and apps' },
-  { mood: 'approval', title: 'Asks first', body: 'Before it sends or deletes' },
-  { mood: 'success', title: 'Delivers', body: 'Finished work, not advice' },
-];
-
-const HOW_STEPS = [
-  {
-    n: '1',
-    title: 'Open Antigravity',
-    body: 'Install Google Antigravity and sign in with the Google account that has your AI plan. That is the only account Nimbus needs.',
-  },
-  {
-    n: '2',
-    title: 'Install Nimbus',
-    body: 'Download the app for your Mac or PC. On first launch it connects to Antigravity for you, with no terminal and no config files.',
-  },
-  {
-    n: '3',
-    title: 'Ask your bot',
-    body: 'Press the shortcut from any app and say what you need. The bot does the work and shows each step as it goes.',
-  },
-];
+const SOURCE_CMD = 'git clone https://github.com/SmtTheSE/Nimbus.git && cd Nimbus && npm install && npm start';
 
 type OsTarget = 'mac' | 'win';
-type StageTab = 'studio' | 'setup';
-
-interface DemoThread {
-  id: string;
-  label: string;
-  prompt: string;
-  inputFile?: { name: string; size: string; kind: 'sheet' };
-  outputFile?: { name: string; size: string; kind: 'pdf' };
-  thinking: string[];
-  checklist: string[];
-  reply: string;
-  meta: string;
-  usageLine: string;
-}
-
-const DEMO_THREADS: DemoThread[] = [
-  {
-    id: 'pdf',
-    label: 'Spreadsheet → PDF',
-    prompt: 'Turn this pricing sheet into a crisp one-page PDF — no cut-off columns.',
-    inputFile: { name: 'q4-client-pricing.xlsx', size: '14.2 kB', kind: 'sheet' },
-    outputFile: { name: 'q4-client-pricing.pdf', size: '56 kB', kind: 'pdf' },
-    thinking: ['Reading q4-client-pricing.xlsx', 'Fitting all 5 columns cleanly on landscape', 'Rendering sharp vector PDF'],
-    checklist: ['Read spreadsheet rows & accents', 'Set landscape layout so nothing wraps', 'Export searchable PDF'],
-    reply:
-      'Here’s the PDF. Every row and column fits on one sharp landscape page with real selectable text — nothing cut off or scaled down.',
-    meta: 'Handled 3 actions · 2.1s',
-    usageLine: 'Antigravity · Reasoning (auto) · 1,420 plan tokens · $0 extra',
-  },
-  {
-    id: 'workspace',
-    label: 'Gmail & Docs recap',
-    prompt: 'Check my unread Gmail and today’s Google Docs notes. Give me the short version.',
-    thinking: ['Checking Antigravity Gmail', 'Reading Q4 Launch Notes in Google Docs', 'Putting your brief together'],
-    checklist: ['Scan priority messages from today', 'Pull open comments from Google Docs', 'Write 2-line recap'],
-    reply:
-      'Two things need you: Design review moved to 3:00 PM today, and Maya left 3 comments on your Q4 launch doc. Want me to draft a quick reply?',
-    meta: 'Antigravity Workspace · 2.8s',
-    usageLine: 'Antigravity · Orchestrator (multi-app) · 3,180 plan tokens · $0 extra',
-  },
-  {
-    id: 'windows',
-    label: 'Arrange desktop',
-    prompt: 'Snap Chrome to the left half of my screen and Notes to the right.',
-    thinking: ['Checking open windows', 'Arranging Chrome and Notes side by side'],
-    checklist: ['Place Chrome on left half', 'Place Notes on right half'],
-    reply: 'Done — Chrome is snapped to the left and Notes sits cleanly on the right.',
-    meta: 'Handled 2 actions · 0.5s',
-    usageLine: 'Antigravity · Fast (instant) · 280 plan tokens · $0 extra',
-  },
-];
-
-interface UsageProfile {
-  id: string;
-  task: string;
-  example: string;
-  tier: 'Fast' | 'Reasoning' | 'Orchestrator';
-  tierNote: string;
-  latency: string;
-  tokens: string;
-  cacheSaved: string;
-  barPct: number;
-  apps: string[];
-}
-
-const AI_USAGE_PROFILES: UsageProfile[] = [
-  {
-    id: 'quick',
-    task: 'Everyday desktop control',
-    example: '“Snap Chrome left, Notes right, and mute notifications for 1 hour.”',
-    tier: 'Fast',
-    tierNote: 'Instant lightweight routing — preserves your daily reasoning quota.',
-    latency: '0.5s',
-    tokens: '280',
-    cacheSaved: '82% cached',
-    barPct: 14,
-    apps: ['macOS & Windows', 'Window Manager'],
-  },
-  {
-    id: 'docs',
-    task: 'Documents, spreadsheets & writing',
-    example: '“Convert q4-pricing.xlsx into a clean one-page PDF and draft a client note.”',
-    tier: 'Reasoning',
-    tierNote: 'Balanced reasoning tier for formatting accuracy, edits, and clear writing.',
-    latency: '2.1s',
-    tokens: '1,420',
-    cacheSaved: '74% cached',
-    barPct: 38,
-    apps: ['Local Files', 'Google Sheets', 'Gmail'],
-  },
-  {
-    id: 'deep',
-    task: 'Multi-app research & deep jobs',
-    example: '“Compare our Google Docs launch plan with this week’s Gmail threads and flag blockers.”',
-    tier: 'Orchestrator',
-    tierNote: 'Full multi-step reasoning with live checklist progress and auto-escalation.',
-    latency: '4.6s',
-    tokens: '3,850',
-    cacheSaved: '68% cached',
-    barPct: 72,
-    apps: ['Google Docs', 'Gmail', 'Google Drive', 'Calendar'],
-  },
-  {
-    id: 'quiet',
-    task: 'Silent scheduled routines',
-    example: '“Check my inbox every morning at 8:30 AM — stay quiet unless something is urgent.”',
-    tier: 'Fast',
-    tierNote: 'Returns [silent] with minimal token footprint when there is no news.',
-    latency: '0.9s',
-    tokens: '190',
-    cacheSaved: '88% cached',
-    barPct: 10,
-    apps: ['24/7 Routines', 'Gmail', 'Calendar'],
-  },
-];
 
 function detectInitialOs(): OsTarget {
   if (typeof navigator === 'undefined') return 'mac';
@@ -186,199 +28,276 @@ function detectInitialOs(): OsTarget {
   return ua.includes('win') ? 'win' : 'mac';
 }
 
-const PillSwitch: React.FC<{ checked: boolean; onChange: (v: boolean) => void; label: string }> = ({
-  checked,
-  onChange,
-  label,
-}) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    aria-label={label}
-    onClick={() => onChange(!checked)}
-    className={`relative inline-flex h-[22px] w-[40px] shrink-0 items-center rounded-full transition-colors duration-200 cursor-pointer ${
-      checked ? 'bg-[#0e0e10]' : 'bg-[#e3e2dd] hover:bg-[#d5d4ce]'
+/* ------------------------------------------------------------------ bots ---------------------------------------------------------------- */
+
+interface BotMessage {
+  from: 'bot' | 'you';
+  text: string;
+}
+
+interface Bot {
+  id: string;
+  name: string;
+  tile: string; // tile background behind the mascot
+  accent: string;
+  mood: MascotMood;
+  preview: string;
+  time: string;
+  thread: BotMessage[];
+  approval?: { title: string; detail: string; action: string };
+  working: string;
+}
+
+const BOTS: Bot[] = [
+  {
+    id: 'inbox',
+    name: 'Inbox Bot',
+    tile: 'bg-sky-100',
+    accent: '#0ea5e9',
+    mood: 'speaking',
+    preview: 'Cleared 41 emails and drafted 3 replies…',
+    time: 'Today 8:30 AM',
+    thread: [
+      { from: 'bot', text: 'Morning! I went through your inbox: 41 newsletters archived, 3 replies drafted. Maya moved the design review to 3:00 PM and left comments on the Q4 launch doc.' },
+      { from: 'you', text: 'nice. can you send Alex the updated pricing PDF?' },
+      { from: 'bot', text: 'Done on my side: I exported q4-pricing.xlsx to a one-page PDF and wrote the email. It goes to someone outside your team, so it is waiting for you.' },
+    ],
+    approval: { title: 'Email to alex@acme.com', detail: 'Updated Q4 pricing · q4-pricing.pdf attached', action: 'Send it' },
+    working: 'Watching for replies',
+  },
+  {
+    id: 'docs',
+    name: 'Docs Bot',
+    tile: 'bg-violet-100',
+    accent: '#8b5cf6',
+    mood: 'orchestrating',
+    preview: 'Your launch brief is ready in Google Docs',
+    time: 'Today 10:12 AM',
+    thread: [
+      { from: 'you', text: 'turn my notes from this week into a launch brief for the team' },
+      { from: 'bot', text: 'I read your notes in Docs plus the launch thread in Gmail and wrote a two-page brief: goals, timeline, owners and open risks. Two dates in the notes disagreed; I used the later one and flagged it.' },
+    ],
+    working: 'Formatting the timeline table',
+  },
+  {
+    id: 'files',
+    name: 'Files Bot',
+    tile: 'bg-emerald-100',
+    accent: '#10b981',
+    mood: 'success',
+    preview: 'Sorted 214 files in Downloads',
+    time: 'Yesterday',
+    thread: [
+      { from: 'you', text: 'my downloads folder is a mess' },
+      { from: 'bot', text: 'Sorted 214 files into Invoices, Screenshots, Installers and Docs. 12 installers were older than 90 days; I moved them to the Trash instead of deleting them, so you can still get them back.' },
+    ],
+    working: 'All done',
+  },
+  {
+    id: 'desk',
+    name: 'Desktop Bot',
+    tile: 'bg-amber-100',
+    accent: '#f59e0b',
+    mood: 'listening',
+    preview: 'Chrome left, Notes right. Focus on.',
+    time: 'Mon',
+    thread: [
+      { from: 'you', text: 'set me up for writing' },
+      { from: 'bot', text: 'Chrome is on the left half, Notes on the right, and notifications are muted for an hour.' },
+    ],
+    working: 'Ready',
+  },
+  {
+    id: 'research',
+    name: 'Research Bot',
+    tile: 'bg-rose-100',
+    accent: '#f43f5e',
+    mood: 'thinking',
+    preview: 'Comparing 6 venues for the offsite…',
+    time: 'Mon',
+    thread: [
+      { from: 'you', text: 'find three venues for a 20 person offsite in May, under $8k' },
+      { from: 'bot', text: 'Shortlisted three of six, with prices, dates and what is included in a Google Sheet. The cheapest one has no projector; I noted it.' },
+    ],
+    working: 'Checking May availability',
+  },
+];
+
+const TEAM_MOODS: MascotMood[] = ['idle', 'listening', 'thinking', 'orchestrating', 'approval', 'success'];
+
+/* ------------------------------------------------------------- small parts ------------------------------------------------------------- */
+
+const BotFace: React.FC<{ bot: Bot; size?: number; className?: string }> = ({ bot, size = 40, className = '' }) => (
+  <span className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[30%] ${bot.tile} ${className}`} style={{ width: size, height: size }}>
+    <CloudMascotAvatar mood={bot.mood} size={Math.round(size * 1.12)} accent={bot.accent} />
+  </span>
+);
+
+const SectionHead: React.FC<{ eyebrow: string; title: string; body?: string; right?: React.ReactNode }> = ({ eyebrow, title, body, right }) => (
+  <div className="relative border-t border-black/[0.07] pt-6">
+    <span className="absolute -top-px left-0 h-px w-3 bg-[#0a0a0a]" />
+    <div className="flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
+      <div className="max-w-[620px]">
+        <div className="text-[13px] text-zinc-500">{eyebrow}</div>
+        <h2 className="mt-3 text-[32px] font-medium leading-[1.08] tracking-[-0.025em] text-[#0a0a0a] sm:text-[40px]">{title}</h2>
+        {body && <p className="mt-4 max-w-[520px] text-[15.5px] leading-[1.65] text-zinc-500">{body}</p>}
+      </div>
+      {right}
+    </div>
+  </div>
+);
+
+/** White card: mascot badge, title and one line of copy, then a small live example in a tinted well. */
+const Card: React.FC<{ title: string; body: string; children?: React.ReactNode; className?: string; bot?: Bot }> = ({ title, body, children, className = '', bot }) => (
+  <div className={`flex flex-col rounded-[22px] border border-black/[0.07] bg-white p-2 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:shadow-[0_14px_36px_rgba(30,41,99,0.08)] ${className}`}>
+    <div className="flex items-start gap-3 px-4 pb-4 pt-4">
+      {bot && <BotFace bot={bot} size={38} />}
+      <div>
+        <h3 className="text-[18px] font-semibold tracking-[-0.015em] text-[#0a0a0a]">{title}</h3>
+        <p className="mt-1 text-[14px] leading-[1.55] text-zinc-500">{body}</p>
+      </div>
+    </div>
+    <div className="relative flex-1 rounded-[16px] bg-gradient-to-b from-sky-50 to-indigo-50/50 p-4">{children}</div>
+  </div>
+);
+
+const Panel: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className = '' }) => (
+  <div className={`rounded-xl border border-black/[0.06] bg-white shadow-[0_2px_8px_rgba(15,23,42,0.04)] ${className}`}>{children}</div>
+);
+
+const Tag: React.FC<{ children: React.ReactNode; tone?: 'plain' | 'amber' | 'green' }> = ({ children, tone = 'plain' }) => (
+  <span
+    className={`whitespace-nowrap rounded-full border px-2 py-px text-[10.5px] font-medium ${
+      tone === 'amber'
+        ? 'border-amber-200 bg-amber-50 text-amber-700'
+        : tone === 'green'
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+          : 'border-black/[0.08] text-zinc-500'
     }`}
   >
-    <span
-      className={`inline-block h-[18px] w-[18px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-transform duration-200 ${
-        checked ? 'translate-x-[20px]' : 'translate-x-[2px]'
-      }`}
-    />
-  </button>
+    {children}
+  </span>
 );
+
+const RowList: React.FC<{ label?: string; rows: string[][]; mono?: boolean }> = ({ label, rows, mono }) => (
+  <>
+    {label && <div className="px-3.5 pt-3 text-[11.5px] text-zinc-400">{label}</div>}
+    {rows.map(([a, b]) => (
+      <div key={a} className={`flex items-center justify-between gap-3 border-b border-black/[0.05] px-3.5 py-2.5 text-[13px] last:border-0 ${mono ? 'font-mono' : ''}`}>
+        <span className="font-medium">{a}</span>
+        <Tag>{b}</Tag>
+      </div>
+    ))}
+  </>
+);
+
+/* ------------------------------------------------------------------ data ---------------------------------------------------------------- */
+
+const USE_CASES = [
+  {
+    bot: BOTS[0],
+    tag: 'Email',
+    title: 'A calm inbox by 8:30.',
+    body: 'Inbox Bot reads overnight mail, archives the noise, drafts replies in your voice and sends you a two-line brief at 8:30.',
+    before: 'Forty minutes of sorting mail.',
+    after: 'Two lines to read, replies ready.',
+    rows: [['Newsletter digest', 'Archived'], ['Invoice from Helios', 'Filed'], ['Maya: design review', 'Reply drafted']],
+    note: 'Three replies are drafted. Two can go out as is; one needs your numbers.',
+  },
+  {
+    bot: BOTS[1],
+    tag: 'Documents',
+    title: 'Notes in, brief out.',
+    body: 'Docs Bot turns notes, sheets and email threads into briefs, reports and client-ready PDFs, formatted the way you like.',
+    before: 'Copy, paste, reformat, repeat.',
+    after: 'A clean draft to review.',
+    rows: [['Launch notes.gdoc', 'Read'], ['q4-pricing.xlsx', 'Read'], ['Launch brief.gdoc', 'Written']],
+    note: 'Brief is ready. Two dates in your notes disagreed; I flagged them.',
+  },
+  {
+    bot: BOTS[2],
+    tag: 'Files',
+    title: 'Files that file themselves.',
+    body: 'Files Bot sorts downloads, renames scans, and moves old files to the Trash, never deleting anything for good without asking.',
+    before: 'A Downloads folder nobody opens.',
+    after: 'Everything filed, nothing lost.',
+    rows: [['214 files', 'Sorted'], ['Scans', 'Renamed by date'], ['Old installers', 'Moved to Trash']],
+    note: 'Done. Nothing was deleted; the Trash can still restore all 12 installers.',
+  },
+];
+
+const JOBS = [
+  { b: BOTS[0], t: 'Inbox Manager', d: 'Triages mail, drafts replies in your voice and leaves you a short review list.', rows: [['Northwind', 'Reply drafted'], ['Helios Freight', 'Invoice filed'], ['Newsletters', '38 archived']] },
+  { b: BOTS[4], t: 'Research Analyst', d: 'Compares options, collects prices and sources, and hands you a sheet you can decide from.', rows: [['Venue A', '$7,400 · May 14'], ['Venue B', 'No projector'], ['Venue C', '$7,950 · Full board']] },
+  { b: BOTS[1], t: 'Meeting Prep', d: 'Reads your calendar, pulls the related docs and threads, and briefs you before each call.', rows: [['09:00', 'Brief ready'], ['11:30', '3 comments'], ['14:00', 'Notes ready']] },
+  { b: BOTS[3], t: 'Desktop Pilot', d: 'Arranges windows, launches your setup and handles the clicks you repeat every day.', rows: [['Writing setup', 'Chrome + Notes'], ['Focus', 'Muted 1 hour'], ['End of day', 'Apps closed']] },
+];
+
+/* ------------------------------------------------------------------ page ---------------------------------------------------------------- */
 
 export const WebInstallPage: React.FC = () => {
   const [os, setOs] = useState<OsTarget>(detectInitialOs);
-  const [heroMood, setHeroMood] = useState<MascotMood>('idle');
-  const [stageTab, setStageTab] = useState<StageTab>('studio');
-
-  // Live Studio preview state
-  const [threadIdx, setThreadIdx] = useState(0);
-  const [customPrompt, setCustomPrompt] = useState('');
-  const [userDraft, setUserDraft] = useState('');
-  const [demoPhase, setDemoPhase] = useState<'thinking' | 'done'>('done');
-  const [thinkStep, setThinkStep] = useState(0);
-  const [mascotHudOpen, setMascotHudOpen] = useState(false);
-
-  // Interactive Setup Panel state inside the desktop stage
-  const [setupStep, setSetupStep] = useState<0 | 1 | 2 | 3>(0);
-  const [expressBusy, setExpressBusy] = useState(false);
-  const [expressText, setExpressText] = useState('');
-  const [agLinked, setAgLinked] = useState(true);
-  const [installedApp, setInstalledApp] = useState(false);
-  const [loginStart, setLoginStart] = useState(true);
-  const [bgRunner, setBgRunner] = useState(true);
-  const [askBeforeSend, setAskBeforeSend] = useState(true);
-  const [permControl, setPermControl] = useState(false);
-  const [permScreen, setPermScreen] = useState(false);
-
-  // Interactive AI Usage & Routing Explorer state
-  const [usageIdx, setUsageIdx] = useState(1);
-
-  // Interactive Bento Cards state
-  const [keyPressed, setKeyPressed] = useState(false);
-  const [approvalChoice, setApprovalChoice] = useState<null | 'allowed' | 'always' | 'denied'>(null);
-  const [routines, setRoutines] = useState([
-    { id: 'r1', time: '8:30 AM', title: 'Morning inbox & calendar brief', status: 'Done · 2 updates', enabled: true },
-    { id: 'r2', time: '2:00 PM', title: 'Sync client sheet to PDF', status: 'Running now', enabled: true },
-    { id: 'r3', time: '6:00 PM', title: 'Daily wrap-up notes', status: 'Scheduled', enabled: false },
-  ]);
-
-  // Quiet source-install drawer
-  const [sourceOpen, setSourceOpen] = useState(false);
-  const [copiedSource, setCopiedSource] = useState(false);
-
-  const stageRef = useRef<HTMLDivElement>(null);
+  const [botIdx, setBotIdx] = useState(0);
+  const [approved, setApproved] = useState<null | 'sent' | 'review'>(null);
+  const [copied, setCopied] = useState(false);
+  const [teamTick, setTeamTick] = useState(0);
   const isMac = os === 'mac';
-  const activeThread = DEMO_THREADS[threadIdx];
-  const activeUsage = AI_USAGE_PROFILES[usageIdx];
+  const bot = BOTS[botIdx];
+  const primaryHref = isMac ? DOWNLOADS.macArm : DOWNLOADS.win;
+  const shortcut = isMac ? '⌘I' : 'Ctrl+I';
 
-  const sourceCmd =
-    'git clone https://github.com/SmtTheSE/Nimbus.git && cd Nimbus && npm install && npm run install:app && npm start';
-
-  // Trigger live thinking animation when switching demo thread or submitting custom message
-  const triggerDemo = (idx: number, custom = '') => {
-    setThreadIdx(idx);
-    setCustomPrompt(custom);
-    setDemoPhase('thinking');
-    setThinkStep(0);
-  };
-
+  useEffect(() => setApproved(null), [botIdx]);
   useEffect(() => {
-    if (demoPhase !== 'thinking') return;
-    const total = activeThread.thinking.length;
-    if (thinkStep < total - 1) {
-      const t = window.setTimeout(() => setThinkStep((s) => s + 1), 900);
-      return () => window.clearTimeout(t);
-    }
-    const done = window.setTimeout(() => setDemoPhase('done'), 950);
-    return () => window.clearTimeout(done);
-  }, [demoPhase, thinkStep, activeThread]);
-
-  // Real Cmd+I / Ctrl+I keyboard shortcut right on the landing page!
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        setKeyPressed(true);
-        setStageTab('studio');
-        setMascotHudOpen((v) => !v);
-        window.setTimeout(() => setKeyPressed(false), 260);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    const t = window.setInterval(() => setTeamTick((m) => m + 1), 2400);
+    return () => window.clearInterval(t);
   }, []);
 
-  const runExpressSetup = () => {
-    if (expressBusy) return;
-    setExpressBusy(true);
-    setExpressText(isMac ? 'Adding Nimbus to Applications…' : 'Adding Nimbus to Start Menu…');
-    window.setTimeout(() => {
-      setInstalledApp(true);
-      setExpressText('Linking your Antigravity account…');
-    }, 800);
-    window.setTimeout(() => {
-      setAgLinked(true);
-      setExpressText('Setting up global shortcut…');
-    }, 1550);
-    window.setTimeout(() => {
-      setExpressBusy(false);
-      setExpressText('');
-      setSetupStep(isMac ? 2 : 3);
-    }, 2200);
-  };
-
-  const stageMascotMood: MascotMood =
-    stageTab === 'setup'
-      ? expressBusy
-        ? 'orchestrating'
-        : setupStep === 3
-          ? 'success'
-          : setupStep === 2 && isMac && (!permControl || !permScreen)
-            ? 'approval'
-            : 'idle'
-      : demoPhase === 'thinking'
-        ? thinkStep === 0
-          ? 'thinking'
-          : 'orchestrating'
-        : userDraft.trim().length > 0
-          ? 'listening'
-          : 'idle';
-
-  const copySourceCmd = async () => {
+  const copySource = async () => {
     try {
-      await navigator.clipboard.writeText(sourceCmd);
-      setCopiedSource(true);
-      window.setTimeout(() => setCopiedSource(false), 1800);
+      await navigator.clipboard.writeText(SOURCE_CMD);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      // ignore
+      // clipboard unavailable: nothing to do
     }
   };
 
-  return (
-    <div className="min-h-screen bg-[#fbfbf9] text-[#0e0e10] selection:bg-[#0e0e10] selection:text-white">
-      {/* MINIMAL EDITORIAL TOP BAR */}
-      <header className="sticky top-0 z-30 border-b border-black/[0.06] bg-[#fbfbf9]/85 backdrop-blur-xl">
-        <div className="mx-auto flex h-14 max-w-[1080px] items-center justify-between px-5 sm:px-8">
-          <a href="#top" className="inline-flex items-center gap-2">
-            <CloudMascotAvatar mood="idle" size={28} />
-            <span className="text-[15px] font-semibold tracking-[-0.02em] text-[#0e0e10]">Nimbus</span>
-          </a>
+  const jobCard = (j: (typeof JOBS)[number]) => (
+    <div key={j.t} className="flex flex-col rounded-[22px] border border-black/[0.07] bg-white p-2 transition hover:shadow-[0_14px_36px_rgba(30,41,99,0.08)]">
+      <div className="flex items-center gap-3 px-4 pt-4">
+        <BotFace bot={j.b} size={40} />
+        <h3 className="text-[18px] font-semibold tracking-[-0.015em]">{j.t}</h3>
+      </div>
+      <p className="px-4 pb-4 pt-2.5 text-[14px] leading-[1.55] text-zinc-500">{j.d}</p>
+      <div className="mt-auto rounded-[16px] bg-gradient-to-b from-sky-50 to-indigo-50/50 p-3">
+        <Panel className="py-0.5">
+          <RowList rows={j.rows} />
+        </Panel>
+      </div>
+    </div>
+  );
 
+  return (
+    <div className="min-h-screen bg-[#f8f8f6] text-[#0a0a0a] selection:bg-[#0a0a0a] selection:text-white">
+      {/* NAV */}
+      <header className="sticky top-0 z-40 bg-[#f8f8f6]/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-[1240px] items-center justify-between px-5 sm:px-6">
+          <a href="#top" className="flex items-center gap-2">
+            <CloudMascotAvatar mood="idle" size={30} />
+            <span className="text-[16px] font-semibold tracking-[-0.02em]">Nimbus</span>
+          </a>
+          <nav className="hidden items-center gap-7 text-[14px] text-zinc-500 md:flex">
+            <a href="#product" className="font-medium text-[#0a0a0a]">Product</a>
+            <a href="#bots" className="transition hover:text-[#0a0a0a]">Bots</a>
+            <a href="#security" className="transition hover:text-[#0a0a0a]">Security</a>
+            <a href={`${REPO_URL}#readme`} target="_blank" rel="noreferrer" className="transition hover:text-[#0a0a0a]">Docs</a>
+            <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="transition hover:text-[#0a0a0a]">Releases</a>
+          </nav>
           <div className="flex items-center gap-5">
-            <a
-              href="#capabilities"
-              className="hidden sm:inline text-[13px] font-medium text-zinc-500 hover:text-[#0e0e10] transition"
-            >
-              Features
-            </a>
-            <a
-              href="#ai-usage"
-              className="hidden sm:inline text-[13px] font-medium text-zinc-500 hover:text-[#0e0e10] transition"
-            >
-              Models
-            </a>
-            <a
-              href="#how"
-              className="hidden sm:inline text-[13px] font-medium text-zinc-500 hover:text-[#0e0e10] transition"
-            >
-              How it works
-            </a>
-            <a
-              href={REPO_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="text-[13px] font-medium text-zinc-500 hover:text-[#0e0e10] transition"
-            >
+            <a href={REPO_URL} target="_blank" rel="noreferrer" className="hidden text-[14px] text-zinc-500 transition hover:text-[#0a0a0a] sm:inline">
               GitHub
             </a>
-            <a
-              href="#download"
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#0e0e10] hover:bg-zinc-800 px-4 py-1.5 text-[12.5px] font-medium text-white transition active:scale-[0.97]"
-            >
+            <a href="#download" className="rounded-full bg-[#0a0a0a] px-4 py-2 text-[14px] font-medium text-white transition hover:bg-zinc-800">
               Download
             </a>
           </div>
@@ -386,1203 +305,578 @@ export const WebInstallPage: React.FC = () => {
       </header>
 
       <main id="top">
-        {/* HERO: the bot itself, centre stage */}
-        <section className="relative overflow-hidden">
-          <div className="mx-auto grid max-w-[1180px] grid-cols-1 items-center gap-12 px-5 pb-16 pt-14 sm:px-8 sm:pt-20 lg:grid-cols-[1.05fr_1fr] lg:gap-6">
-            <div className="text-center lg:text-left">
-              <div className="inline-flex items-center gap-2.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-zinc-500">
-                <span className="text-[#0e0e10]">Nimbus Bot</span>
-                <span className="h-3 w-px bg-zinc-300" />
-                <span className="font-medium normal-case tracking-normal text-zinc-500">For Antigravity and Google AI plans</span>
-              </div>
-
-              <h1 className="mt-5 text-[44px] font-semibold leading-[1.02] tracking-[-0.045em] text-[#0e0e10] sm:text-[68px]">
-                Your own{' '}
-                <span className="bg-gradient-to-r from-sky-500 via-indigo-500 to-fuchsia-500 bg-clip-text text-transparent">
-                  AI bot
-                </span>
-                , working on your computer.
+        {/* HERO */}
+        <section className="mx-auto max-w-[1240px] px-5 pt-14 sm:px-6 sm:pt-20" id="product">
+          <div className="flex items-center gap-3 text-[13px]">
+            <span className="font-semibold uppercase tracking-[0.08em]">Nimbus Bot</span>
+            <span className="h-4 w-px bg-zinc-300" />
+            <span className="text-zinc-500">For Antigravity and Google AI plans</span>
+          </div>
+          <div className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-[1.4fr_1fr] lg:gap-16">
+            <div>
+              <h1 className="text-[46px] font-medium leading-[1.02] tracking-[-0.035em] sm:text-[68px]">
+                Your Google AI plan,
+                <br className="hidden sm:block" /> now with a bot that acts.
               </h1>
-
-              <p className="mx-auto mt-6 max-w-[540px] text-[17px] leading-[1.6] text-zinc-500 lg:mx-0 sm:text-[18px]">
-                <span className="font-medium text-[#0e0e10]">You already pay for Google AI. Put it to work.</span> Nimbus
-                turns your Antigravity plan into a bot that clears your inbox, builds documents, organizes files and
-                drives your apps, then reports back with finished work.
-              </p>
-
-              <div className="mt-8 flex flex-col items-center gap-3 lg:items-start">
-                <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  <a
-                    href={isMac ? DOWNLOADS.macArm : DOWNLOADS.win}
-                    className="inline-flex items-center gap-2 rounded-full bg-[#0e0e10] px-6 py-3 text-[14px] font-medium text-white shadow-[0_10px_30px_rgba(14,14,16,0.18)] transition hover:bg-zinc-800 active:scale-[0.98]"
-                  >
-                    <Download className="h-4 w-4" />
-                    <span>{isMac ? 'Download for macOS' : 'Download for Windows'}</span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStageTab('studio');
-                      stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                    }}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-black/[0.1] bg-white px-5 py-3 text-[14px] font-medium text-[#0e0e10] transition hover:bg-zinc-50 active:scale-[0.98]"
-                  >
-                    <span>Watch it work</span>
-                    <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
-                  </button>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[12px] text-zinc-400">
-                  {isMac ? (
-                    <span>
-                      Apple Silicon ·{' '}
-                      <a href={DOWNLOADS.macIntel} className="text-zinc-500 underline decoration-zinc-300 underline-offset-4 hover:text-[#0e0e10]">
-                        Intel build
-                      </a>{' '}
-                      · macOS 11+
-                    </span>
-                  ) : (
-                    <span>Windows 10 and 11, 64-bit</span>
-                  )}
-                  <span>·</span>
-                  <button
-                    type="button"
-                    onClick={() => setOs(isMac ? 'win' : 'mac')}
-                    className="cursor-pointer text-zinc-500 underline decoration-zinc-300 underline-offset-4 transition hover:text-[#0e0e10]"
-                  >
-                    {isMac ? 'Switch to Windows' : 'Switch to macOS'}
-                  </button>
-                </div>
-                <ul className="mt-2 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[13px] text-zinc-600 lg:justify-start">
-                  {HERO_POINTS.map((point) => (
-                    <li key={point} className="inline-flex items-center gap-1.5">
-                      <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      {point}
-                    </li>
-                  ))}
-                </ul>
+              <div className="mt-8 flex flex-wrap items-center gap-2.5">
+                <a href={primaryHref} className="inline-flex items-center gap-2 rounded-full bg-[#0a0a0a] px-5 py-2.5 text-[15px] font-medium text-white transition hover:bg-zinc-800">
+                  <Download className="h-4 w-4" />
+                  {isMac ? 'Download for Mac' : 'Download for Windows'}
+                </a>
+                <a href={REPO_URL} target="_blank" rel="noreferrer" className="rounded-full border border-black/[0.12] bg-white px-5 py-2.5 text-[15px] font-medium transition hover:bg-zinc-50">
+                  View on GitHub
+                </a>
               </div>
-            </div>
-
-            {/* The mascot, large and alive, with the work it just finished floating around it */}
-            <div className="relative mx-auto h-[420px] w-full max-w-[540px] sm:h-[500px]">
-              <div className="landing-glow absolute inset-[8%] rounded-full bg-[radial-gradient(circle_at_35%_35%,#bae6fd_0%,#c7d2fe_38%,#fbcfe8_62%,transparent_72%)] blur-2xl" />
-              <div className="absolute inset-0 flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={() => setHeroMood((m) => HERO_MOODS[(HERO_MOODS.indexOf(m) + 1) % HERO_MOODS.length])}
-                  title="Say hi"
-                  className="cursor-pointer transition-transform hover:scale-[1.03] active:scale-95"
-                >
-                  <CloudMascotAvatar mood={heroMood} size={330} interactive />
-                </button>
-              </div>
-              {HERO_CARDS.map((card, i) => (
-                <div
-                  key={card.title}
-                  className={`landing-drift absolute ${card.pos} w-[200px] rounded-2xl border border-black/[0.06] bg-white/90 px-3.5 py-2.5 text-left shadow-[0_12px_32px_rgba(15,23,42,0.10)] backdrop-blur sm:w-[220px]`}
-                  style={{ animationDelay: `${i * -1.6}s` }}
-                >
-                  <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em]">
-                    <span className={`h-1.5 w-1.5 rounded-full ${card.dot}`} />
-                    <span className={card.tone}>{card.label}</span>
-                  </div>
-                  <div className="mt-1 text-[13px] font-medium leading-snug text-[#0e0e10]">{card.title}</div>
-                  {card.action && (
-                    <div className="mt-2 flex gap-1.5">
-                      <span className="rounded-full bg-[#0e0e10] px-2.5 py-0.5 text-[11px] font-medium text-white">{card.action}</span>
-                      <span className="rounded-full border border-zinc-200 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">Review</span>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* MEET THE BOT: the mascot in each of its working moods */}
-        <section className="mx-auto max-w-[1080px] px-5 pb-20 sm:px-8">
-          <div className="grid grid-cols-1 gap-6 border-t border-black/[0.07] pt-12 lg:grid-cols-2">
-            <h2 className="text-[30px] font-semibold leading-[1.08] tracking-[-0.04em] text-[#0e0e10] sm:text-[42px]">
-              Work with your bot like a teammate.
-            </h2>
-            <div className="space-y-3 text-[15.5px] leading-relaxed text-zinc-500 lg:pt-2">
-              <p>
-                <span className="font-medium text-[#0e0e10]">Hand it a job, not a prompt.</span> Nimbus takes it from
-                start to finish across your mail, files and apps, remembers every thread, and keeps going when you look
-                away.
-              </p>
-              <p>It checks in only when it needs your OK or has finished work to show you. You always see what it is doing.</p>
-            </div>
-          </div>
-          <div className="mt-12 grid grid-cols-2 gap-4 sm:grid-cols-5">
-            {MOOD_TILES.map((tile) => (
-              <div
-                key={tile.mood}
-                className="group flex flex-col items-center rounded-[22px] border border-black/[0.06] bg-white px-3 pb-4 pt-5 text-center shadow-[0_2px_16px_rgba(0,0,0,0.03)] transition hover:-translate-y-1 hover:shadow-[0_14px_36px_rgba(15,23,42,0.08)]"
-              >
-                <CloudMascotAvatar mood={tile.mood} size={92} interactive />
-                <div className="mt-2 text-[13.5px] font-semibold text-[#0e0e10]">{tile.title}</div>
-                <div className="mt-0.5 text-[12px] leading-snug text-zinc-500">{tile.body}</div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* CENTERPIECE — REAL INTERACTIVE DESKTOP STAGE */}
-        <section ref={stageRef} className="mx-auto max-w-[1080px] px-4 sm:px-8 pb-24">
-          {/* Minimal Floating Stage Switcher */}
-          <div className="flex items-center justify-center mb-5">
-            <div className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white p-1 shadow-[0_2px_10px_rgba(0,0,0,0.03)]">
-              <button
-                type="button"
-                onClick={() => setStageTab('studio')}
-                className={`rounded-full px-4 py-1.5 text-[12.5px] font-medium transition cursor-pointer ${
-                  stageTab === 'studio' ? 'bg-[#0e0e10] text-white' : 'text-zinc-500 hover:text-[#0e0e10]'
-                }`}
-              >
-                The bot at work
-              </button>
-              <button
-                type="button"
-                onClick={() => setStageTab('setup')}
-                className={`rounded-full px-4 py-1.5 text-[12.5px] font-medium transition cursor-pointer ${
-                  stageTab === 'setup' ? 'bg-[#0e0e10] text-white' : 'text-zinc-500 hover:text-[#0e0e10]'
-                }`}
-              >
-                Setup
-              </button>
-            </div>
-          </div>
-
-          {/* Realistic Desktop Environment Surface */}
-          <div
-            className="relative rounded-[28px] border border-black/[0.09] overflow-hidden shadow-[0_32px_90px_rgba(14,14,16,0.10),0_4px_18px_rgba(14,14,16,0.04)]"
-            style={{
-              background:
-                'radial-gradient(120% 90% at 15% 0%, #eef2f6 0%, #f5f4f0 48%, #ebeae4 100%)',
-            }}
-          >
-            {/* Subtle Desktop Menu Bar */}
-            <div className="h-8 px-4 flex items-center justify-between text-[11px] font-medium text-zinc-600 border-b border-black/[0.05] bg-white/60 backdrop-blur-md">
-              <div className="flex items-center gap-4">
-                <span className="font-semibold text-[#0e0e10]">Nimbus</span>
-                <span className="hidden sm:inline text-zinc-400">File</span>
-                <span className="hidden sm:inline text-zinc-400">Threads</span>
-                <span className="hidden sm:inline text-zinc-400">Window</span>
-              </div>
-              <div className="flex items-center gap-3 text-zinc-500">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  <span>Antigravity Connected</span>
-                </span>
-                <span className="hidden sm:inline tabular-nums text-zinc-400">
-                  {isMac ? '⌘I to summon' : 'Ctrl+I to summon'}
-                </span>
-              </div>
-            </div>
-
-            {/* STAGE CONTENT */}
-            <div className="relative p-4 sm:p-8 min-h-[540px] flex items-center justify-center">
-              {stageTab === 'studio' ? (
-                /* REAL NIMBUS STUDIO WINDOW */
-                <div className="w-full max-w-[820px] rounded-[22px] border border-black/[0.08] bg-white shadow-[0_24px_70px_rgba(14,14,16,0.12)] overflow-hidden flex min-h-[468px]">
-                  {/* Slim 56px Left Bot Rail */}
-                  <div className="hidden sm:flex w-[56px] shrink-0 border-r border-zinc-100 bg-[#fafafa] flex-col items-center justify-between py-4">
-                    <div className="flex flex-col items-center gap-2.5">
-                      <div className="flex items-center gap-1 mb-2">
-                        <span className="h-2.5 w-2.5 rounded-full bg-[#ff5f57]" />
-                        <span className="h-2.5 w-2.5 rounded-full bg-[#febc2e]" />
-                        <span className="h-2.5 w-2.5 rounded-full bg-[#28c840]" />
-                      </div>
-                      {[
-                        { letter: 'N', color: '#0284c7', active: true },
-                        { letter: 'C', color: '#0d9488', active: false },
-                        { letter: 'O', color: '#c02678', active: false },
-                      ].map((bot) => (
-                        <div
-                          key={bot.letter}
-                          className={`w-9 h-9 rounded-2xl flex items-center justify-center text-xs font-bold text-white ${
-                            bot.active ? 'ring-2 ring-offset-2 ring-zinc-200 shadow-sm' : 'opacity-65'
-                          }`}
-                          style={{ backgroundColor: bot.color }}
-                        >
-                          {bot.letter}
-                        </div>
-                      ))}
-                    </div>
-                    <div className="w-7 h-7 rounded-full border border-zinc-200 bg-white flex items-center justify-center text-[11px] font-medium text-zinc-400">
-                      +
-                    </div>
-                  </div>
-
-                  {/* Pure White Chat Surface */}
-                  <div className="flex-1 flex flex-col min-w-0 bg-white">
-                    {/* Floating Bot Header Pill + Demo Switcher */}
-                    <div className="h-12 px-4 border-b border-zinc-100/80 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 overflow-x-auto">
-                        {DEMO_THREADS.map((t, idx) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => triggerDemo(idx)}
-                            className={`whitespace-nowrap rounded-full px-2.5 py-1 text-[11.5px] font-medium transition cursor-pointer ${
-                              idx === threadIdx && !customPrompt
-                                ? 'bg-[#0e0e10] text-white'
-                                : 'text-zinc-500 hover:bg-zinc-100 hover:text-[#0e0e10]'
-                            }`}
-                          >
-                            {t.label}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setStageTab('setup')}
-                        className="shrink-0 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 px-3 py-1 text-[11.5px] font-medium text-zinc-600 transition cursor-pointer"
-                      >
-                        Setup
-                      </button>
-                    </div>
-
-                    {/* Message Stream */}
-                    <div className="flex-1 px-5 sm:px-7 py-5 space-y-4 overflow-y-auto">
-                      {/* User Bubble (+ optional input file card) */}
-                      <div className="flex flex-col items-end gap-1.5 animate-nimbus-msg-in">
-                        {!customPrompt && activeThread.inputFile && (
-                          <div className="flex items-center gap-2.5 rounded-2xl border border-zinc-200/90 bg-white px-3 py-2 shadow-[0_2px_8px_rgba(0,0,0,0.03)]">
-                            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
-                              <FileSpreadsheet className="w-4 h-4" />
-                            </div>
-                            <div className="text-left">
-                              <div className="text-[12.5px] font-medium text-zinc-900">{activeThread.inputFile.name}</div>
-                              <div className="text-[10.5px] text-zinc-400">{activeThread.inputFile.size}</div>
-                            </div>
-                          </div>
-                        )}
-                        <div className="max-w-[82%] rounded-[20px] rounded-br-[6px] bg-[#0284c7] px-4 py-2.5 text-[13.5px] leading-relaxed text-white">
-                          {customPrompt || activeThread.prompt}
-                        </div>
-                      </div>
-
-                      {/* Assistant Live Thinking or Crisp Reply */}
-                      <div className="flex flex-col items-start gap-2 animate-nimbus-msg-in">
-                        {demoPhase === 'done' && !customPrompt && activeThread.outputFile && (
-                          <div className="flex items-center gap-2.5 rounded-2xl border border-zinc-200/90 bg-white px-3 py-2 shadow-[0_2px_8px_rgba(0,0,0,0.03)]">
-                            <div className="w-8 h-8 rounded-xl bg-rose-50 text-rose-500 flex items-center justify-center">
-                              <FileText className="w-4 h-4" />
-                            </div>
-                            <div className="text-left">
-                              <div className="text-[12.5px] font-medium text-zinc-900">{activeThread.outputFile.name}</div>
-                              <div className="text-[10.5px] text-zinc-400">{activeThread.outputFile.size}</div>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="max-w-[88%] rounded-[20px] rounded-bl-[6px] bg-[#f3f3f5] px-4 py-3 text-[13.5px] text-[#0e0e10] space-y-2.5">
-                          {demoPhase === 'thinking' ? (
-                            <>
-                              <div className="inline-flex items-center gap-2">
-                                <CloudMascotAvatar mood={stageMascotMood} size={26} className="-my-1 -ml-0.5 shrink-0" />
-                                <span className="nimbus-shimmer-text text-[13px] font-medium">
-                                  {customPrompt
-                                    ? thinkStep === 0
-                                      ? 'Understanding your request'
-                                      : 'Checking your connected apps'
-                                    : activeThread.thinking[thinkStep]}
-                                </span>
-                                <ThinkingDots />
-                              </div>
-
-                              <div className="rounded-xl border border-zinc-200/80 bg-white px-3 py-2 space-y-1.5">
-                                {activeThread.checklist.map((item, i) => {
-                                  const done = i < thinkStep;
-                                  const cur = i === thinkStep;
-                                  return (
-                                    <div key={item} className="flex items-center gap-2 text-[12px]">
-                                      <span
-                                        className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border ${
-                                          done
-                                            ? 'border-emerald-500 bg-emerald-500 text-white'
-                                            : cur
-                                              ? 'border-zinc-900 bg-zinc-900/10'
-                                              : 'border-zinc-300'
-                                        }`}
-                                      >
-                                        {done ? (
-                                          <Check className="w-2.5 h-2.5 stroke-[3]" />
-                                        ) : cur ? (
-                                          <span className="h-1.5 w-1.5 rounded-full bg-zinc-900 animate-pulse" />
-                                        ) : null}
-                                      </span>
-                                      <span className={done ? 'text-zinc-400' : cur ? 'font-medium text-zinc-900' : 'text-zinc-500'}>
-                                        {item}
-                                      </span>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </>
-                          ) : (
-                            <>
-                              <p className="leading-relaxed">
-                                {customPrompt
-                                  ? `Got it — once Nimbus is installed on your ${isMac ? 'Mac' : 'PC'}, I’ll handle “${customPrompt}” directly across your apps and Antigravity workspace.`
-                                  : activeThread.reply}
-                              </p>
-                              <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 text-[11px] font-medium text-zinc-500">
-                                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                                <span>{customPrompt ? 'Interactive preview' : activeThread.meta}</span>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                        {demoPhase === 'done' && (
-                          <div className="pl-2 text-[11px] text-zinc-400 tabular-nums">
-                            {customPrompt
-                              ? 'Antigravity · Auto-routed · $0 extra API cost'
-                              : activeThread.usageLine}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Working Interactive Composer Pill */}
-                    <form
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        const text = userDraft.trim();
-                        if (!text) return;
-                        setUserDraft('');
-                        triggerDemo(threadIdx, text);
-                      }}
-                      className="px-5 pb-4 pt-2"
-                    >
-                      <div className="flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-3 py-1.5 shadow-[0_2px_12px_rgba(0,0,0,0.03)] focus-within:border-zinc-400 transition">
-                        <input
-                          value={userDraft}
-                          onChange={(e) => setUserDraft(e.target.value)}
-                          placeholder="Try asking Nimbus anything…"
-                          className="flex-1 bg-transparent px-1.5 text-[13.5px] text-[#0e0e10] placeholder-zinc-400 focus:outline-none"
-                        />
-                        <button
-                          type="submit"
-                          disabled={!userDraft.trim()}
-                          aria-label="Send demo message"
-                          className="h-7 w-7 rounded-full bg-[#0284c7] hover:bg-sky-700 disabled:opacity-30 text-white flex items-center justify-center transition active:scale-95 cursor-pointer"
-                        >
-                          <ArrowUp className="w-3.5 h-3.5 stroke-[2.25]" />
-                        </button>
-                      </div>
-                    </form>
-                  </div>
-                </div>
-              ) : (
-                /* REAL ZERO-CLI SETUP PANEL FLOATING ON DESKTOP CANVAS */
-                <div className="w-full max-w-[490px] rounded-[24px] border border-black/[0.08] bg-white shadow-[0_26px_80px_rgba(14,14,16,0.13)] overflow-hidden animate-nimbus-hud-in">
-                  <div className="flex items-center justify-between px-6 pt-5 pb-1">
-                    <div className="w-7" />
-                    <div className="flex items-center gap-1.5">
-                      {([0, 1, 2, 3] as const).map((i) => (
-                        <button
-                          key={i}
-                          type="button"
-                          onClick={() => setSetupStep(i)}
-                          aria-label={`Setup step ${i + 1}`}
-                          className={`h-1.5 rounded-full transition-all duration-300 cursor-pointer ${
-                            setupStep === i ? 'w-6 bg-[#0e0e10]' : setupStep > i ? 'w-2 bg-zinc-400' : 'w-2 bg-zinc-200'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSetupStep(0);
-                        setInstalledApp(false);
-                        setPermControl(false);
-                        setPermScreen(false);
-                      }}
-                      title="Reset preview"
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-400 hover:text-[#0e0e10] hover:bg-zinc-100 transition cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {setupStep === 0 && (
-                    <div className="px-7 pt-3 pb-7 space-y-5 animate-nimbus-msg-in">
-                      <div className="flex flex-col items-center text-center space-y-2">
-                        <CloudMascotAvatar mood={stageMascotMood} size={94} interactive />
-                        <h3 className="text-[21px] font-semibold tracking-[-0.02em] text-[#0e0e10]">Meet Nimbus</h3>
-                        <p className="text-[13px] text-zinc-500 max-w-xs leading-relaxed">
-                          One click connects your Antigravity account and adds Nimbus to your {isMac ? 'Mac' : 'PC'}.
-                        </p>
-                      </div>
-
-                      <div className="rounded-2xl border border-zinc-200/80 bg-[#fafaf8] divide-y divide-zinc-200/60 text-left">
-                        <div className="px-4 py-3 flex items-center justify-between">
-                          <div>
-                            <div className="text-[12.5px] font-medium text-[#0e0e10]">Antigravity session</div>
-                            <div className="text-[11.5px] text-zinc-400">Google Docs, Sheets, Gmail &amp; Drive</div>
-                          </div>
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Detected
-                          </span>
-                        </div>
-                        <div className="px-4 py-3 flex items-center justify-between">
-                          <div>
-                            <div className="text-[12.5px] font-medium text-[#0e0e10]">
-                              {isMac ? 'Add to Applications' : 'Add to Start Menu'}
-                            </div>
-                            <div className="text-[11.5px] text-zinc-400">No terminal or Homebrew needed</div>
-                          </div>
-                          <span className="text-[11px] font-medium text-zinc-400">
-                            {installedApp ? 'Installed' : 'Automatic'}
-                          </span>
-                        </div>
-                        <div className="px-4 py-3 flex items-center justify-between">
-                          <div>
-                            <div className="text-[12.5px] font-medium text-[#0e0e10]">Floating Cloud shortcut</div>
-                            <div className="text-[11.5px] text-zinc-400">Summon over any window</div>
-                          </div>
-                          <kbd className="rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-zinc-700">
-                            {isMac ? '⌘ I' : 'Ctrl I'}
-                          </kbd>
-                        </div>
-                      </div>
-
-                      <div className="space-y-2">
-                        <button
-                          type="button"
-                          disabled={expressBusy}
-                          onClick={runExpressSetup}
-                          className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0e0e10] hover:bg-zinc-800 py-3 text-[13.5px] font-medium text-white transition active:scale-[0.985] cursor-pointer"
-                        >
-                          {expressBusy ? (
-                            <>
-                              <span>{expressText}</span>
-                              <ThinkingDots className="[&>span]:bg-white/80" />
-                            </>
-                          ) : (
-                            <span>Set Up Automatically</span>
-                          )}
-                        </button>
-                        <div className="text-center">
-                          <button
-                            type="button"
-                            onClick={() => setSetupStep(1)}
-                            className="text-[12px] font-medium text-zinc-500 hover:text-[#0e0e10] py-1 cursor-pointer"
-                          >
-                            Customize preferences
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {setupStep === 1 && (
-                    <div className="px-7 pt-3 pb-6 space-y-4 animate-nimbus-msg-in">
-                      <div className="text-center space-y-1">
-                        <h3 className="text-[18px] font-semibold text-[#0e0e10]">Preferences</h3>
-                        <p className="text-[12.5px] text-zinc-500">Clean defaults — change anytime in Studio.</p>
-                      </div>
-
-                      <div className="rounded-2xl border border-zinc-200/80 bg-white divide-y divide-zinc-100">
-                        <div className="flex items-center justify-between gap-3 px-4 py-3">
-                          <div>
-                            <div className="text-[13px] font-medium text-[#0e0e10]">Link Antigravity account</div>
-                            <div className="text-[11.5px] text-zinc-400">Use your existing Google AI Pro quota</div>
-                          </div>
-                          <PillSwitch checked={agLinked} onChange={setAgLinked} label="Link Antigravity" />
-                        </div>
-                        <div className="flex items-center justify-between gap-3 px-4 py-3">
-                          <div>
-                            <div className="text-[13px] font-medium text-[#0e0e10]">Open at login</div>
-                            <div className="text-[11.5px] text-zinc-400">Keep your floating cloud ready</div>
-                          </div>
-                          <PillSwitch checked={loginStart} onChange={setLoginStart} label="Open at login" />
-                        </div>
-                        <div className="flex items-center justify-between gap-3 px-4 py-3">
-                          <div>
-                            <div className="text-[13px] font-medium text-[#0e0e10]">Keep working when closed</div>
-                            <div className="text-[11.5px] text-zinc-400">Run scheduled routines quietly</div>
-                          </div>
-                          <PillSwitch checked={bgRunner} onChange={setBgRunner} label="Keep working when closed" />
-                        </div>
-                        <div className="flex items-center justify-between gap-3 px-4 py-3">
-                          <div>
-                            <div className="text-[13px] font-medium text-[#0e0e10]">Ask before big actions</div>
-                            <div className="text-[11.5px] text-zinc-400">Confirm before sending email or deleting</div>
-                          </div>
-                          <PillSwitch checked={askBeforeSend} onChange={setAskBeforeSend} label="Ask before big actions" />
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setSetupStep(0)}
-                          className="text-xs font-medium text-zinc-500 hover:text-[#0e0e10] px-2 py-1.5 cursor-pointer"
-                        >
-                          Back
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSetupStep(2)}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#0e0e10] hover:bg-zinc-800 px-5 py-2 text-xs font-medium text-white cursor-pointer"
-                        >
-                          Continue <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {setupStep === 2 && (
-                    <div className="px-7 pt-3 pb-6 space-y-4 animate-nimbus-msg-in">
-                      <div className="flex flex-col items-center text-center space-y-1.5">
-                        <CloudMascotAvatar mood={stageMascotMood} size={70} interactive />
-                        <h3 className="text-[18px] font-semibold text-[#0e0e10]">
-                          {isMac ? 'macOS Permissions' : 'Windows Ready'}
-                        </h3>
-                        <p className="text-[12.5px] text-zinc-500 max-w-xs">
-                          {isMac
-                            ? 'Flip these on in System Settings — Nimbus detects them automatically.'
-                            : 'Windows requires no extra privacy toggles.'}
-                        </p>
-                      </div>
-
-                      {isMac ? (
-                        <div className="space-y-2">
-                          {[
-                            {
-                              title: 'Control Apps & Windows',
-                              desc: 'Switch apps and arrange windows',
-                              ok: permControl,
-                              onClick: () => setPermControl(true),
-                            },
-                            {
-                              title: 'See Your Screen',
-                              desc: 'Look at what’s open when you ask',
-                              ok: permScreen,
-                              onClick: () => setPermScreen(true),
-                            },
-                          ].map((p) => (
-                            <div
-                              key={p.title}
-                              className="rounded-2xl border border-zinc-200/80 bg-[#fafaf8] px-4 py-3 flex items-center justify-between gap-3"
-                            >
-                              <div>
-                                <div className="text-[13px] font-medium text-[#0e0e10]">{p.title}</div>
-                                <div className="text-[11.5px] text-zinc-400">{p.desc}</div>
-                              </div>
-                              {p.ok ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-1 text-[11px] font-medium">
-                                  <Check className="w-3 h-3 stroke-[2.75]" /> Allowed
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={p.onClick}
-                                  className="rounded-full bg-[#0e0e10] hover:bg-zinc-800 px-3.5 py-1.5 text-[11.5px] font-medium text-white cursor-pointer"
-                                >
-                                  Allow
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="rounded-2xl border border-emerald-200/70 bg-emerald-50/50 px-4 py-3.5 text-xs text-emerald-900">
-                          Everything is ready on Windows out of the box.
-                        </div>
-                      )}
-
-                      <div className="flex items-center justify-between pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setSetupStep(1)}
-                          className="text-xs font-medium text-zinc-500 hover:text-[#0e0e10] px-2 py-1.5 cursor-pointer"
-                        >
-                          Back
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setSetupStep(3)}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#0e0e10] hover:bg-zinc-800 px-5 py-2 text-xs font-medium text-white cursor-pointer"
-                        >
-                          Finish <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {setupStep === 3 && (
-                    <div className="px-7 pt-3 pb-7 space-y-5 text-center animate-nimbus-msg-in">
-                      <div className="flex flex-col items-center space-y-2">
-                        <CloudMascotAvatar mood="success" size={94} interactive />
-                        <h3 className="text-[21px] font-semibold text-[#0e0e10]">Ready on your {isMac ? 'Mac' : 'PC'}.</h3>
-                        <p className="text-[13px] text-zinc-500 max-w-xs">
-                          Download Nimbus to run this exact setup automatically on your computer.
-                        </p>
-                      </div>
-                      <a
-                        href={RELEASES_URL}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#0e0e10] hover:bg-zinc-800 py-3 text-[13.5px] font-medium text-white transition"
-                      >
-                        <Download className="w-4 h-4" />
-                        <span>{isMac ? 'Download for macOS' : 'Download for Windows'}</span>
-                      </a>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* FLOATING CLOUD MASCOT COMPANION RIGHT ON THE DESKTOP STAGE */}
-              <div className="hidden md:flex flex-col items-end absolute bottom-4 right-5 z-10">
-                {mascotHudOpen && (
-                  <div className="animate-nimbus-hud-in mb-2 w-[270px] rounded-[22px] border border-black/[0.08] bg-white/95 backdrop-blur-2xl shadow-[0_20px_50px_rgba(14,14,16,0.16)] p-3.5 space-y-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[12px] font-semibold text-[#0e0e10]">Quick Summon</span>
-                      <button
-                        type="button"
-                        onClick={() => setMascotHudOpen(false)}
-                        className="p-0.5 rounded-full text-zinc-400 hover:text-[#0e0e10] cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="rounded-xl bg-[#f4f4f2] px-3 py-2 text-[12px] text-zinc-700 leading-snug">
-                      {demoPhase === 'thinking' ? (
-                        <span className="nimbus-shimmer-text font-medium">Working on your request…</span>
-                      ) : (
-                        'Ready over any app. Press ⌘I anytime to toggle me.'
-                      )}
-                    </div>
-                  </div>
+              <div className="mt-3 text-[12.5px] text-zinc-400">
+                {isMac ? (
+                  <>
+                    Apple Silicon ·{' '}
+                    <a href={DOWNLOADS.macIntel} className="underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
+                      Intel
+                    </a>{' '}
+                    · macOS 11+ ·{' '}
+                  </>
+                ) : (
+                  'Windows 10 and 11, 64-bit · '
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => setMascotHudOpen((v) => !v)}
-                  title="Click to toggle the floating mascot HUD"
-                  className="transition-transform hover:scale-105 active:scale-95 cursor-pointer"
-                >
-                  <CloudMascotAvatar mood={stageMascotMood} size={82} interactive />
+                <button type="button" onClick={() => setOs(isMac ? 'win' : 'mac')} className="cursor-pointer underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
+                  {isMac ? 'Windows' : 'macOS'}
                 </button>
               </div>
             </div>
-          </div>
-        </section>
-
-        {/* INTERACTIVE AI USAGE & SMART MODEL ROUTING (OPENAI / CLAUDE / CURSOR CALIBER) */}
-        <section id="ai-usage" className="mx-auto max-w-[1080px] px-5 sm:px-8 pb-24">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
-            <div className="max-w-xl space-y-2">
-              <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-zinc-400">Smart model routing</div>
-              <h2 className="text-[30px] sm:text-[40px] font-bold tracking-[-0.04em] leading-[1.08] text-[#0e0e10]">
-                Fast when it can be. Thorough when it has to be.
-              </h2>
-            </div>
-            <div className="text-[14px] text-zinc-500 max-w-sm leading-relaxed">
-              The bot picks the Gemini model for each conversation: quick actions stay fast, documents and multi-step
-              jobs get deeper reasoning, and a correction moves it up automatically. All of it on your existing plan.
-            </div>
+            <p className="text-[19px] leading-[1.55] text-zinc-500 lg:pt-3">
+              <span className="text-[#0a0a0a]">Nimbus turns your Antigravity sign-in into desktop bots.</span> They answer
+              mail, write documents, tidy files and drive your apps, and ask you before anything important goes out. No API
+              keys, no extra bill.
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            {/* Left: Clickable Everyday AI Workloads */}
-            <div className="lg:col-span-5 rounded-[26px] border border-black/[0.08] bg-white p-2.5 flex flex-col justify-between gap-1.5 shadow-[0_2px_16px_rgba(0,0,0,0.02)]">
-              {AI_USAGE_PROFILES.map((item, idx) => {
-                const selected = idx === usageIdx;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setUsageIdx(idx)}
-                    className={`w-full text-left rounded-[18px] px-4 py-3.5 transition cursor-pointer ${
-                      selected
-                        ? 'bg-[#0e0e10] text-white shadow-[0_10px_28px_rgba(14,14,16,0.14)]'
-                        : 'bg-transparent hover:bg-[#f5f5f3] text-[#0e0e10]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[13.5px] font-semibold tracking-[-0.01em]">{item.task}</span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
-                          selected
-                            ? 'bg-white/15 text-white'
-                            : 'bg-zinc-100 text-zinc-500'
-                        }`}
-                      >
-                        {item.tier}
-                      </span>
-                    </div>
-                    <p
-                      className={`mt-1 text-[12px] leading-snug line-clamp-2 ${
-                        selected ? 'text-zinc-300' : 'text-zinc-500'
-                      }`}
-                    >
-                      {item.example}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Right: Live Antigravity Plan Telemetry & Routing Inspector */}
-            <div className="lg:col-span-7 rounded-[26px] border border-black/[0.08] bg-white p-7 sm:p-8 flex flex-col justify-between gap-6 shadow-[0_2px_16px_rgba(0,0,0,0.02)]">
-              {/* Top Tier Bar */}
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-[12px] font-medium text-zinc-400">Auto-routed Antigravity tier</span>
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    No separate API bill
-                  </span>
+          {/* APP MOCKUP */}
+          <div className="mt-16 overflow-hidden rounded-[28px] border border-black/[0.08] bg-white shadow-[0_30px_80px_rgba(15,23,42,0.08)]">
+            <div className="grid min-h-[560px] grid-cols-1 md:grid-cols-[290px_1fr]">
+              <aside className="hidden border-r border-black/[0.06] p-4 md:block">
+                <div className="flex items-center justify-between">
+                  <div className="flex gap-2 pl-1">
+                    <span className="h-3 w-3 rounded-full bg-[#ff5f57]" />
+                    <span className="h-3 w-3 rounded-full bg-[#febc2e]" />
+                    <span className="h-3 w-3 rounded-full bg-[#28c840]" />
+                  </div>
+                  <div className="flex gap-1.5">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] text-zinc-500">
+                      <Search className="h-4 w-4" />
+                    </span>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] text-zinc-500">
+                      <Plus className="h-4 w-4" />
+                    </span>
+                  </div>
                 </div>
-
-                {/* 3-Tier Visual Router Rail */}
-                <div className="grid grid-cols-3 gap-2">
-                  {(['Fast', 'Reasoning', 'Orchestrator'] as const).map((tier) => {
-                    const active = activeUsage.tier === tier;
+                <div className="mt-5 grid grid-cols-3 gap-1">
+                  {BOTS.slice(0, 3).map((b, i) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setBotIdx(i)}
+                      className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-2xl px-1 pb-2 pt-3 text-[12px] transition ${botIdx === i ? 'bg-zinc-100' : 'hover:bg-zinc-50'}`}
+                    >
+                      <BotFace bot={b} size={58} />
+                      <span className="text-zinc-700">{b.name}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-3 space-y-0.5">
+                  {BOTS.slice(3).map((b, j) => {
+                    const i = j + 3;
                     return (
-                      <div
-                        key={tier}
-                        className={`rounded-2xl border px-3.5 py-3 transition-all duration-200 ${
-                          active
-                            ? 'border-[#0e0e10] bg-[#0e0e10] text-white shadow-sm'
-                            : 'border-zinc-200/80 bg-[#fafaf8] text-zinc-400'
-                        }`}
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => setBotIdx(i)}
+                        className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-left transition ${botIdx === i ? 'bg-zinc-100' : 'hover:bg-zinc-50'}`}
                       >
-                        <div className="flex items-center justify-between">
-                          <span className="text-[13px] font-semibold">{tier}</span>
-                          {active && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
-                        </div>
-                        <div className={`text-[11px] mt-0.5 ${active ? 'text-zinc-300' : 'text-zinc-400'}`}>
-                          {tier === 'Fast'
-                            ? 'Instant actions'
-                            : tier === 'Reasoning'
-                              ? 'Docs, sheets & code'
-                              : 'Multi-step jobs'}
-                        </div>
-                      </div>
+                        <BotFace bot={b} size={40} />
+                        <span className="min-w-0">
+                          <span className="block text-[14px] font-medium">{b.name}</span>
+                          <span className="block truncate text-[12.5px] text-zinc-500">{b.preview}</span>
+                        </span>
+                      </button>
                     );
                   })}
                 </div>
+              </aside>
 
-                <p className="text-[13.5px] text-zinc-600 leading-relaxed">{activeUsage.tierNote}</p>
-              </div>
-
-              {/* Clean Token & Quota Telemetry Strip */}
-              <div className="rounded-2xl border border-zinc-200/80 bg-[#fafaf8] p-4 space-y-3.5">
-                <div className="grid grid-cols-3 gap-3">
-                  <div>
-                    <div className="text-[11px] text-zinc-400">Plan tokens</div>
-                    <div className="text-[18px] font-semibold tabular-nums text-[#0e0e10] mt-0.5">
-                      {activeUsage.tokens}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-zinc-400">Typical speed</div>
-                    <div className="text-[18px] font-semibold tabular-nums text-[#0e0e10] mt-0.5">
-                      {activeUsage.latency}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-zinc-400">Context reuse</div>
-                    <div className="text-[18px] font-semibold tabular-nums text-emerald-700 mt-0.5">
-                      {activeUsage.cacheSaved}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Quota footprint bar */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                    <span>Relative turn footprint on your Antigravity plan</span>
-                    <span className="tabular-nums font-medium text-zinc-600">
-                      {activeUsage.barPct < 20 ? 'Ultra-light' : activeUsage.barPct < 50 ? 'Balanced' : 'Deep work'}
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-zinc-200/80 overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[#0e0e10] transition-all duration-500 ease-out"
-                      style={{ width: `${activeUsage.barPct}%` }}
-                    />
-                  </div>
-                </div>
-
-                {/* Apps touched */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-zinc-200/70">
-                  <div className="flex flex-wrap gap-1.5">
-                    {activeUsage.apps.map((app) => (
-                      <span
-                        key={app}
-                        className="rounded-full border border-black/[0.08] bg-white px-2.5 py-0.5 text-[11px] font-medium text-zinc-600"
-                      >
-                        {app}
-                      </span>
+              <div className="flex flex-col">
+                <div className="flex items-center justify-between px-4 pt-4 sm:px-5">
+                  <div className="flex gap-1.5 md:hidden">
+                    {BOTS.map((b, i) => (
+                      <button key={b.id} type="button" onClick={() => setBotIdx(i)} className={`cursor-pointer rounded-xl p-0.5 ${botIdx === i ? 'ring-2 ring-black/10' : ''}`}>
+                        <BotFace bot={b} size={30} />
+                      </button>
                     ))}
                   </div>
-                  <span className="text-[11px] text-zinc-400">Correct it once and it moves up a tier</span>
+                  <span className="hidden md:block" />
+                  <span className="hidden items-center gap-1.5 rounded-full border border-black/[0.08] py-1 pl-1.5 pr-3 text-[13.5px] font-medium shadow-sm sm:inline-flex">
+                    <BotFace bot={bot} size={22} />
+                    {bot.name}
+                  </span>
+                  <span className="rounded-full border border-black/[0.08] px-3 py-1 text-[13px] font-medium">Share</span>
                 </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* ASYMMETRIC EDITORIAL CAPABILITIES — REAL INTERACTIVE MICRO-ARTIFACTS */}
-        <section id="capabilities" className="mx-auto max-w-[1080px] px-5 sm:px-8 pb-24 space-y-6">
-          <div className="max-w-xl mb-10">
-            <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-zinc-400 mb-2">Why Nimbus</div>
-            <h2 className="text-[30px] sm:text-[40px] font-bold tracking-[-0.04em] leading-[1.08] text-[#0e0e10]">
-              A bot that does the work, not just the talking.
-            </h2>
-            <p className="mt-3 text-[15px] leading-relaxed text-zinc-500">
-              Chatbots tell you what to do. Nimbus does it: on your files, in your apps and in your Google account, and
-              it keeps going after you close the window.
-            </p>
-          </div>
-
-          {/* Row 1: 7 + 5 Asymmetric Split */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Wide Card: Antigravity Plan & Google Workspace */}
-            <div className="lg:col-span-7 rounded-[26px] border border-black/[0.08] bg-white p-7 sm:p-8 flex flex-col justify-between gap-8 shadow-[0_2px_16px_rgba(0,0,0,0.02)]">
-              <div className="space-y-2 max-w-md">
-                <div className="text-[12px] font-medium text-zinc-400">No extra cost</div>
-                <h3 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0e0e10]">
-                  Runs on the plan you already pay for.
-                </h3>
-                <p className="text-[14px] leading-relaxed text-zinc-500">
-                  The bot works through your signed-in Antigravity app, so Gmail, Docs, Sheets, Calendar and Drive work
-                  from day one. No API keys to paste, no usage bill, no second subscription.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-zinc-200/80 bg-[#fafaf8] p-4 space-y-3">
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="font-medium text-[#0e0e10]">Connected via Antigravity</span>
-                  <span className="text-[11px] font-medium text-emerald-700">No API keys</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {['Google Docs', 'Google Sheets', 'Gmail', 'Calendar', 'Drive', 'Local Files', 'macOS & Windows'].map(
-                    (name) => (
-                      <span
-                        key={name}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 py-1 text-[12px] font-medium text-zinc-700"
-                      >
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                        {name}
-                      </span>
-                    )
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Narrow Card: Interactive Sculpted Keycaps */}
-            <div className="lg:col-span-5 rounded-[26px] border border-black/[0.08] bg-white p-7 sm:p-8 flex flex-col justify-between gap-8 shadow-[0_2px_16px_rgba(0,0,0,0.02)]">
-              <div className="space-y-2">
-                <div className="text-[12px] font-medium text-zinc-400">Always one shortcut away</div>
-                <h3 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0e0e10]">
-                  Ask from any app.
-                </h3>
-                <p className="text-[14px] leading-relaxed text-zinc-500">
-                  No tab to find. Press {isMac ? '⌘I' : 'Ctrl+I'} wherever you are and the bot is there. Try it on this
-                  page.
-                </p>
-              </div>
-
-              <div className="flex items-center justify-center py-4">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setKeyPressed(true);
-                    setStageTab('studio');
-                    setMascotHudOpen(true);
-                    window.setTimeout(() => setKeyPressed(false), 240);
-                    stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                  }}
-                  className="inline-flex items-center gap-3 cursor-pointer group"
-                >
-                  {(isMac ? ['⌘', 'I'] : ['Ctrl', 'I']).map((k) => (
-                    <kbd
-                      key={k}
-                      className={`inline-flex h-16 min-w-[64px] px-4 items-center justify-center rounded-2xl border border-black/[0.12] bg-[#fbfbf9] font-sans text-[22px] font-semibold text-[#0e0e10] transition-all duration-150 ${
-                        keyPressed
-                          ? 'translate-y-1 shadow-[0_1px_0_rgba(14,14,16,0.18)]'
-                          : 'shadow-[0_5px_0_rgba(14,14,16,0.12),0_12px_24px_rgba(14,14,16,0.06)] group-hover:-translate-y-0.5'
-                      }`}
-                    >
-                      {k}
-                    </kbd>
-                  ))}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Row 2: 5 + 7 Asymmetric Split */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-            {/* Interactive Approval Guard Card */}
-            <div className="lg:col-span-5 rounded-[26px] border border-black/[0.08] bg-white p-7 sm:p-8 flex flex-col justify-between gap-7 shadow-[0_2px_16px_rgba(0,0,0,0.02)]">
-              <div className="space-y-2">
-                <div className="text-[12px] font-medium text-zinc-400">You stay in control</div>
-                <h3 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0e0e10]">
-                  It asks before it sends, shares or deletes.
-                </h3>
-                <p className="text-[14px] leading-relaxed text-zinc-500">
-                  Set files, shell, mail, messages and screen control to Always, Ask or Never. Passwords and keys are
-                  always off limits, and every decision is logged.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-zinc-200/90 bg-[#fafaf8] p-4 space-y-3">
-                <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#0e0e10]">
-                  <Shield className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>Send email to alex@acme.com?</span>
-                </div>
-                <div className="text-[12px] text-zinc-500">
-                  Subject: Updated Q4 pricing PDF attached
-                </div>
-
-                {approvalChoice ? (
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[12px] font-medium text-zinc-700">
-                      {approvalChoice === 'denied'
-                        ? 'Kept as draft — not sent.'
-                        : approvalChoice === 'always'
-                          ? 'Sent · remembered for future emails.'
-                          : 'Sent once.'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setApprovalChoice(null)}
-                      className="text-[11.5px] text-zinc-400 hover:text-[#0e0e10] underline cursor-pointer"
-                    >
-                      Reset
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setApprovalChoice('allowed')}
-                      className="flex-1 rounded-full bg-[#0e0e10] hover:bg-zinc-800 py-1.5 text-[11.5px] font-medium text-white transition active:scale-95 cursor-pointer"
-                    >
-                      Allow once
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setApprovalChoice('always')}
-                      className="rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 px-3 py-1.5 text-[11.5px] font-medium text-zinc-700 transition cursor-pointer"
-                    >
-                      Always
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setApprovalChoice('denied')}
-                      className="rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 px-3 py-1.5 text-[11.5px] font-medium text-zinc-500 transition cursor-pointer"
-                    >
-                      Deny
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Interactive Routine Timeline Card */}
-            <div className="lg:col-span-7 rounded-[26px] border border-black/[0.08] bg-white p-7 sm:p-8 flex flex-col justify-between gap-7 shadow-[0_2px_16px_rgba(0,0,0,0.02)]">
-              <div className="space-y-2 max-w-md">
-                <div className="text-[12px] font-medium text-zinc-400">Works on a schedule</div>
-                <h3 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0e0e10]">
-                  Keeps working while you are away.
-                </h3>
-                <p className="text-[14px] leading-relaxed text-zinc-500">
-                  Turn any request into a routine: a morning inbox brief, a nightly report, a weekly cleanup. The bot
-                  only messages you when there is something worth your attention.
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-zinc-200/80 bg-[#fafaf8] divide-y divide-zinc-200/60">
-                {routines.map((r) => (
-                  <div key={r.id} className="px-4 py-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="font-mono text-[11px] text-zinc-400 w-16 shrink-0">{r.time}</span>
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-medium text-[#0e0e10] truncate">{r.title}</div>
-                        <div className="text-[11px] text-zinc-400">{r.enabled ? r.status : 'Paused'}</div>
+                <div className="mt-3 text-center text-[12.5px] text-zinc-400">{bot.time}</div>
+                <div key={bot.id} className="flex-1 space-y-4 px-4 py-4 sm:px-5">
+                  {bot.thread.map((m, i) => (
+                    <div key={i} className={`flex animate-nimbus-msg-in ${m.from === 'you' ? 'justify-end' : 'justify-start'}`} style={{ animationDelay: `${i * 120}ms` }}>
+                      <div className={`max-w-[560px] rounded-2xl px-4 py-2.5 text-[14.5px] leading-[1.5] ${m.from === 'you' ? 'bg-[#0a0a0a] text-white' : 'bg-zinc-100 text-[#0a0a0a]'}`}>
+                        {m.text}
                       </div>
                     </div>
-                    <PillSwitch
-                      checked={r.enabled}
-                      onChange={(next) =>
-                        setRoutines((prev) => prev.map((item) => (item.id === r.id ? { ...item, enabled: next } : item)))
-                      }
-                      label={r.title}
-                    />
+                  ))}
+                  {bot.approval && (
+                    <div className="max-w-[340px] animate-nimbus-msg-in rounded-2xl border border-black/[0.08] bg-white p-4 shadow-[0_10px_30px_rgba(15,23,42,0.08)]">
+                      <div className="text-[12px] text-zinc-400">Waiting for your yes</div>
+                      <div className="mt-1 text-[14.5px] font-medium">{bot.approval.title}</div>
+                      <div className="text-[13px] text-zinc-500">{bot.approval.detail}</div>
+                      {approved ? (
+                        <div className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-emerald-700">
+                          <Check className="h-4 w-4" />
+                          {approved === 'sent' ? 'Sent. I will tell you when Alex replies.' : 'Opened the draft for you to edit.'}
+                        </div>
+                      ) : (
+                        <div className="mt-3 flex gap-2">
+                          <button type="button" onClick={() => setApproved('sent')} className="cursor-pointer rounded-full bg-[#0a0a0a] px-3.5 py-1.5 text-[13px] font-medium text-white">
+                            {bot.approval.action}
+                          </button>
+                          <button type="button" onClick={() => setApproved('review')} className="cursor-pointer rounded-full border border-black/[0.1] px-3.5 py-1.5 text-[13px] font-medium">
+                            Edit draft
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2 text-[13px] text-zinc-400">
+                    <CloudMascotAvatar mood={bot.mood === 'success' ? 'success' : 'orchestrating'} size={26} accent={bot.accent} />
+                    {bot.working}
                   </div>
-                ))}
+                </div>
+                <div className="px-4 pb-4 sm:px-5">
+                  <div className="flex items-center gap-3 rounded-full border border-black/[0.08] px-3 py-2">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full border border-black/[0.08] text-zinc-400">
+                      <Plus className="h-4 w-4" />
+                    </span>
+                    <span className="flex-1 text-[14px] text-zinc-400">Message {bot.name}</span>
+                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0a0a0a] text-white">
+                      <Mic className="h-3.5 w-3.5" />
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </section>
 
-        {/* HOW IT WORKS */}
-        <section id="how" className="mx-auto max-w-[1080px] px-5 sm:px-8 pb-24">
-          <div className="max-w-xl mb-10">
-            <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-zinc-400 mb-2">How it works</div>
-            <h2 className="text-[30px] sm:text-[40px] font-bold tracking-[-0.04em] leading-[1.08] text-[#0e0e10]">
-              Up and running in about two minutes.
-            </h2>
-          </div>
-          <ol className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            {HOW_STEPS.map((step) => (
-              <li
-                key={step.n}
-                className="rounded-[22px] border border-black/[0.08] bg-white p-6 shadow-[0_2px_16px_rgba(0,0,0,0.02)]"
-              >
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0e0e10] text-[12px] font-semibold text-white">
-                  {step.n}
-                </span>
-                <h3 className="mt-4 text-[17px] font-semibold tracking-[-0.02em] text-[#0e0e10]">{step.title}</h3>
-                <p className="mt-1.5 text-[14px] leading-relaxed text-zinc-500">{step.body}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
-
-        {/* CLOSING DOWNLOAD DOCK (CURSOR / CLAUDE DESKTOP STYLE) */}
-        <section id="download" className="border-t border-black/[0.06] bg-white py-20 sm:py-24">
-          <div className="mx-auto max-w-[820px] px-5 sm:px-8 text-center">
-            <div className="flex justify-center mb-5">
-              <CloudMascotAvatar mood="idle" size={88} interactive />
+        {/* TEAMMATES */}
+        <section className="mx-auto max-w-[1240px] px-5 pt-28 sm:px-6">
+          <div className="relative border-t border-black/[0.07] pt-12">
+            <span className="absolute -top-px left-0 h-px w-3 bg-[#0a0a0a]" />
+            <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.4fr_1fr] lg:gap-16">
+              <h2 className="text-[38px] font-medium leading-[1.06] tracking-[-0.03em] sm:text-[52px]">
+                One bot per job.
+                <br className="hidden sm:block" /> As many as you need.
+              </h2>
+              <div className="space-y-4 text-[17px] leading-[1.6] text-zinc-500">
+                <p>
+                  <span className="text-[#0a0a0a]">Call one up with {shortcut} from any app.</span> Ask something, hand over a chore, or
+                  drop a file on it, then get back to what you were doing.
+                </p>
+                <p>Each bot keeps its own thread and memory, finishes the whole chore, and only pings you for a yes or with the result.</p>
+              </div>
             </div>
-
-            <h2 className="text-[32px] sm:text-[44px] font-bold tracking-[-0.04em] text-[#0e0e10]">
-              Put your bot to work today.
-            </h2>
-            <p className="mt-3 text-[15px] text-zinc-500">
-              Free and open source under MIT. Requires the Antigravity app, signed in with your Google account.
-            </p>
-
-            {/* Clean Side-by-Side OS Download Cards */}
-            <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
-              {[
-                {
-                  id: 'mac',
-                  name: 'Nimbus for macOS',
-                  meta: 'macOS 11 or later · Apple Silicon',
-                  detail: 'Drag to Applications, then press ⌘I from any app.',
-                  href: DOWNLOADS.macArm,
-                  primary: isMac,
-                },
-                {
-                  id: 'win',
-                  name: 'Nimbus for Windows',
-                  meta: 'Windows 10 and 11 · 64-bit',
-                  detail: 'Installs to the Start Menu, then press Ctrl+I from any app.',
-                  href: DOWNLOADS.win,
-                  primary: !isMac,
-                },
-              ].map((dl) => (
-                <a
-                  key={dl.id}
-                  href={dl.href}
-                  className={`group rounded-[22px] border p-6 flex flex-col justify-between gap-6 transition active:scale-[0.99] ${
-                    dl.primary
-                      ? 'border-[#0e0e10] bg-[#0e0e10] text-white shadow-[0_18px_48px_rgba(14,14,16,0.16)]'
-                      : 'border-black/[0.1] bg-[#fbfbf9] hover:bg-zinc-50 text-[#0e0e10]'
-                  }`}
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[16px] font-semibold tracking-[-0.02em]">{dl.name}</span>
-                      <Download
-                        className={`w-4 h-4 transition-transform group-hover:translate-y-0.5 ${
-                          dl.primary ? 'text-white/80' : 'text-zinc-400'
-                        }`}
-                      />
-                    </div>
-                    <div className={`text-[12px] ${dl.primary ? 'text-zinc-400' : 'text-zinc-400'}`}>{dl.meta}</div>
-                  </div>
-                  <p className={`text-[13px] leading-relaxed ${dl.primary ? 'text-zinc-300' : 'text-zinc-500'}`}>
-                    {dl.detail}
-                  </p>
-                </a>
+            <div className="mt-14 flex flex-wrap items-end gap-5 sm:gap-8">
+              {BOTS.map((b, i) => (
+                <div key={b.id} className="landing-drift" style={{ animationDelay: `${i * -1.1}s` }}>
+                  <BotFace bot={{ ...b, mood: TEAM_MOODS[(i + teamTick) % TEAM_MOODS.length] }} size={i % 2 ? 84 : 104} />
+                </div>
               ))}
             </div>
+          </div>
+        </section>
 
-            <p className="mt-5 text-[12.5px] leading-relaxed text-zinc-400">
-              On an Intel Mac?{' '}
-              <a href={DOWNLOADS.macIntel} className="text-zinc-600 underline underline-offset-4 decoration-zinc-300 hover:text-[#0e0e10]">
-                Download the Intel build
-              </a>
-              . The first version is not yet notarized: on macOS, right-click Nimbus and choose Open the first time;
-              on Windows, choose More info, then Run anyway.{' '}
-              <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="text-zinc-600 underline underline-offset-4 decoration-zinc-300 hover:text-[#0e0e10]">
-                All downloads and checksums
-              </a>
-            </p>
-
-            {/* Quiet Developer Source Install Disclosure */}
-            <div className="mt-8 mx-auto max-w-xl">
-              <button
-                type="button"
-                onClick={() => setSourceOpen((v) => !v)}
-                className="inline-flex items-center gap-1.5 text-[12px] font-medium text-zinc-400 hover:text-[#0e0e10] transition cursor-pointer"
-              >
-                <span>Prefer building from source?</span>
-                {sourceOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-              </button>
-
-              {sourceOpen && (
-                <div className="mt-3 rounded-2xl border border-black/[0.08] bg-[#fafaf8] px-4 py-3 flex items-center justify-between gap-3 text-left animate-nimbus-msg-in">
-                  <code className="font-mono text-[11.5px] text-zinc-700 overflow-x-auto whitespace-nowrap">
-                    {sourceCmd}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={copySourceCmd}
-                    className="shrink-0 inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 px-3 py-1 text-[11px] font-medium text-zinc-700 cursor-pointer"
-                  >
-                    {copiedSource ? (
-                      <>
-                        <Check className="w-3 h-3 text-emerald-600" />
-                        <span>Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3 h-3" />
-                        <span>Copy</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              )}
+        {/* INTRO BANNER */}
+        <section className="mx-auto max-w-[1240px] px-5 pt-20 sm:px-6">
+          <div className="relative flex min-h-[440px] flex-col items-center justify-center overflow-hidden rounded-[28px] bg-[radial-gradient(circle_at_30%_20%,#bae6fd_0%,transparent_45%),radial-gradient(circle_at_75%_70%,#e9d5ff_0%,transparent_50%),linear-gradient(180deg,#e0f2fe_0%,#ede9fe_100%)] px-6 py-12 text-center">
+            <div className="landing-drift">
+              <CloudMascotAvatar mood="speaking" size={210} interactive />
             </div>
+            <h2 className="mt-2 text-[40px] font-medium tracking-[-0.03em] sm:text-[60px]">Say hi to Nimbus.</h2>
+            <p className="mt-3 max-w-[540px] text-[16px] text-zinc-600">
+              A small cloud that does your chores. Version 1.0 is out now for macOS and Windows, free and open source.
+            </p>
+            <a href="#download" className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-[14px] font-medium shadow-sm transition hover:bg-zinc-50">
+              <Download className="h-4 w-4" /> Get version 1.0
+            </a>
+          </div>
+        </section>
+
+        {/* WHAT A BOT CAN DO */}
+        <section className="mx-auto max-w-[1240px] px-5 pt-28 sm:px-6">
+          <SectionHead
+            eyebrow="Features"
+            title="More than a chat window."
+            body="A chatbot tells you the steps. A Nimbus bot takes them: in your apps, on your files and in your Google account, while your computer is on."
+          />
+          <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <Card bot={BOTS[0]} title="Spots work before you ask" body="Due dates, unanswered threads, renewals: it raises them and offers to handle them.">
+              <Panel className="p-4">
+                <div className="flex items-start gap-2.5">
+                  <BotFace bot={BOTS[0]} size={28} />
+                  <div className="text-[13.5px] leading-snug">
+                    <span className="font-medium">Inbox Bot</span> <span className="text-zinc-400">8:02 AM</span>
+                    <p className="mt-0.5 text-zinc-700">Three invoices fall due this week. Want me to match them to receipts and draft reminders?</p>
+                  </div>
+                </div>
+              </Panel>
+              <Panel className="mt-2 space-y-2.5 p-4 text-[13.5px]">
+                {['Northwind Studio', 'Helios Freight', 'Marlow & Co', 'Atlas Robotics'].map((n, i) => (
+                  <div key={n} className="flex items-center gap-2.5">
+                    <span className={`flex h-4 w-4 items-center justify-center rounded-full ${i === 0 ? 'bg-emerald-500 text-white' : 'border border-zinc-300'}`}>
+                      {i === 0 && <Check className="h-3 w-3" />}
+                    </span>
+                    {n}
+                  </div>
+                ))}
+              </Panel>
+            </Card>
+
+            <Card bot={BOTS[3]} title="Clicks, types and exports for you" body="It works the apps on your screen, including the ones with no API at all.">
+              <Panel className="p-4">
+                <div className="flex items-center justify-between text-[13px]">
+                  <span className="font-medium">Computer</span>
+                  <Tag tone="amber">You can take over</Tag>
+                </div>
+                <div className="mt-1 text-[13.5px] text-zinc-600">Exporting the pricing sheet as a one-page PDF.</div>
+                <div className="mt-3 overflow-hidden rounded-xl border border-black/[0.06]">
+                  <div className="flex items-center gap-1.5 border-b border-black/[0.06] bg-zinc-50 px-3 py-1.5 text-[11.5px] text-zinc-400">
+                    <span className="h-2 w-2 rounded-full bg-zinc-300" />
+                    <span className="h-2 w-2 rounded-full bg-zinc-300" />
+                    <span className="ml-2">q4-pricing.xlsx</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-px bg-black/[0.04] text-[11.5px]">
+                    {['Plan', 'Seats', 'Price', 'Total', 'Starter', '10', '$12', '$120', 'Team', '25', '$10', '$250', 'Scale', '80', '$8', '$640'].map((c, i) => (
+                      <div key={i} className={`bg-white px-2.5 py-1.5 ${i < 4 ? 'font-medium text-zinc-700' : 'text-zinc-500'}`}>
+                        {c}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="mt-3 flex justify-end">
+                  <span className="rounded-lg bg-[#0a0a0a] px-3 py-1.5 text-[12px] font-medium text-white">Export PDF</span>
+                </div>
+              </Panel>
+            </Card>
+
+            <Card bot={BOTS[1]} title="Routines on a schedule" body="Any request can repeat: every morning, every Friday, or when a file shows up.">
+              <Panel className="p-4">
+                <div className="flex items-center justify-between text-[13px]">
+                  <span className="flex items-center gap-2 font-medium">
+                    <BotFace bot={BOTS[1]} size={22} /> Weekly report
+                  </span>
+                  <Tag>Every Friday 5 PM</Tag>
+                </div>
+                <div className="mt-4 flex h-[130px] items-end gap-2">
+                  {[46, 30, 62, 44, 70, 52, 78, 60, 74, 88].map((h, i) => (
+                    <div key={i} className="flex-1 rounded-t-md bg-indigo-300/80" style={{ height: `${h}%` }} />
+                  ))}
+                </div>
+              </Panel>
+            </Card>
+
+            <Card bot={BOTS[0]} title="Fluent in Google Workspace" body="Gmail, Docs, Sheets, Calendar and Drive, through the account you already signed in with.">
+              <Panel className="divide-y divide-black/[0.05] text-[13.5px]">
+                {[
+                  ['Gmail', '3 replies drafted', 'green'],
+                  ['Google Docs', 'Launch brief written', 'green'],
+                  ['Google Sheets', 'Pricing updated', 'green'],
+                  ['Calendar', 'Review moved to 3:00 PM', 'plain'],
+                  ['Drive', 'PDF shared with you only', 'plain'],
+                ].map(([app, what, tone]) => (
+                  <div key={app} className="flex items-center justify-between gap-3 px-4 py-2.5">
+                    <span className="font-medium">{app}</span>
+                    <Tag tone={tone as 'green' | 'plain'}>{what}</Tag>
+                  </div>
+                ))}
+              </Panel>
+            </Card>
+
+            <Card bot={BOTS[2]} title="Bots pass work along" body="One bot can hand a piece to another, and every handoff shows up in your thread.">
+              <Panel className="space-y-3 p-4 text-[13.5px]">
+                <div className="flex items-start gap-2.5">
+                  <BotFace bot={BOTS[2]} size={26} />
+                  <p className="text-zinc-700">
+                    <span className="font-medium text-[#0a0a0a]">Files Bot</span> Found 4 receipts in Downloads.{' '}
+                    <span className="rounded bg-sky-50 px-1 text-sky-700">@Inbox Bot</span> can you attach them to the expense email?
+                  </p>
+                </div>
+                <div className="flex items-center gap-2.5 text-zinc-400">
+                  <BotFace bot={{ ...BOTS[0], mood: 'thinking' }} size={26} />
+                  Thinking
+                </div>
+              </Panel>
+            </Card>
+
+            <Card bot={BOTS[4]} title="Remembers how you like it" body="Mention a preference once and it sticks, across every thread.">
+              <div className="flex h-[170px] flex-col justify-between">
+                <div className="self-end rounded-2xl bg-white px-3.5 py-2 text-[13.5px] shadow-sm">FYI, Alex only reads PDFs.</div>
+                <div className="flex items-center gap-2 text-[13px] text-zinc-500">
+                  <CloudMascotAvatar mood="thinking" size={28} />
+                  Got it. I'll attach PDFs for Alex from now on.
+                </div>
+              </div>
+            </Card>
+          </div>
+        </section>
+
+        {/* USE CASES */}
+        <section className="mx-auto max-w-[1240px] px-5 pt-28 sm:px-6">
+          <SectionHead eyebrow="Real requests" title="Say it once. It gets done." body="The chores people hand their bots in the first week." />
+          <div className="mt-12 space-y-4">
+            {USE_CASES.map((u) => (
+              <div key={u.tag} className="grid grid-cols-1 gap-2 rounded-[22px] border border-black/[0.07] bg-white p-2 lg:grid-cols-[1fr_1.1fr]">
+                <div className="flex flex-col justify-between gap-6 p-5 lg:p-6">
+                  <div>
+                    <div className="flex items-center gap-2.5">
+                      <BotFace bot={u.bot} size={34} />
+                      <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[12px] font-medium text-zinc-600">{u.tag}</span>
+                    </div>
+                    <h3 className="mt-4 text-[22px] font-semibold tracking-[-0.02em]">{u.title}</h3>
+                    <p className="mt-2 max-w-[440px] text-[14.5px] leading-[1.6] text-zinc-500">{u.body}</p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                    <span className="rounded-full bg-zinc-100 px-3 py-1 text-zinc-500 line-through decoration-zinc-300">{u.before}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-zinc-300" />
+                    <span className="rounded-full bg-emerald-50 px-3 py-1 font-medium text-emerald-700">{u.after}</span>
+                  </div>
+                </div>
+                <div className="flex flex-col gap-3 rounded-[16px] bg-gradient-to-b from-sky-50 to-indigo-50/50 p-4 sm:p-5">
+                  <Panel className="py-1">
+                    <RowList label="This morning" rows={u.rows} />
+                  </Panel>
+                  <div className="flex items-start gap-2.5">
+                    <BotFace bot={u.bot} size={26} />
+                    <div className="rounded-2xl rounded-tl-md border border-black/[0.06] bg-white px-3.5 py-2.5 text-[13.5px] leading-snug text-zinc-700 shadow-[0_2px_8px_rgba(15,23,42,0.04)]">
+                      {u.note}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* READY-MADE BOTS */}
+        <section id="bots" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
+          <SectionHead
+            eyebrow="Bot library"
+            title="Pick a bot, give it a job."
+            body="Each one already knows its routine. Tell it how you like things done and it takes it from there."
+            right={
+              <a href="#download" className="inline-flex items-center gap-2 text-[14px] font-medium">
+                <span className="flex -space-x-1.5">
+                  {BOTS.slice(0, 3).map((b) => (
+                    <BotFace key={b.id} bot={b} size={24} className="ring-2 ring-[#f8f8f6]" />
+                  ))}
+                </span>
+                Included in the app
+              </a>
+            }
+          />
+          <div className="mt-12 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1fr_0.9fr]">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-2">{JOBS.map(jobCard)}</div>
+            <div className="hidden flex-col overflow-hidden rounded-[22px] border border-black/[0.07] bg-gradient-to-b from-sky-100 via-indigo-50 to-white p-5 lg:flex">
+              <div className="flex items-center justify-between text-[12.5px]">
+                <span className="font-medium text-zinc-600">Floating bot</span>
+                <span className="rounded-full bg-white px-2.5 py-0.5 font-medium text-zinc-500 shadow-sm">{shortcut} from any app</span>
+              </div>
+              <div className="relative mt-6 flex flex-1 flex-col items-center">
+                <div className="w-full rounded-2xl rounded-bl-md border border-black/[0.06] bg-white p-3.5 text-[13px] leading-snug shadow-[0_14px_36px_rgba(30,41,99,0.12)]">
+                  <div className="flex items-center gap-2 font-medium">
+                    <BotFace bot={BOTS[0]} size={22} /> Inbox Bot
+                  </div>
+                  <p className="mt-2 text-zinc-700">Drafted a reply to Northwind: &ldquo;Thanks, the renewal works for us at the same seat count.&rdquo;</p>
+                  <div className="mt-2.5 flex gap-1.5">
+                    <span className="rounded-full bg-[#0a0a0a] px-3 py-1 text-[12px] text-white">Send</span>
+                    <span className="rounded-full border border-zinc-200 px-3 py-1 text-[12px]">Edit</span>
+                  </div>
+                </div>
+                <div className="mt-2 self-end rounded-2xl rounded-br-md bg-[#0a0a0a] px-3 py-2 text-[13px] text-white">send it, then do the other two</div>
+                <div className="landing-drift mt-auto pt-4">
+                  <CloudMascotAvatar mood="speaking" size={150} interactive />
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* SECURITY */}
+        <section id="security" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
+          <SectionHead eyebrow="Privacy and control" title="Your computer, your rules." body="Nimbus runs on your machine. You decide what each bot may touch; the rest stays out of reach." />
+          <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-3">
+            <Card title="Local by design" body="Bots work locally through your signed-in Antigravity app. There is no Nimbus server for your files to pass through.">
+              <Panel>
+                <RowList label="This computer" rows={[['Inbox Bot', 'working'], ['Files Bot', 'idle'], ['Docs Bot', 'working']]} />
+              </Panel>
+              <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[12px] text-zinc-500">
+                <Lock className="h-3 w-3" /> Local only · open source
+              </div>
+            </Card>
+            <Card title="Secrets are off limits" body="Passwords, keys, keychains, browser profiles and .env files are always off limits, whatever a bot is asked.">
+              <Panel>
+                <RowList label="Always blocked" mono rows={[['~/.ssh', 'locked'], ['Keychain', 'locked'], ['Browser profiles', 'locked'], ['.env files', 'locked']]} />
+              </Panel>
+            </Card>
+            <Card title="You approve what matters" body="Set files, shell, mail, messages and screen control to Always, Ask or Never. Every decision is logged.">
+              <Panel className="text-[13px]">
+                <div className="px-3.5 pt-3 text-[11.5px] text-zinc-400">Permissions</div>
+                {[
+                  ['Mail · send', 'Ask'],
+                  ['Files · change', 'Always'],
+                  ['Shell', 'Ask'],
+                  ['Messages · send', 'Never'],
+                ].map(([n, s]) => (
+                  <div key={n} className="flex items-center justify-between border-b border-black/[0.05] px-3.5 py-2.5 last:border-0">
+                    <span className="font-medium">{n}</span>
+                    <span className={`rounded-md px-2 py-0.5 text-[11px] font-medium text-white ${s === 'Never' ? 'bg-rose-600' : s === 'Ask' ? 'bg-amber-500' : 'bg-[#0a0a0a]'}`}>{s}</span>
+                  </div>
+                ))}
+              </Panel>
+              <div className="relative -mt-3 ml-auto mr-1 w-[220px] rounded-2xl border border-black/[0.06] bg-white p-3 shadow-[0_14px_40px_rgba(15,23,42,0.12)]">
+                <div className="text-[12px] text-zinc-400">Inbox Bot asks</div>
+                <div className="mt-0.5 text-[13px] font-medium">Send 3 replies?</div>
+                <div className="mt-2 flex gap-1.5 text-[12px]">
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[#0a0a0a] px-2 py-0.5 text-white">
+                    <Check className="h-3 w-3" /> Approve
+                  </span>
+                  <span className="rounded-md border border-zinc-200 px-2 py-0.5 text-zinc-500">Not now</span>
+                </div>
+              </div>
+            </Card>
+          </div>
+        </section>
+
+        {/* PLAN STRIP */}
+        <section className="mx-auto max-w-[1240px] px-5 pt-20 sm:px-6">
+          <div className="relative flex flex-col items-start justify-between gap-4 border-y border-black/[0.07] py-6 sm:flex-row sm:items-center">
+            <span className="absolute -top-px left-0 h-px w-3 bg-[#0a0a0a]" />
+            <p className="text-[15.5px]">Works with the Google AI plan behind your Antigravity sign-in. No API keys, no separate bill, free and open source.</p>
+            <a href={`${REPO_URL}#readme`} target="_blank" rel="noreferrer" className="shrink-0 rounded-full border border-black/[0.12] bg-white px-4 py-2 text-[14px] font-medium transition hover:bg-zinc-50">
+              See requirements
+            </a>
+          </div>
+        </section>
+
+        {/* CTA + DOWNLOADS */}
+        <section id="download" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pb-24 pt-24 sm:px-6">
+          <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-start">
+            <div className="max-w-[620px]">
+              <h2 className="text-[38px] font-medium leading-[1.06] tracking-[-0.03em] sm:text-[52px]">
+                Your bot is ready
+                <br className="hidden sm:block" /> when you are.
+              </h2>
+              <p className="mt-4 text-[16px] leading-[1.6] text-zinc-500">
+                Install Nimbus, open it once to connect to Antigravity, and press {shortcut}. That is the whole setup.
+              </p>
+            </div>
+            <div className="flex gap-2.5">
+              <a href={primaryHref} className="inline-flex items-center gap-2 rounded-full bg-[#0a0a0a] px-5 py-2.5 text-[15px] font-medium text-white transition hover:bg-zinc-800">
+                <Download className="h-4 w-4" /> Download
+              </a>
+              <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="rounded-full border border-black/[0.12] bg-white px-5 py-2.5 text-[15px] font-medium transition hover:bg-zinc-50">
+                All releases
+              </a>
+            </div>
+          </div>
+
+          <div className="mt-12 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            {[
+              { name: 'macOS · Apple Silicon', meta: 'M1 and later · macOS 11+', href: DOWNLOADS.macArm, primary: isMac },
+              { name: 'macOS · Intel', meta: 'Intel Macs · macOS 11+', href: DOWNLOADS.macIntel, primary: false },
+              { name: 'Windows', meta: 'Windows 10 and 11 · 64-bit', href: DOWNLOADS.win, primary: !isMac },
+            ].map((d) => (
+              <a
+                key={d.name}
+                href={d.href}
+                className={`group flex items-center justify-between rounded-2xl border px-5 py-4 transition ${
+                  d.primary ? 'border-[#0a0a0a] bg-[#0a0a0a] text-white' : 'border-black/[0.08] bg-white hover:bg-zinc-50'
+                }`}
+              >
+                <span>
+                  <span className="block text-[15px] font-medium">{d.name}</span>
+                  <span className={`block text-[12.5px] ${d.primary ? 'text-zinc-400' : 'text-zinc-500'}`}>{d.meta}</span>
+                </span>
+                <Download className={`h-4 w-4 transition group-hover:translate-y-0.5 ${d.primary ? 'text-white/80' : 'text-zinc-400'}`} />
+              </a>
+            ))}
+          </div>
+          <p className="mt-5 text-[13px] leading-relaxed text-zinc-500">
+            Not yet notarized: on macOS, right-click Nimbus and choose Open the first time; on Windows, choose More info, then Run anyway. Checksums are on
+            the{' '}
+            <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
+              release page
+            </a>
+            .
+          </p>
+          <div className="mt-6 flex max-w-[760px] items-center justify-between gap-3 rounded-2xl border border-black/[0.08] bg-white px-4 py-3">
+            <code className="overflow-x-auto whitespace-nowrap font-mono text-[12px] text-zinc-600">{SOURCE_CMD}</code>
+            <button type="button" onClick={copySource} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-zinc-200 px-3 py-1 text-[12px] font-medium">
+              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              {copied ? 'Copied' : 'Build from source'}
+            </button>
           </div>
         </section>
       </main>
 
-      {/* QUIET FOOTER */}
-      <footer className="border-t border-black/[0.06] bg-[#fbfbf9] py-8">
-        <div className="mx-auto max-w-[1080px] px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-3 text-[12px] text-zinc-400">
-          <div className="flex items-center gap-2">
-            <CloudMascotAvatar mood="idle" size={22} />
-            <span className="font-medium text-zinc-600">Nimbus</span>
-            <span>· MIT Open Source</span>
+      {/* FOOTER */}
+      <footer className="mx-auto max-w-[1240px] px-5 pb-12 sm:px-6">
+        <div className="grid grid-cols-2 gap-10 border-t border-black/[0.07] pt-10 md:grid-cols-[1.6fr_1fr_1fr_1fr]">
+          <div className="col-span-2 max-w-[300px] md:col-span-1">
+            <div className="flex items-center gap-2">
+              <CloudMascotAvatar mood="idle" size={26} />
+              <span className="text-[15px] font-semibold">Nimbus</span>
+            </div>
+            <p className="mt-3 text-[13.5px] leading-relaxed text-zinc-500">
+              Personal AI bots for macOS and Windows, running on your Antigravity Google AI plan. Free and open source under MIT.
+            </p>
+            <div className="mt-5 flex gap-2">
+              <a href={primaryHref} className="rounded-full bg-[#0a0a0a] px-4 py-1.5 text-[13px] font-medium text-white">
+                Download
+              </a>
+              <a href={REPO_URL} target="_blank" rel="noreferrer" className="rounded-full border border-black/[0.12] bg-white px-4 py-1.5 text-[13px] font-medium">
+                Star on GitHub
+              </a>
+            </div>
           </div>
-          <div className="flex items-center gap-5">
-            <a href={REPO_URL} target="_blank" rel="noreferrer" className="hover:text-[#0e0e10] transition">
-              GitHub
-            </a>
-            <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="hover:text-[#0e0e10] transition">
-              Releases
-            </a>
-          </div>
+          {[
+            { h: 'Product', l: [['Bots', '#bots'], ['Security', '#security'], ['Download', '#download']] },
+            { h: 'Resources', l: [['Documentation', `${REPO_URL}#readme`], ['Releases', RELEASES_URL], ['Issues', `${REPO_URL}/issues`]] },
+            { h: 'Project', l: [['Source code', REPO_URL], ['Contributing', `${REPO_URL}/blob/main/CONTRIBUTING.md`], ['License (MIT)', `${REPO_URL}/blob/main/LICENSE`]] },
+          ].map((col) => (
+            <div key={col.h}>
+              <div className="text-[13.5px] font-medium">{col.h}</div>
+              <ul className="mt-3 space-y-2 text-[13.5px] text-zinc-500">
+                {col.l.map(([label, href]) => (
+                  <li key={label}>
+                    <a href={href} {...(href.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})} className="inline-flex items-center gap-0.5 transition hover:text-[#0a0a0a]">
+                      {label}
+                      {href.startsWith('http') && <ArrowUpRight className="h-3 w-3" />}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+        <div className="mt-10 flex flex-col justify-between gap-2 border-t border-black/[0.07] pt-6 text-[12.5px] text-zinc-400 sm:flex-row">
+          <span>Nimbus is an independent open-source project and is not affiliated with Google.</span>
+          <a href="#top" className="inline-flex items-center gap-1 hover:text-[#0a0a0a]">
+            Back to top <ArrowRight className="h-3 w-3 -rotate-90" />
+          </a>
         </div>
       </footer>
     </div>

@@ -11,7 +11,10 @@ import {
   Moon,
   Sparkles,
 } from 'lucide-react';
-import type { MascotMood, MascotState, McpSnapshot, OrchestrationTrace, PendingApproval } from '../types';
+import type { MascotMood, MascotState, McpSnapshot, NimbusState, OrchestrationTrace, PendingApproval } from '../types';
+import { BotAvatar } from './BotAvatar';
+import { botStatus } from '../lib/botStatus';
+import { useRunningThreads } from '../lib/useRunningThreads';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { LiveThinkingStatus, ThinkingDots } from './OrchestrationCard';
 import { useFollowSavedTheme } from '../theme';
@@ -31,6 +34,8 @@ export const FloatingMascotApp: React.FC = () => {
     lastReplyPreview: '',
   });
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
+  const [nimbusState, setNimbusState] = useState<NimbusState | null>(null);
+  const runningThreads = useRunningThreads();
   const [toolCount, setToolCount] = useState(0);
   const [replyText, setReplyText] = useState('');
   const [whisperText, setWhisperText] = useState('');
@@ -61,11 +66,13 @@ export const FloatingMascotApp: React.FC = () => {
 
     api.getBootstrap().then((data) => {
       setMascotState(data.mascotState);
+      setNimbusState(data.state);
       setApprovals(data.mcp.pendingApprovals || []);
       setToolCount(data.mcp.totalTools);
     });
 
     const unsubs = [
+      api.onStateUpdate((s) => setNimbusState({ ...s })),
       api.onMascotState((ms) => {
         setMascotState({ ...ms });
         if (ms.lastReplyPreview) {
@@ -166,6 +173,10 @@ export const FloatingMascotApp: React.FC = () => {
   const effectiveMood: MascotMood =
     !busy && command.trim().length > 0 && mascotState.mood === 'idle' ? 'listening' : mascotState.mood;
 
+  const bots = nimbusState?.projects || [];
+  const activeBot = bots.find((p) => p.id === nimbusState?.activeProjectId) || bots[0];
+  const botName = activeBot?.name || 'Nimbus';
+
   const isWorkingMood = busy || mascotState.mood === 'thinking' || mascotState.mood === 'orchestrating';
   const showWhisper = !hudOpen && approvals.length === 0 && (isWorkingMood || Boolean(whisperText));
 
@@ -183,8 +194,8 @@ export const FloatingMascotApp: React.FC = () => {
           {/* Header with mini live Cloud Mascot */}
           <div className="flex items-center justify-between px-4 py-2.5 border-b border-hairline">
             <div className="flex items-center gap-2 min-w-0">
-              <CloudMascotAvatar mood={effectiveMood} size={24} className="shrink-0" />
-              <span className="text-xs font-semibold tracking-tight text-fg">Nimbus</span>
+              <CloudMascotAvatar mood={effectiveMood} size={24} className="shrink-0" accent={activeBot?.accent} />
+              <span className="text-xs font-semibold tracking-tight text-fg">{botName}</span>
               {isWorkingMood ? (
                 <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-accent-text truncate">
                   <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse shrink-0" />
@@ -214,6 +225,31 @@ export const FloatingMascotApp: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* Bot switcher: every bot with its status; the one picked answers what you type here */}
+          {bots.length > 1 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto px-3.5 pt-2.5">
+              {bots.map((bot) => {
+                const st = botStatus(bot.id, nimbusState?.threads || [], runningThreads);
+                const active = bot.id === activeBot?.id;
+                return (
+                  <button
+                    key={bot.id}
+                    type="button"
+                    onClick={() => window.nimbus?.setActive(bot.id, st.status === 'waiting' && st.threadId ? st.threadId : undefined)}
+                    title={`${bot.name} · ${st.label}`}
+                    aria-label={`${bot.name}, ${st.label}`}
+                    className={`flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5 text-[11px] font-medium transition ${
+                      active ? 'bg-accent text-on-accent' : 'bg-subtle text-fg hover:bg-hover'
+                    }`}
+                  >
+                    <BotAvatar accent={bot.accent} status={st.status} size={22} active={active} />
+                    {bot.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Smart Guard Approvals */}
           {approvals.map((apr) => (
@@ -311,7 +347,7 @@ export const FloatingMascotApp: React.FC = () => {
               ref={inputRef}
               value={command}
               onChange={(e) => setCommand(e.target.value)}
-              placeholder="Ask Nimbus anything…"
+              placeholder={`Ask ${botName} anything…`}
               className="flex-1 rounded-full border border-hairline bg-raised px-3.5 py-2 text-xs text-fg placeholder:text-fg-muted focus:border-accent focus:bg-input focus:outline-none transition"
             />
             {busy ? (

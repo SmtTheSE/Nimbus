@@ -1,5 +1,8 @@
 import { ApprovalCard } from './ApprovalCard';
 import { ThemePicker } from './ThemePicker';
+import { BotAvatar } from './BotAvatar';
+import { botStatus } from '../lib/botStatus';
+import { useRunningThreads } from '../lib/useRunningThreads';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
@@ -39,6 +42,7 @@ import { MarkdownLite } from './MarkdownLite';
 import { LiveThinkingStatus, OrchestrationCard } from './OrchestrationCard';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal, SettingsModal } from './Modals';
+import { BotLibraryModal } from './BotLibraryModal';
 import { InstallWizardModal } from './InstallWizardModal';
 
 /** 'gemini-4-neon-high' -> 'Gemini 4 Neon High'; 'claude-sonnet-5-5-medium' -> 'Claude Sonnet 5.5 Medium'. */
@@ -152,10 +156,13 @@ export const StudioApp: React.FC = () => {
   const [petIndex, setPetIndex] = useState(0);
   const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  /** Threads with a turn running now, across every bot (drives each bot's status). */
+  const runningThreads = useRunningThreads();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [addMcpOpen, setAddMcpOpen] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -302,6 +309,7 @@ export const StudioApp: React.FC = () => {
 
   const accent = activeBot.accent || '#0284c7';
   const botShortName = activeBot.name.toLowerCase();
+  const activeStatus = botStatus(activeBot.id, state.threads, runningThreads);
   const pendingApprovals: PendingApproval[] = mcp.pendingApprovals || [];
   const isMac = platform === 'darwin';
   const messages = activeThread?.messages || [];
@@ -346,27 +354,20 @@ export const StudioApp: React.FC = () => {
         <nav aria-label="Bots" className={`flex flex-col items-center gap-2 w-full ${isMac ? 'pt-11' : 'pt-4'}`}>
           {state.projects.map((bot) => {
             const active = bot.id === activeBot.id;
-            const initial = (bot.name || 'N').slice(0, 1).toUpperCase();
+            const st = botStatus(bot.id, state.threads, runningThreads);
             return (
               <button
                 key={bot.id}
                 type="button"
-                onClick={() => window.nimbus?.setActive(bot.id)}
-                title={bot.name}
-                aria-label={bot.name}
+                onClick={() => {
+                  window.nimbus?.setActive(bot.id, st.status === 'waiting' && st.threadId ? st.threadId : undefined);
+                }}
+                title={`${bot.name} · ${st.label}`}
+                aria-label={`${bot.name}, ${st.label}`}
                 aria-current={active ? 'true' : undefined}
-                className={`relative w-10 h-10 rounded-[14px] flex items-center justify-center text-[14px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                  active
-                    ? 'bg-accent-tint text-fg ring-2 ring-accent'
-                    : 'bg-subtle text-fg-muted hover:bg-hover hover:text-fg'
-                }`}
+                className={`relative rounded-2xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${active ? 'scale-105' : 'opacity-85 hover:opacity-100 hover:scale-105'}`}
               >
-                {initial}
-                <span
-                  aria-hidden
-                  className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-rail"
-                  style={{ backgroundColor: bot.accent || '#0284c7' }}
-                />
+                <BotAvatar accent={bot.accent} status={st.status} active={active} />
               </button>
             );
           })}
@@ -376,9 +377,9 @@ export const StudioApp: React.FC = () => {
         <div className="flex flex-col items-center gap-2">
           <button
             type="button"
-            onClick={() => setNewProjectOpen(true)}
-            title="New Bot"
-            aria-label="New Bot"
+            onClick={() => setLibraryOpen(true)}
+            title="Add a bot"
+            aria-label="Add a bot"
             className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <Plus className="w-4 h-4 stroke-[1.75]" />
@@ -421,22 +422,15 @@ export const StudioApp: React.FC = () => {
             title="Click to start a fresh thread with this bot"
             className="app-no-drag h-9 inline-flex items-center gap-2 rounded-full border-[0.8px] border-hairline bg-transparent hover:bg-hover px-3 transition active:scale-[0.98]"
           >
-            <span
-              className="relative w-4 h-4 rounded-full inline-flex items-center justify-center text-[9px] font-bold text-on-accent"
-              style={{ backgroundColor: accent }}
-            >
-              {activeBot.name.slice(0, 1).toUpperCase()}
-              {isRunning && (
-                <span
-                  className="absolute -inset-0.5 rounded-full animate-ping opacity-45"
-                  style={{ backgroundColor: accent }}
-                />
-              )}
-            </span>
+            <BotAvatar accent={accent} status={activeStatus.status} size={20} />
             <span className="text-[14px] font-medium text-fg">{botShortName}</span>
-            {isRunning && (
-              <span className="text-[11px] text-fg-faint font-normal">· working</span>
-            )}
+            <span
+              className={`text-[11px] font-normal ${
+                activeStatus.status === 'waiting' ? 'text-warning-text' : activeStatus.status === 'working' ? 'text-accent-text' : 'text-fg-faint'
+              }`}
+            >
+              · {activeStatus.label.toLowerCase()}
+            </span>
           </button>
 
           <div className="absolute right-4 flex items-center gap-1.5 app-no-drag">
@@ -689,7 +683,8 @@ export const StudioApp: React.FC = () => {
                 </div>
                 <h1 className="mt-4 text-[28px] font-[525] tracking-tight text-fg">Hey, I&apos;m {botShortName}</h1>
                 <p className="mt-2 text-[14px] text-fg-muted max-w-sm leading-relaxed">
-                  Drop a file or ask anything — I handle your {isMac ? 'Mac' : 'computer'} &amp; connected MCP apps automatically.
+                  {activeBot.description ||
+                    `Drop a file or ask anything. I handle your ${isMac ? 'Mac' : 'computer'} and connected apps.`}
                 </p>
 
                 {/* Lightweight starter chips */}
@@ -876,6 +871,19 @@ export const StudioApp: React.FC = () => {
         }}
         onRegisterAntigravity={handleRegisterAntigravity}
       />
+      <BotLibraryModal
+        open={libraryOpen}
+        onClose={() => setLibraryOpen(false)}
+        onScratch={() => setNewProjectOpen(true)}
+        onAdd={async (templateId) => {
+          const res = await window.nimbus?.addBotFromTemplate(templateId);
+          if (!res) return;
+          setPromptInput(res.firstRun);
+          showToast(`Added ${res.project.name}. Try the first request below.`);
+          setTimeout(() => composerRef.current?.focus(), 60);
+        }}
+      />
+
       <NewProjectModal
         open={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
