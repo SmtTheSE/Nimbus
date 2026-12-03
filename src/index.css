@@ -31,17 +31,22 @@ body.mode-studio {
 }
 
 body.mode-web {
-  background: #ffffff;
-  color: #09090b;
+  background: #fbfbf9;
+  color: #0e0e10;
   overflow-x: hidden;
   overflow-y: auto;
   height: auto;
   min-height: 100%;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
 }
 
 body.mode-web #root {
   height: auto;
   min-height: 100%;
+}
+
+.font-editorial {
+  font-family: "Instrument Serif", Georgia, "Times New Roman", serif;
 }
 
 body.mode-mascot {
