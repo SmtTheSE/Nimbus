@@ -27,6 +27,7 @@ import type {
   ModelOption,
   NimbusBootstrap,
   NimbusState,
+  ChecklistItem,
   OrchestrationTrace,
   PendingApproval,
   PermissionsStatus,
@@ -185,9 +186,13 @@ export const StudioApp: React.FC = () => {
       api.onMcpStatus((snap) => setMcp({ ...snap })),
       api.onMascotState((ms) => setMascotState({ ...ms })),
       api.onOrchestratorEvent((ev) => {
-        if (ev.type === 'run_start' || ev.type === 'step_start' || ev.type === 'step_complete') {
+        if (ev.type === 'run_start' || ev.type === 'step_start' || ev.type === 'step_complete' || ev.type === 'checklist') {
           setIsRunning(true);
-          setLiveTrace({ ...ev.trace, steps: [...ev.trace.steps] });
+          setLiveTrace({
+            ...ev.trace,
+            steps: [...(ev.trace.steps || [])],
+            checklist: ev.trace.checklist?.map((item: ChecklistItem) => ({ ...item })),
+          });
         } else if (ev.type === 'stream') {
           setIsRunning(true);
           setLiveStreamText(ev.text || '');
@@ -207,8 +212,9 @@ export const StudioApp: React.FC = () => {
   const activeThread = botThreads.find((t) => t.id === state?.activeThreadId) || botThreads[0] || state?.threads[0];
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [activeThread?.messages.length, liveStreamText, optimisticUserText]);
+    // The list grows before any reply text arrives. Follow it, or the current part sits under the composer.
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [activeThread?.messages.length, liveStreamText, optimisticUserText, liveTrace]);
 
   const attachFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -569,7 +575,7 @@ export const StudioApp: React.FC = () => {
                 <div className="max-w-[78%] rounded-[20px] bg-[#f1f1f2] px-4 py-3 text-[14px] text-zinc-800">
                   {liveStreamText ? (
                     <MarkdownLite content={liveStreamText} />
-                  ) : (
+                  ) : liveTrace?.checklist?.length ? null : (
                     <span className="text-zinc-500">On it…</span>
                   )}
                   {liveTrace && <OrchestrationCard trace={liveTrace} live />}

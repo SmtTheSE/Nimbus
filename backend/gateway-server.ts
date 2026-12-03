@@ -11,7 +11,7 @@ export interface GatewayRunResult {
   ok: boolean;
   threadId?: string;
   assistantMsg?: { content?: string } | null;
-  trace?: { qc?: unknown; steps?: unknown[]; antigravity?: unknown } | null;
+  trace?: { qc?: unknown; steps?: unknown[]; checklist?: { id: string; content: string; status: string }[]; antigravity?: unknown } | null;
 }
 
 /** The slice of the orchestrator the gateway uses (defined here so the gateway does not depend on its internals). */
@@ -244,6 +244,7 @@ export class NimbusGatewayServer {
           reply: result.assistantMsg?.content || '',
           qc: result.trace?.qc,
           steps: result.trace?.steps?.length || 0,
+          checklist: result.trace?.checklist || [],
           antigravity: result.trace?.antigravity || null,
         });
       }

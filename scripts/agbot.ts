@@ -10,6 +10,7 @@
  */
 import readline from 'node:readline';
 import { AntigravityBot } from '../backend/antigravity-bot/bot.ts';
+import { formatChecklist } from '../backend/antigravity-bot/checklist.ts';
 import { getDataDir } from '../backend/store.ts';
 
 interface CliOptions {
@@ -58,7 +59,8 @@ const dim = (s: string): string => (process.stdout.isTTY ? `\x1b[2m${s}\x1b[0m` 
 
 async function turn(prompt: string): Promise<void> {
   let printed = '';
-  let toolLine = false;
+  let aside = false;
+  let listed = '';
   const res = await bot.runTurn({
     threadKey,
     prompt,
@@ -66,18 +68,22 @@ async function turn(prompt: string): Promise<void> {
     model: opt.model,
     routing: opt.mode,
     title: opt.thread,
-    onToolCall: (tc: { name: string }) => {
-      process.stdout.write(dim(`  · ${tc.name}\n`));
-      toolLine = true;
+    onChecklist: (items) => {
+      const block = formatChecklist(items);
+      if (!block || block === listed) return;
+      listed = block;
+      if (printed) process.stdout.write('\n');
+      process.stdout.write(dim(block) + '\n');
+      aside = true;
     },
     onText: (text: string) => {
       if (!text.startsWith(printed)) {
-        if (printed || toolLine) process.stdout.write('\n');
+        if (printed || aside) process.stdout.write('\n');
         printed = '';
       }
       process.stdout.write(text.slice(printed.length));
       printed = text;
-      toolLine = false;
+      aside = false;
     },
   });
   if (res.text !== printed) process.stdout.write((printed ? '\n' : '') + res.text);

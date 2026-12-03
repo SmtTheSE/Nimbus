@@ -59,6 +59,15 @@ export interface Project {
   updatedAt: string;
 }
 
+export type ChecklistStatus = 'pending' | 'in_progress' | 'completed' | 'cancelled';
+
+/** One part of a long job. The user sees these, not the tool calls behind them. */
+export interface ChecklistItem {
+  id: string;
+  content: string;
+  status: ChecklistStatus;
+}
+
 export interface TraceStep {
   id: string;
   agentId: string;
@@ -82,6 +91,8 @@ export interface OrchestrationTrace {
   startedAt: string;
   agentsUsed: string[];
   steps: TraceStep[];
+  /** Parts of a long job. When present, this is the progress UI and the tool steps stay hidden. */
+  checklist?: ChecklistItem[];
   screenshots: { filePath: string; dataUrl: string }[];
   qc: {
     status: 'running' | 'verified' | 'warn' | 'error';

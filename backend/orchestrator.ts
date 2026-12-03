@@ -4,7 +4,8 @@ import { callLLMWithTools } from './llm-providers.ts';
 import type { LlmMessage } from './llm-providers.ts';
 import { discoverAntigravityCustomizations } from './antigravity-pro.ts';
 import { AntigravityBot, BotError } from './antigravity-bot/bot.ts';
-import type { Approval, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
+import type { Approval, ChecklistItem, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
+import { milestoneLine } from './antigravity-bot/checklist.ts';
 import { tryFastLocalCommand } from './fast-router.ts';
 import type { FastToolResult } from './fast-router.ts';
 import {
@@ -106,6 +107,8 @@ export interface OrchestrationTrace {
   startedAt: string;
   agentsUsed: string[];
   steps: TraceStep[];
+  /** Parts of a long Antigravity job. Shown instead of tool steps. */
+  checklist?: ChecklistItem[];
   screenshots: TraceScreenshot[];
   qc: QcResult;
   antigravity?: AntigravityTraceInfo;
@@ -115,6 +118,7 @@ export type OrchestratorEvent =
   | { type: 'run_start'; threadId: string; trace: OrchestrationTrace; userMsg: Message | null }
   | { type: 'stream'; threadId: string; text: string; trace: OrchestrationTrace }
   | { type: 'step_start' | 'step_complete'; threadId: string; trace: OrchestrationTrace; step: TraceStep }
+  | { type: 'checklist'; threadId: string; trace: OrchestrationTrace }
   | { type: 'run_complete'; threadId: string; trace: OrchestrationTrace; assistantMsg: Message | null }
   | { type: 'run_error'; threadId: string; trace: OrchestrationTrace; assistantMsg: Message | null; error: string }
   | { type: 'proactive_message'; threadId: string; assistantMsg: Message | null };
@@ -513,37 +517,21 @@ export class NimbusOrchestrator extends EventEmitter {
               lastReplyPreview: txt.slice(-140),
             });
           },
-          onToolCall: (tc) => {
-            const agent = assignAgentForTool('nimbus-os-control', tc.name);
-            if (!trace.agentsUsed.includes(agent.id)) trace.agentsUsed.push(agent.id);
-            const step: TraceStep = {
-              id: tc.id,
-              agentId: agent.id,
-              agentName: agent.name,
-              agentEmoji: '',
-              agentColor: agent.color,
-              serverId: 'antigravity-pro',
-              toolName: tc.name,
-              risk: classifyToolRisk(tc.name),
-              args: tc.args || {},
-              status: 'done',
-              durationMs: 0,
-              outputPreview: '',
-            };
-            trace.steps.push(step);
-            this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step });
-            this.setMascotState({
-              mood: 'orchestrating',
-              statusText: `Ran ${tc.name}`,
-              activeAgent: agent,
-              activeTool: tc.name,
-            });
+          // The user sees the checklist, not each tool call.
+          onChecklist: (items) => {
+            trace.checklist = items;
+            this.emit('orchestrator:event', { type: 'checklist', threadId: thread.id, trace });
+            const line = milestoneLine(items);
+            if (line) {
+              this.setMascotState({ mood: 'orchestrating', statusText: line, activeTool: null });
+            }
           },
           registerCancel: (fn: () => void) => {
             this._cancelActive = fn;
           },
         });
         this._cancelActive = null;
+        if (agyRes.checklist.length) trace.checklist = agyRes.checklist;
         finalReply = agyRes.silent ? 'Checked: nothing needs your attention.' : agyRes.text;
         trace.antigravity = {
           conversationId: agyRes.conversationId,
@@ -648,7 +636,7 @@ export class NimbusOrchestrator extends EventEmitter {
    * Background work finished after the turn ended ("work landed"): post it into the thread
    * like a human colleague following up, and ask the host to notify the user.
    */
-  _onWorkLanded({ threadKey, botName, text, tokens, conversationId, approval }: WorkLandedEvent): void {
+  _onWorkLanded({ threadKey, botName, text, tokens, conversationId, approval, checklist }: WorkLandedEvent): void {
     const state = this.store.getState();
     const thread = state.threads.find((t) => t.id === threadKey);
     if (!thread || !text) return;
@@ -665,6 +653,7 @@ export class NimbusOrchestrator extends EventEmitter {
         startedAt: new Date().toISOString(),
         agentsUsed: ['nimbus-core'],
         steps: [],
+        ...(checklist?.length ? { checklist } : {}),
         screenshots: [],
         qc: { status: 'verified', score: 100, checks: [], durationMs: 0 },
         antigravity: { conversationId, tokens, pending: false, landed: true, approval: approval || null },

@@ -26,8 +26,10 @@ import { approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApp
 import type { Approval, ApprovalDecision, ApprovalRules, PendingApproval, PermissionsConfig } from './approvals.ts';
 import { routeTurn, exhaustedModels } from './model-router.ts';
 import type { RouteDecision, RoutingMode, Route } from './model-router.ts';
+import { checklistKey, foldChecklist, stripChecklist } from './checklist.ts';
+import type { ChecklistItem } from './checklist.ts';
 
-export type { Approval, ApprovalDecision, ApprovalRules, AskedQuestion, PendingQuestion, Skill, TokenCounts, TranscriptToolCall };
+export type { Approval, ApprovalDecision, ApprovalRules, AskedQuestion, PendingQuestion, Skill, TokenCounts, TranscriptToolCall, ChecklistItem };
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const today = (): string => new Date().toISOString().slice(0, 10);
@@ -105,6 +107,8 @@ export interface BotSession {
   pendingQuestion?: PendingQuestion | null;
   /** Transcript mtime the inbox last handled. */
   inboxMtime?: number;
+  /** Checklist for the job in progress, so a later wake-up can update it by id. */
+  checklist?: ChecklistItem[];
 }
 
 /** The bot's state file. The approval hook (scripts/approval-hook) reads it too. */
@@ -163,6 +167,8 @@ export interface TurnOptions {
   turnTimeoutMs?: number;
   onText?: (text: string) => void;
   onToolCall?: (call: TranscriptToolCall) => void;
+  /** The job checklist, each time it changes. This is the progress the user sees. */
+  onChecklist?: (items: ChecklistItem[]) => void;
   /** Receives a function that stops the running turn. */
   registerCancel?: (cancel: () => void) => void;
   /** Answer to a pending approval; without it, the prompt text is read as the answer. */
@@ -185,6 +191,8 @@ export interface TurnResult {
   silent: boolean;
   /** Why this model answered (null when the model was fixed by the caller or a pending step). */
   routing?: TurnRouting | null;
+  /** Parts of a long job. Empty for a one-step turn. */
+  checklist: ChecklistItem[];
 }
 
 export interface TurnRouting {
@@ -200,6 +208,9 @@ interface FollowOptions {
   timeoutMs: number;
   onText?: (text: string) => void;
   onToolCall?: (call: TranscriptToolCall) => void;
+  onChecklist?: (items: ChecklistItem[]) => void;
+  /** Checklist already shown earlier in this turn (a retry only sees the newer steps). */
+  checklist?: ChecklistItem[];
   isCancelled: () => boolean;
 }
 
@@ -214,6 +225,7 @@ interface FollowResult {
   pendingApproval: PendingApproval | null;
   silent: boolean;
   pending: boolean;
+  checklist: ChecklistItem[];
 }
 
 export interface ApprovalRulesView extends Required<ApprovalRules> {
@@ -234,6 +246,7 @@ export interface WorkLandedEvent {
   text: string;
   tokens: TokenCounts;
   approval?: Approval;
+  checklist?: ChecklistItem[];
 }
 
 export interface UsageEvent {
@@ -511,6 +524,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     turnTimeoutMs,
     onText,
     onToolCall,
+    onChecklist,
     registerCancel,
     approvalDecision,
   }: TurnOptions): Promise<TurnResult> {
@@ -616,9 +630,20 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         this.client?.cancel(convId).catch(() => {});
       });
 
+      let carriedChecklist: ChecklistItem[] = [];
       const follow = (from: number): Promise<FollowResult> =>
-        this._follow({ conversationId: convId, afterStep: from, timeoutMs, onText, onToolCall, isCancelled: () => cancelled });
+        this._follow({
+          conversationId: convId,
+          afterStep: from,
+          timeoutMs,
+          onText,
+          onToolCall,
+          onChecklist,
+          checklist: carriedChecklist,
+          isCancelled: () => cancelled,
+        });
       let result = await follow(afterStep);
+      carriedChecklist = result.checklist;
       const tokens = { ...result.tokens };
 
       // Transient failure that outlasted Antigravity's own retries: nudge it once to carry on
@@ -649,17 +674,31 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         tokens,
       });
 
-      const base = { conversationId: convId, reused, tokens, model: modelTier, cancelled, pending: false, question: null, approval: null, silent: false, routing: turnRouting };
+      sess.checklist = result.checklist;
+      const spoken = stripChecklist(result.reply);
+      const base = {
+        conversationId: convId,
+        reused,
+        tokens,
+        model: modelTier,
+        cancelled,
+        pending: false,
+        question: null,
+        approval: null,
+        silent: false,
+        routing: turnRouting,
+        checklist: result.checklist,
+      };
       if (cancelled) {
         this._save();
-        return { ...base, text: result.reply || '_Stopped._' };
+        return { ...base, text: spoken || '_Stopped._' };
       }
 
       if (result.pendingApproval) {
         const approval = this._holdApproval(threadKey, sess, result.pendingApproval);
         sess.deliveredStep = result.maxStep;
         this._save();
-        return { ...base, text: formatApproval(result.reply, approval), approval };
+        return { ...base, text: formatApproval(spoken, approval), approval };
       }
 
       if (result.pendingQuestion) {
@@ -667,21 +706,21 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         sess.deliveredStep = result.maxStep;
         this._save();
         this.emit('question', { threadKey, questions: result.pendingQuestion.questions });
-        return { ...base, text: formatQuestions(result.reply, result.pendingQuestion.questions), question: result.pendingQuestion };
+        return { ...base, text: formatQuestions(spoken, result.pendingQuestion.questions), question: result.pendingQuestion };
       }
 
       this._save();
-      if (result.error && !result.reply) {
+      if (result.error && !spoken) {
         throw new BotError(result.error.kind, FRIENDLY[result.error.kind] || FRIENDLY.model, result.error.message);
       }
       if (result.pending) {
         this.startInbox();
-        const interim = result.reply ? `${result.reply}\n\n_${FRIENDLY.timeout}_` : FRIENDLY.timeout;
+        const interim = spoken ? `${spoken}\n\n_${FRIENDLY.timeout}_` : FRIENDLY.timeout;
         return { ...base, text: interim, pending: true };
       }
-      if (!result.reply && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
-      if (!result.reply) throw new BotError('no_reply', FRIENDLY.no_reply);
-      return { ...base, text: result.reply };
+      if (!spoken && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
+      if (!spoken) throw new BotError('no_reply', FRIENDLY.no_reply);
+      return { ...base, text: spoken };
     } catch (err) {
       if (!(err instanceof BotError)) this.log.error('turn failed', { threadKey, error: (err as Error).message });
       throw err;
@@ -847,11 +886,12 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   }
 
   /** Follows a running turn in the transcript + run state until it settles, times out, or is cancelled. */
-  private async _follow({ conversationId, afterStep, timeoutMs, onText, onToolCall, isCancelled }: FollowOptions): Promise<FollowResult> {
+  private async _follow({ conversationId, afterStep, timeoutMs, onText, onToolCall, onChecklist, checklist: carried = [], isCancelled }: FollowOptions): Promise<FollowResult> {
     const { pollMs, settleTicks, startGraceMs, backgroundIdleTicks } = this.timings;
     const started = Date.now();
     const seenTools = new Set<string>();
     let lastText = '';
+    let lastChecklistKey: string | null = null;
     let sawRunning = false;
     let idleStreak = 0;
     let lsFailures = 0;
@@ -880,10 +920,17 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         seenTools.add(tc.id);
         if (tc.name !== 'ask_question') onToolCall?.(tc);
       }
-      if (t.reply && t.reply !== lastText && !isSilentReply(t.reply)) {
-        lastText = t.reply;
+      const checklist = foldChecklist(t.plannerTexts, carried);
+      const key = checklistKey(checklist);
+      if (key !== lastChecklistKey && (checklist.length > 0 || lastChecklistKey !== null)) {
+        lastChecklistKey = key;
+        onChecklist?.(checklist);
+      }
+      const spoken = stripChecklist(t.reply);
+      if (spoken && spoken !== lastText && !isSilentReply(t.reply)) {
+        lastText = spoken;
         idleStreak = 0;
-        onText?.(lastText);
+        onText?.(spoken);
       }
 
       if (t.pendingQuestion) break; // Antigravity is waiting on the user
@@ -932,6 +979,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       pendingApproval,
       silent: isSilentReply(t.reply),
       pending: !isCancelled() && !pendingApproval && !t.pendingQuestion && !t.error && (t.waitingOnBackground || (timedOut && !t.finalDone)),
+      checklist: foldChecklist(t.plannerTexts, carried),
     };
   }
 
@@ -1003,8 +1051,18 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           sess.deliveredStep = t.maxStep;
           sess.inboxMtime = mtime;
           this._save();
-          const lead = t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply) ? t.reply : '';
-          this.emit('work-landed', { threadKey, conversationId: sess.conversationId, botName: sess.botName, text: formatApproval(lead, approval), approval, tokens: t.tokens });
+          const lead = t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply) ? stripChecklist(t.reply) : '';
+          const checklist = foldChecklist(t.plannerTexts, sess.checklist || []);
+          sess.checklist = checklist;
+          this.emit('work-landed', {
+            threadKey,
+            conversationId: sess.conversationId,
+            botName: sess.botName,
+            text: formatApproval(lead, approval),
+            approval,
+            tokens: t.tokens,
+            checklist,
+          });
           continue;
         }
         if (!conv && Date.now() - mtime < this.timings.inboxQuietMs) continue; // no run state: wait for the file to go quiet
@@ -1013,19 +1071,28 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         sess.inboxMtime = mtime;
         sess.deliveredStep = t.maxStep;
         this._recordUsage(threadKey, t.tokens);
+        const checklist = foldChecklist(t.plannerTexts, sess.checklist || []);
+        sess.checklist = checklist;
         let text = '';
         if (t.pendingQuestion) {
           sess.pendingQuestion = t.pendingQuestion;
-          text = formatQuestions(t.reply, t.pendingQuestion.questions);
+          text = formatQuestions(stripChecklist(t.reply), t.pendingQuestion.questions);
         } else if (t.error && !t.reply) {
           text = FRIENDLY[t.error.kind] || FRIENDLY.model;
         } else if (t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply)) {
-          text = t.reply;
+          text = stripChecklist(t.reply);
         }
         this._save();
         if (!text) continue;
         this.log.info('work landed', { threadKey, conversationId: sess.conversationId, step: t.maxStep });
-        this.emit('work-landed', { threadKey, conversationId: sess.conversationId, botName: sess.botName, text, tokens: t.tokens });
+        this.emit('work-landed', {
+          threadKey,
+          conversationId: sess.conversationId,
+          botName: sess.botName,
+          text,
+          tokens: t.tokens,
+          checklist,
+        });
       }
     } finally {
       this._inboxBusy = false;

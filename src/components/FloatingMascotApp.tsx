@@ -125,7 +125,11 @@ export const FloatingMascotApp: React.FC = () => {
             <div className="flex items-center gap-2 min-w-0">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               <span className="text-xs font-semibold tracking-tight text-zinc-950">Nimbus</span>
-              <span className="text-[10.5px] font-mono text-zinc-400">{toolCount} MCP</span>
+              {mascotState.statusText && mascotState.statusText !== 'Ready' ? (
+                <span className="truncate text-[10.5px] text-zinc-500">{mascotState.statusText}</span>
+              ) : (
+                <span className="text-[10.5px] font-mono text-zinc-400">{toolCount} MCP</span>
+              )}
             </div>
             <div className="flex items-center gap-1">
               <button

@@ -139,6 +139,32 @@ const SCENARIOS: Record<string, Scenario> = {
     },
   ],
   remember: (text) => [{ planner: { content: text.includes('<memory>') ? 'MEMORY_SEEN' : 'NO_MEMORY' } }, { idle: true }],
+  checklist: [
+    {
+      planner: {
+        content: `<checklist>
+- [>] mail | Read today's unread mail
+- [ ] calendar | Check the calendar
+- [ ] draft | Draft the reply
+</checklist>`,
+      },
+    },
+    { wait: 80 },
+    { planner: { tools: [{ name: 'call_mcp_tool', args: { tool: 'os_fs_list' } }] } },
+    { tool: { content: '2 unread' } },
+    {
+      planner: {
+        content: `<checklist>
+- [x] mail
+- [>] calendar
+- [ ] draft
+</checklist>
+
+You have 2 unread emails. The calendar is clear, so I did not draft a reply.`,
+      },
+    },
+    { idle: true },
+  ],
 };
 
 const TIMINGS = {
@@ -203,8 +229,37 @@ test('a normal turn streams tool calls and returns the final reply with token us
   assert.equal(res.text, 'You have 6 items on your Desktop.');
   assert.equal(res.reused, false);
   assert.deepEqual(tools, ['call_mcp_tool']);
+  assert.deepEqual(res.checklist, [], 'a one-step job does not grow a checklist out of the tool call');
   assert.equal(res.tokens.input, 200);
   assert.equal((await bot.status()).usageToday.turns, 1);
+});
+
+test('a long job reports a checklist and keeps tool names out of the reply', async () => {
+  const bot = makeBot();
+  const seen: string[] = [];
+  const streamed: string[] = [];
+  const res = await turn(bot, 't-check', 'handle my morning #scenario:checklist', {
+    onChecklist: (items) => seen.push(items.map((item) => `${item.id}:${item.status}`).join(',')),
+    onText: (text) => streamed.push(text),
+  });
+  assert.equal(res.text, 'You have 2 unread emails. The calendar is clear, so I did not draft a reply.');
+  assert.doesNotMatch(res.text, /checklist|call_mcp_tool|os_fs_list/);
+  assert.deepEqual(
+    res.checklist.map((item) => [item.id, item.status, item.content]),
+    [
+      ['mail', 'completed', "Read today's unread mail"],
+      ['calendar', 'in_progress', 'Check the calendar'],
+      ['draft', 'pending', 'Draft the reply'],
+    ]
+  );
+  assert.deepEqual(seen, [
+    'mail:in_progress,calendar:pending,draft:pending',
+    'mail:completed,calendar:in_progress,draft:pending',
+  ]);
+  assert.ok(streamed.every((text) => !text.includes('<checklist>')));
+  const opening = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === res.conversationId)!.body.items[0].text;
+  assert.match(opening, /checklist/);
+  assert.match(opening, /not your tool calls/);
 });
 
 test('a follow-up reuses the same conversation and only sees its own steps', async () => {

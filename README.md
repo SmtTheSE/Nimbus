@@ -41,7 +41,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Routine run history (running / done / nothing new / needs your OK / failed with a reason), Test button, own thread per routine, pause after 7 days away or 3 failures in a row |
 | Done | Model routing: each turn goes to the Gemini model that fits it (Hydrogen for quick tasks, Neon for reasoning, code and writing, the Orchestrator for long jobs), a correction moves the thread one step up, and a labeled eval set in CI keeps the router honest |
 | Done | TypeScript backend: bot, orchestrator, services, Electron main process, scripts and tests are all strict TypeScript |
-| Next | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
+| Done | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
 | Done | Background runner: `nimbus-runner` keeps routines and the inbox going when Nimbus is quit (opt-in macOS login agent, one host at a time via a lock); catches up after sleep |
 | Next | Per-category device permissions (files, shell, mail, messages, computer use) with ask / always / never and clear refusal reasons |
 | Next | Verify writes in code, not just in the prompt: check that files, events and messages really exist afterwards |
@@ -122,6 +122,7 @@ npm run dev
 - **Queue, reconnect, log**: messages sent while the bot is busy wait their turn; if Antigravity restarts mid-task the bot reconnects; events (no message text) are logged to `logs/antigravity-bot.log`.
 - **Plan meter**: each reply shows the plan tokens it used; today's total is at `GET /api/antigravity/status`.
 - **Routines**: run every N minutes or **daily at HH:MM** (e.g. a morning briefing).
+- **Long jobs**: a live checklist of the parts of the job, with one line showing the part in progress. Tool calls stay off the screen. A one-step job has no list.
 - **Model routing** (`backend/antigravity-bot/model-router.ts`): see below.
 
 #### Model routing

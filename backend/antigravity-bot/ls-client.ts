@@ -109,6 +109,8 @@ export interface TranscriptSummary {
   waitingOnBackground: boolean;
   runningBackgroundTasks: number;
   lastUserStep: number;
+  /** Planner text from this turn, in order. Checklist blocks are folded from these. */
+  plannerTexts: string[];
 }
 
 // NIMBUS_ANTIGRAVITY_HOME lets tests point the bot at a fake Antigravity data folder
@@ -408,6 +410,7 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
     waitingOnBackground: false,
     runningBackgroundTasks: 0,
     lastUserStep: -1,
+    plannerTexts: [],
   };
   let raw: string;
   try {
@@ -469,6 +472,7 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
         out.toolCalls.push({ id: `ag_${step}_${i}`, step, name: tc.name || 'tool', args: tc.args || {} });
       });
       if (content.trim()) {
+        out.plannerTexts.push(content);
         out.reply = content.trim();
         out.replyStep = step;
         out.finalDone = e.status === 'DONE' && calls.length === 0;

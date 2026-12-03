@@ -1,17 +1,69 @@
 import React, { useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react';
-import type { OrchestrationTrace } from '../types';
+import type { ChecklistItem, ChecklistStatus, OrchestrationTrace } from '../types';
+
+const STATUS_LABEL: Record<ChecklistStatus, string> = {
+  pending: 'Waiting',
+  in_progress: 'Doing this now',
+  completed: 'Done',
+  cancelled: 'Dropped',
+};
+
+/**
+ * The job, as a short list. One row is the part happening now.
+ * Tool calls stay behind this: a person tracks the job, not the tools.
+ */
+const JobChecklist: React.FC<{ items: ChecklistItem[] }> = ({ items }) => {
+  const done = items.filter((item) => item.status === 'completed').length;
+  return (
+    <div className="mt-2.5 rounded-2xl border border-zinc-200/80 bg-white px-3 py-2">
+      <div className="mb-1.5 text-[11px] text-zinc-400">{done} of {items.length}</div>
+      <ul className="space-y-1" aria-label="Job checklist">
+        {items.map((item) => {
+          const current = item.status === 'in_progress';
+          const dropped = item.status === 'cancelled';
+          const finished = item.status === 'completed';
+          return (
+            <li key={item.id} className="flex items-start gap-2 text-[12.5px] leading-snug">
+              <span
+                className={`mt-[3px] inline-block h-3 w-3 shrink-0 rounded-[3px] border ${
+                  current ? 'border-zinc-900 bg-zinc-900' : finished ? 'border-zinc-400 bg-zinc-400' : 'border-zinc-300 bg-transparent'
+                }`}
+                aria-hidden
+              />
+              <span className="sr-only">{STATUS_LABEL[item.status]}: </span>
+              <span className={dropped || finished ? 'text-zinc-400' : current ? 'font-medium text-zinc-900' : 'text-zinc-600'}>
+                <span className={dropped ? 'line-through' : undefined}>{item.content}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+};
 
 /**
  * Human-first activity indicator:
- * - Completely hidden on plain conversational replies (0 steps) so the chat feels like talking to a person
- * - Shows a subtle, quiet disclosure ("Handled 2 actions") only when OS/MCP steps actually ran
- * - Renders desktop screenshots cleanly inline
+ * - A long job shows its checklist. Tool steps stay hidden while that list is present.
+ * - Hidden on a plain reply (no checklist, no steps) so the chat feels like talking to a person
+ * - A quiet "Handled N actions" disclosure only when a run recorded tool steps and no checklist
+ * - Renders desktop screenshots inline
  */
 export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boolean }> = ({ trace, live }) => {
   const [expanded, setExpanded] = useState(false);
+  const items = trace.checklist || [];
   const hasSteps = trace.steps.length > 0;
   const hasShots = Boolean(trace.screenshots && trace.screenshots.length > 0);
+
+  if (items.length > 0) {
+    return (
+      <div>
+        <JobChecklist items={items} />
+        {hasShots && <ScreenshotList shots={trace.screenshots} />}
+      </div>
+    );
+  }
 
   if (!live && !hasSteps && !hasShots) return null;
 
@@ -59,19 +111,17 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
         </div>
       )}
 
-      {hasShots && (
-        <div className="space-y-1.5">
-          {trace.screenshots.map((shot, idx) => (
-            <div key={idx} className="overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-50">
-              <img
-                src={shot.dataUrl}
-                alt="Desktop capture"
-                className="w-full max-h-80 object-contain bg-zinc-100"
-              />
-            </div>
-          ))}
-        </div>
-      )}
+      {hasShots && <ScreenshotList shots={trace.screenshots} />}
     </div>
   );
 };
+
+const ScreenshotList: React.FC<{ shots: OrchestrationTrace['screenshots'] }> = ({ shots }) => (
+  <div className="mt-2.5 space-y-1.5">
+    {shots.map((shot, idx) => (
+      <div key={idx} className="overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-50">
+        <img src={shot.dataUrl} alt="Desktop capture" className="w-full max-h-80 object-contain bg-zinc-100" />
+      </div>
+    ))}
+  </div>
+);
