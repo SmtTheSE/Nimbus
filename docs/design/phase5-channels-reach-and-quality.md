@@ -99,7 +99,7 @@ Voice Typing for another app's field, so the button focuses the composer and say
 
 ## Distribution
 
-**Signing.** `release.yml` signs and notarizes when the secrets exist and stays ad-hoc when they do not:
+**Signing.** `release.yml` signs and notarizes with `electron-builder.signed.yml` (both configs extend `electron-builder.base.yml`) when the secrets exist, and builds as before when they do not:
 macOS needs `CSC_LINK`/`CSC_KEY_PASSWORD` (Developer ID Application certificate) and `APPLE_ID`,
 `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` for notarization; Windows needs `WIN_CSC_LINK`/
 `WIN_CSC_KEY_PASSWORD`. Getting those certificates is the user's step.
@@ -107,9 +107,7 @@ macOS needs `CSC_LINK`/`CSC_KEY_PASSWORD` (Developer ID Application certificate)
 **Updates.** `backend/updates.ts` checks the latest GitHub Release (public API, no token) at start and
 daily, compares versions, and offers the update. Install downloads the installer for this platform and
 architecture, verifies its SHA-256 against the release's `SHA256SUMS.txt` (written by the release job),
-then: Windows runs the NSIS installer silently and relaunches; macOS opens the verified disk image (in-
-place replacement of an app bundle that is not Developer ID signed would bypass Gatekeeper, so it waits for
-signing). No new dependency.
+then opens it with the system (Windows: the normal installer wizard; macOS: the disk image to drag over the old app). Nothing installs silently: an installer we start without the user watching is a bigger step than a download, and in-place replacement of an app bundle that is not Developer ID signed would bypass Gatekeeper. No new dependency.
 
 ## Quality pass (whole bot)
 

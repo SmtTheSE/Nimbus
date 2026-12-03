@@ -14,9 +14,11 @@ Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API ke
 
 All files and SHA-256 checksums are on the [latest release](https://github.com/SmtTheSE/Nimbus/releases/latest). You need the Antigravity app signed in with your Google account; no API key and no terminal.
 
-These builds are not yet notarized or code-signed, so the first launch asks once. On macOS, right-click Nimbus in Applications and choose **Open** (or use System Settings > Privacy & Security > **Open Anyway**). On Windows, choose **More info**, then **Run anyway** in SmartScreen.
+Until the release job has Apple and Windows signing certificates, builds are not notarized or code-signed, so the first launch asks once. On macOS, right-click Nimbus in Applications and choose **Open** (or use System Settings > Privacy & Security > **Open Anyway**). On Windows, choose **More info**, then **Run anyway** in SmartScreen.
 
-To build the installers yourself: `npm ci && npm run dist` (macOS builds the dmg and zip, Windows builds the setup exe, into `release/`). Pushing a `v*` tag builds both on CI and attaches them to a GitHub Release ([release.yml](.github/workflows/release.yml)).
+To build the installers yourself: `npm ci && npm run dist` (macOS builds the dmg and zip, Windows builds the setup exe, into `release/`). Pushing a `v*` tag builds both on CI and attaches them to a GitHub Release ([release.yml](.github/workflows/release.yml)). If the repository has the signing secrets below, the same job signs (and on macOS notarizes) with `electron-builder.signed.yml`; without them it builds as before, and says so in the log.
+
+Installed apps check the latest release daily and in Studio's inspector (**Updates**): see [Channels, reach and updates](#channels-reach-and-updates).
 
 ---
 
@@ -57,7 +59,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | TypeScript backend: bot, orchestrator, services, Electron main process, scripts and tests are all strict TypeScript |
 | Done | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
 | Done | Background runner: `nimbus-runner` keeps routines and the inbox going when Nimbus is quit (opt-in macOS login agent, one host at a time via a lock); catches up after sleep |
-| Done | Device permissions: Files, Shell, Mail, Messages and Computer use, each split into look / act and set to Always, Ask or Never; enforced by the Antigravity hook (every tool), the OS MCP server at run time and the Nimbus hub; credential stores and Nimbus's own settings are locked; every refusal says what was blocked, why, and where to change it |
+| Done | Device permissions: Files, Shell, Mail, Messages and Computer use, each split into look / act and set to Always, Ask or Never; enforced by the Antigravity hook (every tool), the OS MCP server at run time and the Nimbus hub; credential stores and Nimbus's own secrets and permission files are locked; every refusal says what was blocked, why, and where to change it |
 | Done | Downloadable installers (macOS dmg / zip for Apple Silicon and Intel, Windows setup.exe) built and attached to a GitHub Release on every `v*` tag; the installed app needs no Node |
 | Done | Bots you can see: each bot wears the mascot in its own colour, with a status (working / idle / waiting for you) built from its threads, in the Studio rail and a bot switcher on the floating bot; clicking a waiting bot opens the thread that needs you |
 | Done | Bot library: Inbox, Research, Meetings, Desktop, Docs and Files, each with role instructions, a scope (what its job covers; the hook asks before anything else), the integrations it needs, and routines that start switched off; an eval runs every template's first-run calls through the real hook verdict |
@@ -92,17 +94,19 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 | Spots work before you ask (due dates, unanswered threads, renewals) and offers to handle it | Done: daily scan, offers with Do it / Not now in Studio (first-pass UI), mute per bot | |
 | Bots pass work along (@Inbox Bot) and every handoff shows in the thread | Done | |
 | Remembers how you like it, across every thread | Done: a shared "about me" memory plus each bot's own | |
-| Gmail, Docs, Sheets, Calendar and Drive from day one | Depends on Antigravity's Workspace tools; not verified end to end | 5 |
-| Drop a file on the bot | Partial: Studio accepts dropped files; the floating bot does not | 5 |
-| Voice (mic in the composer) | Partial: spoken replies (`os_speak`); no dictation | 5 |
+| Gmail, Docs, Sheets, Calendar and Drive from day one | Done to the edge of your account: Studio checks that Antigravity's five Workspace tools are installed, have the commands the examples need, and are signed in. Running them against your Google account needs your sign-in | |
+| Drop a file on the bot | Done: Studio and the floating bot (first-pass UI) | |
+| Voice (mic in the composer) | Done: spoken replies (`os_speak`) and dictation with your computer's own (first-pass UI) | |
+| Read mail and messages freely, send only when you opt in | Done | |
+| Updates without a visit to GitHub | Done: checked against the release's checksums before anything is opened | |
 
 **Plan**
 
 | Phase | Work | Done when |
 | --- | --- | --- |
 | 2. Prove computer use end to end | Run the Numbers to PDF example on a clean Mac and on Windows, and run the read-backs against a signed-in Google account | The example works with the overlay up and the take-over key stops it; a real sent mail and a real event read back clean |
-| 5. Channels and reach | Mail and Messages: read freely, send only with explicit opt-in; verified Google Workspace coverage through Antigravity; drop files on the floating bot; dictation in the composer | Each landing page example in "Real requests" runs end to end |
-| 5. Distribution | Apple notarization and Windows code signing, auto-update from GitHub Releases | First launch needs no right-click or SmartScreen bypass; installed apps update themselves |
+| 5. Signing certificates | Add the Apple Developer ID, notarization and Windows signing secrets to the repository (the release workflow is ready for them) | First launch needs no right-click or SmartScreen bypass; macOS can then update in place |
+| 5. Run each "Real requests" example on your accounts | Sign the Workspace tools in once, then run the Inbox, Docs and Files examples | Each runs end to end; Studio's Workspace card shows every service ready |
 | Later | A bot that reviews the other bots' transcripts and suggests skills, splits overloaded bots and trims costly routines; a real-time voice front end | |
 
 ---
@@ -167,7 +171,7 @@ In the app, new offers broadcast `nimbus:state:updated` and show a system notifi
 <handoff to="Inbox Bot">Email Ann the three findings (A, B and C) from report.pdf.</handoff>
 ```
 
-You never see the block. The asking thread shows "Handed to Inbox Bot: …", Inbox Bot works in a new thread of its own (`From Files Bot · …`, opened without taking you away from where you are), and its reply is posted back to the asking thread as "Inbox Bot replied: …". If Inbox Bot stops for your OK, a question or background work, the asking thread says it is waiting, and the result follows once it lands or once you answer in Inbox Bot's thread. The asking bot is not woken by the reply, so two bots can't keep passing work back and forth without you.
+You never see the block. The asking thread shows "Handed to Inbox Bot: …", Inbox Bot works in a new thread of its own (`From Files Bot · …`, opened without taking you away from where you are), and its reply is posted back to the asking thread as "Inbox Bot replied: …". If Inbox Bot stops for your OK, a question or background work, the asking thread says it is waiting, and the result follows once it lands or once you answer in Inbox Bot's thread. The asking bot is not woken by the reply, on purpose: the reply can carry content the other bot read from mail or the web, and a human checkpoint between two bots is the safer default (the reply is right there in the thread, and your next message continues it). There is no setting for it.
 
 You can hand off yourself too: type `@Inbox Bot email Ann the findings` in the Files Bot's thread. Inbox Bot gets your message plus the last few messages of that thread, and the Files Bot does not answer. The longest matching bot name wins, so `@Inbox Bot` beats `@Inbox`.
 
@@ -189,7 +193,7 @@ Each handoff is saved before the receiving bot starts, with a key from the messa
 | `enabled` | `true` | |
 | `maxDepth` | `3` | Hand-offs one job may go through after the first bot (1–5) |
 
-**Shared memory.** Next to each bot's own memory (`memory/<bot>.md` in the Nimbus data folder), every bot reads `about-me.md`: facts about you and preferences that hold everywhere (name, time zone, tone, signature, people you work with). Each bot's profile says which file a "remember" goes to: job rules in its own, everything about you in the shared one, and "for all bots" or "everywhere" always means the shared one. A new conversation gets both files. A conversation that is already open gets the shared file once, at the start of your next message, when another bot changed it. Limits: 4,000 characters shared, 6,000 per bot. Two bots saving the shared file in the same second is the one case where an edit can be lost; each bot reads the file right before it rewrites it.
+**Shared memory.** Next to each bot's own memory (`memory/<bot>.md` in the Nimbus data folder), every bot reads `about-me.md`: facts about you and preferences that hold everywhere (name, time zone, tone, signature, people you work with). Each bot's profile says which file a "remember" goes to: job rules in its own, everything about you in the shared one, and "for all bots" or "everywhere" always means the shared one. A new conversation gets both files. A conversation that is already open gets the shared file once, at the start of your next message, when another bot changed it. Limits: 4,000 characters shared, 6,000 per bot. Every save is a compare-and-swap under a lock: a writer says which version it read, and the write lands only if the file still is that version. Bots use `os_memory_read` and `os_memory_write` (plain file writes to a memory file are refused with a pointer to them); when a save loses the race, nothing is written and the writer gets the current text to merge, so no update is lost, even with several bots saving at once. Studio's editor does the same and shows the newer version beside your edit.
 
 **API for the Studio UI** (preload `window.nimbus`, IPC channel in brackets):
 
@@ -197,17 +201,33 @@ Each handoff is saved before the receiving bot starts, with a key from the messa
 | --- | --- |
 | `listHandoffs()` (`nimbus:handoffs:list`) | Last 200: `{ id, initiator, fromProjectId, fromThreadId, toProjectId, toThreadId, task, chain, status, reason, createdAt, finishedAt }`; `status` is `running`, `waiting`, `done`, `failed` or `refused` |
 | `getHandoffSettings()` / `setHandoffSettings(patch)` (`nimbus:handoffs:getSettings` / `:setSettings`) | Settings above; a bad value is rejected with the reason |
-| `getMemory(projectId?)` (`nimbus:memory:get`) | `{ path, text }`; no `projectId` means the shared "about me" memory |
-| `setMemory(text, projectId?)` (`nimbus:memory:set`) | Replaces it (text only, size-checked, written atomically) |
+| `getMemory(projectId?)` (`nimbus:memory:get`) | `{ path, text, hash }`; no `projectId` means the shared "about me" memory |
+| `setMemory(text, expectedHash, projectId?)` (`nimbus:memory:set`) | Replaces it if it still has version `expectedHash` (text only, size-checked, atomic). Returns `{ ok: true, hash, ... }`, or `{ ok: false, conflict: true, text, hash }` with the newer version |
 
 Messages that are part of a handoff carry `handoff: { id, event, from, to, otherThreadId }`, with `event` one of `sent`, `received`, `reply`, `waiting`, `failed`, `refused`. A thread that received a handoff has `handoffId`. `setActive(undefined, threadId)` opens a thread and selects its bot.
 
 **First-pass UI, for TK to restyle.** `HandoffChip` (the pill on handoff messages that opens the other thread) and `TeamworkPanel` in the inspector (open offers with Do it / Not now, the two memory editors, the hand-off switch and depth) are new components in the existing styles. TK's files only got the mount points. Mail triggers still have no screen in Studio: set them through `createRoutine` with a `mail` schedule.
 
+## Channels, reach and updates
+
+**Mail and Messages.** Reading is free by default (Mail > Read and Messages > Read are Always); sending stays on Ask. Switching Mail > Send or Messages > Send to Always shows a confirmation dialog from the app itself, not from the page, so a bug in a page or a call over the gateway can't do it silently.
+
+**Google Workspace.** Gmail, Calendar, Drive, Docs and Sheets run on Antigravity's own `gmail`, `gcalendar`, `gdrive`, `gdocs` and `gsheets` tools. The **Google Workspace** card in the inspector checks for free, on this computer, that each tool is installed, has the commands the examples use (for example Gmail `search`, `read`, `send`, `create-draft`) and is signed in (`auth status`, which is local). Those tools often have the Google sign-in only inside Antigravity's terminal, so a service can show "Not signed in" here while the bots can use it; **Check through Antigravity** then asks one fast-model turn to run `auth status` there (uses a few plan tokens; the answer is read as data). `checkWorkspace({ throughAntigravity?, projectId? })` (`nimbus:workspace:check`) returns the same per-service state and next step.
+
+**Drop files on the floating bot.** Drag a file onto the cloud: the pop-up opens with the file attached and the prompt carries its path, as in Studio. Studio's drops had stopped passing paths when Electron 32 removed `File.path`; both now ask the preload (`pathForFile`, using `webUtils.getPathForFile`). While your cursor is over the cloud the window stops being click-through so the drop can land.
+
+**Dictation.** The mic-wave button in the composer starts your computer's own dictation (macOS: Edit > Start Dictation, on-device where your Mac supports it). Windows has no way for an app to start Voice Typing, so the button says "Press Windows + H". Nimbus records nothing and sends no audio anywhere.
+
+**Updates.** Shortly after launch and then daily, Nimbus asks GitHub for the latest stable release and tells you when it is newer than the installed version (also under **Updates** in the inspector). **Download and open** downloads the installer for this platform, checks its SHA-256 against the release's `SHA256SUMS.txt`, and only then opens it; a file that doesn't match, a release without checksums or one with a different size is deleted and refused. Nothing installs silently: you finish in the normal installer. Until builds are notarized, macOS opens the disk image for you to drag the app over the old one. API: `checkForUpdate()` and `installUpdate()` (`nimbus:update:check` / `nimbus:update:install`).
+
+**Signing (needs your certificates).** The release workflow signs when these repository secrets exist, and builds unsigned otherwise: macOS `CSC_LINK` and `CSC_KEY_PASSWORD` (Developer ID Application certificate) plus `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` (notarization); Windows `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. A macOS certificate without the three Apple values builds ad-hoc and warns.
+
+**First-pass UI, for TK to restyle.** `WorkspaceCard`, `UpdateCard` (both inside `TeamworkPanel`), `DictateButton` (one line in `Composer`) and the file chips and drop target in `FloatingMascotApp`.
+
 ## Key Features
 
 - **Cross-Platform Whole-OS Control MCP (`mcp-server/os-control-mcp.mjs`)**
-  - 24 native tools for **macOS** (AppleScript / System Events / Spotlight / `screencapture` / `zsh`) and **Windows** (PowerShell / Win32 API / `System.Drawing` / SendKeys):
+  - 27 native tools for **macOS** (AppleScript / System Events / Spotlight / `screencapture` / `zsh`) and **Windows** (PowerShell / Win32 API / `System.Drawing` / SendKeys):
     - System telemetry (`os_system_info`), running apps (`os_list_apps`, `os_open_app`, `os_quit_app`)
     - Window management (`os_list_windows`, `os_window_manage` — maximize, left/right split, center, quadrants)
     - Screenshots (`os_screenshot` with inline preview), clipboard (`os_clipboard_read` / `write`), notifications (`os_notify`), OS voice TTS (`os_speak`), volume (`os_volume_set`), Dark Mode (`os_dark_mode`)
@@ -287,7 +307,7 @@ Studio's inspector has a **What the bot may do on this computer** panel. Each pe
 | Messages | Read | Send | Always / Ask |
 | Computer use | See screen and clipboard | Control mouse, keyboard and windows | Ask / Ask |
 
-- **Locked, whatever the settings:** SSH, cloud and package-registry keys, keychains, browser profiles and saved passwords, `.env` and key files. The bot can also never change Nimbus's own permission files, its hook in Antigravity or its launch agents. Paths are resolved through symlinks, and a path counts as locked if either its written form or its real target is locked.
+- **Locked, whatever the settings:** SSH, cloud and package-registry keys, keychains, browser profiles and saved passwords, `.env` and key files. The bot can never read Nimbus's own secrets (`nimbus-state.json` with API keys and MCP settings, `gateway-token`), and never change its permission files, its live state (take-over mark, runner lock, MCP config), its hook in Antigravity or its launch agents. Memory files change only through `os_memory_write`. Paths are resolved through symlinks, and a path counts as locked if either its written form or its real target is locked.
 - **Order:** locked, then Never, then your "never allow" rules, then your "always allow" rules (from Always allow on an approval card), then your "ask first" rules, then Ask, then commands whose code can't be read ahead of time (`eval`, `sh -c`, `curl | sh`, `base64 -d | sh`), which always ask, then the built-in ask-first list (git push, publishing, calendar invites, Drive sharing, bulk deletes). An always-allow rule only applies when it covers every command in the line, and it can never beat Never or a locked path.
 - **Where it is enforced:**
   - The Antigravity hook checks every tool the bot calls, including Antigravity's own file editing and MCP calls.
@@ -374,7 +394,8 @@ The backend is TypeScript. Node 22.18+ runs the `.ts` sources directly for tests
 npm run typecheck
 npm run build:node
 npm run build:web
-npm run test:bot   # bot, routing eval, routines, skills, runner lock (fake Antigravity, no tokens)
+npm run test:bot   # bot, routing eval, routines, skills, runner lock, permissions, memory, updates (fake Antigravity and a local fake GitHub, no tokens)
+npm run test:dist  # the compiled app has every file it loads at run time
 npm run test:mcp
 ```
 
@@ -385,13 +406,18 @@ npm run test:mcp
 ```text
 nimbus-orchestrator/
 ├── mcp-server/
-│   ├── os-control-mcp.mjs      # 24-tool cross-platform macOS & Windows MCP server
+│   ├── os-control-mcp.mjs      # 27-tool cross-platform macOS & Windows MCP server (incl. os_memory_read/write)
+│   ├── memory-file.mjs         # Compare-and-swap memory writes under a lock
+│   ├── permissions.mjs         # Device permissions, locked paths, audit
 │   ├── macos-control-mcp.mjs   # Compatibility alias entrypoint
 │   └── tool-risk.mjs           # Smart Guard risk classification
 ├── backend/
 │   ├── antigravity-bot/        # Antigravity Bot: bot, model router, approvals, skills, persona
 │   ├── antigravity-pro.ts      # Antigravity Pro Account & MCP config sync
 │   ├── antigravity_bridge.py   # Optional Google Antigravity Python SDK bridge
+│   ├── handoffs.ts             # Bot-to-bot hand-offs
+│   ├── workspace-check.ts      # Google Workspace coverage check
+│   ├── updates.ts              # GitHub Releases update check + verified download
 │   ├── mcp-hub.ts              # Multi-MCP client hub + Smart Guard approval queue
 │   ├── orchestrator.ts         # 5-agent orchestrator + Quality Guardian QC
 │   ├── routines.ts             # Routine scheduler with run history
@@ -401,7 +427,7 @@ nimbus-orchestrator/
 │   ├── main.ts                 # Studio IDE window, Floating Cloud Mascot overlay & Tray
 │   ├── preload.mts             # Secure contextBridge IPC API
 │   └── tray-icon.ts            # Programmatic cross-platform Cloud tray PNG generator
-├── shared/paths.ts             # Project root and compiled script paths
+├── shared/                     # Paths, schedules, drop files, dictation plan, mascot hit-testing (used by backend and UI)
 ├── src/
 │   ├── components/
 │   │   ├── CloudMascotAvatar.tsx
