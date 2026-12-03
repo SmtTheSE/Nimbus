@@ -43,7 +43,6 @@ import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/
 import type { MemoryTarget } from '../backend/antigravity-bot/bot.ts';
 import { getDataDir } from '../backend/store.ts';
 import type { SettingsPatch } from '../backend/store.ts';
-import { createCloudTrayPngBuffer } from './tray-icon.ts';
 import { startDrivingOverlay } from './driving-overlay.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
@@ -101,6 +100,9 @@ const IS_DEV = process.env.ELECTRON_DEV === '1';
 const DEV_URL = 'http://localhost:5177';
 const DIST_INDEX = path.join(projectRoot(), 'dist', 'index.html');
 const PRELOAD_PATH = path.join(__dirname, 'preload.mjs');
+// The mascot icons (assets/, rendered by scripts/render-icons.mjs). main.js sits in dist-node/electron/.
+const ASSETS_DIR = path.join(__dirname, '..', '..', 'assets');
+const APP_ICON_PATH = path.join(ASSETS_DIR, 'icon.png');
 
 let studioWindow: BrowserWindow | null = null;
 let mascotWindow: BrowserWindow | null = null;
@@ -414,6 +416,8 @@ function createStudioWindow(): BrowserWindow {
     minWidth: 1020,
     minHeight: 660,
     title: 'Nimbus',
+    // Windows taskbar and Alt+Tab icon (macOS takes the Dock icon from the app bundle).
+    ...(isMac ? {} : { icon: APP_ICON_PATH }),
     backgroundColor: chrome.bg,
     show: false,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
@@ -495,12 +499,10 @@ function createMascotWindow(): BrowserWindow {
 }
 
 function createSystemTray(): void {
-  const pngBuf = createCloudTrayPngBuffer();
-  let icon = nativeImage.createFromBuffer(pngBuf).resize({ width: 18, height: 18 });
-  if (process.platform === 'darwin') {
-    icon.setTemplateImage(true);
-  }
-  tray = new Tray(icon);
+  // The colour mascot, with an @2x file for Retina and high-DPI Windows. Not a template image,
+  // so macOS keeps its colours in the menu bar.
+  const file = process.platform === 'darwin' ? 'tray.png' : 'tray-win.png';
+  tray = new Tray(nativeImage.createFromPath(path.join(ASSETS_DIR, file)));
   tray.setToolTip('Nimbus — Floating Cloud Mascot & OS MCP Orchestrator');
 
   const rebuildMenu = () => {
@@ -1287,7 +1289,16 @@ orchestrator.on('bot:notify', ({ threadId, title, body }: BotNotifyEvent) => {
 
 let stopDrivingOverlay: (() => void) | null = null;
 
+// Windows groups the taskbar button, pins and notifications under this id (the installer's appId).
+if (process.platform === 'win32') app.setAppUserModelId('io.github.smtthese.nimbus');
+
 app.whenReady().then(async () => {
+  // A real app in the Dock. The packaged app uses its bundle icon; run from source, use the mascot too.
+  if (process.platform === 'darwin' && app.dock) {
+    void app.dock.show();
+    const dockIcon = nativeImage.createFromPath(APP_ICON_PATH);
+    if (!app.isPackaged && !dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
+  }
   await store.load();
   registerIpc();
   createStudioWindow();
