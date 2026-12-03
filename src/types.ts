@@ -1,4 +1,5 @@
 import type { Schedule } from '../shared/schedule.ts';
+import type { PlanUsage } from '../shared/plan-usage.ts';
 export type SafetyMode = 'smart' | 'auto' | 'strict';
 export type ProviderId =
   | 'cli-agy'
@@ -189,6 +190,7 @@ export interface AntigravityBotStatus {
   address?: string;
   lsVersion?: string | null;
   account?: Record<string, string | number | boolean> | null;
+  planUsage?: PlanUsage | null;
   sessions: number;
   watching: number;
   usageToday: { input: number; output: number; cacheRead: number; turns: number };
@@ -344,6 +346,19 @@ export interface AntigravityIntegration {
   connected: boolean;
 }
 
+/** One Antigravity MCP server, connected or not. No launch command or secrets. */
+export interface AntigravityMcpOption {
+  id: string;
+  name: string;
+  pluginId: string | null;
+  serverName: string | null;
+  category: string;
+  transport: 'stdio' | 'http' | null;
+  connected: boolean;
+  installed: boolean;
+  manageable: boolean;
+}
+
 export interface AntigravityStatus {
   agyInstalled: boolean;
   agyPath: string | null;
@@ -356,6 +371,7 @@ export interface AntigravityStatus {
   mcpRegistered: boolean;
   existingServers: string[];
   integrations?: AntigravityIntegration[];
+  mcpOptions?: AntigravityMcpOption[];
   builtinMcpPath: string;
   ready: boolean;
 }
@@ -559,6 +575,7 @@ export interface NimbusBridge {
   resolveApproval: (approvalId: string, decision: 'allow' | 'allow_session' | 'deny') => Promise<boolean>;
   getAntigravityStatus: () => Promise<AntigravityStatus>;
   registerInAntigravity: () => Promise<{ ok: boolean; configPath: string; status: AntigravityStatus }>;
+  setAntigravityMcp: (id: string, connected: boolean) => Promise<{ ok: boolean; error?: string; status: AntigravityStatus; snapshot: McpSnapshot }>;
   launchAntigravity: () => Promise<{ ok: boolean }>;
   getApprovalRules: () => Promise<AntigravityApprovalRules>;
   setApprovalRules: (rules: Partial<Pick<AntigravityApprovalRules, 'allow' | 'ask' | 'deny'>>) => Promise<AntigravityApprovalRules>;

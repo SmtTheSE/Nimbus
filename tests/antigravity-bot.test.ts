@@ -951,3 +951,59 @@ test('routing: a pinned model in settings turns routing off', async () => {
   assert.equal(res.model, 'gemini-4-carbon-high');
   assert.equal(res.routing?.reason, 'Pinned model');
 });
+
+test('status reads plan usage from the quota summary and caches it for a minute', async () => {
+  fake.options.quotaSummary = {
+    response: {
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.5970773, resetTime: '2026-12-08T06:53:46Z' },
+            { bucketId: 'gemini-5h', window: '5h', remainingFraction: 1, resetTime: '2026-12-03T20:51:34Z' },
+          ],
+        },
+      ],
+    },
+  };
+  try {
+    const bot = makeBot();
+    const status = await bot.status();
+    assert.equal(status.connected, true);
+    assert.equal(status.planUsage?.source, 'summary');
+    assert.equal(status.planUsage?.usedPercent, 40.3);
+    assert.equal(status.planUsage?.remainingPercent, 59.7);
+    assert.equal(status.planUsage?.plan, 'Pro');
+    assert.equal(status.planUsage?.pools[0]?.windows[1]?.label, '5 hour');
+    const calls = fake.callsTo('RetrieveUserQuotaSummary').length;
+    await bot.status();
+    assert.equal(fake.callsTo('RetrieveUserQuotaSummary').length, calls);
+  } finally {
+    fake.options.quotaSummary = undefined;
+  }
+});
+
+test('status falls back to GetUserStatus when the quota summary is down', async () => {
+  fake.options.quotaSummary = 'fail';
+  fake.options.userStatus = {
+    userStatus: {
+      planStatus: { planInfo: { planName: 'Pro' } },
+      cascadeModelConfigData: {
+        clientModelConfigs: [
+          { modelId: 'gemini-4-neon-high', quotaInfo: { remainingFraction: 0.25, resetTime: '2026-12-04T00:00:00Z' } },
+        ],
+      },
+    },
+  };
+  try {
+    const bot = makeBot();
+    const status = await bot.status();
+    assert.equal(status.planUsage?.source, 'user_status');
+    assert.equal(status.planUsage?.usedPercent, 75);
+    assert.equal(status.planUsage?.pools[0]?.windows[0]?.label, 'Quota');
+    assert.equal(status.planUsage?.plan, 'Pro');
+  } finally {
+    fake.options.quotaSummary = undefined;
+    fake.options.userStatus = undefined;
+  }
+});

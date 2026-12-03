@@ -14,6 +14,7 @@ import {
   Plug,
   Clock,
 } from 'lucide-react';
+import { AntigravityMcpList } from './AntigravityMcpList';
 import type {
   AgentProfile,
   AntigravityStatus,
@@ -55,6 +56,8 @@ interface Props {
   onOpenAddMcp: () => void;
   onRegisterAntigravity: () => Promise<void>;
   onImportMcp: (source: 'antigravity' | 'claude') => Promise<void>;
+  onSetAntigravityMcp: (id: string, connected: boolean) => Promise<void>;
+  mcpBusyId: string | null;
   onToggleServer: (serverId: string, enabled: boolean) => Promise<void>;
   onReconnectServer: (serverId: string) => Promise<void>;
   onRemoveServer: (serverId: string) => Promise<void>;
@@ -92,6 +95,8 @@ export const RightInspector: React.FC<Props> = ({
   onOpenAddMcp,
   onRegisterAntigravity,
   onImportMcp,
+  onSetAntigravityMcp,
+  mcpBusyId,
   onToggleServer,
   onReconnectServer,
   onRemoveServer,
@@ -371,12 +376,18 @@ export const RightInspector: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Live Discovered Antigravity Customizations (Google Docs, Drive, Gmail, Calendar, Sheets, Supabase, etc.) */}
+            <AntigravityMcpList
+              options={antigravity?.mcpOptions || []}
+              busyId={mcpBusyId}
+              dense
+              onToggle={(id, connected) => { void onSetAntigravityMcp(id, connected); }}
+            />
+
             {antigravity?.integrations && antigravity.integrations.length > 0 && (
               <div className="rounded-2xl border border-hairline bg-surface p-3.5 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint">
-                    Connected Customizations ({antigravity.integrations.length})
+                    Customizations for this bot ({antigravity.integrations.length})
                   </span>
                 </div>
                 <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
@@ -388,12 +399,13 @@ export const RightInspector: React.FC<Props> = ({
                         className="flex items-center justify-between gap-2 rounded-xl border border-hairline bg-raised hover:bg-hover px-2.5 py-1.5 cursor-pointer transition"
                       >
                         <div className="min-w-0 flex items-center gap-2">
-                          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${disabled ? 'bg-fg-faint' : 'bg-success'}`} />
+                          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${item.connected && !disabled ? 'bg-success' : 'bg-fg-faint'}`} />
                           <div className="min-w-0">
                             <div className="text-xs font-medium text-fg truncate">{item.name}</div>
                             <div className="text-[10px] text-fg-faint truncate">
                               {item.category}
                               {item.cli ? ` · ${item.cli}` : ''}
+                              {item.connected ? '' : ' · not connected'}
                             </div>
                           </div>
                         </div>

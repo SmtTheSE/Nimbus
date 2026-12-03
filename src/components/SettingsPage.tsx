@@ -20,6 +20,7 @@ import {
   Moon,
   ExternalLink,
 } from 'lucide-react';
+import { AntigravityMcpList } from './AntigravityMcpList';
 import type {
   AntigravityStatus,
   InstallStatus,
@@ -32,6 +33,8 @@ import type {
   Routine,
   SafetyMode,
 } from '../types';
+import type { PlanUsage } from '../../shared/plan-usage.ts';
+import { PlanUsagePanel } from './PlanUsageMeter';
 import type { Schedule } from '../../shared/schedule.ts';
 import { useTheme, type ThemePreference } from '../theme';
 import { useDensity, useTitleBarMode, type DensityMode } from '../layoutPrefs';
@@ -91,6 +94,8 @@ interface Props {
   onConfigureBot: (botId: string) => Promise<void>;
   onOpenAddMcp: () => void;
   onImportMcp: (source: 'antigravity' | 'claude') => Promise<void>;
+  onSetAntigravityMcp: (id: string, connected: boolean) => Promise<void>;
+  mcpBusyId: string | null;
   onToggleServer: (serverId: string, enabled: boolean) => Promise<void>;
   onReconnectServer: (serverId: string) => Promise<void>;
   onRemoveServer: (serverId: string) => void;
@@ -99,6 +104,8 @@ interface Props {
   onToggleRoutine: (id: string, enabled: boolean) => Promise<void>;
   onRunRoutine: (id: string) => Promise<void>;
   onRemoveRoutine: (id: string) => void;
+  planUsage?: PlanUsage | null;
+  planConnected?: boolean | null;
 }
 
 export const SettingsPage: React.FC<Props> = ({
@@ -125,6 +132,8 @@ export const SettingsPage: React.FC<Props> = ({
   onConfigureBot,
   onOpenAddMcp,
   onImportMcp,
+  onSetAntigravityMcp,
+  mcpBusyId,
   onToggleServer,
   onReconnectServer,
   onRemoveServer,
@@ -133,6 +142,8 @@ export const SettingsPage: React.FC<Props> = ({
   onToggleRoutine,
   onRunRoutine,
   onRemoveRoutine,
+  planUsage = null,
+  planConnected = null,
 }) => {
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [query, setQuery] = useState('');
@@ -362,6 +373,10 @@ export const SettingsPage: React.FC<Props> = ({
                   </div>
                 </section>
 
+                <section className="rounded-2xl border border-hairline bg-raised p-4">
+                  <PlanUsagePanel usage={planUsage} connected={planConnected} />
+                </section>
+
                 {/* Setup checklist (U1) */}
                 <section className="space-y-2">
                   <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Setup Checklist</div>
@@ -538,6 +553,11 @@ export const SettingsPage: React.FC<Props> = ({
 
             {section === 'mcp' && (
               <div className="space-y-4">
+                <AntigravityMcpList
+                  options={antigravity?.mcpOptions || []}
+                  busyId={mcpBusyId}
+                  onToggle={(id, connected) => { void onSetAntigravityMcp(id, connected); }}
+                />
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-sm font-semibold text-fg">MCP Servers ({mcp.servers.length})</div>
@@ -608,7 +628,7 @@ export const SettingsPage: React.FC<Props> = ({
                 {antigravity?.integrations && antigravity.integrations.length > 0 && (
                   <section className="space-y-2">
                     <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-                      Connected Customizations ({antigravity.integrations.length})
+                      Customizations for this bot ({antigravity.integrations.length})
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {antigravity.integrations.map((item) => {
@@ -620,7 +640,7 @@ export const SettingsPage: React.FC<Props> = ({
                           >
                             <div className="min-w-0">
                               <div className="truncate text-xs font-medium text-fg">{item.name}</div>
-                              <div className="truncate text-xs text-fg-muted">{item.category}</div>
+                              <div className="truncate text-xs text-fg-muted">{item.category}{item.connected ? '' : ' · not connected'}</div>
                             </div>
                             <input
                               type="checkbox"

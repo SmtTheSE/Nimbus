@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { nodeRuntime } from '../shared/paths.ts';
+import { discoverAntigravityMcpOptions, pluginIsEnabled, type AntigravityMcpOption } from './antigravity-mcp.ts';
 
 import { discoverLanguageServer } from './antigravity-bot/ls-client.ts';
 
@@ -46,6 +47,8 @@ export interface AntigravityProStatus {
   mcpRegistered: boolean;
   existingServers: string[];
   integrations: AntigravityIntegration[];
+  /** Every Antigravity MCP server, connected and not. */
+  mcpOptions: AntigravityMcpOption[];
   builtinMcpPath: string;
   ready: boolean;
 }
@@ -93,10 +96,13 @@ export async function discoverAntigravityCustomizations(): Promise<AntigravityIn
   const binEntries = new Set<string>(await fs.readdir(binDir).catch((): string[] => []));
   const pluginDirs = await fs.readdir(pluginsDir, { withFileTypes: true }).catch(() => []);
   const integrations: AntigravityIntegration[] = [];
+  const userConfig = await readJsonFile(path.join(os.homedir(), '.gemini', 'config', 'config.json'));
+  const pluginConfig = (userConfig?.plugins && typeof userConfig.plugins === 'object' ? userConfig.plugins : {}) as Record<string, { enabled?: boolean }>;
 
   for (const d of pluginDirs) {
     if (!d.isDirectory() || d.name.startsWith('.')) continue;
     const id = d.name;
+    const manifest = await readJsonFile(path.join(pluginsDir, id, 'plugin.json'));
     const meta = FRIENDLY_PLUGIN_META[id];
     const label =
       meta?.label ||
@@ -111,7 +117,7 @@ export async function discoverAntigravityCustomizations(): Promise<AntigravityIn
       category: meta?.category || 'Antigravity Plugin',
       kind: hasCli ? 'plugin-cli' : 'plugin',
       cli: hasCli ? meta!.cli! : null,
-      connected: true,
+      connected: pluginIsEnabled(pluginConfig[id], manifest),
     });
   }
 
@@ -175,6 +181,7 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
   }
 
   const integrations = await discoverAntigravityCustomizations();
+  const mcpOptions = await discoverAntigravityMcpOptions().catch(() => []);
   return {
     agyInstalled: Boolean(agyPath),
     agyPath,
@@ -187,9 +194,18 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
     mcpRegistered,
     existingServers,
     integrations,
+    mcpOptions,
     builtinMcpPath,
     ready: Boolean(conversationServiceReady || agyPath),
   };
+}
+
+async function readJsonFile(file: string): Promise<Record<string, any> | null> {
+  try {
+    return JSON.parse(await fs.readFile(file, 'utf8')) as Record<string, any>;
+  } catch {
+    return null;
+  }
 }
 
 export async function registerNimbusMcpInAntigravity(builtinMcpPath: string): Promise<RegisterMcpResult> {

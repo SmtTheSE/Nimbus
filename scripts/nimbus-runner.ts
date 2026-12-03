@@ -77,6 +77,7 @@ process.on('SIGTERM', () => shutdown('asked to stop (the app took over)'));
 process.on('SIGINT', () => shutdown('interrupted'));
 
 await mcpHub.connectAllEnabled().catch((err) => log(`MCP connect warning: ${err.message}`));
+await mcpHub.syncAntigravityMcps().catch((err: Error) => log(`MCP sync warning: ${err.message}`));
 
 if (once) {
   routines._recoverInterrupted();

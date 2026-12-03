@@ -75,6 +75,8 @@ import { AddMcpModal, NewProjectModal } from './Modals';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
 import { InstallWizardModal } from './InstallWizardModal';
+import { PlanUsageChip } from './PlanUsageMeter';
+import type { PlanUsage } from '../../shared/plan-usage.ts';
 
 /** 'gemini-4-neon-high' -> 'Gemini 4 Neon High'; 'claude-sonnet-5-5-medium' -> 'Claude Sonnet 5.5 Medium'. */
 function modelLabel(id: string): string {
@@ -170,6 +172,10 @@ export const StudioApp: React.FC = () => {
   const [modelCatalog, setModelCatalog] = useState<Record<string, ModelOption[]>>({});
   const [mascotState, setMascotState] = useState<MascotState | null>(null);
   const [antigravity, setAntigravity] = useState<AntigravityStatus | null>(null);
+  const [mcpBusyId, setMcpBusyId] = useState<string | null>(null);
+  const [planUsage, setPlanUsage] = useState<PlanUsage | null>(null);
+  /** null until the first quota read comes back. */
+  const [planConnected, setPlanConnected] = useState<boolean | null>(null);
   const [installStatus, setInstallStatus] = useState<InstallStatus | null>(null);
   const [permissions, setPermissions] = useState<PermissionsStatus | null>(null);
   const [hotkeyStatus, setHotkeyStatus] = useState<HotkeyStatus | null>(null);
@@ -290,6 +296,32 @@ export const StudioApp: React.FC = () => {
     setSettingsSection(sec);
     setSettingsOpen(true);
   };
+
+  useEffect(() => {
+    const api = window.nimbus;
+    if (!api?.getAntigravityBotStatus) {
+      setPlanConnected(false);
+      return;
+    }
+    let cancel = false;
+    const pull = () => {
+      void api.getAntigravityBotStatus().then((s) => {
+        if (cancel || !s) return;
+        setPlanConnected(Boolean(s.connected));
+        setPlanUsage(s.planUsage ?? null);
+      }).catch(() => {
+        if (!cancel) setPlanConnected(false);
+      });
+    };
+    pull();
+    const id = window.setInterval(pull, 60_000);
+    window.addEventListener('focus', pull);
+    return () => {
+      cancel = true;
+      window.clearInterval(id);
+      window.removeEventListener('focus', pull);
+    };
+  }, []);
 
   useEffect(() => { saveHistoryOpen(historyOpen); }, [historyOpen]);
   useEffect(() => { saveDrawerTab(drawerTab); }, [drawerTab]);
@@ -625,6 +657,22 @@ export const StudioApp: React.FC = () => {
       showToast(`Imported ${res.importedCount} MCP server(s)`);
     } else {
       showToast(res.error || `No ${source} MCP config found`);
+    }
+  };
+
+  const handleSetAntigravityMcp = async (id: string, connected: boolean) => {
+    if (!window.nimbus) return;
+    setMcpBusyId(id);
+    try {
+      const res = await window.nimbus.setAntigravityMcp(id, connected);
+      setAntigravity(res.status);
+      setMcp(res.snapshot);
+      const name = res.status.mcpOptions?.find((option) => option.id === id)?.name || 'MCP server';
+      showToast(res.ok ? (connected ? `${name} connected` : `${name} disconnected`) : (res.error || 'Could not change that MCP server'));
+    } catch {
+      showToast('Could not change that MCP server');
+    } finally {
+      setMcpBusyId(null);
     }
   };
 
@@ -1008,7 +1056,7 @@ export const StudioApp: React.FC = () => {
       <main className="flex-1 flex flex-col min-w-0 relative bg-canvas">
         {/* Header bot label and Setup */}
         {/* titleBar:separate */}
-        <div className={`h-12 shrink-0 relative flex items-center justify-between gap-2 pl-4 ${separateTitleBar || isMac || drawerTab ? 'pr-4' : 'pr-36'} ${separateTitleBar ? '' : 'app-drag'}`}>
+        <div className={`z-30 h-12 shrink-0 relative flex items-center justify-between gap-2 pl-4 ${separateTitleBar || isMac || drawerTab ? 'pr-4' : 'pr-36'} ${separateTitleBar ? '' : 'app-drag'}`}>
           <div className="min-w-0 inline-flex items-center gap-2 px-1 text-fg select-none">
             <BotAvatar botId={activeBot.id} accent={accent} status={activeStatus.status} size={20} />
             <span className="truncate text-sm font-medium text-fg">{botDisplayName}</span>
@@ -1022,6 +1070,7 @@ export const StudioApp: React.FC = () => {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 app-no-drag">
+            <PlanUsageChip usage={planUsage} connected={planConnected} />
             <button
               type="button"
               onClick={() => setInstallOpen(true)}
@@ -1432,6 +1481,8 @@ export const StudioApp: React.FC = () => {
           onOpenAddMcp={() => setAddMcpOpen(true)}
           onRegisterAntigravity={handleRegisterAntigravity}
           onImportMcp={handleImportMcp}
+          onSetAntigravityMcp={handleSetAntigravityMcp}
+          mcpBusyId={mcpBusyId}
           onToggleServer={async (id, en) => {
             await window.nimbus?.toggleMcpServer(id, en);
           }}
@@ -1494,6 +1545,8 @@ export const StudioApp: React.FC = () => {
         mcp={{ ...mcp, servers: mcp.servers.filter((s) => !pendingServerIds.has(s.id)) }}
         routines={(state.routines || []).filter((r) => !pendingRoutineIds.has(r.id))}
         hasSentMessage={state.threads.some((t) => t.messages.length > 0)}
+        planUsage={planUsage}
+        planConnected={planConnected}
         onSaveSettings={async (patch) => {
           await window.nimbus?.updateSettings(patch);
           showToast('Saved');
@@ -1517,6 +1570,8 @@ export const StudioApp: React.FC = () => {
         }}
         onOpenAddMcp={() => setAddMcpOpen(true)}
         onImportMcp={handleImportMcp}
+        onSetAntigravityMcp={handleSetAntigravityMcp}
+        mcpBusyId={mcpBusyId}
         onToggleServer={async (id, en) => {
           await window.nimbus?.toggleMcpServer(id, en);
         }}

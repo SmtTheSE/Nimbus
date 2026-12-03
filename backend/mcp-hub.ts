@@ -14,6 +14,7 @@ import { nodeRuntime, projectRoot } from '../shared/paths.ts';
 import { classifyMcpCall, decide, loadPolicy, audit } from '../mcp-server/permissions.mjs';
 import { getDataDir } from './store.ts';
 import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from './store.ts';
+import { antigravityHubSpecs } from './antigravity-mcp.ts';
 
 export type ToolRisk = 'safe' | 'guarded';
 type ToolAnnotations = Tool['annotations'];
@@ -381,6 +382,40 @@ export class McpHub extends EventEmitter {
     this.emit('approval:resolved', { id: approvalId, decision });
     this.emit('status', this.getSnapshot());
     return true;
+  }
+
+  /**
+   * Open every Antigravity MCP server that is enabled on this machine, and
+   * disconnect hub entries whose plugin was turned off. Does not remove them.
+   */
+  async syncAntigravityMcps(): Promise<{ connected: number; disabled: number }> {
+    const specs = await antigravityHubSpecs();
+    const wanted = new Set(specs.map((spec) => spec.id));
+    await Promise.allSettled(specs.map(async (spec) => {
+      const rec = this.store.upsertMcpServer({
+        id: spec.id,
+        name: spec.name,
+        transport: spec.transport,
+        command: spec.command,
+        args: spec.args,
+        url: spec.url,
+        headers: spec.headers,
+        env: spec.env,
+        enabled: true,
+        builtin: false,
+        description: spec.description,
+      });
+      await this.connectServer(rec);
+    }));
+    let disabled = 0;
+    for (const server of [...this.store.getState().mcpServers]) {
+      if (!server.id.startsWith('agy-') || wanted.has(server.id) || !server.enabled) continue;
+      await this.disconnectServer(server.id);
+      this.store.upsertMcpServer({ ...server, enabled: false });
+      disabled += 1;
+    }
+    this.emit('status', this.getSnapshot());
+    return { connected: specs.length, disabled };
   }
 
   /**

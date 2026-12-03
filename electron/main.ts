@@ -24,6 +24,7 @@ import { McpHub } from '../backend/mcp-hub.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
+import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
 import { addBotFromTemplate } from '../backend/bot-library.ts';
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
@@ -925,6 +926,27 @@ function registerIpc(): void {
     return { ...res, status };
   });
 
+  ipcMain.handle('nimbus:antigravity:setMcp', async (_e: IpcMainInvokeEvent, payload: { id?: string; connected?: boolean }) => {
+    const id = typeof payload?.id === 'string' ? payload.id : '';
+    const connected = Boolean(payload?.connected);
+    const result = await setAntigravityMcpConnected(id, connected);
+    if (result.ok) {
+      await mcpHub.syncAntigravityMcps().catch((err) => console.error('[mcpHub] antigravity sync error:', (err as Error).message));
+    }
+    const settings = store.getState().settings;
+    const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
+      lsAddress: settings.antigravityLsAddress,
+      csrfToken: settings.antigravityCsrfToken,
+    });
+    broadcast('nimbus:state:updated', store.getState());
+    return {
+      ok: result.ok,
+      error: result.ok ? undefined : result.error,
+      status,
+      snapshot: mcpHub.getSnapshot(),
+    };
+  });
+
   ipcMain.handle('nimbus:antigravity:launch', async () => {
     const launched = await launchAntigravityApp();
     return { ok: launched };
@@ -1273,8 +1295,11 @@ app.whenReady().then(async () => {
     }, 5000);
   });
 
-  // Boot built-in cross-platform OS MCP + all enabled external MCP servers
-  mcpHub.connectAllEnabled().catch((err) => console.error('[mcpHub] connect error:', err));
+  // Boot built-in OS MCP, saved servers, then every Antigravity MCP that is enabled on this machine.
+  mcpHub.connectAllEnabled()
+    .catch((err) => console.error('[mcpHub] connect error:', err))
+    .then(() => mcpHub.syncAntigravityMcps())
+    .catch((err) => console.error('[mcpHub] antigravity sync error:', (err as Error).message));
 
   // Always-on inbox: deliver Antigravity Bot results that land after a turn (subagents, schedules, slow jobs)
   orchestrator.agBot.startInbox();

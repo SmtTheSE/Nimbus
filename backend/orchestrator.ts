@@ -528,7 +528,7 @@ export class NimbusOrchestrator extends EventEmitter {
         const allCustomizations = await discoverAntigravityCustomizations();
         const disabledIds = new Set(project.disabledIntegrationIds || []);
         const activeIntegrations = allCustomizations
-          .filter((i) => !disabledIds.has(i.id))
+          .filter((i) => i.connected && !disabledIds.has(i.id))
           .map((i) => (i.cli ? `${i.name} (${i.cli})` : i.name));
 
         // Include last 6 turns of Nimbus thread history so Antigravity Pro keeps natural multi-turn memory

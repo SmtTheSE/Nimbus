@@ -77,6 +77,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   // Antigravity Pro Account Integration
   getAntigravityStatus: () => ipcRenderer.invoke('nimbus:antigravity:status'),
   registerInAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:registerMcp'),
+  setAntigravityMcp: (id: string, connected: boolean) => ipcRenderer.invoke('nimbus:antigravity:setMcp', { id, connected }),
   launchAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:launch'),
   getAntigravityBotStatus: () => ipcRenderer.invoke('nimbus:antigravity:bot:status'),
   resetAntigravityThread: (threadId: string) => ipcRenderer.invoke('nimbus:antigravity:bot:resetThread', threadId),

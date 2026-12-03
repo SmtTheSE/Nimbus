@@ -33,6 +33,8 @@ import { loadPolicy, audit } from '../../mcp-server/permissions.mjs';
 import type { RouteDecision, RoutingMode, Route } from './model-router.ts';
 import { checklistKey, foldChecklist, stripChecklist } from './checklist.ts';
 import type { ChecklistItem } from './checklist.ts';
+import { parsePlanUsage, planNameFromStatus, usageHasPercent } from '../../shared/plan-usage.ts';
+import type { PlanUsage } from '../../shared/plan-usage.ts';
 
 export type { Approval, ApprovalDecision, ApprovalRules, AskedQuestion, PendingQuestion, Skill, TokenCounts, TranscriptToolCall, ChecklistItem };
 
@@ -170,6 +172,8 @@ export interface QuotaSummary {
 
 export interface BotStatus extends ConnectionSnapshot {
   account: AccountSummary | null;
+  /** Used percent of the fullest Antigravity quota window, plus the per-group breakdown. */
+  planUsage: PlanUsage | null;
   sessions: number;
   inbox: boolean;
   activeTurns: number;
@@ -358,6 +362,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private _inboxBusy: boolean;
   private _connecting: Promise<AntigravityLsClient> | null;
   private _exhausted: { at: number; models: string[] } = { at: 0, models: [] };
+  /** Quota summary is a local read. Share one fetch between the chip and Settings. */
+  private _planUsageCache: { at: number; value: PlanUsage | null } = { at: 0, value: null };
 
   constructor({ dataDir, getSettings = () => ({}), timings = {}, launchApp = launchAntigravityApp, skillsDir, readBackRunner = execRunner }: AntigravityBotOptions) {
     super();
@@ -522,20 +528,42 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   async status(): Promise<BotStatus> {
     await this._load();
     let account: AccountSummary | null = null;
+    let planUsage: PlanUsage | null = null;
     try {
       const client = await this.connect({ autoLaunch: false });
-      account = summarizeUserStatus(await client.getUserStatus().catch(() => null));
+      const raw = await client.getUserStatus().catch(() => null);
+      account = summarizeUserStatus(raw);
+      planUsage = await this._readPlanUsage(client, raw);
     } catch {
       // not connected
     }
     return {
       ...this._connSnapshot(),
       account,
+      planUsage,
       sessions: Object.keys(this.state.sessions).length,
       inbox: Boolean(this._inboxTimer),
       activeTurns: this._active.size,
       usageToday: this.state.usage[today()] || { ...zeroTokens(), turns: 0 },
     };
+  }
+
+  /** Summary first. GetUserStatus fractions only when the summary has no percents. Cached for a minute. */
+  private async _readPlanUsage(client: AntigravityLsClient, userStatus: LsJson | null): Promise<PlanUsage | null> {
+    const now = Date.now();
+    if (now - this._planUsageCache.at < 60_000) return this._planUsageCache.value;
+    let next: PlanUsage | null = null;
+    const summary = await client.retrieveUserQuotaSummary().catch(() => null);
+    if (summary) next = parsePlanUsage(summary, 'summary');
+    if (!usageHasPercent(next)) {
+      const fallback = userStatus ? parsePlanUsage(userStatus, 'user_status') : null;
+      if (usageHasPercent(fallback) || !next) next = fallback;
+    }
+    if (!next && this._planUsageCache.value) next = this._planUsageCache.value;
+    const plan = planNameFromStatus(userStatus);
+    if (next && !next.plan && plan) next = { ...next, plan };
+    this._planUsageCache = { at: now, value: next };
+    return next;
   }
 
   getSession(threadKey: string): BotSession | null {
