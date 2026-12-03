@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import {
+  shellWords,
   classifyCommand,
   classifyToolCall,
   classifyMcpCall,
@@ -35,6 +36,7 @@ const ctx = { home: HOME, dataDir: DATA, cwd: HOME };
 
 const modes = (over: Partial<PermissionModes> = {}): PermissionModes => ({ ...DEFAULT_MODES, ...over });
 const cmd = (line: string, m: PermissionModes = modes()) => decide(classifyCommand(line, ctx), m);
+const shellWordsFor = (line: string) => shellWords(line, { windows: true });
 const keys = (line: string) => [...new Set(classifyCommand(line, ctx).map((a) => a.key))].sort();
 
 // ---- classification --------------------------------------------------------------------------
@@ -82,6 +84,15 @@ test("the bot can read but never change its own permission files", () => {
   }
   const edit = decide(classifyToolCall('write_to_file', { TargetFile: path.join(DATA, 'antigravity-bot.json') }, ctx), modes());
   assert.equal(edit.code, 'locked:control');
+});
+
+test('Windows command lines: backslash paths are paths, not escapes', () => {
+  const win = (line: string) => classifyCommand(line, { ...ctx, windows: true });
+  assert.deepEqual(shellWordsFor('Remove-Item C:\\Users\\me\\notes.txt'), ['Remove-Item', 'C:\\Users\\me\\notes.txt']);
+  const keysOf = (line: string) => win(line).filter((a) => a.key !== 'shell.run').length;
+  assert.ok(keysOf('type C:\\Users\\me\\notes.txt') > 0, 'a drive-letter path is recognised');
+  assert.ok(win('Remove-Item -Recurse C:\\Users\\me\\old').some((a) => a.key === 'files.change'), 'PowerShell deletes are file changes');
+  assert.ok(keysOf('sed -i s/a/b/ %USERPROFILE%\\notes.txt') > 0, 'a %USERPROFILE% path is recognised');
 });
 
 test('code that cannot be read ahead of time asks, even with Shell on Always', () => {
@@ -151,7 +162,8 @@ test('precedence: locked > Never > never-rule > always-rule > ask-rule > Ask > o
 test('a Never refusal names the setting, the target and where to change it, and tells the bot not to work around it', () => {
   const v = cmd('sqlite3 ~/Library/Messages/chat.db "select 1"', modes({ 'messages.read': 'never' }));
   assert.equal(v.decision, 'deny');
-  assert.match(v.reason, /^Messages > Read is set to Never in Nimbus, so the bot can't read your messages \(~\/Library\/Messages\/chat\.db\)\.$/);
+  // Targets are shown with the platform's own separator
+  assert.match(v.reason, /^Messages > Read is set to Never in Nimbus, so the bot can't read your messages \(~[\\/]Library[\\/]Messages[\\/]chat\.db\)\.$/);
   assert.match(v.agentReason, /Do not try to do this another way/);
   assert.match(v.agentReason, /Nimbus Studio > Permissions/);
 });

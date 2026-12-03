@@ -179,7 +179,7 @@ export function expandPath(p, { cwd = process.cwd(), home = os.homedir() } = {})
   s = s.replace(/^["']|["']$/g, '');
   if (s === '~') return home;
   if (s.startsWith('~/') || s.startsWith('~\\')) s = path.join(home, s.slice(2));
-  else if (s.startsWith('$HOME/')) s = path.join(home, s.slice(6));
+  else if (/^(\$HOME|\$env:USERPROFILE|%USERPROFILE%)[\\/]/i.test(s)) s = path.join(home, s.replace(/^(\$HOME|\$env:USERPROFILE|%USERPROFILE%)[\\/]/i, ''));
   return path.resolve(cwd, s);
 }
 
@@ -302,10 +302,16 @@ const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'tcsh
 const INTERPRETERS = new Set(['python', 'python3', 'python2', 'node', 'deno', 'bun', 'perl', 'ruby', 'php', 'lua', 'osascript', 'swift', 'jxa']);
 const FILE_CHANGE = new Set(['rm', 'rmdir', 'unlink', 'mv', 'cp', 'mkdir', 'touch', 'chmod', 'chown', 'chgrp', 'ln', 'tee', 'truncate', 'dd', 'shred', 'srm', 'trash', 'rsync', 'install', 'ditto', 'unzip', 'patch', 'xattr', 'setfacl']);
 const FILE_READ = new Set(['cat', 'less', 'more', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'ag', 'find', 'fd', 'ls', 'stat', 'file', 'wc', 'diff', 'cmp', 'md5', 'md5sum', 'shasum', 'sha256sum', 'strings', 'xxd', 'hexdump', 'od', 'base64', 'jq', 'yq', 'sort', 'uniq', 'cut', 'awk', 'sed', 'tar', 'zip', 'mdls', 'mdfind', 'plutil', 'sqlite3', 'open', 'tree', 'du']);
+// PowerShell / cmd equivalents (names are compared lower-cased)
+for (const c of ['del', 'erase', 'rd', 'remove-item', 'ri', 'set-content', 'sc', 'add-content', 'ac', 'out-file', 'copy-item', 'copy', 'cpi', 'move-item', 'move', 'mi', 'rename-item', 'ren', 'rni', 'new-item', 'ni', 'md', 'clear-content', 'expand-archive', 'icacls', 'attrib']) FILE_CHANGE.add(c);
+for (const c of ['type', 'get-content', 'gc', 'get-childitem', 'gci', 'dir', 'select-string', 'sls', 'get-item', 'gi', 'findstr', 'get-filehash', 'test-path']) FILE_READ.add(c);
 const MAIL_SEND_BIN = new Set(['mail', 'mailx', 'sendmail', 'msmtp', 'mutt', 'neomutt']);
 
-/** Splits a command line into words, honouring quotes. Returns null when quotes don't balance. */
-export function shellWords(segment) {
+/**
+ * Splits a command line into words, honouring quotes. Returns null when quotes don't balance.
+ * On Windows (PowerShell / cmd) a backslash is a path separator, not an escape.
+ */
+export function shellWords(segment, { windows = process.platform === 'win32' } = {}) {
   const out = [];
   let cur = '';
   let q = null;
@@ -314,7 +320,7 @@ export function shellWords(segment) {
     const ch = segment[i];
     if (q) {
       if (ch === q) q = null;
-      else if (ch === '\\' && q === '"' && i + 1 < segment.length) cur += segment[++i];
+      else if (ch === '\\' && q === '"' && !windows && i + 1 < segment.length) cur += segment[++i];
       else cur += ch;
       continue;
     }
@@ -323,7 +329,7 @@ export function shellWords(segment) {
       has = true;
       continue;
     }
-    if (ch === '\\' && i + 1 < segment.length) {
+    if (ch === '\\' && !windows && i + 1 < segment.length) {
       cur += segment[++i];
       has = true;
       continue;
@@ -409,7 +415,9 @@ function stripWrappers(words) {
   return w;
 }
 
-const looksLikePath = (w) => /^(~|\/|\.\.?\/|\$HOME\/)/.test(w) || (/\//.test(w) && !/^[a-z]+:\/\//i.test(w) && !/^-/.test(w));
+const looksLikePath = (w) =>
+  /^(~|\/|\.\.?[\\/]|\$HOME[\\/]|\$env:USERPROFILE[\\/]|%USERPROFILE%[\\/]|[A-Za-z]:[\\/]|\\\\)/i.test(w) ||
+  (/[\\/]/.test(w) && !/^[a-z]+:\/\//i.test(w) && !/^-/.test(w));
 
 /** AppleScript / JXA text -> what it touches. */
 export function classifyAppleScript(script) {
@@ -436,7 +444,7 @@ export function classifyCommand(line, ctx = {}) {
   for (const piece of pieces) {
     const segs = splitSegments(piece);
     for (const seg of segs) {
-      const raw = shellWords(seg.text);
+      const raw = shellWords(seg.text, ctx.windows === undefined ? {} : { windows: ctx.windows });
       if (!raw) {
         actions.push({ key: 'shell.run', target: seg.text.slice(0, 200), opaque: 'unbalanced quotes' });
         continue;

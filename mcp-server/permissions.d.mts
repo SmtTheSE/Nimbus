@@ -50,6 +50,8 @@ export interface PolicyLoad {
 }
 
 export interface ClassifyContext {
+  /** Parse commands as PowerShell / cmd (backslash is a path separator). Defaults to this platform. */
+  windows?: boolean;
   cwd?: string;
   home?: string;
   dataDir?: string;
@@ -82,7 +84,7 @@ export function shortPath(p: string, home?: string): string;
 export function credentialPaths(home?: string): string[];
 export function controlPaths(dataDir?: string, home?: string): string[];
 export function classifyPath(rawPath: string, kind: 'read' | 'change', ctx?: ClassifyContext): PermissionAction[];
-export function shellWords(segment: string): string[] | null;
+export function shellWords(segment: string, opts?: { windows?: boolean }): string[] | null;
 export function classifyAppleScript(script: string): PermissionAction[];
 export function classifyCommand(line: string, ctx?: ClassifyContext): PermissionAction[];
 export function pathArgs(args: unknown): string[];
