@@ -105,7 +105,10 @@ contextBridge.exposeInMainWorld('nimbus', {
   setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),
   moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
   mascotDragStart: () => ipcRenderer.send('nimbus:mascot:dragStart'),
-  mascotDragEnd: (): Promise<boolean> => ipcRenderer.invoke('nimbus:mascot:dragEnd'),
+  mascotDragEnd: (): Promise<{ moved: boolean; anchor?: { h: 'left' | 'right'; v: 'top' | 'bottom' } }> =>
+    ipcRenderer.invoke('nimbus:mascot:dragEnd'),
+  onMascotAnchor: (cb: (anchor: { h: 'left' | 'right'; v: 'top' | 'bottom' }) => void) =>
+    subscribe('nimbus:mascot:anchor', cb as (payload: Payload) => void),
   setMascotCloudRect: (rect: { x: number; y: number; width: number; height: number }) =>
     ipcRenderer.send('nimbus:mascot:cloudRect', rect),
   openExternal: (url: string) => ipcRenderer.invoke('nimbus:openExternal', url),

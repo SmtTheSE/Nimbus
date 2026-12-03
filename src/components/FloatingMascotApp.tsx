@@ -113,9 +113,11 @@ function pickAnchorForScreen(
 
   const spaceLeft = sx + cLeft - availLeft;
   const spaceAbove = sy + cTop - availTop;
+  const rightOffsetX = Math.max(popW + 24, winW - WINDOW_PAD - (cloudRect ? cloudRect.width : 92));
+  const bottomOffsetY = Math.max(popH + 24, winH - WINDOW_PAD - (cloudRect ? cloudRect.height : 92));
 
-  const h: AnchorH = spaceLeft < popW + 24 ? 'left' : 'right';
-  const v: AnchorV = spaceAbove < popH + 24 ? 'top' : 'bottom';
+  const h: AnchorH = spaceLeft < rightOffsetX ? 'left' : 'right';
+  const v: AnchorV = spaceAbove < bottomOffsetY ? 'top' : 'bottom';
   return { h, v };
 }
 
@@ -234,6 +236,7 @@ export const FloatingMascotApp: React.FC = () => {
   };
 
   const reportMeasuredCloudRect = () => {
+    if (dragRef.current.active || window.innerWidth < 300 || window.innerHeight < 300) return;
     const r = cloudRef.current?.getBoundingClientRect();
     if (!r) return;
     reportCloudRect({ x: r.left, y: r.top, width: r.width, height: r.height });
@@ -410,9 +413,27 @@ export const FloatingMascotApp: React.FC = () => {
           requestAnimationFrame(() => hitTestPoint(pt.x, pt.y));
         }
       }),
+      ...(api.onMascotAnchor
+        ? [
+            api.onMascotAnchor((next) => {
+              anchorRef.current = next;
+              setAnchor(next);
+              saveAnchor(next);
+              recalcPlacement(next);
+            }),
+          ]
+        : []),
     ];
 
+    const onResize = () => {
+      if (dragRef.current.active || window.innerWidth < 300 || window.innerHeight < 300) return;
+      recalcPlacement(anchorRef.current);
+      reportMeasuredCloudRect();
+    };
+    window.addEventListener('resize', onResize);
+
     return () => {
+      window.removeEventListener('resize', onResize);
       if (whisperTimerRef.current) window.clearTimeout(whisperTimerRef.current);
       if (hoverTagTimerRef.current) window.clearTimeout(hoverTagTimerRef.current);
       if (dragRef.current.rafId !== null) cancelAnimationFrame(dragRef.current.rafId);
@@ -604,11 +625,20 @@ export const FloatingMascotApp: React.FC = () => {
     if (!d.active) return;
     stopDragLoop();
     let wasMoved = d.moved;
+    let mainAnchored = false;
     if (nativeDrag) {
       d.active = false;
       ignoreLeaveUntilRef.current = Date.now() + 150;
-      const movedByMain = await window.nimbus?.mascotDragEnd?.().catch(() => false);
-      wasMoved = wasMoved || Boolean(movedByMain);
+      const res = await window.nimbus?.mascotDragEnd?.().catch(() => false);
+      const movedByMain = typeof res === 'boolean' ? res : Boolean(res?.moved);
+      wasMoved = wasMoved || movedByMain;
+      if (res && typeof res === 'object' && res.anchor) {
+        mainAnchored = true;
+        anchorRef.current = res.anchor;
+        setAnchor(res.anchor);
+        saveAnchor(res.anchor);
+        recalcPlacement(res.anchor);
+      }
     } else if (wasMoved) {
       const targetX = Math.round(d.latestX - d.startX);
       const targetY = Math.round(d.latestY - d.startY);
@@ -626,8 +656,10 @@ export const FloatingMascotApp: React.FC = () => {
     setIsDragging(false);
 
     if (wasMoved) {
-      const snapped = snapToEdgeIfClose();
-      syncAnchorToScreen(snapped.dx, snapped.dy);
+      if (!mainAnchored) {
+        const snapped = snapToEdgeIfClose();
+        syncAnchorToScreen(snapped.dx, snapped.dy);
+      }
     } else if (allowClick) {
       syncAnchorToScreen();
       const next = !hudOpenRef.current;
@@ -652,7 +684,7 @@ export const FloatingMascotApp: React.FC = () => {
   const botName = mascotLook?.name || activeBot?.name || 'Nimbus';
 
   const isWorkingMood = busy || mascotState.mood === 'thinking' || mascotState.mood === 'orchestrating';
-  const showWhisper = !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
+  const showWhisper = !isDragging && !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
 
   // K2: re-measure and report cloud rect after anchor or whisper layout changes commit
   useEffect(() => {
@@ -677,7 +709,7 @@ export const FloatingMascotApp: React.FC = () => {
   return (
     <div className={`relative h-screen w-screen flex flex-col ${containerAlign} p-3 pointer-events-none`}>
       {/* Studio-Matched Floating Spotlight HUD (edge-clamped via E1) */}
-      {(hudOpen || approvals.length > 0) && (
+      {!isDragging && (hudOpen || approvals.length > 0) && (
         <div
           ref={hudRef}
           data-mascot-hit
