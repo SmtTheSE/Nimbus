@@ -160,7 +160,7 @@ const SCENARIOS: Record<string, Scenario> = {
     { planner: { content: 'Started; I will send the summary when the research is done.', tools: [{ name: 'invoke_subagent', args: {} }] } },
     { idle: true },
     {
-      after: 300,
+      after: 1200, // well past the bot's idle wait (backgroundIdleTicks), even on a loaded machine
       steps: [
         { system: 'subagent finished' },
         { planner: { content: '', tools: [{ name: 'run_command', args: { CommandLine: 'gmail mutate send --to ann@example.com --subject "Summary" --json' } }] } },
