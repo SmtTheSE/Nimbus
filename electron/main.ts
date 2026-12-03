@@ -286,9 +286,11 @@ function summonNimbusAll(): void {
   if (!mascotWindow || mascotWindow.isDestroyed()) {
     createMascotWindow();
   }
-  mascotWindow!.setIgnoreMouseEvents(false);
-  mascotWindow!.show();
-  mascotWindow!.webContents.send('nimbus:mascot:toggleHud', { open: true });
+  whenMascotPainted(() => {
+    mascotWindow!.setIgnoreMouseEvents(false);
+    mascotWindow!.show();
+    mascotWindow!.webContents.send('nimbus:mascot:toggleHud', { open: true });
+  });
 }
 
 function toggleStudioWindow(): void {
@@ -350,6 +352,8 @@ function loadAppUrl(win: BrowserWindow, mode: WindowMode): void {
  *  It never resizes, during a drag or after: a move is only a move, so the cloud never jumps.
  *  420 + 300 wide fits the 380px HUD on either side; the height fits a ~400px HUD above or below. */
 const MASCOT_WIN_SIZE = { width: 720, height: 980 } as const;
+/** Windows: px clipped off the mascot window's top to hide a stray native title bar (see createMascotWindow). */
+const MASCOT_TOP_CLIP = 32;
 const MASCOT_CLOUD_SIZE = 92;
 /** Where the cloud sits inside the window (window coords). The renderer reports its measured rect. */
 let mascotCloudRect = {
@@ -440,6 +444,16 @@ function createStudioWindow(): BrowserWindow {
   return studioWindow;
 }
 
+/** True once the mascot window has painted its first frame (see createMascotWindow). */
+let mascotPainted = false;
+
+/** Runs fn now if the mascot has painted, else right after its first paint, so it is never shown unpainted. */
+function whenMascotPainted(fn: () => void): void {
+  if (!mascotWindow || mascotWindow.isDestroyed()) return;
+  if (mascotPainted) fn();
+  else mascotWindow.once('ready-to-show', () => fn());
+}
+
 function createMascotWindow(): BrowserWindow {
   if (mascotWindow && !mascotWindow.isDestroyed()) {
     mascotWindow.show();
@@ -467,6 +481,12 @@ function createMascotWindow(): BrowserWindow {
     frame: false,
     hasShadow: false,
     resizable: false,
+    // Windows: a transparent frameless window can otherwise get a stray native title bar.
+    thickFrame: false,
+    minimizable: false,
+    maximizable: false,
+    // Shown once painted: showing before first paint lets Windows draw a default frame (title bar).
+    show: false,
     movable: true,
     skipTaskbar: true,
     alwaysOnTop: true,
@@ -492,6 +512,22 @@ function createMascotWindow(): BrowserWindow {
 
   // Keep the page's <title> from becoming the window title (and that tooltip).
   mascotWindow.on('page-title-updated', (event) => event.preventDefault());
+
+  // Windows: on some focus and click-through changes, Windows paints a title bar onto this transparent
+  // window's surface (a light strip along its top edge) that stays until the frame is redrawn. The
+  // top of the window is always empty, so clip it off: the strip can't show, whatever triggers it.
+  // The page keeps its pop-ups below this band (TOP_CLIP in FloatingMascotApp.tsx).
+  if (process.platform === 'win32') {
+    mascotWindow.setShape([
+      { x: 0, y: MASCOT_TOP_CLIP, width: MASCOT_WIN_SIZE.width, height: MASCOT_WIN_SIZE.height - MASCOT_TOP_CLIP },
+    ]);
+  }
+
+  mascotPainted = false;
+  mascotWindow.once('ready-to-show', () => {
+    mascotPainted = true;
+    if (store.getState().settings.mascotVisible !== false) mascotWindow?.showInactive();
+  });
 
   loadAppUrl(mascotWindow, 'mascot');
   return mascotWindow;
@@ -618,7 +654,7 @@ function toggleMascotVisibility(explicit?: boolean): boolean {
     createMascotWindow();
   }
   const target = typeof explicit === 'boolean' ? explicit : !mascotWindow!.isVisible();
-  if (target) mascotWindow!.showInactive();
+  if (target) whenMascotPainted(() => mascotWindow!.showInactive());
   else mascotWindow!.hide();
   store.updateSettings({ mascotVisible: target });
   broadcast('nimbus:state:updated', store.getState());
@@ -630,10 +666,12 @@ function summonMascotHud(toggle = false): void {
   if (!mascotWindow || mascotWindow.isDestroyed()) {
     createMascotWindow();
   }
-  mascotWindow!.setIgnoreMouseEvents(false);
-  mascotWindow!.show();
-  mascotWindow!.focus();
-  mascotWindow!.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true });
+  whenMascotPainted(() => {
+    mascotWindow!.setIgnoreMouseEvents(false);
+    mascotWindow!.show();
+    mascotWindow!.focus();
+    mascotWindow!.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true });
+  });
 }
 
 function registerIpc(): void {

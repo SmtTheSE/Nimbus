@@ -40,6 +40,8 @@ interface HudPlacement {
 const HOVER_COUNT_KEY = 'nimbus.mascot.hoverCount';
 const ANCHOR_STORAGE_KEY = 'nimbus.mascot.anchor';
 const EDGE_MARGIN = 12;
+/** Windows clips this many px off the window's top (MASCOT_TOP_CLIP in electron/main.ts), so nothing may sit there. */
+const TOP_CLIP = 32;
 const CLOUD_SIZE = 92;
 /** Gap between the cloud and a pop-up. */
 const POP_GAP = 10;
@@ -135,7 +137,7 @@ function computePlacement(anchor: MascotAnchor, cloudRect: DOMRect | null, popW:
   let top = anchor.v === 'top' ? rect.bottom + POP_GAP : rect.top - POP_GAP - popH;
 
   left = Math.max(EDGE_MARGIN, Math.min(winW - popW - EDGE_MARGIN, left));
-  top = Math.max(EDGE_MARGIN, Math.min(winH - popH - EDGE_MARGIN, top));
+  top = Math.max(TOP_CLIP + EDGE_MARGIN, Math.min(winH - popH - EDGE_MARGIN, top));
 
   return {
     side,
@@ -423,7 +425,6 @@ export const FloatingMascotApp: React.FC = () => {
       requestAnimationFrame(() => hitTestPoint(pt.x, pt.y));
     }
   }, [hudOpen, approvals.length, replyText]);
-
   const onCloudEnter = () => {
     setCloudHovered(true);
     recalcPlacement();

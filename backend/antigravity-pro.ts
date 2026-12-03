@@ -5,6 +5,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { nodeRuntime } from '../shared/paths.ts';
 
+import { readPluginLogo } from './connector-logo.ts';
+import { getDataDir } from './store.ts';
 import { discoverLanguageServer } from './antigravity-bot/ls-client.ts';
 
 const execFileAsync = promisify(execFile);
@@ -20,6 +22,8 @@ export interface AntigravityIntegration {
   cli: string | null;
   transport?: 'http' | 'stdio';
   connected: boolean;
+  /** Data URL of the connector's own logo, when its manifest ships one. */
+  logo?: string;
 }
 
 interface PluginMeta {
@@ -93,6 +97,16 @@ export async function discoverAntigravityCustomizations(): Promise<AntigravityIn
   const binEntries = new Set<string>(await fs.readdir(binDir).catch((): string[] => []));
   const pluginDirs = await fs.readdir(pluginsDir, { withFileTypes: true }).catch(() => []);
   const integrations: AntigravityIntegration[] = [];
+  const logoOpts = { cacheDir: path.join(getDataDir(), 'logo-cache') };
+  const logos = new Map<string, string>();
+  await Promise.all(
+    pluginDirs
+      .filter((d) => d.isDirectory() && !d.name.startsWith('.'))
+      .map(async (d) => {
+        const logo = await readPluginLogo(path.join(pluginsDir, d.name), logoOpts).catch(() => null);
+        if (logo) logos.set(d.name, logo);
+      }),
+  );
 
   for (const d of pluginDirs) {
     if (!d.isDirectory() || d.name.startsWith('.')) continue;
@@ -112,6 +126,7 @@ export async function discoverAntigravityCustomizations(): Promise<AntigravityIn
       kind: hasCli ? 'plugin-cli' : 'plugin',
       cli: hasCli ? meta!.cli! : null,
       connected: true,
+      ...(logos.has(id) ? { logo: logos.get(id) } : {}),
     });
   }
 

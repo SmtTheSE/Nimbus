@@ -670,17 +670,200 @@ dialog.nimbus-dialog::backdrop {
 .nimbus-shimmer-text {
   background: linear-gradient(
     90deg,
-    var(--fg-muted) 0%,
-    var(--fg-muted) 32%,
+    var(--fg-faint) 0%,
+    var(--fg-faint) 30%,
     var(--fg) 50%,
-    var(--fg-muted) 68%,
-    var(--fg-muted) 100%
+    var(--fg-faint) 70%,
+    var(--fg-faint) 100%
   );
   background-size: 260% 100%;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: nimbus-shimmer 2.1s linear infinite;
+  animation: nimbus-shimmer 1.6s linear infinite;
+}
+
+/* Round 17 reply mascot animations: thinking (bob + glance + puffs + halo), working (fast bob + rain + green halo), finished (float + pop + hover bounce) */
+@keyframes nimbus-thinking-bob {
+  0%, 100% {
+    transform: translateY(0px) scale(0.97, 1.03);
+  }
+  50% {
+    transform: translateY(-6px) scale(1.03, 0.97);
+  }
+}
+
+.nimbus-thinking-bob {
+  animation: nimbus-thinking-bob 1.4s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+@keyframes nimbus-working-bob {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+.nimbus-working-bob {
+  animation: nimbus-working-bob 0.8s ease-in-out infinite;
+}
+
+@keyframes nimbus-eye-glance {
+  0%, 8%, 100% {
+    transform: translate(0px, 0px);
+  }
+  18%, 38% {
+    transform: translate(-4.2px, 0px);
+  }
+  54%, 74% {
+    transform: translate(4.2px, 0px);
+  }
+  86% {
+    transform: translate(0px, 0px);
+  }
+}
+
+.nimbus-eye-glance {
+  animation: nimbus-eye-glance 2.6s ease-in-out infinite;
+}
+
+@keyframes nimbus-blink-fast {
+  0%, 86%, 94%, 100% {
+    transform: scaleY(1);
+  }
+  90% {
+    transform: scaleY(0.1);
+  }
+}
+
+.animate-nimbus-blink-fast {
+  animation: nimbus-blink-fast 2.5s ease-in-out infinite;
+  transform-origin: 60px 63px;
+}
+
+@keyframes nimbus-reply-puff {
+  0% {
+    transform: translate(0px, 0px) scale(0.7);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate(4px, -14px) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.nimbus-reply-puff {
+  border-radius: 9999px;
+  background: var(--accent);
+  animation: nimbus-reply-puff 1.5s ease-out infinite;
+}
+
+@keyframes nimbus-reply-halo-pulse {
+  0%, 100% {
+    transform: scale(0.9);
+  }
+  50% {
+    transform: scale(1.05);
+  }
+}
+
+.nimbus-reply-halo-pulse {
+  animation: nimbus-reply-halo-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes nimbus-rain-drop {
+  0% {
+    transform: translateY(0px);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(14px);
+    opacity: 0;
+  }
+}
+
+.nimbus-rain-drop {
+  width: 3px;
+  height: 9px;
+  border-radius: 9999px;
+  background: var(--accent);
+  animation: nimbus-rain-drop 0.8s linear infinite;
+}
+
+@keyframes nimbus-reply-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+.nimbus-reply-float {
+  animation: nimbus-reply-float 3s ease-in-out infinite;
+}
+
+@keyframes nimbus-reply-hover-bounce {
+  0% {
+    transform: translateY(0px);
+  }
+  45% {
+    transform: translateY(-4px);
+  }
+  100% {
+    transform: translateY(0px);
+  }
+}
+
+.nimbus-reply-hover-bounce {
+  animation: nimbus-reply-hover-bounce 250ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes nimbus-reply-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.nimbus-reply-pop {
+  animation: nimbus-reply-pop 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes nimbus-reply-pop-sparkle {
+  0% {
+    transform: scale(0) rotate(-18deg);
+    opacity: 0;
+  }
+  35% {
+    transform: scale(1.15) rotate(8deg);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.35) translateY(-5px) rotate(24deg);
+    opacity: 0;
+  }
+}
+
+.nimbus-reply-pop-sparkle {
+  animation: nimbus-reply-pop-sparkle 550ms ease-out forwards;
 }
 
 .animate-nimbus-dot {
@@ -759,6 +942,16 @@ dialog.nimbus-dialog::backdrop {
     transform: none !important;
   }
   .nimbus-hover-progress,
+  .nimbus-thinking-bob,
+  .nimbus-working-bob,
+  .nimbus-eye-glance,
+  .animate-nimbus-blink-fast,
+  .nimbus-reply-puff,
+  .nimbus-reply-halo-pulse,
+  .nimbus-rain-drop,
+  .nimbus-reply-float,
+  .nimbus-reply-hover-bounce,
+  .nimbus-reply-pop,
   .animate-nimbus-msg-in,
   .animate-nimbus-wizard-forward,
   .animate-nimbus-wizard-back,
@@ -768,6 +961,18 @@ dialog.nimbus-dialog::backdrop {
   dialog.nimbus-dialog[open],
   dialog.nimbus-dialog[data-closing="true"] {
     animation: none;
+  }
+  .nimbus-rain-container,
+  .nimbus-puffs-container,
+  .nimbus-reply-pop-sparkle {
+    display: none;
+  }
+  .nimbus-shimmer-text {
+    animation: none;
+    background: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    color: var(--fg-muted);
   }
 }
 

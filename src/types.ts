@@ -342,6 +342,8 @@ export interface AntigravityIntegration {
   cli: string | null;
   transport?: string;
   connected: boolean;
+  /** Data URL of the connector's own logo; render only via <img>. */
+  logo?: string;
 }
 
 export interface AntigravityStatus {
@@ -579,8 +581,7 @@ export interface NimbusBridge {
   pathForFile: (file: File) => string;
   /** Starts OS dictation (macOS) or returns the key to press. */
   startDictation: () => Promise<{ started: boolean; hint?: string }>;
-  setMascotIgnoreMouse: (ignore: boolean) => void;
-  moveMascotBy: (dx: number, dy: number) => void;
+  setMascotIgnoreMouse: (ignore: boolean) => void;  moveMascotBy: (dx: number, dy: number) => void;
   /** Main process follows the cursor until mascotDragEnd; resolves whether the cloud moved. */
   mascotDragStart?: () => void;
   mascotDragEnd?: () => Promise<boolean | { moved: boolean }>;

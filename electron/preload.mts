@@ -102,8 +102,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   startDictation: () => ipcRenderer.invoke('nimbus:dictation:start'),
   /** The real path of a dropped or picked file (File.path was removed in Electron 32). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
-  setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),
-  moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
+  setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),  moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
   mascotDragStart: () => ipcRenderer.send('nimbus:mascot:dragStart'),
   mascotDragEnd: (): Promise<{ moved: boolean }> => ipcRenderer.invoke('nimbus:mascot:dragEnd'),
   setMascotCloudRect: (rect: { x: number; y: number; width: number; height: number }) =>

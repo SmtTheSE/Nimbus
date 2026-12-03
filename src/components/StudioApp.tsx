@@ -67,7 +67,7 @@ import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
-import { LiveThinkingStatus, OrchestrationCard } from './OrchestrationCard';
+import { LiveThinkingStatus, OrchestrationCard, ReplyMascotAvatar, type ReplyAvatarState } from './OrchestrationCard';
 import { HandoffChip } from './HandoffChip';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
@@ -76,17 +76,6 @@ import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
 import { InstallWizardModal } from './InstallWizardModal';
 
-/** 'gemini-4-neon-high' -> 'Gemini 4 Neon High'; 'claude-sonnet-5-5-medium' -> 'Claude Sonnet 5.5 Medium'. */
-function modelLabel(id: string): string {
-  if (/^MODEL_PLACEHOLDER/.test(id)) return '';
-  return id
-    .replace(/-(\d+)-(\d+)(?=-|$)/, ' $1.$2')
-    .split(/[-_ ]/)
-    .filter(Boolean)
-    .map((w) => (/^\d/.test(w) ? w : w[0].toUpperCase() + w.slice(1)))
-    .join(' ')
-    .replace(/^Gemini Pro Orchestrator/, 'Orchestrator');
-}
 
 function formatBytes(bytes?: number) {
   if (!bytes) return '';
@@ -183,6 +172,8 @@ export const StudioApp: React.FC = () => {
   const [liveTrace, setLiveTrace] = useState<OrchestrationTrace | null>(null);
   const [liveStreamText, setLiveStreamText] = useState('');
   const [optimisticUserText, setOptimisticUserText] = useState<string | null>(null);
+  const [justFinishedMsgId, setJustFinishedMsgId] = useState<string | null>(null);
+  const pendingFinishPopRef = useRef(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [petIndex, setPetIndex] = useState(0);
   const [heroDragging, setHeroDragging] = useState(false);
@@ -361,6 +352,7 @@ export const StudioApp: React.FC = () => {
           setIsRunning(true);
           setLiveStreamText(ev.text || '');
         } else if (ev.type === 'run_complete' || ev.type === 'run_error') {
+          if (ev.type === 'run_complete') pendingFinishPopRef.current = true;
           setIsRunning(false);
           setLiveTrace(null);
           setLiveStreamText('');
@@ -562,6 +554,29 @@ export const StudioApp: React.FC = () => {
     void sendPrompt(prompt);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingStarter, activeThread?.id]);
+
+  const threadMessages = activeThread?.messages || [];
+  const latestVisibleAssistantIdx = React.useMemo(() => {
+    for (let i = threadMessages.length - 1; i >= 0; i -= 1) {
+      if (threadMessages[i].role !== 'assistant') continue;
+      const prev = i > 0 ? threadMessages[i - 1] : null;
+      const showDiv =
+        !prev || new Date(threadMessages[i].createdAt).getTime() - new Date(prev.createdAt).getTime() > 15 * 60 * 1000;
+      const hidden = !showDiv && i > 0 && threadMessages[i - 1].role === 'assistant';
+      if (!hidden) return i;
+    }
+    return -1;
+  }, [threadMessages]);
+
+  useEffect(() => {
+    if (!pendingFinishPopRef.current || isRunning || latestVisibleAssistantIdx < 0) return;
+    pendingFinishPopRef.current = false;
+    const id = threadMessages[latestVisibleAssistantIdx]?.id;
+    if (!id) return;
+    setJustFinishedMsgId(id);
+    const t = window.setTimeout(() => setJustFinishedMsgId((cur) => (cur === id ? null : cur)), 700);
+    return () => window.clearTimeout(t);
+  }, [isRunning, latestVisibleAssistantIdx, threadMessages]);
 
   const sendPrompt = async (customText?: string) => {
     const rawText = (customText ?? promptInput).trim();
@@ -1116,6 +1131,8 @@ export const StudioApp: React.FC = () => {
               }
 
               const outputFiles = msg.role === 'assistant' ? extractFileCardsFromText(msg.content) : [];
+              const hideAvatar =
+                msg.role === 'assistant' && !showDivider && idx > 0 && messages[idx - 1].role === 'assistant';
 
               return (
                 <React.Fragment key={msg.id}>
@@ -1138,24 +1155,35 @@ export const StudioApp: React.FC = () => {
                       ))}
                       {msg.handoff && <HandoffChip note={msg.handoff} />}
                       {displayContent && (
-                        <div className="max-w-[74%] whitespace-pre-wrap rounded-[22px] rounded-br-[8px] bg-bubble-user px-4 py-2.5 text-[15px] leading-relaxed text-fg">
+                        <div className="max-w-[75%] whitespace-pre-wrap rounded-[14px] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-[15px] leading-relaxed text-fg">
                           {displayContent}
                         </div>
                       )}
                     </div>
                   ) : (
-                    <div className="group/msg flex flex-col items-start gap-1.5 animate-nimbus-msg-in">
-                      {outputFiles.map((f, i) => (
-                        <FileCard
-                          key={i}
-                          file={f}
-                          onOpen={() =>
-                            f.path && window.nimbus?.callMcpTool('nimbus-os-control', 'os_reveal_file', { targetPath: f.path })
-                          }
+                    <div className="group/msg flex items-start gap-3 animate-nimbus-msg-in">
+                      {hideAvatar ? (
+                        <div className="w-9 shrink-0" aria-hidden />
+                      ) : (
+                        <ReplyMascotAvatar
+                          state="idle"
+                          look={activeLook}
+                          accent={accent}
+                          alive={!isRunning && idx === latestVisibleAssistantIdx}
+                          justFinished={msg.id === justFinishedMsgId}
                         />
-                      ))}
-                      {msg.handoff && <HandoffChip note={msg.handoff} />}
-                      <div className="max-w-[85%] min-w-0 rounded-[22px] rounded-bl-[8px] border-[0.8px] border-hairline bg-raised px-4 py-3 text-[15px] text-fg">
+                      )}
+                      <div className="min-w-0 flex-1 max-w-[680px] space-y-1.5 text-[15px] text-fg">
+                        {outputFiles.map((f, i) => (
+                          <FileCard
+                            key={i}
+                            file={f}
+                            onOpen={() =>
+                              f.path && window.nimbus?.callMcpTool('nimbus-os-control', 'os_reveal_file', { targetPath: f.path })
+                            }
+                          />
+                        ))}
+                        {msg.handoff && <HandoffChip note={msg.handoff} />}
                         <MarkdownLite content={msg.content} />
                         {msg.orchestration && <OrchestrationCard trace={msg.orchestration} />}
                         {msg.orchestration?.antigravity?.approval && (
@@ -1166,48 +1194,39 @@ export const StudioApp: React.FC = () => {
                             onDecide={(d) => sendPrompt(d)}
                           />
                         )}
-                      </div>
-                      <div className="flex items-center gap-2 pl-1">
-                        {msg.orchestration?.antigravity && (
-                          <div
-                            className={`text-[11px] text-fg-faint transition-opacity ${
-                              msg.orchestration.antigravity.pending ||
-                              msg.orchestration.antigravity.question ||
-                              msg.orchestration.antigravity.approval
-                                ? 'opacity-100'
-                                : 'opacity-0 group-hover/msg:opacity-100'
-                            }`}
+                        <div className="flex items-center gap-2 pt-0.5">
+                          {(() => {
+                            // Status notes only; the model name and token count are not shown to users.
+                            const ag = msg.orchestration?.antigravity;
+                            const notes = [
+                              msg.proactive ? 'Follow-up' : '',
+                              ag?.pending ? 'Finishing in the background' : '',
+                              ag?.question ? 'Waiting for your reply' : '',
+                              ag?.approval ? 'Waiting for your OK' : '',
+                            ].filter(Boolean);
+                            return notes.length > 0 ? (
+                              <div className="text-[11px] text-fg-faint">{notes.join(' · ')}</div>
+                            ) : null;
+                          })()}
+                          <button
+                            type="button"
+                            onClick={() => handleCopyMessage(msg.id, msg.content)}
+                            className="opacity-0 group-hover/msg:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-fg-faint hover:text-fg hover:bg-hover transition"
+                            title="Copy reply"
                           >
-                            {msg.proactive ? 'Follow-up · ' : ''}
-                            {msg.orchestration.antigravity.model ? modelLabel(msg.orchestration.antigravity.model) : 'Auto'}
-                            {' · '}
-                            {(
-                              msg.orchestration.antigravity.tokens.input + msg.orchestration.antigravity.tokens.output
-                            ).toLocaleString()}{' '}
-                            tokens
-                            {msg.orchestration.antigravity.pending ? ' · finishing in the background' : ''}
-                            {msg.orchestration.antigravity.question ? ' · waiting for your reply' : ''}
-                            {msg.orchestration.antigravity.approval ? ' · waiting for your OK' : ''}
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleCopyMessage(msg.id, msg.content)}
-                          className="opacity-0 group-hover/msg:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-fg-faint hover:text-fg hover:bg-hover transition"
-                          title="Copy reply"
-                        >
-                          {copiedMsgId === msg.id ? (
-                            <>
-                              <Check className="w-3 h-3 text-success-text" />
-                              <span className="text-success-text">Copied</span>
-                            </>
-                          ) : (
-                            <>
-                              <Copy className="w-3 h-3" />
-                              <span>Copy</span>
-                            </>
-                          )}
-                        </button>
+                            {copiedMsgId === msg.id ? (
+                              <>
+                                <Check className="w-3 h-3 text-success-text" />
+                                <span className="text-success-text">Copied</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" />
+                                <span>Copy</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   )}
@@ -1215,7 +1234,7 @@ export const StudioApp: React.FC = () => {
               );
             })}
 
-            {/* Optimistic instant user bubble */}
+            {/* Optimistic instant user chip */}
             {optimisticUserText &&
               !(
                 messages.length > 0 &&
@@ -1223,45 +1242,45 @@ export const StudioApp: React.FC = () => {
                 messages[messages.length - 1].content.endsWith(optimisticUserText)
               ) && (
                 <div className="flex justify-end animate-nimbus-msg-in">
-                  <div className="max-w-[74%] whitespace-pre-wrap rounded-[22px] rounded-br-[8px] bg-bubble-user px-4 py-2.5 text-[15px] leading-relaxed text-fg">
+                  <div className="max-w-[75%] whitespace-pre-wrap rounded-[14px] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-[15px] leading-relaxed text-fg">
                     {optimisticUserText}
                   </div>
                 </div>
               )}
 
-            {/* Live thinking & streaming response bubble */}
-            {isRunning && (
-              <div className="flex flex-col items-start gap-2 animate-nimbus-msg-in">
-                <div className="max-w-[85%] min-w-0 rounded-[22px] rounded-bl-[8px] border-[0.8px] border-hairline bg-raised px-4 py-3 text-[15px] text-fg space-y-2">
-                  {(!liveStreamText || (liveTrace && liveTrace.steps.some((s) => s.status === 'running'))) && (
-                    <LiveThinkingStatus
-                      trace={liveTrace}
-                      statusText={mascotState.statusText}
-                      mood={mascotState.mood}
-                      startedAt={runStartedAt}
-                      look={activeLook}
-                      accent={accent}
-                    />
-                  )}
-                  {liveStreamText && (
-                    <div className="text-fg">
-                      <MarkdownLite content={liveStreamText} />
-                      <span className="inline-block ml-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
+            {/* Live thinking, working, & streaming response (same 24px avatar slot as finished replies) */}
+            {isRunning &&
+              (() => {
+                const liveWorking =
+                  Boolean(liveTrace?.steps.some((s) => s.status === 'running')) ||
+                  Boolean(liveTrace?.checklist?.some((i) => i.status === 'in_progress'));
+                const liveAvatarState: ReplyAvatarState = liveWorking
+                  ? 'working'
+                  : liveStreamText
+                    ? 'streaming'
+                    : 'thinking';
+                return (
+                  <div className="flex items-start gap-3 animate-nimbus-msg-in">
+                    <ReplyMascotAvatar state={liveAvatarState} look={activeLook} accent={accent} />
+                    <div className="min-w-0 flex-1 max-w-[680px] space-y-2 text-[15px] text-fg">
+                      <LiveThinkingStatus
+                        trace={liveTrace}
+                        statusText={mascotState.statusText}
+                        mood={mascotState.mood}
+                        startedAt={runStartedAt}
+                        visible={!liveStreamText || liveWorking}
+                      />
+                      {liveStreamText && (
+                        <div className="text-fg">
+                          <MarkdownLite content={liveStreamText} />
+                          <span className="inline-block ml-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
+                        </div>
+                      )}
+                      {liveTrace && <OrchestrationCard trace={liveTrace} live startedAt={runStartedAt} />}
                     </div>
-                  )}
-                  {liveTrace && (
-                    <OrchestrationCard
-                      trace={liveTrace}
-                      live
-                      startedAt={runStartedAt}
-                      onStop={() => {
-                        window.nimbus?.cancelRun().catch(() => showActionError('Could not stop the reply.'));
-                      }}
-                    />
-                  )}
-                </div>
-              </div>
-            )}
+                  </div>
+                );
+              })()}
 
             <div ref={bottomRef} />
           </div>

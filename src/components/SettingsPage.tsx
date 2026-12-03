@@ -39,6 +39,7 @@ import { PermissionsPanel } from './PermissionsPanel';
 import { ApprovalGateToggle } from './ApprovalGateToggle';
 import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
 import { RoutineCard } from './RoutineCard';
+import { ConnectorLogo } from './ConnectorLogo';
 import { SchedulePicker } from './SchedulePicker';
 
 export type SettingsSection =
@@ -566,6 +567,7 @@ export const SettingsPage: React.FC<Props> = ({
                     <div key={srv.id} className="rounded-2xl border border-hairline bg-raised p-3.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2">
+                          <ConnectorLogo name={srv.name} builtin={srv.builtin} />
                           <span className={`h-2 w-2 shrink-0 rounded-full ${srv.status === 'connected' ? 'bg-success' : srv.status === 'error' ? 'bg-danger' : 'bg-fg-faint'}`} />
                           <span className="truncate text-xs font-semibold text-fg">{srv.name}</span>
                           <span className="font-mono text-xs text-fg-muted">· {srv.toolCount} tools</span>
@@ -618,9 +620,12 @@ export const SettingsPage: React.FC<Props> = ({
                             key={item.id}
                             className="flex items-center justify-between gap-2 rounded-xl border border-hairline bg-raised px-3 py-2 cursor-pointer hover:bg-hover transition"
                           >
-                            <div className="min-w-0">
-                              <div className="truncate text-xs font-medium text-fg">{item.name}</div>
-                              <div className="truncate text-xs text-fg-muted">{item.category}</div>
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <ConnectorLogo name={item.name} logo={item.logo} builtin={item.id === 'mcp:nimbus-os-control'} />
+                              <div className="min-w-0">
+                                <div className="truncate text-xs font-medium text-fg">{item.name}</div>
+                                <div className="truncate text-xs text-fg-muted">{item.category}</div>
+                              </div>
                             </div>
                             <input
                               type="checkbox"

@@ -35,6 +35,7 @@ import { ApprovalGateToggle } from './ApprovalGateToggle';
 import { PermissionsPanel } from './PermissionsPanel';
 import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
 import { TeamworkPanel } from './TeamworkPanel';
+import { ConnectorLogo } from './ConnectorLogo';
 
 export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain';
 
@@ -389,6 +390,7 @@ export const RightInspector: React.FC<Props> = ({
                       >
                         <div className="min-w-0 flex items-center gap-2">
                           <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${disabled ? 'bg-fg-faint' : 'bg-success'}`} />
+                          <ConnectorLogo name={item.name} logo={item.logo} builtin={item.id === 'mcp:nimbus-os-control'} size={22} />
                           <div className="min-w-0">
                             <div className="text-xs font-medium text-fg truncate">{item.name}</div>
                             <div className="text-[10px] text-fg-faint truncate">

@@ -21,6 +21,16 @@ interface Props {
   decorations?: boolean;
   /** External hover state (floating cloud): instant eye lock, quick blink on enter, softer shadow. */
   hovered?: boolean;
+  /** Optional glancing-eyes animation for the slim thinking indicator. Defaults to false. */
+  glance?: boolean;
+  /** Optional explicit eye offset (in SVG units), overriding default mood gaze. */
+  eyeOffset?: { x: number; y: number };
+  /** Disables internal float animation when an outer wrapper controls motion. Defaults to false. */
+  staticBody?: boolean;
+  /** Triggers one quick 120ms blink when transitioning to true (e.g. settling into streaming or hover). */
+  blink?: boolean;
+  /** Disables idle periodic blinking (used for older finished reply avatars). Defaults to false. */
+  noBlink?: boolean;
 }
 
 interface MoodPalette {
@@ -64,6 +74,11 @@ export const CloudMascotAvatar: React.FC<Props> = ({
   bare = false,
   decorations = true,
   hovered = false,
+  glance = false,
+  eyeOffset,
+  staticBody = false,
+  blink = false,
+  noBlink = false,
 }) => {
   const uid = useId().replace(/:/g, '');
   const svgRef = useRef<SVGSVGElement>(null);
@@ -78,14 +93,14 @@ export const CloudMascotAvatar: React.FC<Props> = ({
   }, []);
 
   useEffect(() => {
-    if (!hovered) {
+    if (!hovered && !blink) {
       setQuickBlink(false);
       return;
     }
     setQuickBlink(true);
     const t = window.setTimeout(() => setQuickBlink(false), 120);
     return () => window.clearTimeout(t);
-  }, [hovered]);
+  }, [hovered, blink]);
 
   const basePalette = MOOD_PALETTES[mood] || MOOD_PALETTES.idle;
   const sparkColor = accent && (mood === 'idle' || mood === 'listening') ? accent : basePalette.spark;
@@ -122,9 +137,9 @@ export const CloudMascotAvatar: React.FC<Props> = ({
   const isAlert = effectiveMood === 'approval' || effectiveMood === 'error';
   const isHappy = effectiveMood === 'success' || effectiveMood === 'speaking';
 
-  // Compute eye offset: thinking looks thoughtfully up-right; listening looks gently up; otherwise follows cursor
-  const eyeX = isThinking ? 2.4 : interactive ? gaze.x : 0;
-  const eyeY = isThinking ? -2.2 : effectiveMood === 'listening' ? -1.1 : interactive ? gaze.y : 0;
+  // Compute eye offset: explicit eyeOffset > glance (CSS driven) > thinking > listening > cursor gaze
+  const eyeX = eyeOffset ? eyeOffset.x : glance ? 0 : isThinking ? 2.4 : interactive ? gaze.x : 0;
+  const eyeY = eyeOffset ? eyeOffset.y : glance ? 0 : isThinking ? -2.2 : effectiveMood === 'listening' ? -1.1 : interactive ? gaze.y : 0;
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     // Skip eye-tracking re-renders while a mouse button is held down (dragging) so drag stays 120fps smooth.
@@ -279,7 +294,7 @@ export const CloudMascotAvatar: React.FC<Props> = ({
       <g key={squishKey} className={squishKey > 0 ? 'animate-nimbus-squish' : undefined}>
         {/* Floating Cloud Character */}
         <g
-          className={isBusy ? 'animate-nimbus-float-busy' : 'animate-nimbus-float'}
+          className={staticBody ? undefined : isBusy ? 'animate-nimbus-float-busy' : 'animate-nimbus-float'}
           filter={compact ? undefined : `url(#shadow-${uid})`}
         >
           {hasImage ? (
@@ -417,7 +432,15 @@ export const CloudMascotAvatar: React.FC<Props> = ({
           ) : (
             /* Glossy kawaii oval eyes with dual catchlights + gaze tracking */
             <g
-              className={isThinking || hovered ? undefined : 'animate-nimbus-blink'}
+              className={
+                hovered || noBlink
+                  ? undefined
+                  : glance
+                    ? 'animate-nimbus-blink-fast'
+                    : isThinking
+                      ? undefined
+                      : 'animate-nimbus-blink'
+              }
               style={
                 quickBlink
                   ? { transformOrigin: '60px 63px', transform: 'scaleY(0.1)', transition: 'transform 60ms ease-in-out' }
@@ -425,7 +448,14 @@ export const CloudMascotAvatar: React.FC<Props> = ({
               }
             >
               {/* Left eye */}
-              <g style={{ transform: `translate(${eyeX}px, ${eyeY}px)`, transition: hovered ? 'none' : 'transform 160ms ease-out' }}>
+              <g
+                className={glance && !eyeOffset ? 'nimbus-eye-glance' : undefined}
+                style={
+                  glance && !eyeOffset
+                    ? undefined
+                    : { transform: `translate(${eyeX}px, ${eyeY}px)`, transition: hovered ? 'none' : 'transform 160ms ease-out' }
+                }
+              >
                 <ellipse cx="46" cy="62" rx="5.5" ry={effectiveMood === 'listening' ? 6.5 : 6.1} fill={`url(#iris-${uid})`} />
                 {isOrchestrating ? (
                   /* Twinkling 4-point star catchlight when orchestrating */
@@ -443,7 +473,14 @@ export const CloudMascotAvatar: React.FC<Props> = ({
               </g>
 
               {/* Right eye */}
-              <g style={{ transform: `translate(${eyeX}px, ${eyeY}px)`, transition: hovered ? 'none' : 'transform 160ms ease-out' }}>
+              <g
+                className={glance && !eyeOffset ? 'nimbus-eye-glance' : undefined}
+                style={
+                  glance && !eyeOffset
+                    ? undefined
+                    : { transform: `translate(${eyeX}px, ${eyeY}px)`, transition: hovered ? 'none' : 'transform 160ms ease-out' }
+                }
+              >
                 <ellipse cx="74" cy="62" rx="5.5" ry={effectiveMood === 'listening' ? 6.5 : 6.1} fill={`url(#iris-${uid})`} />
                 {isOrchestrating ? (
                   <path
