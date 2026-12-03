@@ -43,7 +43,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Human persona contract (first person, verdict-first, no tool narration, asks before irreversible actions) |
 | Done | "Work landed" follow-ups: background work keeps being watched, then posted to the thread with a notification that respects your presence |
 | Done | Plan-token meter per reply and per day |
-| Done | Routines on an interval or daily at a set time; local HTTP + SSE gateway; `agbot` terminal client |
+| Done | Routines on an interval, daily, on weekdays or set days of the week at a set time, or when a file lands in a watched folder; local HTTP + SSE gateway; `agbot` terminal client |
 | Done | Clear errors (quota, signed out, overloaded, network) with one automatic retry for temporary failures |
 | Done | Questions the bot needs answered come back as normal chat messages; your next message answers them |
 | Done | Always-on inbox: results from subagents, background tasks, scheduled wake-ups and slow turns are delivered, and non-news stays silent |
@@ -85,7 +85,7 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 | Clicks, types and exports in apps with no API, with "you can take over" | Done: pointer clicks and scrolling, a "Nimbus is driving" overlay and a take-over key; not yet run end to end on a clean machine | 2 |
 | Nothing deleted for good without asking: old files go to the Trash | Done for `os_shell_exec` and Antigravity's own shell tool | |
 | Writes are checked: files, events and messages really exist afterwards | Done: files, clipboard, calendar events, Gmail, Messages and Apple Mail are read back after each turn | |
-| Routines every morning, every Friday, or when a file shows up | Partial: interval and daily only; no weekly / weekday schedule, no folder or mail triggers | 3 |
+| Routines every morning, every Friday, or when a file shows up | Partial: interval, daily, weekday, weekly and folder triggers work; no mail triggers yet | 3 |
 | Spots work before you ask (due dates, unanswered threads, renewals) and offers to handle it | Missing: routines run only what you scheduled | 3 |
 | Bots pass work along (@Inbox Bot) and every handoff shows in the thread | Missing | 4 |
 | Remembers how you like it, across every thread | Partial: per-bot memory; no shared "about me" memory across bots | 4 |
@@ -98,7 +98,7 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 | Phase | Work | Done when |
 | --- | --- | --- |
 | 2. Prove computer use end to end | Run the Numbers to PDF example on a clean Mac and on Windows, and run the read-backs against a signed-in Google account | The example works with the overlay up and the take-over key stops it; a real sent mail and a real event read back clean |
-| 3. Better schedules | Weekly and weekday schedules; triggers when a file lands in a watched folder or a matching email arrives | "Every Friday 5 PM" and "when a PDF lands in Downloads" routines run in the scheduler tests |
+| 3. Mail triggers | Run a routine when a matching email arrives | A matching test email starts the routine once, and nothing else does |
 | 3. Initiative | A quiet daily scan of mail, calendar and files for due dates, unanswered threads and renewals; each finding becomes an offer card ("Want me to…?") and nothing runs without a yes | Offers are deduplicated, rate-limited, can be muted per bot, and stay silent when there is nothing new |
 | 4. Hand-offs | @mention another bot in a thread; the receiving bot works in its own thread and replies back; handoffs show in both threads, with loop and depth limits | Files Bot to Inbox Bot handoff runs in a scenario test; a cycle between two bots is stopped |
 | 4. Shared memory | An "about me" memory read by every bot, alongside each bot's own memory; "remember" from any thread can write to either | A preference set in one bot is used by another in the next conversation |
