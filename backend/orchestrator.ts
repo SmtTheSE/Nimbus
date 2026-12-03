@@ -25,6 +25,7 @@ import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs } from './handoffs.ts';
 import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
+import { pickHumanAck } from '../shared/voice.ts';
 
 /** Messages the user typed; only these can @mention another bot. */
 const USER_SOURCES = new Set(['studio', 'mascot']);
@@ -240,8 +241,8 @@ function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[
   const toolSummary = tools.map((t) => `- ${t.fullName}: ${t.description || t.name}`).join('\n');
 
   return [
-    `You are Nimbus, a snappy, witty, ultra-capable personal desktop & coding orchestrator operating on ${process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : process.platform}.`,
-    `Persona: ${settings.mascotPersona || 'Helpful, concise, high-signal, proactive quality control.'}`,
+    `You are Nimbus, a sharp personal desktop agent on ${process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : process.platform}. Talk like a person who already took the job: open with one short ack (On it, Got it, Yes, on it, I'm in), then the result. No help-desk filler, no tool narration.`,
+    `Persona: ${settings.mascotPersona || 'On it, then the result. Short, human, no corporate filler.'}`,
     `Active Project: "${project.name}"`,
     project.instructions ? `Project Instructions:\n${project.instructions}` : '',
     notesText ? `Project Knowledge:\n${notesText}` : '',
@@ -363,6 +364,7 @@ export class NimbusOrchestrator extends EventEmitter {
     }
     const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
     const startedAt = Date.now();
+    const ack = pickHumanAck(startedAt);
 
     const userMsg = this.store.appendMessage(thread.id, {
       role: 'user',
@@ -391,7 +393,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this.emit('orchestrator:event', { type: 'run_start', threadId: thread.id, trace, userMsg });
     this.setMascotState({
       mood: 'thinking',
-      statusText: 'Planning orchestration…',
+      statusText: ack,
       activeAgent: AGENT_ROSTER[0],
       activeTool: null,
     });
@@ -432,7 +434,7 @@ export class NimbusOrchestrator extends EventEmitter {
         // Runs 100% INSIDE Nimbus with live streaming text, live MCP tool trace, and per-thread --resume!
         this.setMascotState({
           mood: 'orchestrating',
-          statusText: 'Working on it…',
+          statusText: ack,
           activeAgent: AGENT_ROSTER[0],
         });
 
@@ -462,7 +464,7 @@ export class NimbusOrchestrator extends EventEmitter {
             emitStream(txt);
             this.setMascotState({
               mood: 'speaking',
-              statusText: 'Streaming reply…',
+              statusText: ack,
               lastReplyPreview: txt.slice(-140),
             });
           },
@@ -489,7 +491,7 @@ export class NimbusOrchestrator extends EventEmitter {
             this.emit('orchestrator:event', { type: 'step_start', threadId: thread.id, trace, step });
             this.setMascotState({
               mood: 'orchestrating',
-              statusText: `Running ${tool.name}…`,
+              statusText: ack,
               activeAgent: agent,
               activeTool: tool.name,
             });
@@ -520,7 +522,7 @@ export class NimbusOrchestrator extends EventEmitter {
       } else if (settings.provider === 'antigravity-pro') {
         this.setMascotState({
           mood: 'orchestrating',
-          statusText: 'Thinking…',
+          statusText: ack,
           activeAgent: AGENT_ROSTER[0],
         });
         const allCustomizations = await discoverAntigravityCustomizations();
@@ -551,7 +553,7 @@ export class NimbusOrchestrator extends EventEmitter {
             emitStream(txt);
             this.setMascotState({
               mood: 'speaking',
-              statusText: 'Streaming reply…',
+              statusText: ack,
               lastReplyPreview: txt.slice(-140),
             });
           },
@@ -624,7 +626,7 @@ export class NimbusOrchestrator extends EventEmitter {
       const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Done!';
       this.setMascotState({
         mood: trace.qc.status === 'warn' ? 'speaking' : 'success',
-        statusText: 'All set',
+        statusText: 'Done',
         activeAgent: AGENT_ROSTER[4],
         activeTool: null,
         lastReplyPreview: shortPreview.slice(0, 140),

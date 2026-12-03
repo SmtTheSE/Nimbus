@@ -129,17 +129,15 @@ export const LiveThinkingStatus: React.FC<{
   const cleanStatus =
     statusText && !/^ready/i.test(statusText) && statusText !== 'Thinking…' ? statusText : '';
 
-  let label = 'Thinking';
+  let label = 'On it';
   if (activeChecklist) {
     label = activeChecklist.content;
-  } else if (runningStep) {
-    label = humanizeToolAction(runningStep.toolName, true);
   } else if (cleanStatus) {
     label = cleanStatus;
-  } else if (elapsedSec >= 10) {
-    label = 'Putting everything together';
-  } else if (elapsedSec >= 4) {
-    label = 'Working through the details';
+  } else if (runningStep) {
+    label = humanizeToolAction(runningStep.toolName, true);
+  } else if (elapsedSec >= 8) {
+    label = 'Still on it';
   }
 
   const elapsedLabel = formatElapsed(elapsedSec);

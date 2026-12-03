@@ -66,11 +66,11 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
 
   // 1. Instant conversational greetings & help (<5ms)
   if (/^(hi|hey|hy|hello|yo|sup|nimbus|ping|test)[!?. ]*$/i.test(raw)) {
-    return `Hey! I'm right here — what do you want me to handle on your Mac?`;
+    return `I'm in. What do you want handled?`;
   }
 
   if (/^(help|commands|\/help|what can you do\??)$/i.test(raw)) {
-    return `Just talk to me naturally — I can organize folders, open or close apps, snap windows, take screenshots, toggle dark mode, set timers, search your files, check Git, or automate anything on your desktop.`;
+    return `Got it. Say it plain: tidy a folder, open an app, snap windows, a screenshot, dark mode, a timer, find a file.`;
   }
 
   // 2. Instant Time / Date / Network / Uptime
@@ -156,14 +156,14 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
   // 9. Screenshot
   if (lower === '/snap' || /^(take\s+a\s+)?(screenshot|capture\s+screen|snap\s+screen|screen\s*shot)$/i.test(raw)) {
     const res = await execTool('nimbus-os-control', 'os_screenshot', { includeBase64: true });
-    return res.parsed?.filePath ? `Got your screenshot — here it is.` : res.text;
+    return res.parsed?.filePath ? `Got it. Here's the screenshot.` : res.text;
   }
 
   // 10. Dark / Light mode
   if (lower === '/dark' || /^(toggle\s+)?(dark|light)\s*mode$/i.test(raw) || /^(enable|turn on|switch to)\s+(dark|light)\s*mode$/i.test(raw)) {
     const mode = lower.includes('light') ? 'light' : lower.includes('enable') || lower.includes('turn on') || lower.includes('switch to dark') ? 'dark' : 'toggle';
     const res = await execTool('nimbus-os-control', 'os_dark_mode', { mode });
-    return `Done — switched to **${res.parsed?.darkMode ? 'Dark Mode' : 'Light Mode'}**.`;
+    return `On it. Switched to **${res.parsed?.darkMode ? 'Dark Mode' : 'Light Mode'}**.`;
   }
 
   // 11. Clipboard
@@ -174,7 +174,7 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
   const copyMatch = raw.match(/^(?:copy|set clipboard(?: to)?)\s+(.+)/i);
   if (copyMatch) {
     await execTool('nimbus-os-control', 'os_clipboard_write', { text: copyMatch[1].trim() });
-    return `Copied \`${copyMatch[1].trim().slice(0, 90)}\` to clipboard.`;
+    return `Got it. Copied \`${copyMatch[1].trim().slice(0, 90)}\` to the clipboard.`;
   }
 
   // 12. Active browser tab

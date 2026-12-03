@@ -470,6 +470,10 @@ test('the bot memory file is given to new conversations', async () => {
   const created = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === res.conversationId)!.body.items[0].text;
   assert.match(created, /Short answers/);
   assert.match(created, /\[silent\]/, 'the persona explains the silent token');
+  assert.match(created, /On it/);
+  assert.match(created, /Got it/);
+  assert.match(created, /Yes, on it/);
+  assert.match(created, /I'm in/);
 });
 
 test('a preference saved to the shared memory by one bot is used by another bot in its next conversation', async () => {
