@@ -1,13 +1,33 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Check, Download, Keyboard, ShieldCheck, Plug, ArrowRight, RefreshCw } from 'lucide-react';
+import {
+  X,
+  Check,
+  Sparkles,
+  ArrowRight,
+  ArrowLeft,
+  Laptop,
+  ShieldCheck,
+  RefreshCw,
+  ExternalLink,
+  CheckCircle2,
+  Zap,
+  AppWindow,
+  Eye,
+  Keyboard,
+} from 'lucide-react';
 import type {
+  AntigravityBotStatus,
   AntigravityStatus,
+  ApprovalGateStatus,
+  BackgroundRunnerStatus,
   HotkeyStatus,
   InstallStatus,
+  MascotMood,
   NimbusSettings,
   PermissionsStatus,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { ThinkingDots } from './OrchestrationCard';
 
 interface Props {
   open: boolean;
@@ -24,21 +44,97 @@ interface Props {
   onRefreshPermissions: () => Promise<void>;
   onOpenPrivacy: (pane: 'accessibility' | 'screen') => Promise<void>;
   onRegisterAntigravity: () => Promise<void>;
+  onRefreshAntigravity: () => Promise<void>;
+  onLaunchAntigravity: () => Promise<void>;
   onRunLiveTest: () => Promise<string>;
   onCompleteOnboarding: () => Promise<void>;
 }
 
-const MASCOT_HOTKEYS = [
-  { accel: 'CommandOrControl+I', mac: '⌘I', win: 'Ctrl+I', note: 'Recommended' },
-  { accel: 'CommandOrControl+Shift+Space', mac: '⌘⇧Space', win: 'Ctrl+Shift+Space', note: 'Spotlight style' },
-  { accel: 'Alt+Space', mac: '⌥Space', win: 'Alt+Space', note: 'Compact' },
+const MASCOT_SHORTCUTS = [
+  { accel: 'CommandOrControl+I', mac: ['⌘', 'I'], win: ['Ctrl', 'I'], tag: 'Recommended' },
+  { accel: 'CommandOrControl+Shift+Space', mac: ['⌘', '⇧', 'Space'], win: ['Ctrl', 'Shift', 'Space'], tag: 'Spotlight' },
+  { accel: 'Alt+Space', mac: ['⌥', 'Space'], win: ['Alt', 'Space'], tag: 'Compact' },
 ];
 
-const STUDIO_HOTKEYS = [
-  { accel: 'CommandOrControl+Shift+I', mac: '⌘⇧I', win: 'Ctrl+Shift+I', note: 'Recommended' },
-  { accel: 'CommandOrControl+Alt+I', mac: '⌘⌥I', win: 'Ctrl+Alt+I', note: 'Alternate' },
-  { accel: 'CommandOrControl+Shift+N', mac: '⌘⇧N', win: 'Ctrl+Shift+N', note: 'Window toggle' },
-];
+const TOTAL_STEPS = 5; // 0: Welcome, 1: Antigravity, 2: Install & Prefs, 3: Permissions, 4: Ready
+
+/** Tactile Apple-style pill switch (never raw HTML checkboxes). */
+const PillSwitch: React.FC<{
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}> = ({ checked, disabled, onChange, label }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={label}
+    disabled={disabled}
+    onClick={() => onChange(!checked)}
+    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none disabled:opacity-45 cursor-pointer ${
+      checked ? 'bg-zinc-950' : 'bg-zinc-200 hover:bg-zinc-300/90'
+    }`}
+  >
+    <span
+      className={`inline-block h-5 w-5 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.2)] transition-transform duration-200 ${
+        checked ? 'translate-x-[22px]' : 'translate-x-[2px]'
+      }`}
+    />
+  </button>
+);
+
+/** Sculpted physical keycap pill. */
+const Keycaps: React.FC<{ keys: string[]; dark?: boolean }> = ({ keys, dark }) => (
+  <span className="inline-flex items-center gap-1">
+    {keys.map((k) => (
+      <kbd
+        key={k}
+        className={`inline-flex min-w-[24px] items-center justify-center rounded-lg px-1.5 py-0.5 font-sans text-[11.5px] font-semibold tracking-tight transition ${
+          dark
+            ? 'bg-white/15 text-white border border-white/20 shadow-[inset_0_-1px_0_rgba(0,0,0,0.25)]'
+            : 'bg-white text-zinc-800 border border-zinc-200/90 shadow-[0_1px_0_rgba(9,9,11,0.08)]'
+        }`}
+      >
+        {k}
+      </kbd>
+    ))}
+  </span>
+);
+
+/** Converts raw OS test output into a warm, human-readable confirmation. */
+function summarizeLiveTest(raw: string, isMac: boolean): { ok: boolean; headline: string; detail: string } {
+  const text = (raw || '').trim();
+  if (!text || /unavailable|error|failed/i.test(text)) {
+    return {
+      ok: false,
+      headline: 'Almost there',
+      detail: 'Allow the permissions above, then try the check again.',
+    };
+  }
+  try {
+    const parsed = JSON.parse(text);
+    const host = parsed.hostname || parsed.computerName || (isMac ? 'your Mac' : 'your PC');
+    const osLabel =
+      parsed.platform === 'darwin'
+        ? `macOS${parsed.release ? ` ${String(parsed.release).split('.')[0]}` : ''}`
+        : parsed.platform === 'win32'
+          ? 'Windows'
+          : parsed.platform || (isMac ? 'macOS' : 'Windows');
+    const cpu = parsed.arch ? ` · ${parsed.arch}` : '';
+    return {
+      ok: true,
+      headline: 'Everything is working smoothly',
+      detail: `Connected to ${host} (${osLabel}${cpu})`,
+    };
+  } catch {
+    return {
+      ok: true,
+      headline: 'Everything is working smoothly',
+      detail: `Nimbus is connected and ready on ${isMac ? 'your Mac' : 'your PC'}.`,
+    };
+  }
+}
 
 export const InstallWizardModal: React.FC<Props> = ({
   open,
@@ -55,114 +151,466 @@ export const InstallWizardModal: React.FC<Props> = ({
   onRefreshPermissions,
   onOpenPrivacy,
   onRegisterAntigravity,
+  onRefreshAntigravity,
+  onLaunchAntigravity,
   onRunLiveTest,
   onCompleteOnboarding,
 }) => {
   const ref = useRef<HTMLDialogElement>(null);
   const [step, setStep] = useState(0);
+  const [expressRunning, setExpressRunning] = useState(false);
+  const [expressPhase, setExpressPhase] = useState('');
   const [installing, setInstalling] = useState(false);
+  const [connectingAg, setConnectingAg] = useState(false);
+  const [launchingAg, setLaunchingAg] = useState(false);
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<string | null>(null);
+  const [testSummary, setTestSummary] = useState<{ ok: boolean; headline: string; detail: string } | null>(null);
+  const [botStatus, setBotStatus] = useState<AntigravityBotStatus | null>(null);
+  const [bgRunner, setBgRunner] = useState<BackgroundRunnerStatus | null>(null);
+  const [approvalGate, setApprovalGate] = useState<ApprovalGateStatus | null>(null);
+  const [togglingBg, setTogglingBg] = useState(false);
+  const [togglingGate, setTogglingGate] = useState(false);
 
   const isMac = platform === 'darwin';
+  const mascotAccel = settings.globalShortcut || 'CommandOrControl+I';
 
+  // Open/close native <dialog> smoothly and load live auxiliary statuses
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (open && !el.open) el.showModal();
+    if (open && !el.open) {
+      setStep(0);
+      setTestSummary(null);
+      el.showModal();
+      window.nimbus?.getAntigravityBotStatus?.().then(setBotStatus).catch(() => {});
+      window.nimbus?.getBackgroundRunner?.().then(setBgRunner).catch(() => {});
+      window.nimbus?.getApprovalGate?.().then(setApprovalGate).catch(() => {});
+    }
     if (!open && el.open) el.close();
   }, [open]);
 
+  // Auto-poll Antigravity status on Step 1 while waiting for the user to open Antigravity
+  useEffect(() => {
+    if (!open || step !== 1) return;
+    if (antigravity?.conversationServiceReady) return;
+    const id = window.setInterval(() => {
+      onRefreshAntigravity().catch(() => {});
+      window.nimbus?.getAntigravityBotStatus?.().then(setBotStatus).catch(() => {});
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [open, step, antigravity?.conversationServiceReady, onRefreshAntigravity]);
+
+  // Auto-poll macOS permissions every 2s on Step 3 so toggles flip green the moment user returns
+  useEffect(() => {
+    if (!open || step !== 3 || !isMac) return;
+    if (permissions?.accessibility && permissions?.screenRecording) return;
+    const id = window.setInterval(() => {
+      onRefreshPermissions().catch(() => {});
+    }, 2000);
+    return () => window.clearInterval(id);
+  }, [open, step, isMac, permissions?.accessibility, permissions?.screenRecording, onRefreshPermissions]);
+
   const handleBackdropClick = (e: React.MouseEvent<HTMLDialogElement>) => {
-    if (e.target === ref.current) onClose();
+    if (e.target === ref.current && !expressRunning) onClose();
   };
 
-  const steps = [
-    { label: 'Install App', icon: Download },
-    { label: isMac ? 'Hotkeys (⌘I)' : 'Hotkeys (Ctrl+I)', icon: Keyboard },
-    { label: 'Permissions', icon: ShieldCheck },
-    { label: 'Antigravity Pro', icon: Plug },
-  ];
+  // One-Click Express Setup for non-technical users: does everything automatically in seconds!
+  const handleExpressSetup = async () => {
+    setExpressRunning(true);
+    try {
+      setExpressPhase(isMac ? 'Adding Nimbus to your Mac…' : 'Adding Nimbus to your PC…');
+      if (!install?.appInstalled) {
+        await onInstallApp();
+      }
 
-  const mascotAccel = settings.globalShortcut || 'CommandOrControl+I';
-  const studioAccel = settings.studioShortcut || 'CommandOrControl+Shift+I';
+      setExpressPhase('Connecting to your Antigravity account…');
+      await onRegisterAntigravity();
+      await window.nimbus?.importMcpConfig?.('antigravity').catch(() => {});
+
+      setExpressPhase('Setting up instant startup…');
+      if (!settings.launchAtLogin) {
+        await onToggleLoginItem(true);
+      }
+
+      await onRefreshPermissions();
+      await onRefreshAntigravity();
+      const freshPerms = (await window.nimbus?.getPermissionsStatus?.().catch(() => null)) || permissions;
+
+      const needsMacPerms = isMac && (!freshPerms?.accessibility || !freshPerms?.screenRecording);
+      setStep(needsMacPerms ? 3 : 4);
+    } finally {
+      setExpressRunning(false);
+      setExpressPhase('');
+    }
+  };
+
+  const handleConnectAntigravity = async () => {
+    setConnectingAg(true);
+    try {
+      await onRegisterAntigravity();
+      await window.nimbus?.importMcpConfig?.('antigravity').catch(() => {});
+      const bs = await window.nimbus?.getAntigravityBotStatus?.().catch(() => null);
+      if (bs) setBotStatus(bs);
+    } finally {
+      setConnectingAg(false);
+    }
+  };
+
+  const handleLaunchAntigravity = async () => {
+    setLaunchingAg(true);
+    try {
+      await onLaunchAntigravity();
+      window.setTimeout(() => {
+        onRefreshAntigravity().catch(() => {});
+        window.nimbus?.getAntigravityBotStatus?.().then(setBotStatus).catch(() => {});
+      }, 2200);
+    } finally {
+      window.setTimeout(() => setLaunchingAg(false), 1800);
+    }
+  };
+
+  const handleToggleBackgroundRunner = async (enabled: boolean) => {
+    if (!window.nimbus?.setBackgroundRunner) return;
+    setTogglingBg(true);
+    try {
+      const res = await window.nimbus.setBackgroundRunner(enabled);
+      setBgRunner(res);
+    } finally {
+      setTogglingBg(false);
+    }
+  };
+
+  const handleToggleApprovalGate = async (enabled: boolean) => {
+    if (!window.nimbus?.setApprovalGate) return;
+    setTogglingGate(true);
+    try {
+      const res = await window.nimbus.setApprovalGate(enabled);
+      setApprovalGate(res);
+    } finally {
+      setTogglingGate(false);
+    }
+  };
+
+  const handleFinish = async () => {
+    await onCompleteOnboarding();
+    onClose();
+  };
+
+  // Friendly account label if Antigravity returned user details
+  const accountLabel =
+    (typeof botStatus?.account?.email === 'string' && botStatus.account.email) ||
+    (typeof botStatus?.account?.name === 'string' && botStatus.account.name) ||
+    null;
+
+  // Connected consumer-friendly apps from Antigravity
+  const connectedIntegrations = (antigravity?.integrations || [])
+    .filter((i) => i.connected)
+    .slice(0, 6);
+
+  const mascotMood: MascotMood =
+    expressRunning || installing || connectingAg || testing
+      ? 'orchestrating'
+      : step === 4 || (step === 1 && Boolean(antigravity?.mcpRegistered && antigravity?.conversationServiceReady))
+        ? 'success'
+        : step === 3 && isMac && (!permissions?.accessibility || !permissions?.screenRecording)
+          ? 'approval'
+          : 'idle';
+
+  const activeShortcutDef =
+    MASCOT_SHORTCUTS.find((s) => s.accel === mascotAccel) || MASCOT_SHORTCUTS[0];
+
+  const allMacPermsGranted = !isMac || Boolean(permissions?.accessibility && permissions?.screenRecording);
 
   return (
-    <dialog ref={ref} onCancel={onClose} onClick={handleBackdropClick} className="nimbus-dialog max-w-[600px]">
-      <div className="p-6 space-y-5">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <CloudMascotAvatar mood={installing || testing ? 'orchestrating' : 'idle'} size={58} />
-            <div>
-              <h2 className="text-base font-semibold tracking-tight text-zinc-950">
-                Install &amp; Configure Nimbus
-              </h2>
-              <p className="text-xs text-zinc-500">
-                {isMac ? 'macOS' : 'Windows'} native app, instant {isMac ? '⌘I' : 'Ctrl+I'} mascot summon &amp; OS MCP setup.
-              </p>
-            </div>
+    <dialog
+      ref={ref}
+      onCancel={(e) => {
+        if (expressRunning) e.preventDefault();
+        else onClose();
+      }}
+      onClick={handleBackdropClick}
+      className="nimbus-dialog max-w-[540px]"
+    >
+      <div className="relative flex flex-col">
+        {/* Top Minimal Step Dots & Close */}
+        <div className="flex items-center justify-between px-6 pt-5 pb-1">
+          <div className="w-7" />
+          <div className="flex items-center gap-1.5" role="tablist" aria-label="Setup steps">
+            {Array.from({ length: TOTAL_STEPS }).map((_, idx) => {
+              const active = step === idx;
+              const passed = step > idx;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={expressRunning}
+                  onClick={() => setStep(idx)}
+                  aria-label={`Step ${idx + 1}`}
+                  className={`h-1.5 rounded-full transition-all duration-300 ${
+                    active
+                      ? 'w-6 bg-zinc-950'
+                      : passed
+                        ? 'w-2 bg-zinc-400 hover:bg-zinc-600'
+                        : 'w-2 bg-zinc-200 hover:bg-zinc-300'
+                  }`}
+                />
+              );
+            })}
           </div>
           <button
             type="button"
+            disabled={expressRunning}
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-zinc-100 text-zinc-400 hover:text-zinc-900"
+            aria-label="Close setup"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition disabled:opacity-30"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Step Pill Bar */}
-        <div className="grid grid-cols-4 gap-1.5 rounded-2xl bg-zinc-100 p-1">
-          {steps.map((s, idx) => {
-            const Icon = s.icon;
-            const active = step === idx;
-            return (
-              <button
-                key={s.label}
-                type="button"
-                onClick={() => setStep(idx)}
-                className={`flex items-center justify-center gap-1.5 rounded-xl py-1.5 text-[11px] font-medium transition ${
-                  active
-                    ? 'bg-white text-zinc-950 shadow-xs'
-                    : 'text-zinc-500 hover:text-zinc-900'
-                }`}
-              >
-                <Icon className="w-3 h-3" />
-                <span className="truncate">{s.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* STEP 0: Native App Install */}
+        {/* STEP 0: WELCOME + ONE-CLICK EXPRESS SETUP */}
         {step === 0 && (
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-zinc-200 bg-zinc-50/70 p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-sm font-semibold text-zinc-950">
-                    {isMac ? 'Install Nimbus.app to ~/Applications' : 'Install Nimbus to Start Menu & Desktop'}
+          <div className="px-7 pt-3 pb-7 space-y-6 animate-nimbus-msg-in">
+            <div className="flex flex-col items-center text-center space-y-2.5">
+              <CloudMascotAvatar mood={mascotMood} size={102} interactive />
+              <div className="space-y-1">
+                <h2 className="text-[22px] font-semibold tracking-tight text-zinc-950">Meet Nimbus</h2>
+                <p className="text-[13.5px] text-zinc-500 max-w-sm leading-relaxed">
+                  Your personal desktop assistant for {isMac ? 'Mac' : 'Windows'}, powered by your Antigravity account.
+                </p>
+              </div>
+            </div>
+
+            {/* 3 Clean Consumer Highlights */}
+            <div className="space-y-2.5">
+              {[
+                {
+                  icon: Sparkles,
+                  tint: 'bg-sky-50 text-sky-600',
+                  title: 'Uses your Antigravity plan',
+                  desc: 'Connects automatically with your Google apps — no API keys or extra accounts.',
+                },
+                {
+                  icon: Laptop,
+                  tint: 'bg-emerald-50 text-emerald-600',
+                  title: `Works right on your ${isMac ? 'Mac' : 'PC'}`,
+                  desc: 'Opens apps, reads documents, creates sheets, and handles everyday tasks for you.',
+                },
+                {
+                  icon: Keyboard,
+                  tint: 'bg-violet-50 text-violet-600',
+                  title: 'Always one shortcut away',
+                  desc: `Press ${isMac ? '⌘I' : 'Ctrl+I'} over any window to summon your floating cloud companion.`,
+                },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div
+                    key={item.title}
+                    className="flex items-start gap-3.5 rounded-2xl border border-zinc-100 bg-zinc-50/70 px-4 py-3"
+                  >
+                    <div className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${item.tint}`}>
+                      <Icon className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-semibold text-zinc-900">{item.title}</div>
+                      <div className="text-[12px] text-zinc-500 leading-snug mt-0.5">{item.desc}</div>
+                    </div>
                   </div>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    {isMac
-                      ? 'Creates a Spotlight & Launchpad app bundle plus the `nimbus` terminal command (no sudo needed).'
-                      : 'Creates Start Menu & Desktop shortcuts plus the `nimbus` CLI command.'}
-                  </p>
+                );
+              })}
+            </div>
+
+            {/* Express Setup Action */}
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                disabled={expressRunning}
+                onClick={handleExpressSetup}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:opacity-80 py-3 px-5 text-[13.5px] font-semibold text-white shadow-[0_8px_24px_rgba(9,9,11,0.16)] transition active:scale-[0.985] cursor-pointer"
+              >
+                {expressRunning ? (
+                  <>
+                    <span>{expressPhase || 'Setting up Nimbus…'}</span>
+                    <ThinkingDots className="ml-0.5 [&>span]:bg-white/80" />
+                  </>
+                ) : (
+                  <>
+                    <Zap className="w-4 h-4" />
+                    <span>Set Up Automatically</span>
+                  </>
+                )}
+              </button>
+
+              <div className="flex items-center justify-center gap-4">
+                <button
+                  type="button"
+                  disabled={expressRunning}
+                  onClick={() => setStep(1)}
+                  className="text-[12px] font-medium text-zinc-500 hover:text-zinc-900 transition py-1 cursor-pointer"
+                >
+                  Customize step by step
+                </button>
+                {settings.onboardingCompleted && (
+                  <button
+                    type="button"
+                    disabled={expressRunning}
+                    onClick={onClose}
+                    className="text-[12px] text-zinc-400 hover:text-zinc-700 transition py-1 cursor-pointer"
+                  >
+                    Close
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 1: CONNECT ANTIGRAVITY ACCOUNT & APPS */}
+        {step === 1 && (
+          <div className="px-7 pt-3 pb-6 space-y-5 animate-nimbus-msg-in">
+            <div className="flex flex-col items-center text-center space-y-2">
+              <CloudMascotAvatar mood={mascotMood} size={76} interactive />
+              <div className="space-y-1">
+                <h2 className="text-[19px] font-semibold tracking-tight text-zinc-950">Connect Antigravity</h2>
+                <p className="text-[13px] text-zinc-500 max-w-sm leading-relaxed">
+                  Nimbus uses your signed-in Antigravity account and connected apps automatically.
+                </p>
+              </div>
+            </div>
+
+            {/* Antigravity Live Status Card */}
+            <div className="rounded-2xl border border-zinc-200/90 bg-zinc-50/60 p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full shrink-0 ${
+                      antigravity?.conversationServiceReady
+                        ? 'bg-emerald-500 shadow-[0_0_0_4px_rgba(16,185,129,0.15)]'
+                        : 'bg-amber-400 animate-pulse'
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-semibold text-zinc-950 truncate">
+                      {antigravity?.conversationServiceReady
+                        ? 'Antigravity is active'
+                        : 'Waiting for Antigravity'}
+                    </div>
+                    <div className="text-[11.5px] text-zinc-500 truncate">
+                      {accountLabel
+                        ? `Signed in as ${accountLabel}`
+                        : antigravity?.conversationServiceReady
+                          ? 'Your account session is ready to link'
+                          : 'Open Antigravity to sign in — Nimbus detects it automatically'}
+                    </div>
+                  </div>
                 </div>
-                {install?.appInstalled && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 shrink-0">
-                    <Check className="w-3 h-3" /> Installed
+
+                {antigravity?.mcpRegistered && antigravity?.conversationServiceReady ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 shrink-0">
+                    <Check className="w-3 h-3 stroke-[2.5]" /> Linked
                   </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onRefreshAntigravity()}
+                    title="Check again"
+                    className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-900 hover:bg-white transition"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  </button>
                 )}
               </div>
 
-              {install && (
-                <div className="rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[11px] text-zinc-600 space-y-1">
-                  <div className="truncate">App: {install.appPath}</div>
-                  <div className="truncate">CLI: {install.cliPath}</div>
+              {/* Connected Apps Preview Chips */}
+              {connectedIntegrations.length > 0 && (
+                <div className="pt-1 border-t border-zinc-200/70 space-y-2">
+                  <div className="text-[11px] font-medium text-zinc-400">Available apps from your Antigravity</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {connectedIntegrations.map((app) => (
+                      <span
+                        key={app.id}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700"
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        {app.name}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               )}
+
+              {/* Action Buttons */}
+              <div className="flex items-center gap-2 pt-0.5">
+                {!antigravity?.conversationServiceReady && (
+                  <button
+                    type="button"
+                    disabled={launchingAg}
+                    onClick={handleLaunchAntigravity}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 px-4 py-2 text-xs font-semibold text-zinc-900 shadow-2xs transition active:scale-95 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    {launchingAg ? 'Opening…' : 'Open Antigravity'}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={connectingAg}
+                  onClick={handleConnectAntigravity}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95 cursor-pointer ${
+                    antigravity?.mcpRegistered
+                      ? 'border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700'
+                      : 'bg-zinc-950 hover:bg-zinc-800 text-white'
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {connectingAg
+                    ? 'Connecting…'
+                    : antigravity?.mcpRegistered
+                      ? 'Refresh Connection'
+                      : 'Connect Nimbus'}
+                </button>
+              </div>
+            </div>
+
+            <StepFooter
+              onBack={() => setStep(0)}
+              onNext={() => setStep(2)}
+              nextLabel="Continue"
+            />
+          </div>
+        )}
+
+        {/* STEP 2: INSTALL TO COMPUTER + ALWAYS-READY PREFERENCES + SHORTCUT */}
+        {step === 2 && (
+          <div className="px-7 pt-3 pb-6 space-y-4 animate-nimbus-msg-in">
+            <div className="text-center space-y-1">
+              <h2 className="text-[19px] font-semibold tracking-tight text-zinc-950">
+                Add Nimbus to your {isMac ? 'Mac' : 'PC'}
+              </h2>
+              <p className="text-[13px] text-zinc-500">
+                Install like a native app and pick your favorite summon shortcut.
+              </p>
+            </div>
+
+            {/* Native App Install Card */}
+            <div className="rounded-2xl border border-zinc-200/90 bg-zinc-50/70 p-4 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white border border-zinc-200/80 shadow-xs">
+                  <CloudMascotAvatar mood={installing ? 'orchestrating' : install?.appInstalled ? 'success' : 'idle'} size={36} />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-semibold text-zinc-950">
+                    {isMac ? 'Nimbus in Applications' : 'Nimbus on Start Menu & Desktop'}
+                  </div>
+                  <div className="text-[11.5px] text-zinc-500 leading-snug">
+                    {isMac
+                      ? 'Open anytime from Spotlight, Launchpad, or your Dock.'
+                      : 'Launch anytime from Start Menu or your Desktop.'}
+                  </div>
+                </div>
+              </div>
 
               <button
                 type="button"
@@ -175,280 +623,351 @@ export const InstallWizardModal: React.FC<Props> = ({
                     setInstalling(false);
                   }
                 }}
-                className="inline-flex items-center gap-2 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:opacity-50 px-4 py-2 text-xs font-semibold text-white transition"
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95 cursor-pointer ${
+                  install?.appInstalled
+                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100/70'
+                    : 'bg-zinc-950 hover:bg-zinc-800 text-white'
+                }`}
               >
-                <Download className="w-3.5 h-3.5" />
-                {installing
-                  ? 'Installing…'
-                  : install?.appInstalled
-                    ? 'Reinstall / Update Native App'
-                    : isMac
-                      ? 'Install Nimbus.app Now'
-                      : 'Install Windows App Shortcuts'}
+                {installing ? (
+                  <span>Installing…</span>
+                ) : install?.appInstalled ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 stroke-[2.5]" />
+                    <span>Installed</span>
+                  </>
+                ) : (
+                  <span>Install</span>
+                )}
               </button>
             </div>
 
-            <div className="rounded-2xl border border-zinc-200 bg-white p-4 flex items-center justify-between gap-3">
-              <div>
-                <div className="text-xs font-semibold text-zinc-950">Launch Nimbus at Login</div>
-                <div className="text-[11.5px] text-zinc-500">
-                  Keep your Floating Cloud Mascot &amp; {isMac ? '⌘I' : 'Ctrl+I'} hotkey ready whenever you sign in.
-                </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={Boolean(settings.launchAtLogin)}
-                onChange={(e) => onToggleLoginItem(e.target.checked)}
-                className="accent-zinc-950 w-4 h-4 cursor-pointer"
-              />
-            </div>
-          </div>
-        )}
-
-        {/* STEP 1: Global Hotkeys (⌘I & ⌘⇧I) */}
-        {step === 1 && (
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-3">
-              <div className="flex items-center justify-between">
+            {/* Clean Apple-Style Preference Toggles */}
+            <div className="rounded-2xl border border-zinc-200/90 bg-white divide-y divide-zinc-100">
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
                 <div>
-                  <div className="text-xs font-semibold text-zinc-950">Summon Floating Cloud Mascot &amp; Command HUD</div>
-                  <div className="text-[11px] text-zinc-500">Works globally over any macOS or Windows app.</div>
+                  <div className="text-[13px] font-medium text-zinc-900">Start when I sign in</div>
+                  <div className="text-[11.5px] text-zinc-400">Keep your floating cloud ready automatically.</div>
                 </div>
+                <PillSwitch
+                  checked={Boolean(settings.launchAtLogin)}
+                  onChange={(next) => onToggleLoginItem(next)}
+                  label="Start when I sign in"
+                />
+              </div>
+
+              {bgRunner?.supported && (
+                <div className="flex items-center justify-between gap-3 px-4 py-3">
+                  <div>
+                    <div className="text-[13px] font-medium text-zinc-900">Keep working when closed</div>
+                    <div className="text-[11.5px] text-zinc-400">Finish routines and background replies even if the window is closed.</div>
+                  </div>
+                  <PillSwitch
+                    checked={Boolean(bgRunner.installed)}
+                    disabled={togglingBg}
+                    onChange={handleToggleBackgroundRunner}
+                    label="Keep working when closed"
+                  />
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-3 px-4 py-3">
+                <div>
+                  <div className="text-[13px] font-medium text-zinc-900">Ask before big actions</div>
+                  <div className="text-[11.5px] text-zinc-400">Confirm before sending emails or modifying important files.</div>
+                </div>
+                <PillSwitch
+                  checked={Boolean(approvalGate?.installed)}
+                  disabled={togglingGate}
+                  onChange={handleToggleApprovalGate}
+                  label="Ask before big actions"
+                />
+              </div>
+            </div>
+
+            {/* Tactile Shortcut Keycap Selector */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[12px] font-medium text-zinc-700">Summon shortcut</span>
                 <span
-                  className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${
-                    hotkeyStatus?.globalShortcut?.registered
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-amber-50 text-amber-700 border border-amber-200'
+                  className={`text-[11px] font-medium ${
+                    hotkeyStatus?.globalShortcut?.registered ? 'text-emerald-600' : 'text-amber-600'
                   }`}
                 >
-                  {hotkeyStatus?.globalShortcut?.registered ? 'Active' : 'Conflict / Inactive'}
+                  {hotkeyStatus?.globalShortcut?.registered ? 'Active' : 'Choose another'}
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2">
-                {MASCOT_HOTKEYS.map((h) => {
-                  const selected = mascotAccel === h.accel;
+                {MASCOT_SHORTCUTS.map((sc) => {
+                  const selected = mascotAccel === sc.accel;
                   return (
                     <button
-                      key={h.accel}
+                      key={sc.accel}
                       type="button"
-                      onClick={() => onUpdateHotkeys({ globalShortcut: h.accel })}
-                      className={`rounded-xl border p-2.5 text-left transition ${
+                      onClick={() => onUpdateHotkeys({ globalShortcut: sc.accel })}
+                      className={`rounded-2xl border p-2.5 flex flex-col items-center gap-1.5 transition active:scale-[0.98] cursor-pointer ${
                         selected
-                          ? 'border-zinc-950 bg-zinc-950 text-white'
-                          : 'border-zinc-200 bg-zinc-50 text-zinc-800 hover:border-zinc-400'
+                          ? 'border-zinc-950 bg-zinc-950 text-white shadow-sm'
+                          : 'border-zinc-200 bg-zinc-50/70 hover:bg-zinc-100/80 text-zinc-800'
                       }`}
                     >
-                      <div className="font-mono text-sm font-semibold">{isMac ? h.mac : h.win}</div>
-                      <div className={`text-[10px] mt-0.5 ${selected ? 'text-zinc-300' : 'text-zinc-500'}`}>
-                        {h.note}
-                      </div>
+                      <Keycaps keys={isMac ? sc.mac : sc.win} dark={selected} />
+                      <span className={`text-[10.5px] ${selected ? 'text-zinc-300' : 'text-zinc-400'}`}>
+                        {sc.tag}
+                      </span>
                     </button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="rounded-2xl border border-zinc-200 bg-white p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div>
-                  <div className="text-xs font-semibold text-zinc-950">Toggle Full Studio IDE Interface</div>
-                  <div className="text-[11px] text-zinc-500">Show or hide the workspace-free Projects &amp; Threads window.</div>
-                </div>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold ${
-                    hotkeyStatus?.studioShortcut?.registered
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-amber-50 text-amber-700 border border-amber-200'
-                  }`}
-                >
-                  {hotkeyStatus?.studioShortcut?.registered ? 'Active' : 'Inactive'}
-                </span>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {STUDIO_HOTKEYS.map((h) => {
-                  const selected = studioAccel === h.accel;
-                  return (
-                    <button
-                      key={h.accel}
-                      type="button"
-                      onClick={() => onUpdateHotkeys({ studioShortcut: h.accel })}
-                      className={`rounded-xl border p-2.5 text-left transition ${
-                        selected
-                          ? 'border-zinc-950 bg-zinc-950 text-white'
-                          : 'border-zinc-200 bg-zinc-50 text-zinc-800 hover:border-zinc-400'
-                      }`}
-                    >
-                      <div className="font-mono text-sm font-semibold">{isMac ? h.mac : h.win}</div>
-                      <div className={`text-[10px] mt-0.5 ${selected ? 'text-zinc-300' : 'text-zinc-500'}`}>
-                        {h.note}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <StepFooter
+              onBack={() => setStep(1)}
+              onNext={() => setStep(3)}
+              nextLabel="Continue"
+            />
           </div>
         )}
 
-        {/* STEP 2: OS Permissions & Live Test */}
-        {step === 2 && (
-          <div className="space-y-3">
+        {/* STEP 3: PERMISSIONS & FRIENDLY HEALTH CHECK */}
+        {step === 3 && (
+          <div className="px-7 pt-3 pb-6 space-y-5 animate-nimbus-msg-in">
+            <div className="flex flex-col items-center text-center space-y-2">
+              <CloudMascotAvatar mood={mascotMood} size={74} interactive />
+              <div className="space-y-1">
+                <h2 className="text-[19px] font-semibold tracking-tight text-zinc-950">
+                  {isMac ? 'Allow Nimbus to help' : 'Ready on Windows'}
+                </h2>
+                <p className="text-[13px] text-zinc-500 max-w-sm leading-relaxed">
+                  {isMac
+                    ? 'Toggle these on in System Settings — Nimbus detects them automatically the moment you switch back.'
+                    : 'Windows doesn’t require extra privacy toggles. Run a quick check if you like.'}
+                </p>
+              </div>
+            </div>
+
             {isMac ? (
-              <>
-                <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-semibold text-zinc-950">macOS Accessibility</div>
-                    <div className="text-[11px] text-zinc-500">Required for window snapping, app control &amp; UI typing.</div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`text-[11px] font-semibold ${
-                        permissions?.accessibility ? 'text-emerald-600' : 'text-amber-600'
+              <div className="space-y-2.5">
+                {[
+                  {
+                    key: 'accessibility' as const,
+                    icon: AppWindow,
+                    title: 'Control Apps & Windows',
+                    desc: 'Switch apps, organize windows, and help inside apps.',
+                    granted: Boolean(permissions?.accessibility),
+                  },
+                  {
+                    key: 'screen' as const,
+                    icon: Eye,
+                    title: 'See Your Screen',
+                    desc: 'Look at what’s open when you ask Nimbus about your screen.',
+                    granted: Boolean(permissions?.screenRecording),
+                  },
+                ].map((perm) => {
+                  const Icon = perm.icon;
+                  return (
+                    <div
+                      key={perm.key}
+                      className={`rounded-2xl border p-4 flex items-center justify-between gap-3 transition ${
+                        perm.granted
+                          ? 'border-emerald-200/80 bg-emerald-50/40'
+                          : 'border-zinc-200 bg-white'
                       }`}
                     >
-                      {permissions?.accessibility ? 'Granted' : 'Needs Access'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onOpenPrivacy('accessibility')}
-                      className="rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-3 py-1 text-[11px] font-medium text-zinc-800"
-                    >
-                      Open Settings
-                    </button>
-                  </div>
-                </div>
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                            perm.granted ? 'bg-emerald-100 text-emerald-700' : 'bg-zinc-100 text-zinc-600'
+                          }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-[13px] font-semibold text-zinc-950">{perm.title}</div>
+                          <div className="text-[11.5px] text-zinc-500 leading-snug mt-0.5">{perm.desc}</div>
+                        </div>
+                      </div>
 
-                <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 flex items-center justify-between gap-3">
-                  <div>
-                    <div className="text-xs font-semibold text-zinc-950">macOS Screen Recording</div>
-                    <div className="text-[11px] text-zinc-500">Required for live desktop screenshot capture.</div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`text-[11px] font-semibold ${
-                        permissions?.screenRecording ? 'text-emerald-600' : 'text-amber-600'
-                      }`}
-                    >
-                      {permissions?.screenRecording ? 'Granted' : 'Needs Access'}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onOpenPrivacy('screen')}
-                      className="rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-3 py-1 text-[11px] font-medium text-zinc-800"
-                    >
-                      Open Settings
-                    </button>
+                      {perm.granted ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500 text-white px-2.5 py-1 text-[11px] font-semibold shrink-0">
+                          <Check className="w-3 h-3 stroke-[2.75]" /> Allowed
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onOpenPrivacy(perm.key)}
+                          className="shrink-0 inline-flex items-center gap-1 rounded-full bg-zinc-950 hover:bg-zinc-800 px-3.5 py-1.5 text-[11.5px] font-semibold text-white transition active:scale-95 cursor-pointer"
+                        >
+                          Allow
+                          <ArrowRight className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4 flex items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+                  <ShieldCheck className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-[13px] font-semibold text-emerald-950">All permissions ready</div>
+                  <div className="text-[12px] text-emerald-800/80">
+                    Nimbus can help with your Windows apps and files right away.
                   </div>
                 </div>
-              </>
-            ) : (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-900">
-                Windows native Win32 &amp; PowerShell OS control is ready without extra privacy toggles.
               </div>
             )}
 
-            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-zinc-950">Verify Whole-OS MCP Live</span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={onRefreshPermissions}
-                    className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-700 hover:bg-zinc-100"
-                  >
-                    <RefreshCw className="w-3 h-3" /> Re-check
-                  </button>
-                  <button
-                    type="button"
-                    disabled={testing}
-                    onClick={async () => {
-                      setTesting(true);
-                      try {
-                        setTestResult(await onRunLiveTest());
-                      } finally {
-                        setTesting(false);
-                      }
-                    }}
-                    className="rounded-full bg-zinc-950 hover:bg-zinc-800 px-3 py-1 text-[11px] font-semibold text-white"
-                  >
-                    {testing ? 'Testing…' : 'Run Live OS Test'}
-                  </button>
-                </div>
-              </div>
-              {testResult && (
-                <pre className="max-h-28 overflow-auto rounded-xl border border-zinc-200 bg-white p-2.5 font-mono text-[10.5px] text-zinc-800">
-                  {testResult}
-                </pre>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* STEP 3: Antigravity Pro */}
-        {step === 3 && (
-          <div className="space-y-3.5">
-            <div className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="text-sm font-semibold text-zinc-950">Connect Antigravity Pro Account</div>
-                {antigravity?.mcpRegistered && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                    <Check className="w-3 h-3" /> Connected
-                  </span>
+            {/* Friendly One-Click Check (never dumps raw JSON) */}
+            <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                {testSummary ? (
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2
+                      className={`w-4 h-4 shrink-0 ${testSummary.ok ? 'text-emerald-500' : 'text-amber-500'}`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-semibold text-zinc-900 truncate">{testSummary.headline}</div>
+                      <div className="text-[11px] text-zinc-500 truncate">{testSummary.detail}</div>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="text-[12.5px] font-medium text-zinc-800">Quick check</div>
+                    <div className="text-[11px] text-zinc-400">Make sure Nimbus can talk to your {isMac ? 'Mac' : 'PC'}.</div>
+                  </div>
                 )}
               </div>
-              <p className="text-xs text-zinc-600 leading-relaxed">
-                Registers Nimbus&apos;s 24 cross-platform OS control tools directly into your Antigravity Pro MCP config (
-                <code className="font-mono text-[11px]">{antigravity?.mcpConfigPath || '~/.gemini/antigravity/mcp_config.json'}</code>
-                ) with zero Gemini API key required.
-              </p>
+
               <button
                 type="button"
-                onClick={onRegisterAntigravity}
-                className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 px-4 py-2 text-xs font-semibold text-white"
+                disabled={testing}
+                onClick={async () => {
+                  setTesting(true);
+                  try {
+                    await onRefreshPermissions();
+                    const res = await onRunLiveTest();
+                    setTestSummary(summarizeLiveTest(res, isMac));
+                  } finally {
+                    setTesting(false);
+                  }
+                }}
+                className="shrink-0 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 px-3.5 py-1.5 text-[11.5px] font-semibold text-zinc-800 shadow-2xs transition active:scale-95 cursor-pointer"
               >
-                <Plug className="w-3.5 h-3.5" />
-                {antigravity?.mcpRegistered ? 'Re-sync OS MCP to Antigravity Pro' : 'Connect OS MCP to Antigravity Pro'}
+                {testing ? 'Checking…' : testSummary ? 'Check again' : 'Test now'}
               </button>
             </div>
-            <div className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-xs text-zinc-600 leading-relaxed">
-              Press <kbd className="rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-900">{isMac ? '⌘I' : 'Ctrl+I'}</kbd> anywhere to summon your Floating Cloud Mascot, or{' '}
-              <kbd className="rounded border border-zinc-300 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-900">{isMac ? '⌘⇧I' : 'Ctrl+Shift+I'}</kbd> to toggle Studio IDE.
-            </div>
+
+            <StepFooter
+              onBack={() => setStep(2)}
+              onNext={() => setStep(4)}
+              nextLabel={allMacPermsGranted ? 'Finish Setup' : 'Continue anyway'}
+            />
           </div>
         )}
 
-        {/* Footer Nav */}
-        <div className="flex items-center justify-between border-t border-zinc-200 pt-4">
-          <button
-            type="button"
-            onClick={() => (step > 0 ? setStep(step - 1) : onClose())}
-            className="rounded-full px-4 py-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-950"
-          >
-            {step > 0 ? 'Back' : 'Skip for now'}
-          </button>
+        {/* STEP 4: CELEBRATION & READY TO TALK */}
+        {step === 4 && (
+          <div className="px-7 pt-3 pb-7 space-y-6 animate-nimbus-msg-in">
+            <div className="flex flex-col items-center text-center space-y-2.5">
+              <CloudMascotAvatar mood="success" size={104} interactive />
+              <div className="space-y-1">
+                <h2 className="text-[22px] font-semibold tracking-tight text-zinc-950">You&apos;re all set!</h2>
+                <p className="text-[13.5px] text-zinc-500 max-w-sm leading-relaxed">
+                  Nimbus is ready on your {isMac ? 'Mac' : 'PC'}. Ask anything or drop in a file to get started.
+                </p>
+              </div>
+            </div>
 
-          {step < steps.length - 1 ? (
-            <button
-              type="button"
-              onClick={() => setStep(step + 1)}
-              className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 px-5 py-2 text-xs font-semibold text-white"
-            >
-              Continue <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={async () => {
-                await onCompleteOnboarding();
-                onClose();
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 px-5 py-2 text-xs font-semibold text-white"
-            >
-              <Check className="w-3.5 h-3.5" /> Start Nimbus
-            </button>
-          )}
-        </div>
+            {/* Clean Readiness Summary */}
+            <div className="grid grid-cols-2 gap-2.5">
+              {[
+                {
+                  label: 'Antigravity',
+                  value: antigravity?.mcpRegistered ? 'Connected' : 'Ready to connect',
+                  ok: Boolean(antigravity?.mcpRegistered),
+                },
+                {
+                  label: isMac ? 'Applications' : 'Start Menu',
+                  value: install?.appInstalled ? 'Installed' : 'Optional',
+                  ok: Boolean(install?.appInstalled),
+                },
+                {
+                  label: 'Permissions',
+                  value: allMacPermsGranted ? 'Allowed' : 'Can allow later',
+                  ok: allMacPermsGranted,
+                },
+                {
+                  label: 'Quick Summon',
+                  value: (isMac ? activeShortcutDef.mac : activeShortcutDef.win).join(' '),
+                  ok: Boolean(hotkeyStatus?.globalShortcut?.registered ?? true),
+                },
+              ].map((card) => (
+                <div
+                  key={card.label}
+                  className="rounded-2xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-2.5 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[11px] text-zinc-400">{card.label}</div>
+                    <div className="text-[12.5px] font-semibold text-zinc-900 truncate">{card.value}</div>
+                  </div>
+                  <span
+                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                      card.ok ? 'bg-emerald-500 text-white' : 'bg-zinc-200 text-zinc-500'
+                    }`}
+                  >
+                    <Check className="w-3 h-3 stroke-[2.75]" />
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Friendly Shortcut Tip */}
+            <div className="rounded-2xl border border-zinc-100 bg-zinc-50/60 px-4 py-3 flex items-center justify-between gap-3">
+              <span className="text-[12px] text-zinc-600">Summon your floating cloud anytime</span>
+              <Keycaps keys={isMac ? activeShortcutDef.mac : activeShortcutDef.win} />
+            </div>
+
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={handleFinish}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-zinc-950 hover:bg-zinc-800 py-3 px-5 text-[13.5px] font-semibold text-white shadow-[0_8px_24px_rgba(9,9,11,0.16)] transition active:scale-[0.985] cursor-pointer"
+              >
+                <span>Start Chatting with Nimbus</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </dialog>
   );
 };
+
+const StepFooter: React.FC<{
+  onBack: () => void;
+  onNext: () => void;
+  nextLabel: string;
+}> = ({ onBack, onNext, nextLabel }) => (
+  <div className="flex items-center justify-between pt-2">
+    <button
+      type="button"
+      onClick={onBack}
+      className="inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-xs font-medium text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition cursor-pointer"
+    >
+      <ArrowLeft className="w-3.5 h-3.5" />
+      <span>Back</span>
+    </button>
+    <button
+      type="button"
+      onClick={onNext}
+      className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 px-5 py-2 text-xs font-semibold text-white transition active:scale-95 cursor-pointer"
+    >
+      <span>{nextLabel}</span>
+      <ArrowRight className="w-3.5 h-3.5" />
+    </button>
+  </div>
+);

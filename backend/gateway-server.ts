@@ -20,7 +20,6 @@ export interface GatewayOrchestrator extends EventEmitter {
   getAntigravityBotStatus(): Promise<unknown>;
   resetAntigravityThread(threadId: string): Promise<unknown>;
   getAntigravityApprovalRules(): Promise<unknown>;
-  setAntigravityApprovalRules(rules: any): Promise<unknown>;
   agBot: { skills: { list(): Promise<unknown> } };
   runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string }): Promise<GatewayRunResult>;
 }
@@ -217,9 +216,8 @@ export class NimbusGatewayServer {
         return this._sendJson(res, 200, await this.orchestrator.getAntigravityApprovalRules());
       }
 
-      if (req.method === 'PUT' && p === '/api/antigravity/approval-rules') {
-        return this._sendJson(res, 200, await this.orchestrator.setAntigravityApprovalRules(await this._readJson(req)));
-      }
+      // Rules and device permissions are changed only in Nimbus Studio (IPC), never over HTTP: this
+      // gateway is reachable by any local process and, through the browser, by web pages.
 
       if (req.method === 'GET' && p === '/api/skills') {
         return this._sendJson(res, 200, { skills: await this.orchestrator.agBot.skills.list() });

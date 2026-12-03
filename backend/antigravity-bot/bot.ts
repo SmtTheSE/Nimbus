@@ -25,6 +25,7 @@ import type { Skill } from './skills.ts';
 import { approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, APPROVAL_TTL_MS } from './approvals.ts';
 import type { Approval, ApprovalDecision, ApprovalRules, PendingApproval, PermissionsConfig } from './approvals.ts';
 import { routeTurn, exhaustedModels } from './model-router.ts';
+import { loadPolicy, audit } from '../../mcp-server/permissions.mjs';
 import type { RouteDecision, RoutingMode, Route } from './model-router.ts';
 import { checklistKey, foldChecklist, stripChecklist } from './checklist.ts';
 import type { ChecklistItem } from './checklist.ts';
@@ -812,8 +813,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
 
   /** Answers a held step when the user's rules already decide it. Returns true if answered. */
   private async _answerByRule(conversationId: string, found: PendingApproval): Promise<boolean> {
-    const verdict = approvalVerdict(found, this.state.approvalRules);
-    if (verdict === 'ask') return false;
+    const policy = loadPolicy(this.dataDir);
+    const v = approvalVerdict(found, this.state.approvalRules, policy.modes);
+    audit(this.dataDir, { source: 'bot', conversationId, tool: `${found.action}:${found.target}`, decision: v.decision, code: v.code, key: v.key, target: v.target });
+    if (v.decision === 'ask') return false;
+    const verdict = v.decision;
     try {
       if (!this.client) throw new Error('disconnected');
       await this.client.respondToPermission({
@@ -822,7 +826,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         stepIndex: found.stepIndex,
         allow: verdict === 'allow',
         scope: 'PERMISSION_SCOPE_ONCE',
-        denyInstruction: verdict === 'deny' ? 'The user set a rule that never allows this. Do not try another way.' : '',
+        denyInstruction: verdict === 'deny' ? v.agentReason : '',
       });
       this.log.info('approval answered by rule', { conversationId, verdict, action: found.action, target: found.target.slice(0, 120) });
       return true;

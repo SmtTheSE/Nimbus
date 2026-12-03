@@ -28,6 +28,7 @@ import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { RoutineCard } from './RoutineCard';
 import { SkillsPanel } from './SkillsPanel';
 import { ApprovalGateToggle } from './ApprovalGateToggle';
+import { PermissionsPanel } from './PermissionsPanel';
 import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
 
 export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain';
@@ -588,6 +589,7 @@ export const RightInspector: React.FC<Props> = ({
               </div>
             )}
 
+            <PermissionsPanel />
             <ApprovalGateToggle />
             <SkillsPanel activeThreadId={activeThreadId} projectId={project?.id} />
 

@@ -21,6 +21,7 @@ import { McpHub } from '../backend/mcp-hub.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
 import { detectAntigravityProStatus, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
+import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
@@ -31,6 +32,7 @@ import { getDataDir } from '../backend/store.ts';
 import type { SettingsPatch } from '../backend/store.ts';
 import { createCloudTrayPngBuffer } from './tray-icon.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
+import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy } from '../mcp-server/permissions.mjs';
 
 type WindowMode = 'studio' | 'mascot';
 type SafetyMode = 'smart' | 'auto' | 'strict';
@@ -106,6 +108,29 @@ function formatAccelLabel(accel: string): string {
       .replace(/Control\+/gi, '⌃');
   }
   return accel.replace(/CommandOrControl/gi, 'Ctrl');
+}
+
+/** How the approval hook is installed: this Node (or Electron as Node) running the compiled hook script. */
+function approvalHookOptions() {
+  return {
+    nodePath: process.execPath,
+    env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : ({} as Record<string, string>),
+    script: compiledScript('approval-hook'),
+    dataDir: getDataDir(),
+  };
+}
+
+/** Device permissions as Studio shows them: categories, current modes, and recent decisions. */
+function permissionsView() {
+  const policy = loadPolicy(getDataDir());
+  return {
+    categories: CATEGORIES,
+    modes: policy.modes,
+    defaults: DEFAULT_MODES,
+    source: policy.source,
+    error: policy.error,
+    recent: readAudit(getDataDir(), 40),
+  };
 }
 
 function getPermissionsStatus(): PermissionsStatus {
@@ -558,16 +583,25 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:approvalGate:status', async () => ({ ...(await approvalHookStatus()), rules: await orchestrator.getAntigravityApprovalRules() }));
   ipcMain.handle('nimbus:approvalGate:set', async (_e: IpcMainInvokeEvent, enabled: unknown) => {
     try {
-      const res = await setApprovalHook(Boolean(enabled), {
-        nodePath: process.execPath,
-        env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-        script: compiledScript('approval-hook'),
-        dataDir: getDataDir(),
-      });
+      const res = await setApprovalHook(Boolean(enabled), approvalHookOptions());
       store.updateSettings({ approvalGate: res.installed } satisfies HostFlags as SettingsPatch);
       return { ...res, rules: await orchestrator.getAntigravityApprovalRules() };
     } catch (err) {
       return { installed: false, error: (err as Error).message };
+    }
+  });
+
+  // Device permissions (Files, Shell, Mail, Messages, Computer use). Changed only from Studio, never over HTTP.
+  ipcMain.handle('nimbus:devicePermissions:get', async () => permissionsView());
+  ipcMain.handle('nimbus:devicePermissions:set', async (_e: IpcMainInvokeEvent, modes: unknown) => {
+    try {
+      const current = loadPolicy(getDataDir());
+      // A corrupt file is replaced only by a full, valid set of modes
+      const base = current.source === 'locked' ? DEFAULT_MODES : current.modes;
+      savePolicy(getDataDir(), { ...base, ...(modes && typeof modes === 'object' ? (modes as Record<string, unknown>) : {}) });
+      return permissionsView();
+    } catch (err) {
+      return { ...permissionsView(), error: (err as Error).message };
     }
   });
 
@@ -641,6 +675,11 @@ function registerIpc(): void {
     const res = await registerNimbusMcpInAntigravity(mcpHub.getBuiltinMcpPath());
     const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath());
     return { ...res, status };
+  });
+
+  ipcMain.handle('nimbus:antigravity:launch', async () => {
+    const launched = await launchAntigravityApp();
+    return { ok: launched };
   });
 
   ipcMain.handle('nimbus:settings:update', (_e: IpcMainInvokeEvent, patch: any) => {
@@ -807,6 +846,11 @@ app.whenReady().then(async () => {
   createSystemTray();
 
   registerGlobalShortcuts();
+
+  // A gate installed by an older Nimbus only watched shell commands: upgrade it so permissions cover every tool
+  approvalHookStatus()
+    .then((st) => (st.installed && st.outdated ? setApprovalHook(true, approvalHookOptions()) : null))
+    .catch((err) => console.warn('[nimbus] approval hook upgrade skipped:', (err as Error).message));
 
   // One host runs routines and the bot inbox: take over from the background runner if it is active
   runnerLock = await takeOverLock(getDataDir(), 'app');

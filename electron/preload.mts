@@ -59,10 +59,13 @@ contextBridge.exposeInMainWorld('nimbus', {
   // Antigravity Pro Account Integration
   getAntigravityStatus: () => ipcRenderer.invoke('nimbus:antigravity:status'),
   registerInAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:registerMcp'),
+  launchAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:launch'),
   getAntigravityBotStatus: () => ipcRenderer.invoke('nimbus:antigravity:bot:status'),
   resetAntigravityThread: (threadId: string) => ipcRenderer.invoke('nimbus:antigravity:bot:resetThread', threadId),
   getApprovalRules: () => ipcRenderer.invoke('nimbus:antigravity:approvalRules:get'),
   setApprovalRules: (rules: Payload) => ipcRenderer.invoke('nimbus:antigravity:approvalRules:set', rules),
+  getDevicePermissions: () => ipcRenderer.invoke('nimbus:devicePermissions:get'),
+  setDevicePermissions: (modes: Payload) => ipcRenderer.invoke('nimbus:devicePermissions:set', modes),
 
   // App Installer, Permissions, Launch-at-Login & Hotkeys (Cmd+I / Ctrl+I)
   getInstallStatus: () => ipcRenderer.invoke('nimbus:install:status'),

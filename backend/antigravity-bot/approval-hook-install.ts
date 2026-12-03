@@ -33,12 +33,20 @@ type HooksFile = Record<string, unknown>;
 
 export interface ApprovalHookStatus {
   installed: boolean;
+  /** Installed, but by an older Nimbus whose hook does not cover every tool. */
+  outdated: boolean;
   file: string;
 }
 
 export function hooksFile(): string {
   return process.env.NIMBUS_ANTIGRAVITY_HOOKS_FILE || path.join(os.homedir(), '.gemini', 'config', 'hooks.json');
 }
+
+/**
+ * The hook sees every tool the bot calls (shell, Antigravity's own file tools, MCP, clipboard), so
+ * device permissions cover them all. It answers {} at once for conversations that are not the bot's.
+ */
+export const HOOK_MATCHER = '*';
 
 const shq = (s: unknown): string => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
@@ -47,7 +55,7 @@ export function buildHookEntry({ nodePath, script, dataDir, env = {} }: HookEntr
     .map(([k, v]) => `${k}=${shq(v)}`)
     .join(' ');
   return {
-    PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: `${vars} ${shq(nodePath)} ${shq(script)}`, timeout: 10 }] }],
+    PreToolUse: [{ matcher: HOOK_MATCHER, hooks: [{ type: 'command', command: `${vars} ${shq(nodePath)} ${shq(script)}`, timeout: 10 }] }],
   };
 }
 
@@ -70,8 +78,11 @@ async function writeHooks(file: string, data: HooksFile): Promise<void> {
 
 export async function approvalHookStatus(file: string = hooksFile()): Promise<ApprovalHookStatus> {
   const data = await readHooks(file).catch((): HooksFile => ({}));
-  const entry = data[HOOK_NAME] as { enabled?: unknown } | undefined;
-  return { installed: !!entry && entry.enabled !== false, file };
+  const entry = data[HOOK_NAME] as { enabled?: unknown; PreToolUse?: { matcher?: string }[] } | undefined;
+  const installed = !!entry && entry.enabled !== false;
+  // Installed by an older Nimbus that only watched run_command: reinstall to cover every tool
+  const outdated = installed && !(entry?.PreToolUse || []).some((g) => g.matcher === HOOK_MATCHER);
+  return { installed, outdated, file };
 }
 
 export async function setApprovalHook(enabled: boolean, opts: HookEntryOptions, file: string = hooksFile()): Promise<ApprovalHookStatus> {

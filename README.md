@@ -43,7 +43,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | TypeScript backend: bot, orchestrator, services, Electron main process, scripts and tests are all strict TypeScript |
 | Done | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
 | Done | Background runner: `nimbus-runner` keeps routines and the inbox going when Nimbus is quit (opt-in macOS login agent, one host at a time via a lock); catches up after sleep |
-| Next | Per-category device permissions (files, shell, mail, messages, computer use) with ask / always / never and clear refusal reasons |
+| Done | Device permissions: Files, Shell, Mail, Messages and Computer use, each split into look / act and set to Always, Ask or Never; enforced by the Antigravity hook (every tool), the OS MCP server at run time and the Nimbus hub; credential stores and Nimbus's own settings are locked; every refusal says what was blocked, why, and where to change it |
 | Next | Verify writes in code, not just in the prompt: check that files, events and messages really exist afterwards |
 | Next | Messaging channels (Mail, Messages): read freely, send only with explicit opt-in |
 | Next | Computer use (click / type / screenshot) through an on-demand helper, with password managers and other sensitive apps blocked |
@@ -124,6 +124,29 @@ npm run dev
 - **Routines**: run every N minutes or **daily at HH:MM** (e.g. a morning briefing).
 - **Long jobs**: a live checklist of the parts of the job, with one line showing the part in progress. Tool calls stay off the screen. A one-step job has no list.
 - **Model routing** (`backend/antigravity-bot/model-router.ts`): see below.
+
+#### Device permissions
+
+Studio's inspector has a **What the bot may do on this computer** panel. Each permission is **Always**, **Ask** (wait for your OK in the chat) or **Never** (blocked, and the bot is told why and not to work around it).
+
+| Category | Look | Act | Defaults |
+|---|---|---|---|
+| Files | Read | Create, change or delete | Always / Always |
+| Shell | | Run commands | Always |
+| Mail | Read | Send or change | Always / Ask |
+| Messages | Read | Send | Ask / Ask |
+| Computer use | See screen and clipboard | Control mouse, keyboard and windows | Ask / Ask |
+
+- **Locked, whatever the settings:** SSH, cloud and package-registry keys, keychains, browser profiles and saved passwords, `.env` and key files. The bot can also never change Nimbus's own permission files, its hook in Antigravity or its launch agents. Paths are resolved through symlinks, and a path counts as locked if either its written form or its real target is locked.
+- **Order:** locked, then Never, then your "never allow" rules, then your "always allow" rules (from Always allow on an approval card), then your "ask first" rules, then Ask, then commands whose code can't be read ahead of time (`eval`, `sh -c`, `curl | sh`, `base64 -d | sh`), which always ask, then the built-in ask-first list (git push, publishing, calendar invites, Drive sharing, bulk deletes). An always-allow rule only applies when it covers every command in the line, and it can never beat Never or a locked path.
+- **Where it is enforced:**
+  - The Antigravity hook checks every tool the bot calls, including Antigravity's own file editing and MCP calls.
+  - Nimbus's OS MCP server checks again at the moment a tool runs, for any client.
+  - The Nimbus hub checks tool calls made by Nimbus's own orchestrator.
+  - Matching command lines decides when to ask; it is not a sandbox.
+- **Fail-closed:** if `permissions.json` can't be read, everything is Never and every refusal says why. Settings change only in Studio, never over the local HTTP gateway.
+- **Audit log:** decisions go to `logs/permissions.jsonl` in Nimbus's data folder (owner-only). It records what was decided and why, never file contents or message text. Studio shows the latest ones.
+- **macOS:** it also has to allow Antigravity itself (System Settings > Privacy & Security: Full Disk Access for Mail and Messages, Accessibility and Screen Recording for computer use). Nimbus settings can only narrow what macOS allows.
 
 #### Model routing
 

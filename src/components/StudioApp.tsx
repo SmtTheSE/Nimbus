@@ -11,6 +11,7 @@ import {
   X,
   Shield,
   Check,
+  Copy,
   Mic,
   Settings,
 } from 'lucide-react';
@@ -34,7 +35,7 @@ import type {
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { MarkdownLite } from './MarkdownLite';
-import { OrchestrationCard } from './OrchestrationCard';
+import { LiveThinkingStatus, OrchestrationCard } from './OrchestrationCard';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal, SettingsModal } from './Modals';
 import { InstallWizardModal } from './InstallWizardModal';
@@ -142,9 +143,12 @@ export const StudioApp: React.FC = () => {
   const [pendingFiles, setPendingFiles] = useState<FileAttachment[]>([]);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [runStartedAt, setRunStartedAt] = useState<number>(Date.now());
   const [liveTrace, setLiveTrace] = useState<OrchestrationTrace | null>(null);
   const [liveStreamText, setLiveStreamText] = useState('');
   const [optimisticUserText, setOptimisticUserText] = useState<string | null>(null);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [petIndex, setPetIndex] = useState(0);
   const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -179,6 +183,9 @@ export const StudioApp: React.FC = () => {
       setPermissions(data.permissions);
       setHotkeyStatus(data.hotkeyStatus);
       setPlatform(data.platform);
+      if (!data.state.settings.onboardingCompleted) {
+        setInstallOpen(true);
+      }
     });
 
     const unsubs = [
@@ -187,6 +194,7 @@ export const StudioApp: React.FC = () => {
       api.onMascotState((ms) => setMascotState({ ...ms })),
       api.onOrchestratorEvent((ev) => {
         if (ev.type === 'run_start' || ev.type === 'step_start' || ev.type === 'step_complete' || ev.type === 'checklist') {
+          if (ev.type === 'run_start') setRunStartedAt(Date.now());
           setIsRunning(true);
           setLiveTrace({
             ...ev.trace,
@@ -248,6 +256,7 @@ export const StudioApp: React.FC = () => {
     }
     setOptimisticUserText(rawText || pendingFiles.map((f) => f.name).join(', '));
     setLiveStreamText('');
+    setRunStartedAt(Date.now());
     setIsRunning(true);
     try {
       await window.nimbus.runPrompt({
@@ -268,7 +277,7 @@ export const StudioApp: React.FC = () => {
     if (!window.nimbus) return;
     const res = await window.nimbus.registerInAntigravity();
     setAntigravity(res.status);
-    showToast('Connected OS MCP to Antigravity Pro');
+    showToast('Connected to Antigravity');
   };
 
   const handleImportMcp = async (source: 'antigravity' | 'claude') => {
@@ -295,6 +304,25 @@ export const StudioApp: React.FC = () => {
   const pendingApprovals: PendingApproval[] = mcp.pendingApprovals || [];
   const isMac = platform === 'darwin';
   const messages = activeThread?.messages || [];
+  const effectiveMascotMood =
+    !isRunning && promptInput.trim().length > 0 && mascotState.mood === 'idle' ? 'listening' : mascotState.mood;
+
+  const petGreetings = [
+    `Ready whenever you are!`,
+    `Hey there — what should we tackle?`,
+    `Hehe, all ears!`,
+    `Drop a file or ask me anything.`,
+  ];
+
+  const handleCopyMessage = async (msgId: string, content: string) => {
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedMsgId(msgId);
+      window.setTimeout(() => setCopiedMsgId((cur) => (cur === msgId ? null : cur)), 1600);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   return (
     <div
@@ -375,24 +403,36 @@ export const StudioApp: React.FC = () => {
             type="button"
             onClick={() => window.nimbus?.createThread(activeBot.id, 'New Thread')}
             title="Click to start a fresh thread with this bot"
-            className="app-no-drag inline-flex items-center gap-2 rounded-full border border-zinc-200/80 bg-white/95 hover:bg-zinc-50 px-3.5 py-1 shadow-[0_2px_12px_rgba(0,0,0,0.04)] transition"
+            className="app-no-drag inline-flex items-center gap-2 rounded-full border border-zinc-200/80 bg-white/95 hover:bg-zinc-50 px-3.5 py-1 shadow-[0_2px_12px_rgba(0,0,0,0.04)] transition active:scale-[0.98]"
           >
             <span
-              className="w-4 h-4 rounded-full inline-flex items-center justify-center text-[9px] font-bold text-white"
+              className="relative w-4 h-4 rounded-full inline-flex items-center justify-center text-[9px] font-bold text-white"
               style={{ backgroundColor: accent }}
             >
               {activeBot.name.slice(0, 1).toUpperCase()}
+              {isRunning && (
+                <span
+                  className="absolute -inset-0.5 rounded-full animate-ping opacity-45"
+                  style={{ backgroundColor: accent }}
+                />
+              )}
             </span>
             <span className="text-[13px] font-medium text-zinc-800">{botShortName}</span>
+            {isRunning && (
+              <span className="text-[11px] text-zinc-400 font-normal">· working</span>
+            )}
           </button>
 
           <div className="absolute right-4 flex items-center gap-1.5 app-no-drag">
             <button
               type="button"
               onClick={() => setInstallOpen(true)}
-              className="rounded-full border border-zinc-200/80 bg-white hover:bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 transition"
+              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white hover:bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 transition active:scale-95"
             >
-              Setup
+              {!state.settings.onboardingCompleted && (
+                <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
+              )}
+              <span>Setup</span>
             </button>
           </div>
         </div>
@@ -448,12 +488,44 @@ export const StudioApp: React.FC = () => {
         <div className="flex-1 overflow-y-auto px-6 sm:px-10 py-4">
           <div className="max-w-[740px] mx-auto space-y-3.5 pb-6">
             {messages.length === 0 && !optimisticUserText && !isRunning && (
-              <div className="pt-24 flex flex-col items-center text-center space-y-3">
-                <CloudMascotAvatar mood={mascotState.mood} size={86} />
-                <div className="text-lg font-medium text-zinc-900">Message {botShortName}</div>
-                <p className="text-xs text-zinc-400 max-w-xs">
-                  Drop files or ask anything — {botShortName} handles your Mac &amp; MCP tasks automatically.
-                </p>
+              <div className="pt-20 flex flex-col items-center text-center space-y-4 animate-nimbus-msg-in">
+                <CloudMascotAvatar
+                  mood={effectiveMascotMood}
+                  size={108}
+                  interactive
+                  accent={accent}
+                  onPet={() => {
+                    const msg = petGreetings[petIndex % petGreetings.length];
+                    setPetIndex((i) => i + 1);
+                    showToast(msg);
+                  }}
+                />
+                <div className="space-y-1">
+                  <div className="text-[19px] font-semibold tracking-tight text-zinc-900">
+                    Hey, I&apos;m {botShortName}
+                  </div>
+                  <p className="text-[12.5px] text-zinc-400 max-w-xs leading-relaxed">
+                    Drop a file or ask anything — I handle your {isMac ? 'Mac' : 'computer'} &amp; connected MCP apps automatically.
+                  </p>
+                </div>
+
+                {/* GrokBot-inspired lightweight starter chips */}
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1 max-w-md">
+                  {[
+                    { label: 'See what’s on my screen', prompt: 'Take a quick look at my screen and summarize what I have open.' },
+                    { label: 'Check connected apps', prompt: 'What Google & MCP integrations are connected right now?' },
+                    { label: 'Organize my open apps', prompt: 'List my running apps and open windows.' },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => sendPrompt(chip.prompt)}
+                      className="rounded-full border border-zinc-200/90 bg-white hover:bg-zinc-50 hover:border-zinc-300 px-3.5 py-1.5 text-[12px] font-medium text-zinc-600 hover:text-zinc-900 shadow-[0_1px_4px_rgba(0,0,0,0.03)] transition active:scale-95"
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -490,7 +562,7 @@ export const StudioApp: React.FC = () => {
                   )}
 
                   {msg.role === 'user' ? (
-                    <div className="flex flex-col items-end gap-1.5">
+                    <div className="flex flex-col items-end gap-1.5 animate-nimbus-msg-in">
                       {attachedCards.map((f, i) => (
                         <FileCard
                           key={i}
@@ -502,7 +574,7 @@ export const StudioApp: React.FC = () => {
                       ))}
                       {displayContent && (
                         <div
-                          className="max-w-[74%] rounded-[20px] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-2xs"
+                          className="max-w-[74%] rounded-[22px] rounded-br-[8px] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-[0_1px_6px_rgba(0,0,0,0.06)]"
                           style={{ backgroundColor: accent }}
                         >
                           {displayContent}
@@ -510,7 +582,7 @@ export const StudioApp: React.FC = () => {
                       )}
                     </div>
                   ) : (
-                    <div className="flex flex-col items-start gap-2">
+                    <div className="group/msg flex flex-col items-start gap-1.5 animate-nimbus-msg-in">
                       {outputFiles.map((f, i) => (
                         <FileCard
                           key={i}
@@ -520,7 +592,7 @@ export const StudioApp: React.FC = () => {
                           }
                         />
                       ))}
-                      <div className="max-w-[78%] rounded-[20px] bg-[#f1f1f2] px-4 py-3 text-[14px] text-zinc-900">
+                      <div className="max-w-[78%] rounded-[22px] rounded-bl-[8px] bg-[#f3f3f5] px-4 py-3 text-[14px] text-zinc-900">
                         <MarkdownLite content={msg.content} />
                         {msg.orchestration && <OrchestrationCard trace={msg.orchestration} />}
                         {msg.orchestration?.antigravity?.approval && (
@@ -532,20 +604,40 @@ export const StudioApp: React.FC = () => {
                           />
                         )}
                       </div>
-                      {msg.orchestration?.antigravity && (
-                        <div className="pl-2 text-[11px] text-zinc-400">
-                          {msg.proactive ? 'Follow-up · ' : ''}
-                          Antigravity{msg.orchestration.antigravity.model ? ` · ${modelLabel(msg.orchestration.antigravity.model)}` : ''}
-                          {msg.orchestration.antigravity.routing ? ` (${msg.orchestration.antigravity.routing.reason})` : ''} ·{' '}
-                          {(
-                            msg.orchestration.antigravity.tokens.input + msg.orchestration.antigravity.tokens.output
-                          ).toLocaleString()}{' '}
-                          plan tokens
-                          {msg.orchestration.antigravity.pending ? ' · still working in the background' : ''}
-                          {msg.orchestration.antigravity.question ? ' · needs your decision' : ''}
-                          {msg.orchestration.antigravity.approval ? ' · waiting for your OK' : ''}
-                        </div>
-                      )}
+                      <div className="flex items-center gap-2 pl-2">
+                        {msg.orchestration?.antigravity && (
+                          <div className="text-[11px] text-zinc-400">
+                            {msg.proactive ? 'Follow-up · ' : ''}
+                            Antigravity{msg.orchestration.antigravity.model ? ` · ${modelLabel(msg.orchestration.antigravity.model)}` : ''}
+                            {msg.orchestration.antigravity.routing ? ` (${msg.orchestration.antigravity.routing.reason})` : ''} ·{' '}
+                            {(
+                              msg.orchestration.antigravity.tokens.input + msg.orchestration.antigravity.tokens.output
+                            ).toLocaleString()}{' '}
+                            plan tokens
+                            {msg.orchestration.antigravity.pending ? ' · still working in the background' : ''}
+                            {msg.orchestration.antigravity.question ? ' · needs your decision' : ''}
+                            {msg.orchestration.antigravity.approval ? ' · waiting for your OK' : ''}
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleCopyMessage(msg.id, msg.content)}
+                          className="opacity-0 group-hover/msg:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 transition"
+                          title="Copy reply"
+                        >
+                          {copiedMsgId === msg.id ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-500" />
+                              <span className="text-emerald-600">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
                   )}
                 </React.Fragment>
@@ -559,9 +651,9 @@ export const StudioApp: React.FC = () => {
                 messages[messages.length - 1].role === 'user' &&
                 messages[messages.length - 1].content.endsWith(optimisticUserText)
               ) && (
-                <div className="flex justify-end">
+                <div className="flex justify-end animate-nimbus-msg-in">
                   <div
-                    className="max-w-[74%] rounded-[20px] px-4 py-2.5 text-[14px] leading-relaxed text-white"
+                    className="max-w-[74%] rounded-[22px] rounded-br-[8px] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-[0_1px_6px_rgba(0,0,0,0.06)]"
                     style={{ backgroundColor: accent }}
                   >
                     {optimisticUserText}
@@ -569,14 +661,23 @@ export const StudioApp: React.FC = () => {
                 </div>
               )}
 
-            {/* Live conversational response bubble */}
+            {/* Live GrokBot-inspired thinking & streaming response bubble */}
             {isRunning && (
-              <div className="flex flex-col items-start gap-2">
-                <div className="max-w-[78%] rounded-[20px] bg-[#f1f1f2] px-4 py-3 text-[14px] text-zinc-800">
-                  {liveStreamText ? (
-                    <MarkdownLite content={liveStreamText} />
-                  ) : liveTrace?.checklist?.length ? null : (
-                    <span className="text-zinc-500">On it…</span>
+              <div className="flex flex-col items-start gap-2 animate-nimbus-msg-in">
+                <div className="max-w-[78%] rounded-[22px] rounded-bl-[8px] bg-[#f3f3f5] px-4 py-3 text-[14px] text-zinc-800 space-y-2">
+                  {(!liveStreamText || (liveTrace && liveTrace.steps.some((s) => s.status === 'running'))) && (
+                    <LiveThinkingStatus
+                      trace={liveTrace}
+                      statusText={mascotState.statusText}
+                      mood={mascotState.mood}
+                      startedAt={runStartedAt}
+                    />
+                  )}
+                  {liveStreamText && (
+                    <div className="text-zinc-900">
+                      <MarkdownLite content={liveStreamText} />
+                      <span className="inline-block ml-1 h-3.5 w-1.5 rounded-full bg-zinc-400 align-middle animate-nimbus-caret" />
+                    </div>
                   )}
                   {liveTrace && <OrchestrationCard trace={liveTrace} live />}
                 </div>
@@ -616,7 +717,7 @@ export const StudioApp: React.FC = () => {
                 e.preventDefault();
                 sendPrompt();
               }}
-              className="flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-2.5 py-2 shadow-[0_2px_16px_rgba(0,0,0,0.04)] focus-within:border-zinc-300 transition"
+              className="flex items-center gap-2 rounded-full border border-zinc-200/95 bg-white px-2.5 py-2 shadow-[0_2px_16px_rgba(0,0,0,0.04)] focus-within:border-zinc-300 focus-within:shadow-[0_6px_26px_rgba(9,9,11,0.08)] transition-all duration-200"
             >
               <input
                 ref={fileInputRef}
@@ -632,7 +733,7 @@ export const StudioApp: React.FC = () => {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach file"
-                className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-600 flex items-center justify-center transition shrink-0"
+                className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-600 flex items-center justify-center transition active:scale-95 shrink-0"
               >
                 <Plus className="w-4 h-4 stroke-[2]" />
               </button>
@@ -649,7 +750,7 @@ export const StudioApp: React.FC = () => {
                 type="button"
                 onClick={() => window.nimbus?.updateSettings({ mascotVoice: !state.settings.mascotVoice })}
                 title={state.settings.mascotVoice ? 'Voice reply ON' : 'Voice reply OFF'}
-                className={`w-8 h-8 rounded-full flex items-center justify-center transition shrink-0 ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center transition active:scale-95 shrink-0 ${
                   state.settings.mascotVoice
                     ? 'bg-zinc-200 text-zinc-900'
                     : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-500'
@@ -663,7 +764,7 @@ export const StudioApp: React.FC = () => {
                   type="button"
                   onClick={() => window.nimbus?.cancelRun()}
                   aria-label="Stop"
-                  className="w-8 h-8 rounded-full text-white flex items-center justify-center transition shrink-0"
+                  className="w-8 h-8 rounded-full text-white flex items-center justify-center transition active:scale-95 shrink-0"
                   style={{ backgroundColor: accent }}
                 >
                   <Square className="w-3 h-3 fill-white" />
@@ -673,7 +774,7 @@ export const StudioApp: React.FC = () => {
                   type="submit"
                   disabled={!promptInput.trim() && pendingFiles.length === 0}
                   aria-label="Send"
-                  className="w-8 h-8 rounded-full text-white disabled:opacity-35 flex items-center justify-center transition shrink-0"
+                  className="w-8 h-8 rounded-full text-white disabled:opacity-35 flex items-center justify-center transition active:scale-95 shrink-0"
                   style={{ backgroundColor: accent }}
                 >
                   <ArrowUp className="w-4 h-4 stroke-[2.25]" />
@@ -782,13 +883,13 @@ export const StudioApp: React.FC = () => {
           if (!window.nimbus) return;
           const res = await window.nimbus.installNativeApp();
           setInstallStatus(res);
-          showToast(res.message || 'Installed');
+          showToast(isMac ? 'Nimbus added to Applications' : 'Nimbus added to Start Menu & Desktop');
         }}
         onUpdateHotkeys={async (payload) => {
           if (!window.nimbus) return;
           const st = await window.nimbus.updateHotkeys(payload);
           setHotkeyStatus(st);
-          showToast('Hotkeys updated');
+          showToast('Shortcut updated');
         }}
         onToggleLoginItem={async (enabled) => {
           if (!window.nimbus) return;
@@ -802,6 +903,20 @@ export const StudioApp: React.FC = () => {
           await window.nimbus?.openPrivacyPane(pane);
         }}
         onRegisterAntigravity={handleRegisterAntigravity}
+        onRefreshAntigravity={async () => {
+          if (!window.nimbus) return;
+          setAntigravity(await window.nimbus.getAntigravityStatus());
+        }}
+        onLaunchAntigravity={async () => {
+          if (!window.nimbus) return;
+          const res = await window.nimbus.launchAntigravity?.().catch(() => ({ ok: false }));
+          if (!res?.ok) {
+            await window.nimbus
+              .callMcpTool('nimbus-os-control', 'os_open_app', { appName: 'Antigravity' })
+              .catch(() => {});
+          }
+          showToast('Opening Antigravity…');
+        }}
         onRunLiveTest={async () => {
           if (!window.nimbus) return 'Unavailable';
           const res = await window.nimbus.callMcpTool('nimbus-os-control', 'os_system_info', {});
@@ -809,6 +924,7 @@ export const StudioApp: React.FC = () => {
         }}
         onCompleteOnboarding={async () => {
           await window.nimbus?.updateSettings({ onboardingCompleted: true });
+          showToast('Nimbus is ready!');
         }}
       />
     </div>
