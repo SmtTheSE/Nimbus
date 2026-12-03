@@ -38,6 +38,7 @@ import { defaultMailSource } from '../backend/mail-source.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
+import { readFile } from 'node:fs/promises';
 import { backgroundRunnerStatus, setBackgroundRunner } from '../backend/background-runner.ts';
 import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/approval-hook-install.ts';
 import type { MemoryTarget } from '../backend/antigravity-bot/bot.ts';
@@ -138,6 +139,26 @@ function isTempDataDir(dir: string): boolean {
   const resolved = path.resolve(dir);
   const tmp = path.resolve(os.tmpdir());
   return resolved === tmp || resolved.startsWith(tmp + path.sep) || resolved.startsWith('/tmp/') || resolved.startsWith('/private/tmp/');
+}
+
+/** How the background runner login agent starts: this Electron, run as Node, on the compiled runner. */
+function backgroundRunnerOptions() {
+  return {
+    nodePath: process.execPath,
+    env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : ({} as Record<string, string>),
+    runnerScript: compiledScript('nimbus-runner'),
+    dataDir: getDataDir(),
+    logDir: path.join(getDataDir(), 'logs'),
+  };
+}
+
+/** If Nimbus moved (an update, or the dev bundle renamed to Nimbus.app), point the login agent at where it is now. */
+async function repairBackgroundRunner(): Promise<void> {
+  const st = await backgroundRunnerStatus();
+  if (!st.installed || !st.plist) return;
+  const plist = await readFile(st.plist, 'utf8');
+  if (plist.includes(process.execPath)) return;
+  await setBackgroundRunner(true, backgroundRunnerOptions());
 }
 
 /** How the approval hook is installed: this Node (or Electron as Node) running the compiled hook script. */
@@ -870,13 +891,7 @@ function registerIpc(): void {
   // "Keep working when Nimbus is closed": opt-in macOS login agent running the compiled scripts/nimbus-runner.ts
   ipcMain.handle('nimbus:runner:status', () => backgroundRunnerStatus());
   ipcMain.handle('nimbus:runner:set', async (_e: IpcMainInvokeEvent, enabled: unknown) => {
-    const res = await setBackgroundRunner(Boolean(enabled), {
-      nodePath: process.execPath,
-      env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-      runnerScript: compiledScript('nimbus-runner'),
-      dataDir: getDataDir(),
-      logDir: path.join(getDataDir(), 'logs'),
-    });
+    const res = await setBackgroundRunner(Boolean(enabled), backgroundRunnerOptions());
     store.updateSettings({ backgroundRunner: Boolean(res.installed) } satisfies HostFlags as SettingsPatch);
     broadcast('nimbus:state:updated', store.getState());
     return res;
@@ -1367,6 +1382,10 @@ app.whenReady().then(async () => {
     approvalHookStatus()
       .then((st) => (st.installed && st.outdated ? setApprovalHook(true, approvalHookOptions()) : null))
       .catch((err) => console.warn('[nimbus] approval hook upgrade skipped:', (err as Error).message));
+  }
+
+  if (!isTempDataDir(getDataDir())) {
+    repairBackgroundRunner().catch((err) => console.warn('[nimbus] background runner repair skipped:', (err as Error).message));
   }
 
   // One host runs routines and the bot inbox: take over from the background runner if it is active

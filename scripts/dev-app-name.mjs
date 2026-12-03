@@ -1,30 +1,42 @@
-// Run from source on macOS, the menu bar and Dock read the app name from Electron's own bundle,
-// which says "Electron". Rename that dev bundle to Nimbus. Packaged builds are named by electron-builder.
+// Run from source on macOS, the Dock, menu bar, Finder and permission prompts name the app after
+// Electron's own bundle (node_modules/electron/dist/Electron.app). Make that dev bundle Nimbus.app,
+// named Nimbus, and point the electron launcher at it. Packaged builds are named by electron-builder.
 // Runs on postinstall (and never fails it); safe to run again.
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 if (process.platform !== 'darwin') process.exit(0);
-const app = path.resolve(import.meta.dirname, '..', 'node_modules', 'electron', 'dist', 'Electron.app');
-const plist = path.join(app, 'Contents', 'Info.plist');
-if (!existsSync(plist)) process.exit(0);
 
-const get = (key) => { try { return execFileSync('/usr/libexec/PlistBuddy', ['-c', `Print ${key}`, plist], { encoding: 'utf8' }).trim(); } catch { return null; } };
-let changed = false;
+const pkg = path.resolve(import.meta.dirname, '..', 'node_modules', 'electron');
+const dist = path.join(pkg, 'dist');
+const pathTxt = path.join(pkg, 'path.txt');
+const from = path.join(dist, 'Electron.app');
+const to = path.join(dist, 'Nimbus.app');
+
 try {
-for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
-  if (get(key) === 'Nimbus') continue;
-  const cmd = get(key) === null ? `Add ${key} string Nimbus` : `Set ${key} Nimbus`;
-  execFileSync('/usr/libexec/PlistBuddy', ['-c', cmd, plist]);
-  changed = true;
-}
+  if (existsSync(from) && !existsSync(to)) renameSync(from, to);
+  if (!existsSync(to)) process.exit(0);
+
+  // The electron launcher starts dist/<path.txt>. The executable inside stays "Electron": its helper
+  // apps are found by that name.
+  const exe = 'Nimbus.app/Contents/MacOS/Electron';
+  if (existsSync(pathTxt) && readFileSync(pathTxt, 'utf8').trim() !== exe) writeFileSync(pathTxt, exe);
+
+  const plist = path.join(to, 'Contents', 'Info.plist');
+  const buddy = (cmd) => execFileSync('/usr/libexec/PlistBuddy', ['-c', cmd, plist], { encoding: 'utf8' }).trim();
+  const get = (key) => { try { return buddy(`Print ${key}`); } catch { return null; } };
+  for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
+    if (get(key) !== 'Nimbus') buddy(get(key) === null ? `Add ${key} string Nimbus` : `Set ${key} Nimbus`);
+  }
+  // Editing Info.plist breaks the bundle's ad-hoc signature; sign it again so macOS still runs it.
+  try { execFileSync('codesign', ['--verify', '--deep', to], { stdio: 'ignore' }); }
+  catch { execFileSync('codesign', ['--force', '--deep', '--sign', '-', to], { stdio: 'ignore' }); }
+  // Tell Launch Services about the renamed bundle so the new name shows on the next launch.
+  const lsregister = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+  try { execFileSync(lsregister, ['-f', to]); } catch { /* best effort */ }
+  console.log('Dev Electron app is Nimbus.app.');
 } catch (err) {
   // Never block npm install over a cosmetic name.
   console.warn('Could not rename the dev Electron app:', err.message);
-}
-if (changed) {
-  // Tell Launch Services the bundle changed so the new name shows on the next launch.
-  try { execFileSync('/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ['-f', app]); } catch { /* best effort */ }
-  console.log('Named the dev Electron app Nimbus.');
 }
