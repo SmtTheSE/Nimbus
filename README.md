@@ -58,13 +58,50 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
 | Done | Background runner: `nimbus-runner` keeps routines and the inbox going when Nimbus is quit (opt-in macOS login agent, one host at a time via a lock); catches up after sleep |
 | Done | Device permissions: Files, Shell, Mail, Messages and Computer use, each split into look / act and set to Always, Ask or Never; enforced by the Antigravity hook (every tool), the OS MCP server at run time and the Nimbus hub; credential stores and Nimbus's own settings are locked; every refusal says what was blocked, why, and where to change it |
-| Next | Verify writes in code, not just in the prompt: check that files, events and messages really exist afterwards |
-| Next | Messaging channels (Mail, Messages): read freely, send only with explicit opt-in |
-| Next | Computer use (click / type / screenshot) through an on-demand helper, with password managers and other sensitive apps blocked |
-| Later | Voice: a fast real-time talker in front, the bot working behind it, and results relayed as they land |
-| Later | Multiple bots with hand-off between them and a chief-of-staff bot, plus triggers from webhooks, email and apps |
-| Later | A bot that reviews the other bots' transcripts and suggests new skills, splits overloaded bots and trims costly routines |
-| Later | Menu-bar avatar with a working state, and a global hotkey that can pick a window or element as context |
+| Done | Downloadable installers (macOS dmg / zip for Apple Silicon and Intel, Windows setup.exe) built and attached to a GitHub Release on every `v*` tag; the installed app needs no Node |
+
+**Landing page promises vs. today**
+
+The [landing page](https://smtthese.github.io/Nimbus/) describes the product we are building. This table keeps it honest: every promise, whether the code does it today, and which phase below closes the gap.
+
+| Landing page promise | Today | Phase |
+| --- | --- | --- |
+| Runs on your Google AI plan through Antigravity, no API keys | Done | |
+| One thread per conversation, memory per bot, routines, approvals, model routing | Done | |
+| Floating bot summoned with ⌘I / Ctrl+I from any app | Done | |
+| Device permissions (Always / Ask / Never), locked secrets, audit log | Done | |
+| Several named bots (Inbox, Docs, Files, Desktop, Research), each with its own mascot colour, thread list and memory | Partial: bots are Projects with a name, emoji, accent and memory file; no mascot identity, bot switcher or per-bot status | 1 |
+| Bot library: start from Inbox Manager, Research Analyst, Meeting Prep, Desktop Pilot | Missing | 1 |
+| Approval card with "Send" and "Edit draft" | Partial: Allow once / Always / Deny only; no way to edit the draft first | 1 |
+| Bot status at a glance: working, idle, waiting for you | Partial: per-thread state exists, no per-bot summary | 1 |
+| Clicks, types and exports in apps with no API, with "you can take over" | Partial: AppleScript, typing and screenshots; no pointer clicks, no visible take-over state | 2 |
+| Nothing deleted for good without asking: old files go to the Trash | Partial: deletes are gated by permissions, but nothing routes them to the Trash | 2 |
+| Writes are checked: files, events and messages really exist afterwards | Missing (prompt-only today) | 2 |
+| Routines every morning, every Friday, or when a file shows up | Partial: interval and daily only; no weekly / weekday schedule, no folder or mail triggers | 3 |
+| Spots work before you ask (due dates, unanswered threads, renewals) and offers to handle it | Missing: routines run only what you scheduled | 3 |
+| Bots pass work along (@Inbox Bot) and every handoff shows in the thread | Missing | 4 |
+| Remembers how you like it, across every thread | Partial: per-bot memory; no shared "about me" memory across bots | 4 |
+| Gmail, Docs, Sheets, Calendar and Drive from day one | Depends on Antigravity's Workspace tools; not verified end to end | 5 |
+| Drop a file on the bot | Partial: Studio accepts dropped files; the floating bot does not | 5 |
+| Voice (mic in the composer) | Partial: spoken replies (`os_speak`); no dictation | 5 |
+
+**Plan**
+
+| Phase | Work | Done when |
+| --- | --- | --- |
+| 1. Bots you can see | Make each Project a bot: mascot colour and mood as its avatar, a bot switcher in Studio and the floating bot, and a status line (working / idle / waiting for you) built from its threads | Five bots side by side, each with its own threads and memory, status visible without opening a thread |
+| 1. Bot library | Templates for Inbox Manager, Research Analyst, Meeting Prep, Desktop Pilot, Docs and Files: role instructions, suggested routines and default permissions; one click to add | A new user can add a working Inbox Manager in one click, and an eval checks each template's first run stays inside its permissions |
+| 1. Edit before send | Approval cards get "Edit draft": the bot hands over the draft (mail, message, doc), the user edits, and the edited text is what gets sent | Sending an edited draft is covered by a scenario test; the unedited draft is never sent by mistake |
+| 2. Computer use | On-demand helper for pointer clicks, scrolling and screenshot-grounded actions; a visible "bot is driving" overlay with one-key take-over that pauses the bot; password managers and other sensitive apps blocked | The Numbers to PDF example from the landing page works on a clean machine; pressing the take-over key stops the next action |
+| 2. Safe deletes | File deletions from bots go to the Trash (macOS Finder / Windows Recycle Bin); permanent deletion needs an explicit approval | `rm` and `os_fs_*` deletes are rewritten or refused, with tests on both platforms |
+| 2. Verified writes | After a write, check in code that the file, event or message exists and matches, and report a mismatch instead of success | Each write tool has a verifier, and replies that claim a write without a passing check are flagged |
+| 3. Better schedules | Weekly and weekday schedules; triggers when a file lands in a watched folder or a matching email arrives | "Every Friday 5 PM" and "when a PDF lands in Downloads" routines run in the scheduler tests |
+| 3. Initiative | A quiet daily scan of mail, calendar and files for due dates, unanswered threads and renewals; each finding becomes an offer card ("Want me to…?") and nothing runs without a yes | Offers are deduplicated, rate-limited, can be muted per bot, and stay silent when there is nothing new |
+| 4. Hand-offs | @mention another bot in a thread; the receiving bot works in its own thread and replies back; handoffs show in both threads, with loop and depth limits | Files Bot to Inbox Bot handoff runs in a scenario test; a cycle between two bots is stopped |
+| 4. Shared memory | An "about me" memory read by every bot, alongside each bot's own memory; "remember" from any thread can write to either | A preference set in one bot is used by another in the next conversation |
+| 5. Channels and reach | Mail and Messages: read freely, send only with explicit opt-in; verified Google Workspace coverage through Antigravity; drop files on the floating bot; dictation in the composer | Each landing page example in "Real requests" runs end to end |
+| 5. Distribution | Apple notarization and Windows code signing, auto-update from GitHub Releases | First launch needs no right-click or SmartScreen bypass; installed apps update themselves |
+| Later | A bot that reviews the other bots' transcripts and suggests skills, splits overloaded bots and trims costly routines; a real-time voice front end | |
 
 ---
 
