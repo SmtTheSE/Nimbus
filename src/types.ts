@@ -553,6 +553,9 @@ export interface NimbusBridge {
   openStudio: () => Promise<boolean>;
   setMascotIgnoreMouse: (ignore: boolean) => void;
   moveMascotBy: (dx: number, dy: number) => void;
+  /** Main process follows the cursor until mascotDragEnd; resolves true if the cloud actually moved. */
+  mascotDragStart?: () => void;
+  mascotDragEnd?: () => Promise<boolean>;
   openExternal: (url: string) => Promise<void>;
   /** Recolours the Windows caption buttons to match the Studio theme (optional until main/preload support it). */
   setTitleBarTheme?: (theme: 'light' | 'dark') => void;

@@ -98,6 +98,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   openStudio: () => ipcRenderer.invoke('nimbus:window:openStudio'),
   setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),
   moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
+  mascotDragStart: () => ipcRenderer.send('nimbus:mascot:dragStart'),
+  mascotDragEnd: (): Promise<boolean> => ipcRenderer.invoke('nimbus:mascot:dragEnd'),
   openExternal: (url: string) => ipcRenderer.invoke('nimbus:openExternal', url),
   setTitleBarTheme: (theme: 'light' | 'dark') => ipcRenderer.send('nimbus:titleBar:theme', theme),
 

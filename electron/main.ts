@@ -301,6 +301,13 @@ function loadAppUrl(win: BrowserWindow, mode: WindowMode): void {
   }
 }
 
+/** Fixed size of the transparent mascot window. Moves use setBounds with this size, because on Windows with
+ *  display scaling setPosition() on a frameless transparent window grows it by a pixel or two on every call. */
+const MASCOT_WIN_SIZE = { width: 420, height: 520 } as const;
+function placeMascotWindow(win: BrowserWindow, x: number, y: number): void {
+  try { win.setBounds({ x, y, width: MASCOT_WIN_SIZE.width, height: MASCOT_WIN_SIZE.height }); } catch { /* skip */ }
+}
+
 /** Studio window background and Windows/Linux caption-button colours for a theme (matches src/index.css). */
 function studioChrome(dark: boolean) {
   const bg = dark ? '#1e1d1d' : '#ffffff';
@@ -359,8 +366,8 @@ function createMascotWindow(): BrowserWindow {
 
   const display = screen.getPrimaryDisplay();
   const { x, y, width, height } = display.workArea;
-  const winW = 420;
-  const winH = 520;
+  const winW = MASCOT_WIN_SIZE.width;
+  const winH = MASCOT_WIN_SIZE.height;
 
   mascotWindow = new BrowserWindow({
     width: winW,
@@ -885,11 +892,60 @@ function registerIpc(): void {
     }
   });
 
-  ipcMain.on('nimbus:mascot:moveBy', (_e: IpcMainEvent, { dx, dy }: { dx: number; dy: number }) => {
-    if (mascotWindow && !mascotWindow.isDestroyed()) {
-      const [cx, cy] = mascotWindow.getPosition() as [number, number];
-      mascotWindow.setPosition(Math.round(cx + dx), Math.round(cy + dy));
-    }
+  // Main-process drag for the floating cloud: the window follows the real cursor ~60x/s, so there is no
+  // per-move IPC and no feedback loop from the page measuring a window that is moving under it.
+  let mascotDrag: { timer: NodeJS.Timeout; startCursor: Electron.Point; startWin: [number, number]; moved: boolean; startedAt: number } | null = null;
+  const stopMascotDrag = (): boolean => {
+    if (!mascotDrag) return false;
+    clearInterval(mascotDrag.timer);
+    const moved = mascotDrag.moved;
+    mascotDrag = null;
+    return moved;
+  };
+  ipcMain.on('nimbus:mascot:dragStart', (e: IpcMainEvent) => {
+    stopMascotDrag();
+    if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents) return;
+    const startCursor = screen.getCursorScreenPoint();
+    const startWin = mascotWindow.getPosition() as [number, number];
+    placeMascotWindow(mascotWindow, startWin[0], startWin[1]);
+    const drag = {
+      startCursor,
+      startWin,
+      moved: false,
+      startedAt: Date.now(),
+      timer: setInterval(() => {
+        if (!mascotWindow || mascotWindow.isDestroyed() || Date.now() - drag.startedAt > 30_000) {
+          stopMascotDrag();
+          return;
+        }
+        const p = screen.getCursorScreenPoint();
+        const dx = p.x - startCursor.x;
+        const dy = p.y - startCursor.y;
+        if (!drag.moved && Math.hypot(dx, dy) <= 3) return; // a click, not a drag (yet)
+        drag.moved = true;
+        const x = Math.round(startWin[0] + dx);
+        const y = Math.round(startWin[1] + dy);
+        if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return;
+        const [cx, cy] = mascotWindow.getPosition();
+        if (cx === x && cy === y) return;
+        placeMascotWindow(mascotWindow, x, y);
+      }, 16),
+    };
+    mascotDrag = drag;
+  });
+  ipcMain.handle('nimbus:mascot:dragEnd', () => stopMascotDrag());
+
+  ipcMain.on('nimbus:mascot:moveBy', (_e: IpcMainEvent, payload: { dx?: unknown; dy?: unknown } | undefined) => {
+    // A bad drag step (NaN, missing, or a jump across monitors) must be skipped, never crash the main process.
+    const dx = Number(payload?.dx);
+    const dy = Number(payload?.dy);
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    if (!mascotWindow || mascotWindow.isDestroyed()) return;
+    const [cx, cy] = mascotWindow.getPosition() as [number, number];
+    const x = Math.round(cx + dx);
+    const y = Math.round(cy + dy);
+    if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return;
+    placeMascotWindow(mascotWindow, x, y);
   });
 
   ipcMain.handle('nimbus:openExternal', (_e: IpcMainInvokeEvent, url: string) => shell.openExternal(url));
