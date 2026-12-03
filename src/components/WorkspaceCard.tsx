@@ -1,0 +1,79 @@
+import React, { useEffect, useState } from 'react';
+import type { WorkspaceReport, WorkspaceService } from '../types';
+
+// First-pass UI for Phase 5 (Google Workspace coverage). TK to restyle.
+
+const CARD = 'rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5';
+const TITLE = 'text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint';
+const BUTTON = 'rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover disabled:opacity-40 cursor-pointer';
+
+const STATE: Record<WorkspaceService['state'], { dot: string; text: string }> = {
+  ready: { dot: 'bg-success', text: 'Ready' },
+  'signed-out': { dot: 'bg-warning', text: 'Not signed in' },
+  'missing-commands': { dot: 'bg-warning', text: 'Needs an update' },
+  'not-installed': { dot: 'bg-fg-faint', text: 'Not installed' },
+  error: { dot: 'bg-danger', text: 'Could not check' },
+};
+
+/** Gmail, Calendar, Drive, Docs and Sheets through Antigravity's own Workspace tools. */
+export function WorkspaceCard({ projectId }: { projectId?: string }) {
+  const [report, setReport] = useState<WorkspaceReport | null>(null);
+  const [busy, setBusy] = useState<'local' | 'antigravity' | null>(null);
+  const [error, setError] = useState('');
+
+  const check = async (throughAntigravity: boolean) => {
+    setBusy(throughAntigravity ? 'antigravity' : 'local');
+    setError('');
+    try {
+      setReport(await window.nimbus!.checkWorkspace({ throughAntigravity, projectId }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  useEffect(() => {
+    if (window.nimbus?.checkWorkspace) void check(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  if (!window.nimbus?.checkWorkspace) return null; // older main process
+  const signedOut = report?.services.some((s) => s.state === 'signed-out');
+
+  return (
+    <div className={CARD}>
+      <div className={TITLE}>Google Workspace</div>
+      {report && (
+        <ul className="space-y-1.5">
+          {report.services.map((s) => (
+            <li key={s.id} className="text-[11.5px] text-fg">
+              <div className="flex items-center gap-2">
+                <span className={`h-1.5 w-1.5 rounded-full ${STATE[s.state].dot}`} aria-hidden />
+                <span className="font-medium">{s.label}</span>
+                <span className="text-fg-faint">
+                  {STATE[s.state].text}
+                  {s.signedInVia === 'antigravity' ? ' (in Antigravity)' : ''}
+                </span>
+              </div>
+              {s.next && <div className="pl-3.5 text-[10.5px] leading-snug text-fg-muted">{s.next}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => check(false)}>
+          {busy === 'local' ? 'Checking…' : 'Check again'}
+        </button>
+        {signedOut && projectId && (
+          <button type="button" className={BUTTON} disabled={busy !== null} onClick={() => check(true)} title="Runs one short fast-model turn in Antigravity (uses a few plan tokens)">
+            {busy === 'antigravity' ? 'Asking Antigravity…' : 'Check through Antigravity'}
+          </button>
+        )}
+      </div>
+      <div className="text-[10.5px] text-fg-faint" aria-live="polite">
+        {error ? <span className="text-danger-text">{error}</span> : report?.via === 'antigravity' ? `Checked in Antigravity (${report.tokens.toLocaleString()} plan tokens).` : 'Free check on this computer.'}
+      </div>
+    </div>
+  );
+}

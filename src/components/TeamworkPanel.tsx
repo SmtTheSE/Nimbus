@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { HandoffSettings, Offer } from '../types';
+import { WorkspaceCard } from './WorkspaceCard';
 
 // First-pass UI for Phase 4 (shared memory, hand-offs) and the Phase 3 Initiative offers. TK to restyle.
 
@@ -180,7 +181,7 @@ function OfferList({ projectId }: { projectId: string }) {
   );
 }
 
-/** Memory every bot shares, this bot's own memory, hand-offs, and Initiative offers. */
+/** Memory every bot shares, this bot's own memory, hand-offs, Initiative offers, and Workspace coverage. */
 export function TeamworkPanel({ projectId, botName }: { projectId?: string; botName: string }) {
   if (!window.nimbus?.getMemory) return null; // older main process
   return (
@@ -195,6 +196,7 @@ export function TeamworkPanel({ projectId, botName }: { projectId?: string; botN
         <div className={TITLE}>Teamwork</div>
         <HandoffSettingsRow />
       </div>
+      <WorkspaceCard projectId={projectId} />
     </div>
   );
 }

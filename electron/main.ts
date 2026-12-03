@@ -29,6 +29,7 @@ import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { parseSchedule } from '../shared/schedule.ts';
 import { antigravityAsk } from '../backend/ask.ts';
+import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
 import { defaultMailSource } from '../backend/mail-source.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
@@ -635,6 +636,14 @@ function registerIpc(): void {
   initiative.on('offers', (made: { title: string }[]) => {
     broadcast('nimbus:state:updated', store.getState());
     if (Notification.isSupported()) new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200) }).show();
+  });
+
+  // Google Workspace coverage: the free local check, or (opt-in, one fast-model turn) through Antigravity
+  ipcMain.handle('nimbus:workspace:check', (_e: IpcMainInvokeEvent, opts?: { throughAntigravity?: boolean; projectId?: string }) => {
+    if (!opts?.throughAntigravity) return checkWorkspaceLocal();
+    const projectId = typeof opts.projectId === 'string' ? opts.projectId : store.getState().projects[0]?.id;
+    if (!projectId || !store.getState().projects.some((p) => p.id === projectId)) throw new Error('Pick a bot first.');
+    return checkWorkspaceThroughAntigravity(ask, projectId);
   });
 
   // Hand-offs between bots: the record of each, and the on/off and depth settings

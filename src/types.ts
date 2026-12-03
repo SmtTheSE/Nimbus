@@ -240,6 +240,20 @@ export interface HandoffSettings {
   enabled: boolean;
   maxDepth: number;
 }
+export interface WorkspaceService {
+  id: 'gmail' | 'gcalendar' | 'gdrive' | 'gdocs' | 'gsheets';
+  label: string;
+  state: 'ready' | 'signed-out' | 'missing-commands' | 'not-installed' | 'error';
+  signedInVia: 'shell' | 'antigravity' | null;
+  missing: string[];
+  next: string;
+}
+export interface WorkspaceReport {
+  checkedAt: string;
+  via: 'local' | 'antigravity';
+  tokens: number;
+  services: WorkspaceService[];
+}
 export interface BotMemory {
   path: string;
   text: string;
@@ -566,6 +580,8 @@ export interface NimbusBridge {
   /** Recolours the Windows caption buttons to match the Studio theme (optional until main/preload support it). */
   setTitleBarTheme?: (theme: 'light' | 'dark') => void;
   listHandoffs: () => Promise<Handoff[]>;
+  /** Google Workspace coverage. throughAntigravity costs one fast-model turn. */
+  checkWorkspace: (opts?: { throughAntigravity?: boolean; projectId?: string }) => Promise<WorkspaceReport>;
   getHandoffSettings: () => Promise<HandoffSettings>;
   setHandoffSettings: (patch: Partial<HandoffSettings>) => Promise<HandoffSettings>;
   /** Omit projectId for the shared "about me" memory. */

@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('nimbus', {
 
   // Hand-offs between bots
   listHandoffs: () => ipcRenderer.invoke('nimbus:handoffs:list'),
+  checkWorkspace: (opts?: { throughAntigravity?: boolean; projectId?: string }) => ipcRenderer.invoke('nimbus:workspace:check', opts ?? {}),
   getHandoffSettings: () => ipcRenderer.invoke('nimbus:handoffs:getSettings'),
   setHandoffSettings: (patch: Payload) => ipcRenderer.invoke('nimbus:handoffs:setSettings', patch),
   // Memory: omit projectId for the shared "about me" memory
