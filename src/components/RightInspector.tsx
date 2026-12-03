@@ -550,19 +550,37 @@ export const RightInspector: React.FC<Props> = ({
                 </div>
               </div>
               {gateway?.baseUrl && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard
-                      .writeText(
-                        `curl -s -X POST ${gateway.baseUrl}/api/run -H "Content-Type: application/json" -d '{"prompt":"system status"}'`
-                      )
-                      .catch(() => {});
-                  }}
-                  className="w-full rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 py-1.5 text-[11px] font-medium text-zinc-700 transition"
-                >
-                  Copy Gateway curl Trigger
-                </button>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    title="The command reads the token from its 0600 file, so the token itself is not copied"
+                    onClick={() => {
+                      // Single-quote the path for the shell (it can contain spaces, e.g. Application Support)
+                      const tokenFile = `'${gateway.tokenFile.replace(/'/g, `'\\''`)}'`;
+                      navigator.clipboard
+                        .writeText(
+                          `curl -s -X POST ${gateway.baseUrl}/api/run -H "Authorization: Bearer $(cat ${tokenFile})" -H "Content-Type: application/json" -d '{"prompt":"system status"}'`
+                        )
+                        .catch(() => {});
+                    }}
+                    className="rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 py-1.5 text-[11px] font-medium text-zinc-700 transition"
+                  >
+                    Copy curl Trigger
+                  </button>
+                  <button
+                    type="button"
+                    title="For an Apple Shortcut or Raycast: send it as the X-Nimbus-Token header. Anyone with it can run the bot."
+                    onClick={() => {
+                      window.nimbus
+                        ?.getGatewayToken()
+                        .then(({ token }) => navigator.clipboard.writeText(token))
+                        .catch(() => {});
+                    }}
+                    className="rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 py-1.5 text-[11px] font-medium text-zinc-700 transition"
+                  >
+                    Copy Gateway Token
+                  </button>
+                </div>
               )}
             </div>
 

@@ -623,6 +623,8 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:install:status', () => getInstallStatus());
   ipcMain.handle('nimbus:install:run', () => installNativeApp());
   ipcMain.handle('nimbus:permissions:status', () => getPermissionsStatus());
+  // The local gateway's token, for Studio to show or copy (Shortcuts and curl read the 0600 token file instead)
+  ipcMain.handle('nimbus:gateway:token', () => ({ token: gateway.getToken(), tokenFile: gateway.tokenFile }));
   ipcMain.handle('nimbus:permissions:open', (_e: IpcMainInvokeEvent, pane: string) => {
     if (process.platform === 'darwin') {
       const url =

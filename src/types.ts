@@ -396,6 +396,8 @@ export interface GatewayInfo {
   port: number | null;
   baseUrl: string | null;
   sseClients: number;
+  /** File holding the gateway token (mode 0600); every route but /api/health needs the token. */
+  tokenFile: string;
 }
 
 export interface NimbusState {
@@ -489,6 +491,7 @@ export interface NimbusBridge {
   getInstallStatus: () => Promise<InstallStatus>;
   installNativeApp: () => Promise<InstallStatus & { ok: boolean }>;
   getPermissionsStatus: () => Promise<PermissionsStatus>;
+  getGatewayToken: () => Promise<{ token: string; tokenFile: string }>;
   openPrivacyPane: (pane: 'accessibility' | 'screen') => Promise<boolean>;
   updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string }) => Promise<HotkeyStatus>;
   setLaunchAtLogin: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;
