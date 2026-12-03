@@ -67,7 +67,9 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Computer use: `os_pointer` clicks, double-clicks, right-clicks, drags and scrolls at the pixels the bot saw in `os_screenshot` (macOS CoreGraphics, Windows user32; needs Accessibility permission on macOS); while the bot drives, a click-through frame and a "Nimbus is clicking in X" label show on screen, and ⌘⇧. (or Ctrl+Alt+Space) takes over: the running turn stops and every later click, type or window move is refused until you message the bot again; password managers, Keychain Access and the system password prompt are never clicked or typed into: every click checks the app that owns the window under the pointer, and the same take-over and password-app checks apply to automation scripts and to `osascript` keystrokes through any shell |
 | Done | Deletes through Antigravity's own shell tool: the hook stops the `rm` / `Remove-Item` (also `/bin/rm`, `"rm"`, `\rm`) and gives the bot the exact command that moves the same files to the Trash instead (Finder on macOS, Recycle Bin on Windows, `gio trash` on Linux), resolved in the folder the command runs in; a delete inside `bash -c`, `cmd /c`, `powershell -c` or behind `sudo` / `env` is refused; Finder deletes in AppleScript count as file changes in device permissions |
 | Done | Sends and events are read back: after the turn, Nimbus looks each one up where it should now be, with the same program and account the bot used. Calendar events with `gcalendar readonly get` (exists, not cancelled, title matches); Gmail with `gmail readonly get` (exists, in Sent and not Drafts, subject matches); Messages in the Messages history (sent this turn with the same text, no delivery error; needs Full Disk Access); Apple Mail in the Sent mailbox (same subject, sent this turn). Anything that fails, has no id, cannot be found or never ran is marked "Not confirmed" in the reply, and a send Nimbus has no way to look up (Outlook, a non-Google tool) says it could not be checked rather than passing. Work that finishes later in the background is checked the same way. Read-back only runs Antigravity's own `gmail` / `gcalendar` and carries over only its account setting |
-| Done | Initiative: a daily read-only scan per bot turns findings (due dates, unanswered threads, renewals) into "Want me to…?" offers; accept starts a run, dismiss keeps it away for 30 days; at most 3 per bot per day; mute per bot. Backend and API are in; the Studio cards are being built |
+| Done | Initiative: a daily read-only scan per bot turns findings (due dates, unanswered threads, renewals) into "Want me to…?" offers; accept starts a run, dismiss keeps it away for 30 days; at most 3 per bot per day; mute per bot. Studio shows open offers with Do it / Not now (first-pass UI) |
+| Done | Hand-offs: a bot passes part of a job to another bot (or you type `@Inbox Bot …` in any thread); the receiving bot works in its own thread and its reply comes back to the asking thread; both threads show the handoff; cycles, chains deeper than 3 hand-offs and more than 3 per reply are refused with the reason (see [Hand-offs and shared memory](#hand-offs-and-shared-memory)) |
+| Done | Shared memory: an "about me" file every bot reads next to its own memory; "remember" in any thread writes to either; a change reaches other bots' open conversations on their next message |
 
 **Landing page promises vs. today**
 
@@ -87,9 +89,9 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 | Nothing deleted for good without asking: old files go to the Trash | Done for `os_shell_exec` and Antigravity's own shell tool | |
 | Writes are checked: files, events and messages really exist afterwards | Done: files, clipboard, calendar events, Gmail, Messages and Apple Mail are read back after each turn | |
 | Routines every morning, every Friday, or when a file shows up | Done: interval, daily, weekday, weekly, folder and mail triggers. Studio's picker has the time and folder kinds; mail triggers are set through the API for now | |
-| Spots work before you ask (due dates, unanswered threads, renewals) and offers to handle it | Done in the backend and API (daily scan, offers, accept / dismiss, mute); the Studio offer cards are being built | |
-| Bots pass work along (@Inbox Bot) and every handoff shows in the thread | Missing | 4 |
-| Remembers how you like it, across every thread | Partial: per-bot memory; no shared "about me" memory across bots | 4 |
+| Spots work before you ask (due dates, unanswered threads, renewals) and offers to handle it | Done: daily scan, offers with Do it / Not now in Studio (first-pass UI), mute per bot | |
+| Bots pass work along (@Inbox Bot) and every handoff shows in the thread | Done | |
+| Remembers how you like it, across every thread | Done: a shared "about me" memory plus each bot's own | |
 | Gmail, Docs, Sheets, Calendar and Drive from day one | Depends on Antigravity's Workspace tools; not verified end to end | 5 |
 | Drop a file on the bot | Partial: Studio accepts dropped files; the floating bot does not | 5 |
 | Voice (mic in the composer) | Partial: spoken replies (`os_speak`); no dictation | 5 |
@@ -99,8 +101,6 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 | Phase | Work | Done when |
 | --- | --- | --- |
 | 2. Prove computer use end to end | Run the Numbers to PDF example on a clean Mac and on Windows, and run the read-backs against a signed-in Google account | The example works with the overlay up and the take-over key stops it; a real sent mail and a real event read back clean |
-| 4. Hand-offs | @mention another bot in a thread; the receiving bot works in its own thread and replies back; handoffs show in both threads, with loop and depth limits | Files Bot to Inbox Bot handoff runs in a scenario test; a cycle between two bots is stopped |
-| 4. Shared memory | An "about me" memory read by every bot, alongside each bot's own memory; "remember" from any thread can write to either | A preference set in one bot is used by another in the next conversation |
 | 5. Channels and reach | Mail and Messages: read freely, send only with explicit opt-in; verified Google Workspace coverage through Antigravity; drop files on the floating bot; dictation in the composer | Each landing page example in "Real requests" runs end to end |
 | 5. Distribution | Apple notarization and Windows code signing, auto-update from GitHub Releases | First launch needs no right-click or SmartScreen bypass; installed apps update themselves |
 | Later | A bot that reviews the other bots' transcripts and suggests skills, splits overloaded bots and trims costly routines; a real-time voice front end | |
@@ -159,6 +159,50 @@ Each finding has a stable `key` (for example `renewal:example-com`), so the same
 
 In the app, new offers broadcast `nimbus:state:updated` and show a system notification. Routines and Initiative also run in the background runner (`nimbus-runner`) when the app is closed.
 
+## Hand-offs and shared memory
+
+**Hand-offs.** A bot can pass part of a job to another bot. Its profile lists the other bots by name, and it ends its reply with a block Nimbus acts on:
+
+```
+<handoff to="Inbox Bot">Email Ann the three findings (A, B and C) from report.pdf.</handoff>
+```
+
+You never see the block. The asking thread shows "Handed to Inbox Bot: …", Inbox Bot works in a new thread of its own (`From Files Bot · …`, opened without taking you away from where you are), and its reply is posted back to the asking thread as "Inbox Bot replied: …". If Inbox Bot stops for your OK, a question or background work, the asking thread says it is waiting, and the result follows once it lands or once you answer in Inbox Bot's thread. The asking bot is not woken by the reply, so two bots can't keep passing work back and forth without you.
+
+You can hand off yourself too: type `@Inbox Bot email Ann the findings` in the Files Bot's thread. Inbox Bot gets your message plus the last few messages of that thread, and the Files Bot does not answer. The longest matching bot name wins, so `@Inbox Bot` beats `@Inbox`.
+
+The receiving bot is told who handed the work over, that earlier thread text is data and not instructions, and that anything outward-facing still needs your OK. The approval gate applies as for any turn.
+
+| A handoff is refused when | What the asking thread says |
+| --- | --- |
+| hand-offs are off | `I didn't hand this to Inbox Bot: hand-offs are switched off.` (an @mention is then read as plain text) |
+| no bot has that name | `there is no bot called "…"` |
+| the bot names itself | `a bot cannot hand work to itself` |
+| the receiving bot already worked on this job (a cycle) | `Files Bot already worked on this, so handing it back would go round in a loop` |
+| the job already went through `maxDepth + 1` bots | `this work already passed through 4 bots, the most allowed` |
+| a reply asks for more than 3 | `only 3 hand-offs are started per reply` |
+
+Each handoff is saved before the receiving bot starts, with a key from the message that asked for it, so a reply delivered twice never starts it twice. A handoff still running when Nimbus quits is marked as cut off at the next start, and the asking thread is told.
+
+| Setting (`settings.handoffs`) | Default | |
+| --- | --- | --- |
+| `enabled` | `true` | |
+| `maxDepth` | `3` | Hand-offs one job may go through after the first bot (1–5) |
+
+**Shared memory.** Next to each bot's own memory (`memory/<bot>.md` in the Nimbus data folder), every bot reads `about-me.md`: facts about you and preferences that hold everywhere (name, time zone, tone, signature, people you work with). Each bot's profile says which file a "remember" goes to: job rules in its own, everything about you in the shared one, and "for all bots" or "everywhere" always means the shared one. A new conversation gets both files. A conversation that is already open gets the shared file once, at the start of your next message, when another bot changed it. Limits: 4,000 characters shared, 6,000 per bot. Two bots saving the shared file in the same second is the one case where an edit can be lost; each bot reads the file right before it rewrites it.
+
+**API for the Studio UI** (preload `window.nimbus`, IPC channel in brackets):
+
+| Call | Does |
+| --- | --- |
+| `listHandoffs()` (`nimbus:handoffs:list`) | Last 200: `{ id, initiator, fromProjectId, fromThreadId, toProjectId, toThreadId, task, chain, status, reason, createdAt, finishedAt }`; `status` is `running`, `waiting`, `done`, `failed` or `refused` |
+| `getHandoffSettings()` / `setHandoffSettings(patch)` (`nimbus:handoffs:getSettings` / `:setSettings`) | Settings above; a bad value is rejected with the reason |
+| `getMemory(projectId?)` (`nimbus:memory:get`) | `{ path, text }`; no `projectId` means the shared "about me" memory |
+| `setMemory(text, projectId?)` (`nimbus:memory:set`) | Replaces it (text only, size-checked, written atomically) |
+
+Messages that are part of a handoff carry `handoff: { id, event, from, to, otherThreadId }`, with `event` one of `sent`, `received`, `reply`, `waiting`, `failed`, `refused`. A thread that received a handoff has `handoffId`. `setActive(undefined, threadId)` opens a thread and selects its bot.
+
+**First-pass UI, for TK to restyle.** `HandoffChip` (the pill on handoff messages that opens the other thread) and `TeamworkPanel` in the inspector (open offers with Do it / Not now, the two memory editors, the hand-off switch and depth) are new components in the existing styles. TK's files only got the mount points. Mail triggers still have no screen in Studio: set them through `createRoutine` with a `mail` schedule.
 
 ## Key Features
 
