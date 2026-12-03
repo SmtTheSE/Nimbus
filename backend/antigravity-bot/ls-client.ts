@@ -301,6 +301,14 @@ export class AntigravityLsClient {
   getUserStatus(): Promise<LsJson> {
     return this.call(LS_SVC, 'GetUserStatus', {}, { timeoutMs: 5000 });
   }
+
+  /**
+   * Plan pools (5-hour and weekly remaining fraction per model group).
+   * A local read: it does not spend a model call. GetUserStatus is the fallback when this 503s.
+   */
+  retrieveUserQuotaSummary(): Promise<LsJson> {
+    return this.call(LS_SVC, 'RetrieveUserQuotaSummary', {}, { timeoutMs: 5000 });
+  }
 }
 
 /**

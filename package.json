@@ -1,6 +1,6 @@
 {
   "name": "nimbus-orchestrator",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "MIT",
   "description": "Open-source Antigravity-compatible macOS & Windows Whole-Control MCP, Workspace-Free Project Threads IDE, Multi-Agent Orchestrator & Floating Cloud Mascot",
   "keywords": [
@@ -33,7 +33,7 @@
     "test:dist": "node scripts/test-dist.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "agbot": "node scripts/agbot.ts",
-    "test:bot": "node --test tests/*.test.ts",
+    "test:bot": "node --test tests/*.test.ts tests/*.test.mjs",
     "test": "npm run test:bot && npm run test:mcp",
     "runner": "node scripts/nimbus-runner.ts",
     "approval-gate": "npm run build:node --silent && node dist-node/scripts/approval-gate.js",

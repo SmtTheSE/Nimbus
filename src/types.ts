@@ -1,4 +1,5 @@
 import type { Schedule } from '../shared/schedule.ts';
+import type { PlanUsage } from '../shared/plan-usage.ts';
 export type SafetyMode = 'smart' | 'auto' | 'strict';
 export type ProviderId =
   | 'cli-agy'
@@ -189,6 +190,7 @@ export interface AntigravityBotStatus {
   address?: string;
   lsVersion?: string | null;
   account?: Record<string, string | number | boolean> | null;
+  planUsage?: PlanUsage | null;
   sessions: number;
   watching: number;
   usageToday: { input: number; output: number; cacheRead: number; turns: number };
@@ -315,6 +317,10 @@ export interface McpServerStatus {
   error?: string | null;
   toolCount: number;
   tools: McpToolInfo[];
+  /** The server refused for lack of a sign-in. */
+  needsSignIn?: boolean;
+  /** What Nimbus sends: a pasted token, a browser sign-in, or nothing. */
+  signIn?: 'token' | 'oauth' | null;
 }
 
 export interface PendingApproval {
@@ -346,6 +352,21 @@ export interface AntigravityIntegration {
   logo?: string;
 }
 
+/** One Antigravity MCP server, connected or not. No launch command or secrets. */
+export interface AntigravityMcpOption {
+  id: string;
+  name: string;
+  pluginId: string | null;
+  serverName: string | null;
+  category: string;
+  transport: 'stdio' | 'http' | null;
+  connected: boolean;
+  installed: boolean;
+  manageable: boolean;
+  /** The plugin is on, and this HTTP server still has no saved sign-in. */
+  needsSignIn?: boolean;
+}
+
 export interface AntigravityStatus {
   agyInstalled: boolean;
   agyPath: string | null;
@@ -358,6 +379,7 @@ export interface AntigravityStatus {
   mcpRegistered: boolean;
   existingServers: string[];
   integrations?: AntigravityIntegration[];
+  mcpOptions?: AntigravityMcpOption[];
   builtinMcpPath: string;
   ready: boolean;
 }
@@ -552,6 +574,9 @@ export interface NimbusBridge {
   removeMcpServer: (serverId: string) => Promise<McpSnapshot>;
   toggleMcpServer: (serverId: string, enabled: boolean) => Promise<McpSnapshot>;
   reconnectMcpServer: (serverId: string) => Promise<McpSnapshot>;
+  signInMcpServer: (serverId: string) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
+  setMcpServerToken: (serverId: string, token: string) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
+  signOutMcpServer: (serverId: string) => Promise<McpSnapshot>;
   callMcpTool: (
     serverId: string,
     toolName: string,
@@ -561,6 +586,7 @@ export interface NimbusBridge {
   resolveApproval: (approvalId: string, decision: 'allow' | 'allow_session' | 'deny') => Promise<boolean>;
   getAntigravityStatus: () => Promise<AntigravityStatus>;
   registerInAntigravity: () => Promise<{ ok: boolean; configPath: string; status: AntigravityStatus }>;
+  setAntigravityMcp: (id: string, connected: boolean) => Promise<{ ok: boolean; error?: string; status: AntigravityStatus; snapshot: McpSnapshot }>;
   launchAntigravity: () => Promise<{ ok: boolean }>;
   getApprovalRules: () => Promise<AntigravityApprovalRules>;
   setApprovalRules: (rules: Partial<Pick<AntigravityApprovalRules, 'allow' | 'ask' | 'deny'>>) => Promise<AntigravityApprovalRules>;

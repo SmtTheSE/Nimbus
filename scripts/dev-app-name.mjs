@@ -5,6 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { installBundleIcon } from './mac-icon.mjs';
 
 if (process.platform !== 'darwin') process.exit(0);
 
@@ -29,12 +30,19 @@ try {
   for (const key of ['CFBundleName', 'CFBundleDisplayName']) {
     if (get(key) !== 'Nimbus') buddy(get(key) === null ? `Add ${key} string Nimbus` : `Set ${key} Nimbus`);
   }
+  // Launchpad and the app switcher use this file. The Dock icon is set separately while the app runs.
+  const root = path.resolve(import.meta.dirname, '..');
+  const png = ['build/icon.png', 'assets/icon.png'].map((p) => path.join(root, p)).find((p) => existsSync(p));
+  if (png && installBundleIcon(to, png) && get('CFBundleIconFile') !== 'Nimbus') {
+    buddy(get('CFBundleIconFile') === null ? 'Add CFBundleIconFile string Nimbus' : 'Set CFBundleIconFile Nimbus');
+  }
   // Editing Info.plist breaks the bundle's ad-hoc signature; sign it again so macOS still runs it.
   try { execFileSync('codesign', ['--verify', '--deep', to], { stdio: 'ignore' }); }
   catch { execFileSync('codesign', ['--force', '--deep', '--sign', '-', to], { stdio: 'ignore' }); }
-  // Tell Launch Services about the renamed bundle so the new name shows on the next launch.
+  // Do not register this bundle. It is the process the ~/Applications launcher starts.
+  // Registering it lists a second Nimbus in Launchpad and Spotlight.
   const lsregister = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
-  try { execFileSync(lsregister, ['-f', to]); } catch { /* best effort */ }
+  try { execFileSync(lsregister, ['-u', to], { stdio: 'ignore' }); } catch { /* best effort */ }
   console.log('Dev Electron app is Nimbus.app.');
 } catch (err) {
   // Never block npm install over a cosmetic name.

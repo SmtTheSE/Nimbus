@@ -84,6 +84,10 @@ export interface FakeOptions {
   hook?: (payload: HookPayload) => Promise<HookVerdict>;
   /** Awaited before GetConversation answers, so a test can let the run move on between two reads. */
   beforeRunState?: (conv: FakeConversation) => Promise<void>;
+  /** RetrieveUserQuotaSummary body. 'fail' answers 503 so the bot falls back to GetUserStatus. */
+  quotaSummary?: unknown;
+  /** Replaces the default GetUserStatus body when a test needs quota fractions. */
+  userStatus?: unknown;
 }
 
 /** A step held as WAITING until HandleCascadeUserInteraction answers it. */
@@ -348,7 +352,10 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 }: Fake
           return send(200, {});
         }
         case 'GetUserStatus':
-          return send(200, { userStatus: { name: 'Test User', planName: 'Pro' } });
+          return send(200, options.userStatus ?? { userStatus: { name: 'Test User', planName: 'Pro' } });
+        case 'RetrieveUserQuotaSummary':
+          if (options.quotaSummary === 'fail') return send(503, { error: 'unavailable' });
+          return send(200, options.quotaSummary ?? { response: { groups: [] } });
         default:
           return send(404, { error: `unknown method ${method}` });
       }

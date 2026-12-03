@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, Copy, Download, Lock, Mic, Plus, RotateCcw, Search, X } from 'lucide-react';
 import type { MascotMood } from '../types';
+import { releaseTagLabel } from '../../shared/voice.ts';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
 
@@ -12,7 +13,8 @@ import { DraggableMascot } from './DraggableMascot';
 
 const REPO_URL = 'https://github.com/SmtTheSE/Nimbus';
 const RELEASES_URL = 'https://github.com/SmtTheSE/Nimbus/releases/latest';
-// Stable file names (electron-builder artifactName) so these always point at the newest release.
+const LATEST_API = 'https://api.github.com/repos/SmtTheSE/Nimbus/releases/latest';
+// Stable file names on /releases/latest/download, so a cached page still installs the newest build.
 const DOWNLOAD_BASE = 'https://github.com/SmtTheSE/Nimbus/releases/latest/download';
 const DOWNLOADS = {
   macArm: `${DOWNLOAD_BASE}/Nimbus-mac-arm64.dmg`,
@@ -59,12 +61,12 @@ const BOTS: Bot[] = [
     preview: 'Cleared 41 emails and drafted 3 replies…',
     time: 'Today 8:30 AM',
     thread: [
-      { from: 'bot', text: 'Morning! I went through your inbox: 41 newsletters archived, 3 replies drafted. Maya moved the design review to 3:00 PM and left comments on the Q4 launch doc.' },
+      { from: 'bot', text: 'Morning. Went through your inbox: 41 newsletters archived, 3 replies drafted. Maya moved the design review to 3:00 and left comments on the Q4 launch doc.' },
       { from: 'you', text: 'nice. can you send Alex the updated pricing PDF?' },
-      { from: 'bot', text: 'Done on my side: I exported q4-pricing.xlsx to a one-page PDF and wrote the email. It goes to someone outside your team, so it is waiting for you.' },
+      { from: 'bot', text: "On it. Exported q4-pricing.xlsx to a one-page PDF and wrote the email. It goes outside your team, so it's waiting on you." },
     ],
     approval: { title: 'Email to alex@acme.com', detail: 'Updated Q4 pricing · q4-pricing.pdf attached', action: 'Send it' },
-    working: 'Watching for replies',
+    working: 'On it',
   },
   {
     id: 'docs',
@@ -76,9 +78,9 @@ const BOTS: Bot[] = [
     time: 'Today 10:12 AM',
     thread: [
       { from: 'you', text: 'turn my notes from this week into a launch brief for the team' },
-      { from: 'bot', text: 'I read your notes in Docs plus the launch thread in Gmail and wrote a two-page brief: goals, timeline, owners and open risks. Two dates in the notes disagreed; I used the later one and flagged it.' },
+      { from: 'bot', text: 'Got it. Read your notes plus the launch thread and wrote a two-page brief: goals, timeline, owners, open risks. Two dates disagreed, so I used the later one and flagged it.' },
     ],
-    working: 'Formatting the timeline table',
+    working: 'Got it',
   },
   {
     id: 'files',
@@ -90,9 +92,9 @@ const BOTS: Bot[] = [
     time: 'Yesterday',
     thread: [
       { from: 'you', text: 'my downloads folder is a mess' },
-      { from: 'bot', text: 'Sorted 214 files into Invoices, Screenshots, Installers and Docs. 12 installers were older than 90 days; I moved them to the Trash instead of deleting them, so you can still get them back.' },
+      { from: 'bot', text: "Yes, on it. Sorted 214 files into Invoices, Screenshots, Installers and Docs. 12 installers were older than 90 days, so they went to the Trash. You can still get them back." },
     ],
-    working: 'All done',
+    working: "Yes, on it",
   },
   {
     id: 'desk',
@@ -104,9 +106,9 @@ const BOTS: Bot[] = [
     time: 'Mon',
     thread: [
       { from: 'you', text: 'set me up for writing' },
-      { from: 'bot', text: 'Chrome is on the left half, Notes on the right, and notifications are muted for an hour.' },
+      { from: 'bot', text: "I'm in. Chrome on the left, Notes on the right, notifications muted for an hour." },
     ],
-    working: 'Ready',
+    working: "I'm in",
   },
   {
     id: 'research',
@@ -118,9 +120,9 @@ const BOTS: Bot[] = [
     time: 'Mon',
     thread: [
       { from: 'you', text: 'find three venues for a 20 person offsite in May, under $8k' },
-      { from: 'bot', text: 'Shortlisted three of six, with prices, dates and what is included in a Google Sheet. The cheapest one has no projector; I noted it.' },
+      { from: 'bot', text: 'Got it. Three venues under $8k, in a Sheet with prices and what is included. The cheapest one has no projector. Noted.' },
     ],
-    working: 'Checking May availability',
+    working: 'On it',
   },
 ];
 
@@ -536,8 +538,28 @@ const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isM
 
 /* ------------------------------------------------------------------ page ---------------------------------------------------------------- */
 
+/** Live label for whatever GitHub currently marks latest. Links themselves stay on /releases/latest. */
+function useLatestReleaseTag(): string | null {
+  const [tag, setTag] = useState<string | null>(null);
+  useEffect(() => {
+    let cancel = false;
+    fetch(LATEST_API, { headers: { Accept: 'application/vnd.github+json' } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { tag_name?: unknown } | null) => {
+        const label = releaseTagLabel(json?.tag_name);
+        if (!cancel && label) setTag(label);
+      })
+      .catch(() => {});
+    return () => {
+      cancel = true;
+    };
+  }, []);
+  return tag;
+}
+
 export const WebInstallPage: React.FC = () => {
   const [os, setOs] = useState<OsTarget>(detectInitialOs);
+  const latestTag = useLatestReleaseTag();
   const [botIdx, setBotIdx] = useState(0);
   const [approved, setApproved] = useState<null | 'sent' | 'review'>(null);
   const [copied, setCopied] = useState(false);
@@ -660,6 +682,8 @@ export const WebInstallPage: React.FC = () => {
                 <button type="button" onClick={() => setOs(isMac ? 'win' : 'mac')} className="cursor-pointer underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
                   {isMac ? 'Windows' : 'macOS'}
                 </button>
+                {' · '}
+                {latestTag ? latestTag : 'latest release'}
               </div>
             </div>
             <p className="text-[19px] leading-[1.55] text-zinc-500 lg:pt-3">
@@ -895,10 +919,10 @@ export const WebInstallPage: React.FC = () => {
             </DraggableMascot>
             <h2 className="mt-3 text-[40px] font-medium tracking-[-0.03em] sm:text-[60px]">Say hi to Nimbus.</h2>
             <p className="mt-3 max-w-[540px] text-[16px] text-zinc-600">
-              A small cloud that does your chores. Version 1.0 is out now for macOS and Windows, free and open source.
+              A small cloud that does your chores. {latestTag ? `${latestTag} is out now` : 'The latest build is out now'} for macOS and Windows, free and open source.
             </p>
             <a href="#download" className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-[14px] font-medium shadow-sm transition hover:bg-zinc-50">
-              <Download className="h-4 w-4" /> Get version 1.0
+              <Download className="h-4 w-4" /> Get {latestTag ?? 'the latest'}
             </a>
           </div>
         </section>
@@ -1201,9 +1225,9 @@ export const WebInstallPage: React.FC = () => {
 
           <div className="mt-12 grid grid-cols-1 gap-4 sm:grid-cols-3">
             {[
-              { name: 'macOS · Apple Silicon', meta: 'M1 and later · macOS 11+', href: DOWNLOADS.macArm, primary: isMac },
-              { name: 'macOS · Intel', meta: 'Intel Macs · macOS 11+', href: DOWNLOADS.macIntel, primary: false },
-              { name: 'Windows', meta: 'Windows 10 and 11 · 64-bit', href: DOWNLOADS.win, primary: !isMac },
+              { name: 'macOS · Apple Silicon', meta: `M1 and later · macOS 11+ · ${latestTag ?? 'latest'}`, href: DOWNLOADS.macArm, primary: isMac },
+              { name: 'macOS · Intel', meta: `Intel Macs · macOS 11+ · ${latestTag ?? 'latest'}`, href: DOWNLOADS.macIntel, primary: false },
+              { name: 'Windows', meta: `Windows 10 and 11 · 64-bit · ${latestTag ?? 'latest'}`, href: DOWNLOADS.win, primary: !isMac },
             ].map((d) => (
               <a
                 key={d.name}
@@ -1221,7 +1245,7 @@ export const WebInstallPage: React.FC = () => {
             ))}
           </div>
           <p className="mt-5 text-[13px] leading-relaxed text-zinc-500">
-            Not yet notarized: on macOS, right-click Nimbus and choose Open the first time; on Windows, choose More info, then Run anyway. Checksums are on
+            These buttons always install the latest release{latestTag ? ` (${latestTag})` : ''}. Not yet notarized: on macOS, right-click Nimbus and choose Open the first time; on Windows, choose More info, then Run anyway. Checksums are on
             the{' '}
             <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
               release page

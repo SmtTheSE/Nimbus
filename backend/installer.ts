@@ -3,7 +3,6 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createCloudTrayPngBuffer } from '../electron/tray-icon.ts';
 import { isPackagedApp, projectRoot } from '../shared/paths.ts';
 
 const execFileAsync = promisify(execFile);
@@ -60,6 +59,16 @@ async function exists(p: string): Promise<boolean> {
   }
 }
 
+async function appVersion(): Promise<string> {
+  try {
+    const raw = await fs.readFile(path.join(APP_ROOT, 'package.json'), 'utf8');
+    const version = JSON.parse(raw).version;
+    return typeof version === 'string' && version.trim() ? version.trim() : '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
+}
+
 export async function getInstallStatus(): Promise<InstallStatus> {
   const targets = getInstallTargets();
   const [appInstalled, cliInstalled] = await Promise.all([
@@ -81,6 +90,7 @@ export async function getInstallStatus(): Promise<InstallStatus> {
  */
 export async function installNativeApp(): Promise<InstallResult> {
   const targets = getInstallTargets();
+  const version = await appVersion();
   if (isPackagedApp()) {
     return { ok: true, ...(await getInstallStatus()), message: 'Nimbus is already installed.' };
   }
@@ -110,22 +120,34 @@ export async function installNativeApp(): Promise<InstallResult> {
   <key>CFBundleIdentifier</key>
   <string>com.nimbus.orchestrator</string>
   <key>CFBundleVersion</key>
-  <string>1.0.0</string>
+  <string>${version}</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0.0</string>
+  <string>${version}</string>
   <key>CFBundleExecutable</key>
   <string>Nimbus</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleIconFile</key>
-  <string>AppIcon</string>
+  <string>Nimbus</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>
 </plist>
 `;
     await fs.writeFile(path.join(contentsDir, 'Info.plist'), plist, 'utf8');
-    await fs.writeFile(path.join(resDir, 'AppIcon.png'), createCloudTrayPngBuffer());
+    // A 32px tray PNG is what Launchpad was showing. The bundle icon has to be the same mascot as the Dock.
+    const iconPng = (await Promise.all(
+      ['build/icon.png', 'assets/icon.png'].map(async (name) => {
+        const file = path.join(APP_ROOT, name);
+        return (await exists(file)) ? file : '';
+      }),
+    )).find(Boolean);
+    if (iconPng) {
+      await execFileAsync(process.execPath, [path.join(APP_ROOT, 'scripts', 'mac-icon.mjs'), iconPng, appBundle]);
+    }
+    await fs.rm(path.join(resDir, 'AppIcon.png'), { force: true });
 
     // Launcher script inside Nimbus.app/Contents/MacOS/Nimbus
     const launcher = `#!/bin/zsh
@@ -149,7 +171,7 @@ nohup "${electronBin}" "${APP_ROOT}" "$@" >/dev/null 2>&1 &
     return {
       ok: true,
       ...(await getInstallStatus()),
-      message: `Installed Nimbus.app in ~/Applications and CLI at ~/.local/bin/nimbus`,
+      message: 'Installed Nimbus in Applications. Spotlight and Launchpad list it as Nimbus.',
     };
   }
 
@@ -158,16 +180,33 @@ nohup "${electronBin}" "${APP_ROOT}" "$@" >/dev/null 2>&1 &
     const desktopPath = path.join(os.homedir(), 'Desktop', 'Nimbus.lnk');
     const escapePS = (s: unknown): string => String(s).replace(/'/g, "''");
 
+    const iconPath = path.join(APP_ROOT, 'build', 'icon.ico');
+    const uninstallKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Nimbus';
     const ps = `
       $wsh = New-Object -ComObject WScript.Shell
+      $icon = '${escapePS(iconPath)}'
       foreach ($lnkPath in @('${escapePS(startMenuPath)}', '${escapePS(desktopPath)}')) {
+        $dir = Split-Path $lnkPath
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
         $s = $wsh.CreateShortcut($lnkPath)
         $s.TargetPath = '${escapePS(electronBin)}'
         $s.Arguments = '"${escapePS(APP_ROOT)}"'
         $s.WorkingDirectory = '${escapePS(APP_ROOT)}'
-        $s.Description = 'Nimbus Cloud Mascot & OS Control MCP'
+        $s.Description = 'Nimbus'
+        if (Test-Path $icon) { $s.IconLocation = "$icon,0" }
         $s.Save()
       }
+      $k = '${uninstallKey}'
+      New-Item -Force -Path $k | Out-Null
+      Set-ItemProperty -Path $k -Name DisplayName -Value 'Nimbus'
+      Set-ItemProperty -Path $k -Name DisplayVersion -Value '${escapePS(version)}'
+      Set-ItemProperty -Path $k -Name Publisher -Value 'Nimbus contributors'
+      Set-ItemProperty -Path $k -Name InstallLocation -Value '${escapePS(APP_ROOT)}'
+      if (Test-Path $icon) { Set-ItemProperty -Path $k -Name DisplayIcon -Value $icon }
+      Set-ItemProperty -Path $k -Name NoModify -Type DWord -Value 1
+      Set-ItemProperty -Path $k -Name NoRepair -Type DWord -Value 1
+      $remove = "Remove-Item -Force -ErrorAction SilentlyContinue '${escapePS(startMenuPath)}','${escapePS(desktopPath)}','${escapePS(targets.cliPath)}'; Remove-Item -Force -Recurse -ErrorAction SilentlyContinue '${uninstallKey}'"
+      Set-ItemProperty -Path $k -Name UninstallString -Value ('powershell.exe -NoProfile -NonInteractive -Command "' + $remove + '"')
     `;
     await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true });
 
@@ -177,7 +216,7 @@ nohup "${electronBin}" "${APP_ROOT}" "$@" >/dev/null 2>&1 &
     return {
       ok: true,
       ...(await getInstallStatus()),
-      message: 'Installed Nimbus Start Menu & Desktop shortcuts and CLI launcher.',
+      message: 'Installed Nimbus in the Start menu, on the Desktop, and in Installed apps.',
     };
   }
 

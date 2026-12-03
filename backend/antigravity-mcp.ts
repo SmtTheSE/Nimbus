@@ -1,0 +1,626 @@
+/**
+ * Antigravity's MCP catalog, read from the machine Antigravity already uses.
+ *
+ * A server is connected when its plugin is enabled (config.json wins, otherwise
+ * the plugin's own `disabled` flag, otherwise discovered plugins are on) or
+ * when it is listed in the global mcp_config.json. Nimbus can turn a plugin
+ * server on itself: install the catalog archive if it is not on disk yet,
+ * record `enabled`, and hand the server spec to the MCP hub.
+ *
+ * Archive downloads stay on https://*.gstatic.com, the host Antigravity's
+ * marketplace uses, and the sha256 in that marketplace entry has to match.
+ */
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const execFileAsync = promisify(execFile);
+
+const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
+const ARCHIVE_BYTES_MAX = 100 * 1024 * 1024;
+
+export interface AntigravityMcpRoots {
+  /** `~/.gemini/config` — config.json, mcp_config.json, plugins/. */
+  configDir: string;
+  /** `~/.gemini/antigravity/cache/marketplaces` — one marketplace.json per dir. */
+  marketplaceDir: string;
+  /** `~/.gemini/antigravity/plugin_data`. Plugin servers read this as PLUGIN_DATA. */
+  pluginDataDir?: string;
+  /**
+   * Replacement for the `agy-node` command. A string is that binary.
+   * `null` skips the Antigravity app search and uses `node`.
+   */
+  agyNodePath?: string | null;
+}
+
+/** One MCP server a person can see, connected or not. No launch command or secrets. */
+export interface AntigravityMcpOption {
+  id: string;
+  name: string;
+  pluginId: string | null;
+  serverName: string | null;
+  category: string;
+  transport: 'stdio' | 'http' | null;
+  connected: boolean;
+  installed: boolean;
+  /** The built-in OS server stays on the Sync button. */
+  manageable: boolean;
+  /** The plugin is on, and this HTTP server still has no saved sign-in. */
+  needsSignIn?: boolean;
+}
+
+/** What the Nimbus hub needs to open a server Antigravity already described. */
+export interface AntigravityHubSpec {
+  id: string;
+  name: string;
+  transport: 'stdio' | 'http';
+  command: string;
+  args: string[];
+  url: string;
+  headers: Record<string, string>;
+  env: Record<string, string>;
+  /** Plugin directory. Stdio servers resolve relative sidecar paths from here. */
+  cwd: string;
+  enabled: boolean;
+  description: string;
+}
+
+interface PluginManifest {
+  name?: string;
+  displayName?: string;
+  disabled?: boolean;
+  category?: string;
+  version?: string;
+}
+
+interface PluginConfigEntry {
+  enabled?: boolean;
+  installedFrom?: { id?: string; marketplace?: string; version?: string };
+  [key: string]: unknown;
+}
+
+interface RawMcpServer {
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  serverUrl?: string;
+  httpUrl?: string;
+  headers?: Record<string, string>;
+}
+
+interface MarketplacePlugin {
+  name?: string;
+  displayName?: string;
+  version?: string;
+  description?: string;
+  mcpServers?: string;
+  source?: { type?: string; url?: string; sha256?: string };
+}
+
+interface CatalogEntry {
+  marketplace: string;
+  plugin: MarketplacePlugin;
+}
+
+export function defaultAntigravityMcpRoots(): AntigravityMcpRoots {
+  const home = os.homedir();
+  return {
+    configDir: path.join(home, '.gemini', 'config'),
+    marketplaceDir: path.join(home, '.gemini', 'antigravity', 'cache', 'marketplaces'),
+    pluginDataDir: path.join(home, '.gemini', 'antigravity', 'plugin_data'),
+  };
+}
+
+/** Where `agy-node` lives. Antigravity runs that name as its own Electron binary with ELECTRON_RUN_AS_NODE. */
+export function agyNodeCandidates(platform: NodeJS.Platform = process.platform, home = os.homedir(), env: NodeJS.ProcessEnv = process.env): string[] {
+  // Each platform's paths use that platform's separators, whatever machine this runs on (tests run all three).
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const helper = p.join('Contents', 'Frameworks', 'Antigravity Helper.app', 'Contents', 'MacOS', 'Antigravity Helper');
+  if (platform === 'darwin') {
+    return [
+      p.join('/Applications/Antigravity.app', helper),
+      p.join('/Applications/Antigravity IDE.app', helper),
+      p.join(home, 'Applications', 'Antigravity.app', helper),
+      p.join(home, 'Applications', 'Antigravity IDE.app', helper),
+    ];
+  }
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || p.join(home, 'AppData', 'Local');
+    return [
+      p.join(local, 'Programs', 'Antigravity', 'Antigravity.exe'),
+      p.join(local, 'Programs', 'Antigravity IDE', 'Antigravity.exe'),
+    ];
+  }
+  return [
+    p.join(home, '.local', 'share', 'antigravity', 'antigravity'),
+    '/usr/bin/antigravity',
+  ];
+}
+
+/** The Nimbus Hub bridge's name in Antigravity's MCP config. Never opened by the hub itself. */
+export const NIMBUS_HUB_MCP_NAME = 'nimbus-hub';
+/** Servers Nimbus writes into Antigravity's config for itself. */
+export const NIMBUS_OWN_MCP_NAMES = new Set(['nimbus-os-control', NIMBUS_HUB_MCP_NAME]);
+
+const SIGN_IN_SUPABASE = 'Supabase needs a sign-in. Click Sign in to log in with your browser, or paste a personal access token.';
+const SIGN_IN_POSTMAN = 'Postman needs a sign-in. Click Sign in to log in with your browser, or paste a Postman API key.';
+const signInGeneric = (name = 'This server') => `${name} needs a sign-in. Click Sign in to log in with your browser, or paste a token.`;
+const AUTH_HEADER = /^(authorization|x-api-key|api-key)$/i;
+
+/**
+ * Headers for one HTTP connect. A saved Authorization header is passed through.
+ * Supabase and Postman have no token in the plugin config; use the matching
+ * environment variable when it is set, and otherwise report the gap.
+ * Does not log header values.
+ */
+export function httpAuthForConnect(
+  url: string,
+  headers: Record<string, string> | undefined,
+  env: Record<string, string | undefined> = process.env,
+): { headers: Record<string, string>; blocked: string | null } {
+  const next = { ...(headers || {}) };
+  const hasCredential = Object.entries(next).some(([key, value]) => AUTH_HEADER.test(key) && value.trim().length > 0);
+  if (hasCredential) return { headers: next, blocked: null };
+  let host = '';
+  try {
+    host = new URL(url).hostname.toLowerCase();
+  } catch {
+    return { headers: next, blocked: null };
+  }
+  if (host === 'mcp.supabase.com') {
+    const token = env.SUPABASE_ACCESS_TOKEN?.trim();
+    if (token) return { headers: { ...next, Authorization: `Bearer ${token}` }, blocked: null };
+    return { headers: next, blocked: SIGN_IN_SUPABASE };
+  }
+  if (host === 'mcp.postman.com') {
+    const key = env.POSTMAN_API_KEY?.trim();
+    if (key) return { headers: { ...next, Authorization: `Bearer ${key}` }, blocked: null };
+    return { headers: next, blocked: SIGN_IN_POSTMAN };
+  }
+  return { headers: next, blocked: null };
+}
+
+/** A 401 from a remote server, however the SDK words it. */
+export function isUnauthorizedMessage(message: string): boolean {
+  return /\b401\b|unauthori[sz]ed|no access token provided|api key required|needs a sign-in|invalid[_ ]token/i.test(message);
+}
+
+/** Turn the two remote sign-in failures into the same sentence the preflight uses. */
+export function explainMcpConnectError(message: string, serverName?: string): string {
+  if (/no access token provided/i.test(message)) return SIGN_IN_SUPABASE;
+  if (/api key required/i.test(message)) return SIGN_IN_POSTMAN;
+  if (isUnauthorizedMessage(message)) return signInGeneric(serverName);
+  return message;
+}
+
+/** config.json wins. Otherwise a plugin that ships `disabled: true` stays off. Discovered plugins default on. */
+export function pluginIsEnabled(entry: PluginConfigEntry | undefined, manifest: PluginManifest | null): boolean {
+  if (entry && typeof entry.enabled === 'boolean') return entry.enabled;
+  if (manifest?.disabled === true) return false;
+  return true;
+}
+
+export function unsafeArchivePath(name: string): boolean {
+  const normalized = name.replace(/\\/g, '/');
+  if (normalized.startsWith('/') || normalized.includes('\0')) return true;
+  return normalized.split('/').some((part) => part === '..');
+}
+
+export function agyHubId(scope: string, serverName: string): string {
+  const slug = `${scope}__${serverName}`.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return `agy-${slug}`.slice(0, 72);
+}
+
+export function mcpOptionId(kind: 'global' | 'plugin', name: string, server?: string): string {
+  if (kind === 'global') return `global/${encodeURIComponent(name)}`;
+  return server
+    ? `plugin/${encodeURIComponent(name)}/${encodeURIComponent(server)}`
+    : `plugin/${encodeURIComponent(name)}`;
+}
+
+export async function discoverAntigravityMcpOptions(roots: AntigravityMcpRoots = defaultAntigravityMcpRoots()): Promise<AntigravityMcpOption[]> {
+  const specs = await loadConnectedAndCatalog(roots);
+  return specs.options;
+}
+
+export async function antigravityHubSpecs(roots: AntigravityMcpRoots = defaultAntigravityMcpRoots()): Promise<AntigravityHubSpec[]> {
+  const { specs } = await loadConnectedAndCatalog(roots);
+  return specs;
+}
+
+export async function setAntigravityMcpConnected(
+  id: string,
+  connected: boolean,
+  roots: AntigravityMcpRoots = defaultAntigravityMcpRoots(),
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const parsed = parseOptionId(id);
+  if (!parsed || parsed.kind === 'global') {
+    return { ok: false, error: 'That server is part of the global MCP config. Plugin servers connect from here.' };
+  }
+  if (!ID_RE.test(parsed.pluginId)) return { ok: false, error: 'Unknown plugin.' };
+
+  if (connected && !(await exists(pluginDir(roots, parsed.pluginId)))) {
+    const entry = await findCatalogEntry(roots, parsed.pluginId);
+    if (!entry) return { ok: false, error: 'Antigravity does not list that plugin.' };
+    if (typeof entry.plugin.mcpServers !== 'string' || !entry.plugin.mcpServers) {
+      return { ok: false, error: 'That plugin does not ship an MCP server.' };
+    }
+    try {
+      await installCatalogPlugin(roots, entry);
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Could not install that plugin.' };
+    }
+  }
+
+  if (!(await exists(pluginDir(roots, parsed.pluginId)))) {
+    return { ok: false, error: 'That plugin is not installed.' };
+  }
+
+  await writePluginEnabled(roots, parsed.pluginId, connected);
+  return { ok: true };
+}
+
+async function loadConnectedAndCatalog(roots: AntigravityMcpRoots): Promise<{ options: AntigravityMcpOption[]; specs: AntigravityHubSpec[] }> {
+  const config = await readJson(path.join(roots.configDir, 'config.json'));
+  const pluginConfig = (config?.plugins && typeof config.plugins === 'object' ? config.plugins : {}) as Record<string, PluginConfigEntry>;
+  const options: AntigravityMcpOption[] = [];
+  const specs: AntigravityHubSpec[] = [];
+  const seenPlugins = new Set<string>();
+  const listedPlugins = new Set<string>();
+
+  const pluginRoot = path.join(roots.configDir, 'plugins');
+  const dirs = await fs.readdir(pluginRoot, { withFileTypes: true }).catch(() => []);
+  for (const dir of dirs) {
+    if (!dir.isDirectory() || dir.name.startsWith('.') || !ID_RE.test(dir.name)) continue;
+    const pluginId = dir.name;
+    const manifest = await readJson<PluginManifest>(path.join(pluginRoot, pluginId, 'plugin.json'));
+    const enabled = pluginIsEnabled(pluginConfig[pluginId], manifest);
+    const servers = await readMcpServers(path.join(pluginRoot, pluginId));
+    if (!servers.length) continue;
+    seenPlugins.add(pluginId);
+    const display = manifest?.displayName || manifest?.name || labelFromId(pluginId);
+    const category = manifest?.category || 'MCP';
+    for (const [serverName, raw] of servers) {
+      const transport = serverTransport(raw);
+      const needsSignIn = transport === 'http' && Boolean(httpAuthForConnect(serverUrl(raw), stringMap(raw.headers), {}).blocked);
+      options.push({
+        id: mcpOptionId('plugin', pluginId, serverName),
+        name: servers.length === 1 ? display : `${display} · ${serverName}`,
+        pluginId,
+        serverName,
+        category,
+        transport,
+        connected: enabled,
+        installed: true,
+        manageable: true,
+        ...(needsSignIn ? { needsSignIn: true } : {}),
+      });
+      if (enabled && transport) {
+        specs.push(await toSpec(
+          agyHubId(pluginId, serverName),
+          servers.length === 1 ? display : `${display} · ${serverName}`,
+          raw,
+          transport,
+          `Antigravity plugin ${display}`,
+          { roots, pluginId },
+        ));
+      }
+    }
+  }
+
+  for (const entry of await readCatalog(roots)) {
+    const pluginId = entry.plugin.name || '';
+    if (!ID_RE.test(pluginId) || typeof entry.plugin.mcpServers !== 'string' || !entry.plugin.mcpServers) continue;
+    if (seenPlugins.has(pluginId) || listedPlugins.has(pluginId)) continue;
+    listedPlugins.add(pluginId);
+    const installed = await exists(pluginDir(roots, pluginId));
+    const manifest = installed ? await readJson<PluginManifest>(path.join(pluginDir(roots, pluginId), 'plugin.json')) : null;
+    const enabled = installed && pluginIsEnabled(pluginConfig[pluginId], manifest);
+    options.push({
+      id: mcpOptionId('plugin', pluginId),
+      name: entry.plugin.displayName || labelFromId(pluginId),
+      pluginId,
+      serverName: null,
+      category: 'MCP',
+      transport: null,
+      connected: enabled,
+      installed,
+      manageable: true,
+    });
+  }
+
+  const globalFile = path.join(roots.configDir, 'mcp_config.json');
+  for (const [serverName, raw] of await readServerMap(globalFile)) {
+    const builtin = NIMBUS_OWN_MCP_NAMES.has(serverName);
+    const transport = serverTransport(raw);
+    const needsSignIn = transport === 'http' && Boolean(httpAuthForConnect(serverUrl(raw), stringMap(raw.headers), {}).blocked);
+    options.push({
+      id: mcpOptionId('global', serverName),
+      name: serverName === NIMBUS_HUB_MCP_NAME ? 'Nimbus Hub (servers added in Nimbus)' : builtin ? 'Nimbus Whole-OS Control' : serverName,
+      pluginId: null,
+      serverName,
+      category: 'Global MCP',
+      transport,
+      connected: true,
+      installed: true,
+      manageable: false,
+      ...(needsSignIn ? { needsSignIn: true } : {}),
+    });
+    if (!builtin && transport) {
+      specs.push(await toSpec(agyHubId('global', serverName), serverName, raw, transport, 'Antigravity global MCP config'));
+    }
+  }
+
+  options.sort((a, b) => Number(b.connected) - Number(a.connected) || a.name.localeCompare(b.name));
+  return { options, specs };
+}
+
+function serverUrl(raw: RawMcpServer): string {
+  return raw.url || raw.serverUrl || raw.httpUrl || '';
+}
+
+/**
+ * Antigravity starts a plugin server with cwd and PLUGIN_ROOT set to the plugin
+ * directory, and PLUGIN_DATA set to plugin_data/<id>. `agy-node` is not on PATH;
+ * it is the Antigravity Helper binary launched as Node.
+ */
+async function toSpec(
+  id: string,
+  name: string,
+  raw: RawMcpServer,
+  transport: 'stdio' | 'http',
+  description: string,
+  plugin?: { roots: AntigravityMcpRoots; pluginId: string },
+): Promise<AntigravityHubSpec> {
+  const args = Array.isArray(raw.args) ? raw.args.filter((arg) => typeof arg === 'string') : [];
+  const spec: AntigravityHubSpec = {
+    id,
+    name,
+    transport,
+    command: raw.command || '',
+    args,
+    url: serverUrl(raw),
+    headers: stringMap(raw.headers),
+    env: stringMap(raw.env),
+    cwd: '',
+    enabled: true,
+    description,
+  };
+  if (transport !== 'stdio' || !plugin) return spec;
+
+  const dir = pluginDir(plugin.roots, plugin.pluginId);
+  const dataDir = path.join(pluginDataRoot(plugin.roots), plugin.pluginId);
+  await fs.mkdir(dataDir, { recursive: true }).catch(() => {});
+  const resolved = await resolveAgyNode(spec.command, plugin.roots);
+  spec.command = resolved.command;
+  spec.cwd = dir;
+  spec.args = await resolvePluginArgs(dir, args);
+  spec.env = {
+    PLUGIN_ROOT: dir,
+    PLUGIN_DATA: dataDir,
+    ...spec.env,
+    ...resolved.env,
+  };
+  return spec;
+}
+
+function pluginDataRoot(roots: AntigravityMcpRoots): string {
+  if (roots.pluginDataDir) return roots.pluginDataDir;
+  const defaults = defaultAntigravityMcpRoots();
+  if (path.resolve(roots.configDir) === path.resolve(defaults.configDir)) return defaults.pluginDataDir || path.join(os.homedir(), '.gemini', 'antigravity', 'plugin_data');
+  return path.join(path.dirname(path.resolve(roots.configDir)), 'plugin_data');
+}
+
+async function resolveAgyNode(command: string, roots: AntigravityMcpRoots): Promise<{ command: string; env: Record<string, string> }> {
+  const base = path.basename(command).toLowerCase();
+  if (base !== 'agy-node' && base !== 'agy-node.exe') return { command, env: {} };
+  if (roots.agyNodePath === null) return { command: 'node', env: {} };
+  if (roots.agyNodePath) return { command: roots.agyNodePath, env: { ELECTRON_RUN_AS_NODE: '1' } };
+  for (const candidate of agyNodeCandidates()) {
+    if (await exists(candidate)) return { command: candidate, env: { ELECTRON_RUN_AS_NODE: '1' } };
+  }
+  return { command: 'node', env: {} };
+}
+
+async function resolvePluginArgs(pluginDirPath: string, args: string[]): Promise<string[]> {
+  const resolved: string[] = [];
+  for (const arg of args) {
+    if (!arg || path.isAbsolute(arg)) {
+      resolved.push(arg);
+      continue;
+    }
+    const abs = path.resolve(pluginDirPath, arg);
+    resolved.push(await exists(abs) ? abs : arg);
+  }
+  return resolved;
+}
+
+function serverTransport(raw: RawMcpServer): 'stdio' | 'http' | null {
+  if (raw.url || raw.serverUrl || raw.httpUrl) return 'http';
+  if (raw.command) return 'stdio';
+  return null;
+}
+
+function stringMap(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object') return {};
+  const out: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof item === 'string') out[key] = item;
+  }
+  return out;
+}
+
+async function readMcpServers(pluginDirPath: string): Promise<[string, RawMcpServer][]> {
+  const candidates = [
+    path.join(pluginDirPath, 'mcp_config.json'),
+    path.join(pluginDirPath, '.antigravity-plugin', 'mcp_config.json'),
+    path.join(pluginDirPath, 'gemini-extension.json'),
+  ];
+  for (const file of candidates) {
+    const servers = await readServerMap(file);
+    if (servers.length) return servers;
+  }
+  return [];
+}
+
+async function readServerMap(file: string): Promise<[string, RawMcpServer][]> {
+  const json = await readJson<{ mcpServers?: Record<string, RawMcpServer | null> }>(file);
+  const map = json?.mcpServers;
+  if (!map || typeof map !== 'object') return [];
+  return Object.entries(map).filter((entry): entry is [string, RawMcpServer] => Boolean(entry[1]) && typeof entry[1] === 'object');
+}
+
+async function readCatalog(roots: AntigravityMcpRoots): Promise<CatalogEntry[]> {
+  const dirs = await fs.readdir(roots.marketplaceDir, { withFileTypes: true }).catch(() => []);
+  const entries: CatalogEntry[] = [];
+  for (const dir of dirs) {
+    if (!dir.isDirectory()) continue;
+    const json = await readJson<{ name?: string; plugins?: MarketplacePlugin[] }>(path.join(roots.marketplaceDir, dir.name, 'marketplace.json'));
+    const marketplace = json?.name || dir.name;
+    for (const plugin of json?.plugins || []) {
+      if (plugin && typeof plugin.name === 'string') entries.push({ marketplace, plugin });
+    }
+  }
+  return entries;
+}
+
+async function findCatalogEntry(roots: AntigravityMcpRoots, pluginId: string): Promise<CatalogEntry | null> {
+  const entries = await readCatalog(roots);
+  return entries.find((entry) => entry.plugin.name === pluginId) || null;
+}
+
+export function allowedPluginArchiveUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' && (url.hostname === 'gstatic.com' || url.hostname.endsWith('.gstatic.com'));
+  } catch {
+    return false;
+  }
+}
+
+async function installCatalogPlugin(roots: AntigravityMcpRoots, entry: CatalogEntry): Promise<void> {
+  const source = entry.plugin.source;
+  const pluginId = entry.plugin.name || '';
+  if (!source || source.type !== 'archive' || !source.url || !source.sha256) {
+    throw new Error('Antigravity did not publish an archive for that plugin.');
+  }
+  if (!allowedPluginArchiveUrl(source.url)) throw new Error('That plugin archive is not on Antigravity\'s download host.');
+  const dest = pluginDir(roots, pluginId);
+  const tmp = path.join(os.tmpdir(), `nimbus-plugin-${crypto.randomBytes(6).toString('hex')}.zip`);
+  try {
+    const res = await fetch(source.url, { redirect: 'manual' });
+    if (res.status >= 300 && res.status < 400) throw new Error('The plugin download redirected.');
+    if (!res.ok) throw new Error(`The plugin download failed (${res.status}).`);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length > ARCHIVE_BYTES_MAX) throw new Error('That plugin archive is too large.');
+    const digest = crypto.createHash('sha256').update(bytes).digest('hex');
+    if (digest !== source.sha256.toLowerCase()) throw new Error('The plugin archive did not match Antigravity\'s checksum.');
+    await fs.writeFile(tmp, bytes);
+    await extractPluginArchive(tmp, dest);
+    if (!(await exists(path.join(dest, 'plugin.json')))) throw new Error('That archive has no plugin.json.');
+    if (!(await readMcpServers(dest)).length) throw new Error('That plugin has no MCP server.');
+    await writePluginEnabled(roots, pluginId, true, {
+      id: `${entry.marketplace}/plugin/${pluginId}`,
+      marketplace: entry.marketplace,
+      version: entry.plugin.version || '',
+    });
+  } catch (err) {
+    await fs.rm(dest, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  } finally {
+    await fs.rm(tmp, { force: true }).catch(() => {});
+  }
+}
+
+/** Extract a plugin zip. Rejects absolute paths and `..` before writing. */
+export async function extractPluginArchive(zipPath: string, destDir: string): Promise<void> {
+  const listed = await execFileAsync('tar', ['-tf', zipPath], { timeout: 20000, maxBuffer: 4 * 1024 * 1024 });
+  const names = listed.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const unsafe = names.find(unsafeArchivePath);
+  if (unsafe) throw new Error('The plugin archive contains an unsafe path.');
+  await fs.rm(destDir, { recursive: true, force: true });
+  await fs.mkdir(destDir, { recursive: true });
+  await execFileAsync('tar', ['-xf', zipPath, '-C', destDir], { timeout: 30000 });
+  await hoistPluginRoot(destDir);
+}
+
+async function hoistPluginRoot(destDir: string): Promise<void> {
+  if (await exists(path.join(destDir, 'plugin.json'))) return;
+  const children = await fs.readdir(destDir, { withFileTypes: true });
+  const dirs = children.filter((child) => child.isDirectory() && !child.name.startsWith('.'));
+  if (dirs.length !== 1) return;
+  const nested = path.join(destDir, dirs[0].name);
+  if (!(await exists(path.join(nested, 'plugin.json')))) return;
+  for (const child of await fs.readdir(nested)) {
+    await fs.rename(path.join(nested, child), path.join(destDir, child));
+  }
+  await fs.rmdir(nested).catch(() => {});
+}
+
+async function writePluginEnabled(
+  roots: AntigravityMcpRoots,
+  pluginId: string,
+  enabled: boolean,
+  installedFrom?: { id: string; marketplace: string; version: string },
+): Promise<void> {
+  const file = path.join(roots.configDir, 'config.json');
+  const json = (await readJson<Record<string, unknown>>(file)) || {};
+  const plugins = (json.plugins && typeof json.plugins === 'object' ? json.plugins : {}) as Record<string, PluginConfigEntry>;
+  const prev = plugins[pluginId] && typeof plugins[pluginId] === 'object' ? plugins[pluginId] : {};
+  plugins[pluginId] = {
+    ...prev,
+    enabled,
+    ...(installedFrom && !prev.installedFrom ? { installedFrom } : {}),
+  };
+  json.plugins = plugins;
+  await fs.mkdir(roots.configDir, { recursive: true });
+  const tmp = path.join(roots.configDir, `.config.json.nimbus-${crypto.randomBytes(4).toString('hex')}`);
+  await fs.writeFile(tmp, JSON.stringify(json, null, 2) + '\n', 'utf8');
+  await fs.rename(tmp, file);
+}
+
+function parseOptionId(id: string): { kind: 'global'; name: string } | { kind: 'plugin'; pluginId: string; serverName: string | null } | null {
+  const parts = id.split('/');
+  if (parts[0] === 'global' && parts.length === 2) return { kind: 'global', name: safeDecode(parts[1]) };
+  if (parts[0] === 'plugin' && (parts.length === 2 || parts.length === 3)) {
+    return { kind: 'plugin', pluginId: safeDecode(parts[1]), serverName: parts.length === 3 ? safeDecode(parts[2]) : null };
+  }
+  return null;
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function pluginDir(roots: AntigravityMcpRoots, pluginId: string): string {
+  return path.join(roots.configDir, 'plugins', pluginId);
+}
+
+function labelFromId(id: string): string {
+  return id.replace(/[-_]+/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await fs.access(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readJson<T = any>(file: string): Promise<T | null> {
+  try {
+    return JSON.parse(await fs.readFile(file, 'utf8')) as T;
+  } catch {
+    return null;
+  }
+}

@@ -26,13 +26,13 @@ Installed apps check the latest release daily and in Studio's inspector (**Updat
 
 We're building **Antigravity Bot**: a personal agent that acts like a human assistant and runs entirely on your own **Antigravity (Google AI Pro) plan**, with no separate API key or token bill.
 
-Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is for everything else. You hand it a job, and it does the whole job with its tools while you do something else. It remembers every thread, follows up when background work finishes, and runs routines on a schedule. It talks like a colleague: the result first, no tool chatter, and a question only when it really needs you.
+Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is for everything else. You hand it a job, and it does the whole job with its tools while you do something else. It remembers every thread, follows up when background work finishes, and runs routines on a schedule. It talks like a person: On it, Got it, then the result. No tool chatter, and a question only when it really needs you.
 
 **Principles**
 - **Runs on your plan.** It drives your signed-in Antigravity app locally, so every turn uses the subscription you already pay for.
 - **Persistent, not one-shot.** Each thread is a long-lived conversation with memory, not a fresh prompt every time.
 - **Does the work, then reports.** It finishes the task end to end before replying and leads with the outcome.
-- **Proactive but quiet.** It sends only real news (results, blockers, questions), never "I've started" pings.
+- **Proactive but quiet.** It picks a job up with a short human ack (On it, Got it, I'm in), then only real news: results, blockers, questions.
 - **Safe by default.** It does ordinary, reversible steps on its own. It drafts and asks before anything irreversible or outward-facing: sending messages, purchases, deleting data.
 - **Local-first.** Your files, apps and screen stay on your machine and are reached through the Nimbus OS Control MCP.
 
@@ -42,7 +42,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | --- | --- |
 | Done | Zero-config connection to the local Antigravity language server, auto-launching Antigravity when needed |
 | Done | One persistent Antigravity conversation per thread, with follow-ups in the same conversation |
-| Done | Human persona contract (first person, verdict-first, no tool narration, asks before irreversible actions) |
+| Done | Human persona contract (first person, short ack then the result, no tool narration, asks before irreversible actions) |
 | Done | "Work landed" follow-ups: background work keeps being watched, then posted to the thread with a notification that respects your presence |
 | Done | Plan-token meter per reply and per day |
 | Done | Routines on an interval, daily, on weekdays or set days of the week at a set time, when a file lands in a watched folder, or when matching mail arrives (see [Routines, triggers and Initiative](#routines-triggers-and-initiative)); local HTTP + SSE gateway; `agbot` terminal client |
@@ -284,7 +284,7 @@ npm run dev
 
 - **Zero config**: finds Antigravity's local language server from `~/.gemini/antigravity/daemon/hub_*.json` (or the running `language_server`), and opens Antigravity in the background if it isn't running.
 - **Persistent memory per thread**: each Nimbus thread maps to one Antigravity conversation. Follow-ups go into that same conversation, so the bot remembers the thread.
-- **Human persona contract**: speaks in the first person, finishes the job before replying, leads with the result, doesn't narrate tools, sends only real news, and asks before anything irreversible.
+- **Human persona contract**: speaks in the first person, picks the job up with a short ack (On it, Got it, I'm in), then the result. It doesn't narrate tools, and asks before anything irreversible.
 - **Always-on inbox**: every bot conversation is watched. Results that arrive later (subagents, background tasks, Antigravity's own scheduled wake-ups, slow turns) are posted into the thread with an OS notification (skipped if you're already looking at that thread). When there's nothing worth saying, the bot replies `[silent]` and nothing is posted.
 - **Clear errors**: quota used up, signed out, overloaded and network failures each get a plain message; temporary failures are retried once automatically.
 - **Questions**: when the bot needs a decision, it asks in the chat with its options and a recommendation; your next message answers it.

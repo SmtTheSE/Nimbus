@@ -22,6 +22,8 @@ asar: false
 npmRebuild: false
 artifactName: ${productName}-${os}-${arch}.${ext}
 mac:
+  # Same mascot as build/icon.png, so a drag-installed app matches Launchpad and Spotlight.
+  icon: build/icon.png
   category: public.app-category.productivity
   target:
     - target: dmg
@@ -36,6 +38,8 @@ mac:
 dmg:
   title: Nimbus ${version}
 win:
+  # electron-builder turns the mascot PNG into the exe icon used by Start, the taskbar and Installed apps.
+  icon: build/icon.png
   target:
     - target: nsis
       arch: [x64]
@@ -46,4 +50,5 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Nimbus
+  uninstallDisplayName: Nimbus
 publish: null

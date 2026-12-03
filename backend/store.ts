@@ -58,6 +58,8 @@ export interface McpServerConfig {
   url?: string;
   headers?: Record<string, string>;
   env: Record<string, string>;
+  /** Working directory for a stdio server. Empty inherits the app directory. */
+  cwd?: string;
   description: string;
 }
 
@@ -247,7 +249,7 @@ export function createDefaultState(): AppState {
       sessionApprovedTools: [],
       mascotVisible: true,
       mascotVoice: false,
-      mascotPersona: 'Nimbus — snappy, human-like coding & everyday task agent with smooth quality control.',
+      mascotPersona: "Talks like a person already on the job: On it, Got it, I'm in. Then the result. No corporate filler.",
       globalShortcut: 'CommandOrControl+I',
       studioShortcut: 'CommandOrControl+Shift+I',
       launchAtLogin: false,
@@ -274,7 +276,7 @@ export function createDefaultState(): AppState {
         accent: '#0284c7',
         description: 'Autonomous personal desktop assistant for macOS & Windows.',
         instructions:
-          'You are Nimbus, an autonomous human-like personal desktop assistant. Handle tasks directly on the user machine and reply in clear, warm, plain English.',
+          "You are Nimbus. Talk like a person: On it, Got it, Yes on it, I'm in. Then do the job and give the result. Short, warm, no corporate filler.",
         knowledgeNotes: [],
         pinnedPaths: [],
         enabledServerIds: ['nimbus-os-control'],
@@ -411,9 +413,24 @@ export class NimbusStore {
         },
       };
       // Replace the old built-in persona text (only if the user never customised it)
-      if (/^Nimbus — snappy, \S+-style coding & everyday task cloud agent/.test(this.state.settings.mascotPersona || '')) {
+      const oldPersona = this.state.settings.mascotPersona || '';
+      if (
+        /^Nimbus — snappy, \S+-style coding & everyday task cloud agent/.test(oldPersona) ||
+        oldPersona === 'Nimbus — snappy, human-like coding & everyday task agent with smooth quality control.'
+      ) {
         this.state.settings.mascotPersona = defaults.settings.mascotPersona;
         this.scheduleSave();
+      }
+      const oldNimbusJob =
+        'You are Nimbus, an autonomous human-like personal desktop assistant. Handle tasks directly on the user machine and reply in clear, warm, plain English.';
+      const freshNimbusJob = defaults.projects.find((p) => p.name === 'nimbus')?.instructions;
+      if (freshNimbusJob) {
+        for (const project of this.state.projects) {
+          if (project.instructions === oldNimbusJob) {
+            project.instructions = freshNimbusJob;
+            this.scheduleSave();
+          }
+        }
       }
       // Migrate legacy pre-v1.1 default shortcut
       if (this.state.settings.globalShortcut === 'CommandOrControl+Shift+Space' && !this.state.settings.onboardingCompleted) {
@@ -603,6 +620,7 @@ export class NimbusStore {
       url: serverConfig.url || '',
       headers: serverConfig.headers || {},
       env: serverConfig.env || {},
+      cwd: serverConfig.cwd || '',
       description: serverConfig.description || '',
     };
     const idx = this.state.mcpServers.findIndex((s) => s.id === id);
