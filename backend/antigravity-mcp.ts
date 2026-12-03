@@ -117,24 +117,26 @@ export function defaultAntigravityMcpRoots(): AntigravityMcpRoots {
 
 /** Where `agy-node` lives. Antigravity runs that name as its own Electron binary with ELECTRON_RUN_AS_NODE. */
 export function agyNodeCandidates(platform: NodeJS.Platform = process.platform, home = os.homedir(), env: NodeJS.ProcessEnv = process.env): string[] {
-  const helper = path.join('Contents', 'Frameworks', 'Antigravity Helper.app', 'Contents', 'MacOS', 'Antigravity Helper');
+  // Each platform's paths use that platform's separators, whatever machine this runs on (tests run all three).
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  const helper = p.join('Contents', 'Frameworks', 'Antigravity Helper.app', 'Contents', 'MacOS', 'Antigravity Helper');
   if (platform === 'darwin') {
     return [
-      path.join('/Applications/Antigravity.app', helper),
-      path.join('/Applications/Antigravity IDE.app', helper),
-      path.join(home, 'Applications', 'Antigravity.app', helper),
-      path.join(home, 'Applications', 'Antigravity IDE.app', helper),
+      p.join('/Applications/Antigravity.app', helper),
+      p.join('/Applications/Antigravity IDE.app', helper),
+      p.join(home, 'Applications', 'Antigravity.app', helper),
+      p.join(home, 'Applications', 'Antigravity IDE.app', helper),
     ];
   }
   if (platform === 'win32') {
-    const local = env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+    const local = env.LOCALAPPDATA || p.join(home, 'AppData', 'Local');
     return [
-      path.join(local, 'Programs', 'Antigravity', 'Antigravity.exe'),
-      path.join(local, 'Programs', 'Antigravity IDE', 'Antigravity.exe'),
+      p.join(local, 'Programs', 'Antigravity', 'Antigravity.exe'),
+      p.join(local, 'Programs', 'Antigravity IDE', 'Antigravity.exe'),
     ];
   }
   return [
-    path.join(home, '.local', 'share', 'antigravity', 'antigravity'),
+    p.join(home, '.local', 'share', 'antigravity', 'antigravity'),
     '/usr/bin/antigravity',
   ];
 }

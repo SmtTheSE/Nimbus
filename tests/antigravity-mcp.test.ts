@@ -282,7 +282,7 @@ test('agy-node candidates start at the installed Antigravity Helper', () => {
   assert.equal(mac[0], '/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper');
   assert.equal(mac[2], '/Users/me/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper');
   const win = agyNodeCandidates('win32', 'C:\\Users\\me', { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' });
-  assert.equal(win[0], path.join('C:\\Users\\me\\AppData\\Local', 'Programs', 'Antigravity', 'Antigravity.exe'));
+  assert.equal(win[0], 'C:\\Users\\me\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe');
 });
 
 test('a plugin stdio server launches in the plugin directory with PLUGIN_DATA', async () => {
