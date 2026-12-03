@@ -25,7 +25,7 @@ export function BackgroundRunnerToggle() {
             setBusy(false);
           }
         }}
-        className="mt-0.5 cursor-pointer accent-[#3186ff]"
+        className="mt-0.5 cursor-pointer accent-accent"
       />
       <span>
         Keep working when Nimbus is closed

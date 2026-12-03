@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   RefreshCw,
@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Check,
   Plug,
+  Clock,
 } from 'lucide-react';
 import type {
   AgentProfile,
@@ -61,6 +62,8 @@ interface Props {
   onRemoveRoutine: (id: string) => Promise<void>;
   /** Thread shown in Studio, for "Save this thread as a skill". */
   activeThreadId?: string;
+  /** Host OS platform (e.g. 'darwin', 'win32', 'linux') for titlebar caption clearance. */
+  platform?: string;
 }
 
 export const RightInspector: React.FC<Props> = ({
@@ -90,7 +93,14 @@ export const RightInspector: React.FC<Props> = ({
   onRunRoutine,
   onRemoveRoutine,
   activeThreadId,
+  platform,
 }) => {
+  const isMac = (platform || window.nimbus?.platform || '') === 'darwin';
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  useEffect(() => {
+    tabRefs.current[activeTab]?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+  }, [activeTab]);
   const [selectedTool, setSelectedTool] = useState<McpToolInfo | null>(null);
   const [toolArgsJson, setToolArgsJson] = useState('{}');
   const [toolOutput, setToolOutput] = useState<string | null>(null);
@@ -100,6 +110,7 @@ export const RightInspector: React.FC<Props> = ({
   const [dirItems, setDirItems] = useState<{ name: string; path: string; type: string; size: number }[]>([]);
   const [openFile, setOpenFile] = useState<{ filePath: string; content: string; dirty: boolean } | null>(null);
   const [fsStatus, setFsStatus] = useState('');
+  const [fsLoading, setFsLoading] = useState(false);
 
   const [instructionsDraft, setInstructionsDraft] = useState(project.instructions || '');
   const [noteTitle, setNoteTitle] = useState('');
@@ -109,12 +120,14 @@ export const RightInspector: React.FC<Props> = ({
   const [rtnPrompt, setRtnPrompt] = useState('');
   const [rtnInterval, setRtnInterval] = useState(30);
   const [rtnDailyAt, setRtnDailyAt] = useState('08:00');
+  const rtnNameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setInstructionsDraft(project.instructions || '');
   }, [project.id, project.instructions]);
 
   const loadDirectory = async (dirPath: string) => {
+    setFsLoading(true);
     setFsStatus('Loading…');
     try {
       const res = await onCallTool('nimbus-os-control', 'os_fs_list', { dirPath, showHidden: false });
@@ -127,6 +140,8 @@ export const RightInspector: React.FC<Props> = ({
       }
     } catch (e: any) {
       setFsStatus(e?.message || 'Error');
+    } finally {
+      setFsLoading(false);
     }
   };
 
@@ -179,41 +194,63 @@ export const RightInspector: React.FC<Props> = ({
   const allTools = mcp.servers.flatMap((s) => s.tools || []);
 
   return (
-    <aside className="w-[372px] shrink-0 border-l border-hairline bg-rail flex flex-col h-full">
-      {/* Drawer Header */}
-      <div className="flex items-center justify-between border-b border-hairline px-3 py-2.5 bg-surface">
-        <div className="flex items-center gap-1">
-          {[
-            { id: 'mcp', label: `MCP (${mcp.totalTools})` },
-            { id: 'explorer', label: 'Files' },
-            { id: 'agents', label: 'Agents' },
-            { id: 'brain', label: 'Project' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => onTabChange(t.id as InspectorTab)}
-              className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                activeTab === t.id
-                  ? 'bg-accent text-on-accent'
-                  : 'text-fg-muted hover:text-fg hover:bg-hover'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+    <aside className="w-[372px] shrink-0 border-l border-hairline bg-rail flex flex-col h-full min-h-0 overflow-hidden">
+      {/* Title strip: the same height as the window buttons. On Windows/Linux the right padding is the buttons'
+          real width (Window Controls Overlay env vars), never less than 150px, so nothing slides under them. */}
+      <div
+        style={{
+          height: 'env(titlebar-area-height, 44px)',
+          paddingRight: isMac
+            ? undefined
+            : 'max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px))',
+        }}
+        className={`shrink-0 flex items-center justify-between gap-2 bg-surface pl-4 app-drag ${isMac ? 'pr-3' : ''}`}
+      >
+        <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
         <button
           type="button"
           onClick={onClose}
           title="Close drawer"
-          className="p-1.5 rounded-lg text-fg-faint hover:text-fg hover:bg-hover transition"
+          aria-label="Close drawer"
+          className="app-no-drag shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+      {/* Tabs get their own full-width row under the title strip. */}
+      <div className="shrink-0 border-b border-hairline bg-surface px-2 pb-2">
+        <div className="min-w-0 overflow-x-auto nimbus-no-scrollbar nimbus-scroll-fade-x">
+          <div className="inline-flex items-center gap-1 px-2 py-1" role="tablist" aria-label="Inspector sections">
+            {[
+              { id: 'mcp', label: `MCP (${mcp.totalTools})` },
+              { id: 'explorer', label: 'Files' },
+              { id: 'agents', label: 'Agents' },
+              { id: 'brain', label: 'Project' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                ref={(el) => {
+                  tabRefs.current[t.id] = el;
+                }}
+                type="button"
+                role="tab"
+                aria-selected={activeTab === t.id}
+                onClick={() => onTabChange(t.id as InspectorTab)}
+                className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                  activeTab === t.id
+                    ? 'bg-accent text-on-accent'
+                    : 'text-fg-muted hover:text-fg hover:bg-hover'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3.5">
         {activeTab === 'mcp' && (
           <>
             {/* Antigravity Google AI Pro Plan & Reasoning Tier Selector */}
@@ -305,7 +342,7 @@ export const RightInspector: React.FC<Props> = ({
                             else cur.add(item.id);
                             onUpdateProject({ disabledIntegrationIds: Array.from(cur) });
                           }}
-                          className="accent-[#3186ff] cursor-pointer shrink-0"
+                          className="accent-accent cursor-pointer shrink-0"
                         />
                       </label>
                     );
@@ -328,7 +365,22 @@ export const RightInspector: React.FC<Props> = ({
             </div>
 
             <div className="space-y-2">
-              {mcp.servers.map((srv) => (
+              {mcp.servers.length === 0 ? (
+                <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-hairline bg-surface px-4 py-5 text-center">
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-accent-tint text-accent-text">
+                    <Plug className="h-4 w-4" />
+                  </span>
+                  <p className="text-xs text-fg-muted">No MCP servers connected yet.</p>
+                  <button
+                    type="button"
+                    onClick={onOpenAddMcp}
+                    className="inline-flex items-center gap-1 rounded-full bg-accent px-3.5 py-1.5 text-xs font-semibold text-on-accent transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add Server
+                  </button>
+                </div>
+              ) : (
+                mcp.servers.map((srv) => (
                 <div key={srv.id} className="rounded-xl border border-hairline bg-surface p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
@@ -366,7 +418,7 @@ export const RightInspector: React.FC<Props> = ({
                         type="checkbox"
                         checked={srv.enabled}
                         onChange={(e) => onToggleServer(srv.id, e.target.checked)}
-                        className="accent-[#3186ff] cursor-pointer"
+                        className="accent-accent cursor-pointer"
                       />
                     </div>
                   </div>
@@ -378,23 +430,30 @@ export const RightInspector: React.FC<Props> = ({
                   </div>
                   {srv.error && <div className="text-[11px] text-danger-text font-mono break-all">{srv.error}</div>}
                 </div>
-              ))}
+              ))
+              )}
             </div>
 
             {/* Direct MCP Tool Console */}
-            <div className="rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5">
-              <div className="text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                Tool Console ({allTools.length})
+            <div className="rounded-2xl border border-hairline bg-surface p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
+                  Tool Console
+                </span>
+                <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-[10px] text-fg-muted">
+                  {allTools.length}
+                </span>
               </div>
               <select
                 value={selectedTool?.fullName || ''}
+                aria-label="Choose an MCP tool"
                 onChange={(e) => {
                   const found = allTools.find((t) => t.fullName === e.target.value) || null;
                   setSelectedTool(found);
                   setToolArgsJson('{}');
                   setToolOutput(null);
                 }}
-                className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-2 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                className="w-full rounded-full border border-hairline bg-input px-3.5 py-2 font-mono text-xs text-fg transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint cursor-pointer"
               >
                 <option value="">Choose an MCP tool…</option>
                 {allTools.map((t) => (
@@ -405,29 +464,72 @@ export const RightInspector: React.FC<Props> = ({
               </select>
 
               {selectedTool && (
-                <>
-                  <p className="text-[11px] text-fg-muted leading-relaxed">{selectedTool.description}</p>
-                  <textarea
-                    value={toolArgsJson}
-                    onChange={(e) => setToolArgsJson(e.target.value)}
-                    rows={3}
-                    className="w-full rounded-xl border-[0.8px] border-hairline bg-input p-2.5 font-mono text-[11px] text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-                  />
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-mono text-xs font-semibold text-fg">{selectedTool.name}</span>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
+                        selectedTool.risk === 'guarded'
+                          ? 'bg-warning-tint text-warning-text'
+                          : 'bg-success-tint text-success-text'
+                      }`}
+                    >
+                      {selectedTool.risk}
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] text-fg-muted leading-relaxed">{selectedTool.description}</p>
+                  <div className="space-y-1">
+                    <label className="block text-[10.5px] font-medium uppercase tracking-wider text-fg-muted">
+                      Arguments (JSON)
+                    </label>
+                    <textarea
+                      value={toolArgsJson}
+                      onChange={(e) => setToolArgsJson(e.target.value)}
+                      rows={3}
+                      spellCheck={false}
+                      placeholder="{}"
+                      className="w-full rounded-2xl border border-hairline bg-input p-3 font-mono text-[11.5px] leading-relaxed text-fg placeholder:text-fg-faint transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                    />
+                  </div>
                   <button
                     type="button"
                     disabled={toolBusy}
                     onClick={runDirectTool}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-accent hover:opacity-90 disabled:opacity-40 py-2 text-xs font-semibold text-on-accent transition"
+                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-on-accent transition hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint disabled:opacity-40 cursor-pointer"
                   >
                     <Play className="w-3 h-3" />
                     {toolBusy ? 'Running…' : `Run ${selectedTool.name}`}
                   </button>
                   {toolOutput && (
-                    <pre className="max-h-48 overflow-auto rounded-xl border border-hairline bg-raised p-2.5 font-mono text-[11px] text-fg whitespace-pre-wrap">
-                      {toolOutput}
-                    </pre>
+                    <div
+                      className={`overflow-hidden rounded-2xl border ${
+                        toolOutput.startsWith('Error:')
+                          ? 'border-danger/40 bg-danger-tint'
+                          : 'border-hairline bg-raised'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between border-b border-hairline px-3 py-1.5">
+                        <span
+                          className={`text-[10.5px] font-semibold uppercase tracking-wider ${
+                            toolOutput.startsWith('Error:') ? 'text-danger-text' : 'text-fg-muted'
+                          }`}
+                        >
+                          {toolOutput.startsWith('Error:') ? 'Error Output' : 'Output'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setToolOutput(null)}
+                          className="rounded-full px-2 py-0.5 text-[10.5px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                      <pre className="max-h-56 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg whitespace-pre-wrap break-words select-text">
+                        {toolOutput}
+                      </pre>
+                    </div>
                   )}
-                </>
+                </div>
               )}
             </div>
           </>
@@ -503,6 +605,29 @@ export const RightInspector: React.FC<Props> = ({
                   className="w-full bg-transparent p-3 font-mono text-[11px] leading-relaxed text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
                 />
               </div>
+            ) : fsLoading ? (
+              <div className="space-y-1.5 pt-1" aria-busy="true" aria-label="Loading folder">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2">
+                    <div className="h-3 w-3/5 rounded-full nimbus-skeleton" />
+                    <div className="h-2.5 w-8 rounded-full nimbus-skeleton" />
+                  </div>
+                ))}
+              </div>
+            ) : dirItems.length === 0 ? (
+              <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-hairline bg-surface px-4 py-5 text-center">
+                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-subtle text-fg-muted">
+                  <Folder className="h-4 w-4" />
+                </span>
+                <p className="text-xs text-fg-muted">This folder is empty.</p>
+                <button
+                  type="button"
+                  onClick={() => loadDirectory('~')}
+                  className="rounded-full border border-hairline bg-raised px-3.5 py-1 text-xs font-medium text-fg transition hover:bg-hover cursor-pointer"
+                >
+                  Open Home (~)
+                </button>
+              </div>
             ) : (
               <div className="space-y-0.5">
                 {dirItems.map((item) => (
@@ -510,7 +635,7 @@ export const RightInspector: React.FC<Props> = ({
                     key={item.path}
                     type="button"
                     onClick={() => (item.type === 'directory' ? loadDirectory(item.path) : openFileItem(item.path))}
-                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-hover transition"
+                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent transition cursor-pointer"
                   >
                     <span className="flex items-center gap-2 min-w-0">
                       {item.type === 'directory' ? (
@@ -607,46 +732,76 @@ export const RightInspector: React.FC<Props> = ({
               </div>
             )}
 
-            <PermissionsPanel />
-            <ApprovalGateToggle />
-            <SkillsPanel activeThreadId={activeThreadId} projectId={project?.id} />
+            <div className="space-y-2.5">
+              <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
+                Safety &amp; Permissions
+              </div>
+              <PermissionsPanel />
+              <ApprovalGateToggle />
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
+                Automation
+              </div>
+              <SkillsPanel activeThreadId={activeThreadId} projectId={project?.id} />
 
             {/* 24/7 Background Bot Routines */}
-            <div className="rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5">
+            <div className="rounded-2xl border border-hairline bg-surface p-4 space-y-3">
               <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint">
                 24/7 Bot Routines ({routines.length})
               </div>
               <BackgroundRunnerToggle />
-              <div className="space-y-1.5">
-                {routines.map((r) => (
-                  <RoutineCard
-                    key={r.id}
-                    routine={r}
-                    onRun={onRunRoutine}
-                    onTest={(id) => window.nimbus?.testRoutine(id)}
-                    onToggle={(id, enabled) => onToggleRoutine(id, enabled)}
-                    onRemove={onRemoveRoutine}
+              {routines.length > 0 ? (
+                <div className="space-y-2">
+                  {routines.map((r) => (
+                    <RoutineCard
+                      key={r.id}
+                      routine={r}
+                      onRun={onRunRoutine}
+                      onTest={(id) => window.nimbus?.testRoutine(id)}
+                      onToggle={(id, enabled) => onToggleRoutine(id, enabled)}
+                      onRemove={onRemoveRoutine}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-hairline bg-raised px-3 py-4 text-center">
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-tint text-accent-text">
+                    <Clock className="h-4 w-4" />
+                  </span>
+                  <p className="text-[11.5px] text-fg-muted">No routines yet — schedule a recurring check.</p>
+                  <button
+                    type="button"
+                    onClick={() => rtnNameInputRef.current?.focus()}
+                    className="rounded-full border border-hairline bg-surface px-3 py-1 text-[11px] font-semibold text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+                  >
+                    Create routine
+                  </button>
+                </div>
+              )}
+              <div className="space-y-2.5 pt-3 border-t border-hairline">
+                <div className="space-y-2">
+                  <input
+                    ref={rtnNameInputRef}
+                    value={rtnName}
+                    onChange={(e) => setRtnName(e.target.value)}
+                    placeholder="New routine name (e.g. Morning Check)"
+                    className="w-full rounded-2xl border border-hairline bg-input px-3.5 py-2 text-xs text-fg placeholder:text-fg-faint transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
                   />
-                ))}
-              </div>
-              <div className="space-y-1.5 pt-1 border-t border-hairline">
-                <input
-                  value={rtnName}
-                  onChange={(e) => setRtnName(e.target.value)}
-                  placeholder="New routine name (e.g. Morning Check)"
-                  className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-2.5 py-1.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-                />
-                <input
-                  value={rtnPrompt}
-                  onChange={(e) => setRtnPrompt(e.target.value)}
-                  placeholder="Command or prompt (e.g. git status)"
-                  className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-2.5 py-1.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-                />
-                <div className="flex items-center gap-1.5">
+                  <input
+                    value={rtnPrompt}
+                    onChange={(e) => setRtnPrompt(e.target.value)}
+                    placeholder="Command or prompt (e.g. git status)"
+                    className="w-full rounded-2xl border border-hairline bg-input px-3.5 py-2 text-xs text-fg placeholder:text-fg-faint transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={rtnInterval}
                     onChange={(e) => setRtnInterval(Number(e.target.value))}
-                    className="rounded-xl border border-hairline bg-raised px-2 py-1 text-[11px] text-fg-muted"
+                    aria-label="Routine schedule"
+                    className="flex-1 min-w-[128px] rounded-full border border-hairline bg-input px-3.5 py-1.5 text-xs text-fg transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint cursor-pointer"
                   >
                     <option value={0}>Manual only</option>
                     <option value={15}>Every 15m</option>
@@ -659,32 +814,39 @@ export const RightInspector: React.FC<Props> = ({
                       type="time"
                       value={rtnDailyAt}
                       onChange={(e) => setRtnDailyAt(e.target.value)}
-                      className="rounded-xl border border-hairline bg-raised px-2 py-1 text-[11px] text-fg-muted"
+                      aria-label="Daily run time"
+                      className="rounded-full border border-hairline bg-input px-3 py-1.5 text-xs text-fg transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint cursor-pointer"
                     />
                   )}
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!rtnName.trim() || !rtnPrompt.trim()) return;
-                      await onCreateRoutine({
-                        name: rtnName.trim(),
-                        prompt: rtnPrompt.trim(),
-                        intervalMinutes: rtnInterval > 0 ? rtnInterval : 0,
-                        dailyAt: rtnInterval === -1 ? rtnDailyAt : '',
-                        enabled: rtnInterval !== 0,
-                      });
-                      setRtnName('');
-                      setRtnPrompt('');
-                    }}
-                    className="flex-1 rounded-full bg-accent hover:opacity-90 py-1 text-xs font-semibold text-on-accent"
-                  >
-                    + Save Routine
-                  </button>
                 </div>
+                <button
+                  type="button"
+                  disabled={!rtnName.trim() || !rtnPrompt.trim()}
+                  onClick={async () => {
+                    if (!rtnName.trim() || !rtnPrompt.trim()) return;
+                    await onCreateRoutine({
+                      name: rtnName.trim(),
+                      prompt: rtnPrompt.trim(),
+                      intervalMinutes: rtnInterval > 0 ? rtnInterval : 0,
+                      dailyAt: rtnInterval === -1 ? rtnDailyAt : '',
+                      enabled: rtnInterval !== 0,
+                    });
+                    setRtnName('');
+                    setRtnPrompt('');
+                  }}
+                  className="w-full rounded-full bg-accent px-4 py-2 text-xs font-semibold text-on-accent transition hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                >
+                  + Save Routine
+                </button>
               </div>
             </div>
 
+            </div>
+
             <div className="space-y-2">
+              <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
+                Agent Roster ({agents.length})
+              </div>
               {agents.map((ag) => {
                 const isActive = mascotState.activeAgent?.id === ag.id && mascotState.mood !== 'idle';
                 return (

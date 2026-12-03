@@ -45,6 +45,20 @@ interface Props {
   onRemove: (id: string) => void;
 }
 
+/** Shimmer placeholder while routines are loading. */
+export function RoutineCardSkeleton() {
+  return (
+    <div className="space-y-2 rounded-2xl border border-hairline bg-raised p-3" aria-busy="true">
+      <div className="flex items-center justify-between gap-2">
+        <div className="h-3 w-1/2 rounded-full nimbus-skeleton" />
+        <div className="h-3 w-12 rounded-full nimbus-skeleton" />
+      </div>
+      <div className="h-2.5 w-3/4 rounded-full nimbus-skeleton" />
+      <div className="h-2 w-2/5 rounded-full nimbus-skeleton" />
+    </div>
+  );
+}
+
 /** One routine: schedule, latest outcome, why it paused, and its run history. */
 export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: Props) {
   const [open, setOpen] = useState(false);
@@ -52,17 +66,32 @@ export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: P
   const schedule = r.dailyAt ? `Daily at ${r.dailyAt}` : r.intervalMinutes > 0 ? `Every ${r.intervalMinutes}m` : 'Manual';
 
   return (
-    <div className="space-y-1.5 rounded-xl border border-hairline bg-raised p-2.5">
+    <div className="space-y-2 rounded-2xl border border-hairline bg-raised p-3">
       <div className="flex items-center justify-between gap-2">
         <span className="truncate text-xs font-semibold text-fg">{r.name}</span>
         <div className="flex shrink-0 items-center gap-1">
-          <button type="button" onClick={() => onTest(r.id)} title="Test run (does not count toward auto-pause)" className="rounded p-1 text-fg-muted hover:bg-hover">
+          <button
+            type="button"
+            onClick={() => onTest(r.id)}
+            title="Test run (does not count toward auto-pause)"
+            className="rounded-full p-1.5 text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+          >
             <FlaskConical className="h-3 w-3" />
           </button>
-          <button type="button" onClick={() => onRun(r.id)} title="Run now" className="rounded p-1 text-fg-muted hover:bg-hover">
+          <button
+            type="button"
+            onClick={() => onRun(r.id)}
+            title="Run now"
+            className="rounded-full p-1.5 text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+          >
             <Play className="h-3 w-3" />
           </button>
-          <button type="button" onClick={() => onRemove(r.id)} title="Delete routine" className="rounded p-1 text-fg-faint hover:bg-danger-tint hover:text-danger-text">
+          <button
+            type="button"
+            onClick={() => onRemove(r.id)}
+            title="Delete routine"
+            className="rounded-full p-1.5 text-fg-faint transition hover:bg-danger-tint hover:text-danger-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+          >
             <Trash2 className="h-3 w-3" />
           </button>
           <input
@@ -70,7 +99,7 @@ export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: P
             checked={r.enabled && !r.pausedReason}
             onChange={(e) => onToggle(r.id, e.target.checked)}
             title={r.pausedReason ? 'Resume' : 'Run on schedule'}
-            className="cursor-pointer accent-[#3186ff]"
+            className="cursor-pointer accent-accent"
           />
         </div>
       </div>

@@ -22,6 +22,7 @@
   --fg-faint: rgba(30, 29, 29, 0.45);
 
   --accent: #3186ff;           /* fills, rings, icons */
+  --accent-light: #749bff;     /* light brand blue */
   --accent-text: #1a5fd6;      /* links / small text (5.75:1 on white) */
   --accent-tint: rgba(49, 134, 255, 0.12);
   --on-accent: #ffffff;
@@ -31,12 +32,51 @@
   --warning: #fbbc04;
   --warning-text: #7a5a00;
   --warning-tint: #fef3cd;
+  --on-warning: #1e1d1d;
   --danger: #fc413d;
   --danger-text: #d22b27;
   --danger-tint: rgba(252, 65, 61, 0.1);
 
   --scrollbar: rgba(30, 29, 29, 0.18);
   --brand-gradient: linear-gradient(90deg, #3186ff, #749bff, #00b95c, #ffe432, #fbbc04, #fc413d);
+
+  /* Cloud mascot SVG palette tokens */
+  --mascot-body-0: #ffffff;
+  --mascot-body-1: #f8fbff;
+  --mascot-body-2: #e9f2fc;
+  --mascot-body-3: #dbe8f7;
+  --mascot-highlight: #ffffff;
+  --mascot-ink: #18181b;
+  --mascot-iris-1: #1e293b;
+  --mascot-iris-2: #334155;
+  --mascot-shadow: #64748b;
+  --mascot-sweat-fill: #7dd3fc;
+  --mascot-sweat-stroke: #38bdf8;
+  --mascot-tongue: #fb7185;
+  --mascot-idle-from: #dbe8ff;
+  --mascot-idle-to: #eef3ff;
+  --mascot-idle-rim: #c3d5f5;
+  --mascot-listening-from: #c9dcff;
+  --mascot-listening-to: #e3ecff;
+  --mascot-listening-rim: #9fbcff;
+  --mascot-thinking-from: #d6e4ff;
+  --mascot-thinking-to: #eef3ff;
+  --mascot-thinking-rim: #b4cbf7;
+  --mascot-orchestrating-from: #d6e4ff;
+  --mascot-orchestrating-to: #d9f5e6;
+  --mascot-orchestrating-rim: #b4cbf7;
+  --mascot-approval-from: #fff1c7;
+  --mascot-approval-to: #fff8e1;
+  --mascot-approval-rim: #f7d873;
+  --mascot-speaking-from: #cdf2dd;
+  --mascot-speaking-to: #e8f9ef;
+  --mascot-speaking-rim: #9fe0bb;
+  --mascot-success-from: #cdf2dd;
+  --mascot-success-to: #e8f9ef;
+  --mascot-success-rim: #8fdcb1;
+  --mascot-error-from: #ffd9d7;
+  --mascot-error-to: #ffecea;
+  --mascot-error-rim: #fdaaa6;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -121,6 +161,7 @@
   --color-warning: var(--warning);
   --color-warning-text: var(--warning-text);
   --color-warning-tint: var(--warning-tint);
+  --color-on-warning: var(--on-warning);
   --color-danger: var(--danger);
   --color-danger-text: var(--danger-text);
   --color-danger-tint: var(--danger-tint);
@@ -204,6 +245,21 @@ body.mode-mascot {
   background: transparent;
 }
 
+.nimbus-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.nimbus-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Soft horizontal edge fades for scrollable tab bars (works in both themes) */
+.nimbus-scroll-fade-x {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+}
+
 /* Themed <dialog> sheets */
 dialog.nimbus-dialog {
   background: var(--bg-surface);
@@ -218,7 +274,15 @@ dialog.nimbus-dialog {
 }
 
 dialog.nimbus-dialog[open] {
-  animation: nimbus-hud-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nimbus-hud-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+dialog.nimbus-dialog[data-closing="true"] {
+  animation: nimbus-hud-out 160ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+dialog.nimbus-dialog[data-closing="true"]::backdrop {
+  animation: nimbus-fade-out 160ms ease-out both;
 }
 
 dialog.nimbus-dialog::backdrop {
@@ -270,9 +334,17 @@ dialog.nimbus-dialog::backdrop {
   animation: nimbus-rollout 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+/* Theme segmented pill sliding thumb (180ms ease; disabled for reduced motion) */
+.nimbus-theme-thumb {
+  transition: transform 180ms ease;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nimbus-rollout {
     animation: none;
+  }
+  .nimbus-theme-thumb {
+    transition: none;
   }
 }
 
@@ -459,6 +531,26 @@ dialog.nimbus-dialog::backdrop {
   }
 }
 
+@keyframes nimbus-hud-out {
+  0% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+
+@keyframes nimbus-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 @keyframes nimbus-caret-pulse {
   0%, 100% {
     opacity: 0.85;
@@ -566,8 +658,25 @@ dialog.nimbus-dialog::backdrop {
   animation: nimbus-hud-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+.animate-nimbus-hud-out {
+  animation: nimbus-hud-out 160ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
 .animate-nimbus-caret {
   animation: nimbus-caret-pulse 1s ease-in-out infinite;
+}
+
+/* Loading skeleton shimmer using theme tokens */
+.nimbus-skeleton {
+  background: linear-gradient(90deg, var(--bg-subtle) 25%, var(--bg-hover) 50%, var(--bg-subtle) 75%);
+  background-size: 200% 100%;
+  animation: nimbus-shimmer 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nimbus-skeleton {
+    animation: none;
+  }
 }
 
 /* Landing page: floating "work done" cards around the hero mascot, and the soft colour field behind it. */
@@ -588,6 +697,25 @@ dialog.nimbus-dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .landing-drift,
   .landing-glow {
+    animation: none;
+  }
+}
+
+/* Mascot brand ring (thinking / orchestrating): softer in light, stronger in dark. */
+.nimbus-brand-ring {
+  opacity: 0.42;
+  animation: nimbus-spin 9s linear infinite;
+}
+:root[data-theme="dark"] .nimbus-brand-ring {
+  opacity: 0.8;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .nimbus-brand-ring {
+    opacity: 0.8;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nimbus-brand-ring {
     animation: none;
   }
 }

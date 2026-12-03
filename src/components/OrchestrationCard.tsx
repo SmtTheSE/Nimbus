@@ -164,7 +164,7 @@ const JobChecklist: React.FC<{ items: ChecklistItem[]; live?: boolean }> = ({ it
   const pct = items.length > 0 ? Math.round((done / items.length) * 100) : 0;
 
   return (
-    <div className="mt-2.5 rounded-2xl border border-hairline bg-surface px-3.5 py-2.5 shadow-[0_1px_6px_rgba(9,9,11,0.03)]">
+    <div className="mt-2.5 rounded-2xl border border-hairline bg-surface px-3.5 py-2.5 shadow-2xs">
       <div className="mb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-1.5 text-[11px] font-medium text-fg-muted">
           <Sparkles className="w-3 h-3 text-fg-faint" />
@@ -298,7 +298,7 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface hover:bg-hover px-2.5 py-1 text-[11.5px] font-medium text-fg-muted hover:text-fg shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition"
+          className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface hover:bg-hover px-2.5 py-1 text-[11.5px] font-medium text-fg-muted hover:text-fg shadow-2xs transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
         >
           <span
             className={`h-1.5 w-1.5 rounded-full ${

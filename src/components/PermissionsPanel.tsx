@@ -73,90 +73,103 @@ export function PermissionsPanel() {
   const recent = perms.recent.filter((e) => e.decision !== 'allow' || e.code === 'rule:allow').slice(0, 15);
 
   return (
-    <div className="space-y-2.5 rounded-2xl border border-hairline bg-surface p-3.5">
-      <div>
+    <div className="space-y-3.5 rounded-2xl border border-hairline bg-surface p-4">
+      <div className="space-y-1">
+        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
+          Device Permissions
+        </div>
         <div className="text-xs font-semibold text-fg">What the bot may do on this computer</div>
-        <p className="mt-0.5 text-[10.5px] leading-snug text-fg-muted">
+        <p className="text-[11px] leading-snug text-fg-muted">
           Always runs without asking, Ask waits for your OK in the chat, Never blocks it and tells the bot why.
         </p>
       </div>
 
       {perms.source === 'locked' && (
-        <div className="rounded-lg bg-danger-tint px-2.5 py-1.5 text-[10.5px] text-danger-text">
+        <div className="rounded-xl border border-danger/40 bg-danger-tint px-3 py-2 text-[11px] text-danger-text">
           Everything is blocked because {perms.error}. Choose a setting below to save a fresh permissions file.
         </div>
       )}
       {gateOn === false && (
-        <div className="rounded-lg bg-warning-tint px-2.5 py-1.5 text-[10.5px] text-warning-text">
+        <div className="rounded-xl border border-warning/40 bg-warning-tint px-3 py-2 text-[11px] text-warning-text">
           Turn on <span className="font-semibold">Ask before sending, sharing or publishing</span> below so these settings also apply to the bot's own Antigravity tools. Nimbus's OS tools follow Never either way.
         </div>
       )}
 
-      <div className="space-y-2">
+      <div className="space-y-2.5">
         {perms.categories.map((c) => (
-          <div key={c.id} className="space-y-1">
-            <div className="text-[11px] font-semibold text-fg">{c.label}</div>
-            {c.actions.map((a) => {
-              const key = `${c.id}.${a.id}`;
-              const mode = perms.modes[key];
-              return (
-                <div key={key} className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate text-[10.5px] text-fg-muted" title={a.label}>
-                    {a.label}
-                  </span>
-                  <div role="radiogroup" aria-label={`${c.label}: ${a.label}`} className="flex shrink-0 overflow-hidden rounded-lg border border-hairline">
-                    {MODES.map((m) => {
-                      const sel = mode === m.id;
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={sel}
-                          disabled={busy === key}
-                          onClick={() => !sel && set(key, m.id)}
-                          className={`px-2 py-0.5 text-[10px] font-medium transition ${
-                            sel
-                              ? m.id === 'never'
-                                ? 'bg-danger text-on-accent'
-                                : m.id === 'ask'
-                                  ? 'bg-warning text-[#1e1d1d]'
-                                  : 'bg-accent text-on-accent'
-                              : 'bg-surface text-fg-muted hover:bg-hover'
-                          }`}
-                        >
-                          {m.label}
-                        </button>
-                      );
-                    })}
+          <div key={c.id} className="rounded-2xl border border-hairline bg-raised p-3 space-y-2">
+            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">{c.label}</div>
+            <div className="divide-y divide-hairline">
+              {c.actions.map((a) => {
+                const key = `${c.id}.${a.id}`;
+                const mode = perms.modes[key];
+                return (
+                  <div key={key} className="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
+                    <span className="min-w-0 truncate text-[11.5px] text-fg" title={a.label}>
+                      {a.label}
+                    </span>
+                    <div
+                      role="radiogroup"
+                      aria-label={`${c.label}: ${a.label}`}
+                      className="flex shrink-0 items-center gap-0.5 rounded-full border border-hairline bg-surface p-0.5"
+                    >
+                      {MODES.map((m) => {
+                        const sel = mode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={sel}
+                            disabled={busy === key}
+                            onClick={() => !sel && set(key, m.id)}
+                            className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer ${
+                              sel
+                                ? m.id === 'never'
+                                  ? 'bg-danger text-on-accent'
+                                  : m.id === 'ask'
+                                    ? 'bg-warning text-on-warning'
+                                    : 'bg-accent text-on-accent'
+                                : 'text-fg-muted hover:text-fg'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-            {c.note && <div className="text-[10px] text-fg-faint">{c.note}</div>}
+                );
+              })}
+            </div>
+            {c.note && <div className="text-[10.5px] leading-snug text-fg-muted">{c.note}</div>}
           </div>
         ))}
       </div>
 
-      <p className="text-[10px] leading-snug text-fg-faint">
+      <p className="text-[10.5px] leading-snug text-fg-muted">
         Always locked: SSH and cloud keys, keychains, browser profiles and saved passwords, .env files, and Nimbus's own permission files. macOS must also allow Antigravity (Privacy &amp; Security) for mail, messages and screen access.
       </p>
 
       {recent.length > 0 && (
-        <div className="text-[10.5px] text-fg-muted">
-          <button type="button" onClick={() => setShowLog(!showLog)} className="underline">
+        <div className="border-t border-hairline pt-2.5 text-[11px] text-fg-muted">
+          <button
+            type="button"
+            onClick={() => setShowLog(!showLog)}
+            className="rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+          >
             {showLog ? 'Hide' : 'Show'} recent decisions ({recent.length})
           </button>
           {showLog && (
-            <ul className="mt-1 space-y-1">
+            <ul className="mt-2 space-y-1.5 rounded-xl border border-hairline bg-raised p-2.5">
               {recent.map((e: DevicePermissionAuditEntry, i) => (
                 <li key={`${e.at}-${i}`} className="leading-snug">
-                  <span className={e.decision === 'deny' ? 'font-semibold text-danger-text' : e.decision === 'ask' ? 'font-semibold text-warning-text' : 'font-semibold text-fg-muted'}>
+                  <span className={e.decision === 'deny' ? 'font-semibold text-danger-text' : e.decision === 'ask' ? 'font-semibold text-warning-text' : 'font-semibold text-fg'}>
                     {e.decision === 'deny' ? 'Blocked' : e.decision === 'ask' ? 'Asked' : 'Allowed'}
                   </span>{' '}
                   {labelFor(e.key)}
-                  {e.target ? <span className="font-mono text-fg-faint"> {e.target.slice(0, 60)}</span> : null}
-                  <span className="text-fg-faint">
+                  {e.target ? <span className="font-mono text-fg-muted"> {e.target.slice(0, 60)}</span> : null}
+                  <span className="text-fg-muted">
                     {' '}
                     · {CODE_TEXT[e.code] || e.code} · {timeAgo(e.at)}
                   </span>

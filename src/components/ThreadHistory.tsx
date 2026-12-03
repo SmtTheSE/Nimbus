@@ -1,0 +1,157 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Archive, ChevronDown, MessageSquare, MoreHorizontal, PanelLeftClose, Pin, Search, SquarePen, X } from 'lucide-react';
+import type { Thread } from '../types';
+import { searchThreads, threadGroup, threadPreview, threadTitle, updateThreadMeta, type ThreadMetadata } from '../threadMeta';
+
+interface Props {
+  open: boolean;
+  pinned: boolean;
+  onPinnedChange: (pinned: boolean) => void;
+  onClose: () => void;
+  searchRef: React.RefObject<HTMLInputElement | null>;
+  threads: Thread[];
+  metadata: ThreadMetadata;
+  activeThreadId?: string;
+  botName: string;
+  disabled: boolean;
+  onSelect: (thread: Thread) => Promise<void>;
+  onNewChat: () => void;
+  onDelete: (thread: Thread) => void;
+  onError: (text: string) => void;
+}
+
+const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+const iconButton = `h-8 w-8 shrink-0 rounded-full inline-flex items-center justify-center text-fg-muted hover:bg-hover hover:text-fg ${focus}`;
+const groups = ['Pinned', 'Today', 'Yesterday', 'Previous 7 days', 'Older', 'Archived'];
+
+export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef, threads, metadata, activeThreadId, botName, disabled, onSelect, onNewChat, onDelete, onError }: Props) {
+  const [query, setQuery] = useState('');
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [menuActiveIdx, setMenuActiveIdx] = useState(0);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const panelRef = useRef<HTMLElement>(null);
+  const renameRef = useRef<HTMLInputElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const actionRefs = useRef(new Map<string, HTMLButtonElement>());
+  const rowRefs = useRef(new Map<string, HTMLButtonElement>());
+  const visible = searchThreads(threads.filter((thread) => thread.messages.length || thread.id === activeThreadId), metadata, query);
+  const shown = groups.flatMap((group) => visible.filter((thread) => threadGroup(thread, metadata[thread.id]) === group))
+    .filter((thread) => !metadata[thread.id]?.archived || archivedOpen || query.trim());
+
+  useEffect(() => { if (open) searchRef.current?.focus(); }, [open, searchRef]);
+  useEffect(() => { if (editingId) { renameRef.current?.focus(); renameRef.current?.select(); } }, [editingId]);
+  useEffect(() => {
+    if (!menuId) return;
+    const outside = (event: MouseEvent) => {
+      if (!panelRef.current?.querySelector(`[data-thread-actions="${CSS.escape(menuId)}"]`)?.contains(event.target as Node)) setMenuId(null);
+    };
+    document.addEventListener('mousedown', outside);
+    return () => document.removeEventListener('mousedown', outside);
+  }, [menuId]);
+  useEffect(() => {
+    if (menuId) menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')[menuActiveIdx]?.focus();
+  }, [menuId, menuActiveIdx]);
+
+  const closeMenu = (id: string) => { setMenuId(null); actionRefs.current.get(id)?.focus(); };
+  const patch = (id: string, value: Parameters<typeof updateThreadMeta>[1]) => {
+    try { updateThreadMeta(id, value); closeMenu(id); }
+    catch { onError('Could not save chat details. Check local storage and try again.'); }
+  };
+  const saveTitle = (id: string) => {
+    if (!title.trim()) { onError('Enter a name for this chat.'); renameRef.current?.focus(); return; }
+    try { updateThreadMeta(id, { title: title.trim() }); setEditingId(null); requestAnimationFrame(() => rowRefs.current.get(id)?.focus()); }
+    catch { onError('Could not rename this chat. Try again.'); }
+  };
+
+  return (
+    <div className={`shrink-0 overflow-hidden transition-[width] duration-200 motion-reduce:transition-none ${open ? 'w-64' : 'w-0'}`} inert={!open}>
+      <aside ref={panelRef} id="chat-history" aria-label={`${botName} chat history`} className="flex h-full w-64 flex-col border-r border-hairline bg-rail text-fg" onKeyDown={(event) => {
+        if (event.key === 'Escape' && !editingId && !menuId && !confirmId) { event.stopPropagation(); onClose(); }
+      }}>
+        <div className="flex h-12 shrink-0 items-center justify-between px-3">
+          <h2 className="truncate text-sm font-medium">Chats</h2>
+          <div className="flex gap-1">
+            <button type="button" className={iconButton} aria-label={pinned ? 'Unpin history sidebar' : 'Keep history sidebar open'} aria-pressed={pinned} title={pinned ? 'Unpin sidebar' : 'Keep sidebar open'} onClick={() => onPinnedChange(!pinned)}><Pin aria-hidden className={`h-4 w-4 ${pinned ? 'text-accent-text fill-accent-tint' : ''}`} /></button>
+            <button type="button" className={iconButton} aria-label="Close chat history" onClick={onClose}><PanelLeftClose aria-hidden className="h-4 w-4" /></button>
+          </div>
+        </div>
+        <div className="space-y-2 px-3 pb-3">
+          <button type="button" disabled={disabled} onClick={onNewChat} className={`flex w-full items-center gap-2 rounded-full border border-hairline px-3 py-2 text-sm hover:bg-hover disabled:opacity-50 ${focus}`}><SquarePen aria-hidden className="h-4 w-4" />New chat<span className="ml-auto text-xs text-fg-muted">Ctrl+Shift+O</span></button>
+          <div className="flex items-center gap-2 rounded-full border border-hairline bg-input px-3 focus-within:ring-2 focus-within:ring-accent">
+            <Search aria-hidden className="h-4 w-4 shrink-0 text-fg-muted" />
+            <input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search chats" placeholder="Search chats · Ctrl+K" className="min-w-0 flex-1 bg-transparent py-2 text-sm text-fg placeholder:text-fg-muted focus:outline-none" onKeyDown={(event) => {
+              if (event.key === 'ArrowDown') { event.preventDefault(); rowRefs.current.get(shown[0]?.id)?.focus(); }
+            }} />
+            {query && <button type="button" className={`rounded-full text-fg-muted ${focus}`} aria-label="Clear chat search" onClick={() => { setQuery(''); searchRef.current?.focus(); }}><X aria-hidden className="h-3.5 w-3.5" /></button>}
+          </div>
+        </div>
+        <nav aria-label="Chats" aria-busy={selecting} className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+          {visible.length === 0 && <div role="status" className="px-3 py-6 text-center text-sm text-fg-muted"><MessageSquare aria-hidden className="mx-auto mb-2 h-5 w-5" />{query ? 'No chats match your search.' : 'Your conversations will appear here.'}</div>}
+          {groups.map((group) => {
+            const items = visible.filter((thread) => threadGroup(thread, metadata[thread.id]) === group);
+            if (!items.length && group !== 'Archived') return null;
+            const archived = group === 'Archived';
+            return <section key={group} aria-label={group} className={archived ? 'mt-4 border-t border-hairline pt-2' : 'mt-2'}>
+              {archived ? <button type="button" aria-expanded={archivedOpen || !!query.trim()} onClick={() => setArchivedOpen(!archivedOpen)} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium text-fg-muted hover:bg-hover ${focus}`}><Archive aria-hidden className="h-3.5 w-3.5" />Archived ({items.length})<ChevronDown aria-hidden className={`ml-auto h-3.5 w-3.5 ${archivedOpen || query.trim() ? 'rotate-180' : ''}`} /></button> : <h3 className="px-3 py-2 text-xs font-medium text-fg-muted">{group}</h3>}
+              {(!archived || archivedOpen || query.trim()) && items.map((thread) => {
+                const meta = metadata[thread.id] || {};
+                const name = threadTitle(thread, meta);
+                return <div key={thread.id} className={`group relative mb-1 rounded-xl ${thread.id === activeThreadId ? 'bg-accent-tint' : 'hover:bg-hover'}`}>
+                  {editingId === thread.id ? <form className="flex items-center gap-1 p-2" onSubmit={(event) => { event.preventDefault(); saveTitle(thread.id); }}>
+                    <input ref={renameRef} aria-label="Chat name" maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setEditingId(null); rowRefs.current.get(thread.id)?.focus(); } }} className={`min-w-0 flex-1 rounded-lg border border-hairline bg-input p-1.5 text-sm ${focus}`} />
+                    <button type="submit" className={`rounded-full px-2 py-1 text-xs text-accent-text hover:bg-hover ${focus}`}>Save</button>
+                    <button type="button" aria-label="Cancel rename" className={iconButton} onClick={() => { setEditingId(null); searchRef.current?.focus(); }}><X aria-hidden className="h-3.5 w-3.5" /></button>
+                  </form> : <div className="flex items-center">
+                    <button type="button" ref={(el) => { if (el) rowRefs.current.set(thread.id, el); else rowRefs.current.delete(thread.id); }} aria-current={thread.id === activeThreadId ? 'page' : undefined} disabled={disabled || selecting} onClick={async () => {
+                      setSelecting(true);
+                      try { await onSelect(thread); if (!pinned) onClose(); }
+                      catch { onError('Could not open this chat. Try again.'); }
+                      finally { setSelecting(false); }
+                    }} onKeyDown={(event) => {
+                      const index = shown.findIndex((item) => item.id === thread.id);
+                      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+                        event.preventDefault();
+                        const next = event.key === 'Home' ? 0 : event.key === 'End' ? shown.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length;
+                        rowRefs.current.get(shown[next]?.id)?.focus();
+                      }
+                    }} className={`min-w-0 flex-1 rounded-xl px-3 py-2.5 text-left disabled:opacity-50 ${focus}`}>
+                      <span className="block truncate text-sm font-medium" title={name}>{name}</span>
+                      <span className="block truncate text-xs text-fg-muted">{threadPreview(thread)}</span>
+                    </button>
+                    <div data-thread-actions={thread.id} className="mr-1 shrink-0">
+                      <button type="button" ref={(el) => { if (el) actionRefs.current.set(thread.id, el); else actionRefs.current.delete(thread.id); }} disabled={disabled} aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menuId === thread.id} onClick={() => { setConfirmId(null); setMenuActiveIdx(0); setMenuId(menuId === thread.id ? null : thread.id); }} className={`${iconButton} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 disabled:opacity-50`}><MoreHorizontal aria-hidden className="h-4 w-4" /></button>
+                      {menuId === thread.id && <div ref={menuRef} role="menu" aria-label={`Actions for ${name}`} className="absolute right-2 top-10 z-20 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg" onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) return;
+                        const count = event.currentTarget.querySelectorAll('[role="menuitem"]').length;
+                        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(thread.id); }
+                        else if (count && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+                          event.preventDefault();
+                          setMenuActiveIdx((i) => event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : (i + (event.key === 'ArrowDown' ? 1 : -1) + count) % count);
+                        }
+                      }} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMenuId(null); }}>
+                        {[
+                          { label: 'Rename', action: () => { setTitle(name); setEditingId(thread.id); setMenuId(null); } },
+                          { label: meta.pinned ? 'Unpin' : 'Pin', action: () => patch(thread.id, { pinned: !meta.pinned }) },
+                          { label: meta.archived ? 'Unarchive' : 'Archive', action: () => { patch(thread.id, { archived: !meta.archived }); searchRef.current?.focus(); } },
+                          { label: 'Delete', action: () => { setMenuId(null); setConfirmId(thread.id); } },
+                        ].map((item, i) => <button key={item.label} type="button" role="menuitem" tabIndex={i === menuActiveIdx ? 0 : -1} onFocus={() => setMenuActiveIdx(i)} onMouseMove={() => setMenuActiveIdx(i)} onClick={item.action} className={`w-full rounded-lg px-3 py-2 text-left text-sm ${i === menuActiveIdx ? 'bg-hover' : ''} ${item.label === 'Delete' ? 'text-danger-text' : 'text-fg'} ${focus}`}>{item.label}</button>)}
+                      </div>}
+                    </div>
+                  </div>}
+                  {confirmId === thread.id && <div role="group" aria-label={`Confirm deletion of ${name}`} className="px-3 pb-3 text-xs" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setConfirmId(null); actionRefs.current.get(thread.id)?.focus(); } }}>
+                    <p className="mb-2 text-fg-muted">Delete this chat? You'll have 8 seconds to undo.</p>
+                    <div className="flex gap-2"><button type="button" autoFocus className={`rounded-full border border-hairline px-3 py-1.5 hover:bg-hover ${focus}`} onClick={() => { setConfirmId(null); actionRefs.current.get(thread.id)?.focus(); }}>Cancel</button><button type="button" className={`rounded-full bg-danger-tint px-3 py-1.5 text-danger-text hover:bg-hover ${focus}`} onClick={() => { onDelete(thread); setConfirmId(null); searchRef.current?.focus(); }}>Delete chat</button></div>
+                  </div>}
+                </div>;
+              })}
+            </section>;
+          })}
+        </nav>
+      </aside>
+    </div>
+  );
+}

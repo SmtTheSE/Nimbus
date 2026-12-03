@@ -1,20 +1,25 @@
 import { ApprovalCard } from './ApprovalCard';
 import { ThemePicker } from './ThemePicker';
+import { ThreadHistory } from './ThreadHistory';
+import { CommandPalette, type PaletteCommand } from './CommandPalette';
+import { Composer } from './Composer';
+import { ToastStack, dismissToast, showToast as pushToast } from './Toast';
+import { removeThreadMeta, threadTitle, useThreadMeta } from '../threadMeta';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Plus,
   LayoutGrid,
-  ArrowUp,
-  Square,
   FileText,
   FileSpreadsheet,
   File,
-  X,
   Shield,
   Check,
   Copy,
-  Mic,
   Settings,
+  Settings2,
+  PanelLeft,
+  Search,
+  X,
 } from 'lucide-react';
 import type {
   AgentProfile,
@@ -33,6 +38,8 @@ import type {
   OrchestrationTrace,
   PendingApproval,
   PermissionsStatus,
+  Thread,
+  Project,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { MarkdownLite } from './MarkdownLite';
@@ -151,21 +158,50 @@ export const StudioApp: React.FC = () => {
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [petIndex, setPetIndex] = useState(0);
   const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
+  const [creatingThread, setCreatingThread] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [panelTarget, setPanelTarget] = useState<'skills' | 'routines' | null>(null);
+  const metadata = useThreadMeta();
+  const [historyPinned, setHistoryPinned] = useState(() => {
+    try { return localStorage.getItem('nimbus.historyPinned') === 'true'; } catch { return false; }
+  });
+  const [historyOpen, setHistoryOpen] = useState(historyPinned);
+  const [pendingThreadIds, setPendingThreadIds] = useState<Set<string>>(new Set());
+  const deleteTimers = useRef(new Map<string, { timer: number; toastId: string }>());
+  const runningRef = useRef(isRunning);
+  runningRef.current = isRunning;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [managingBots, setManagingBots] = useState(false);
+  const [botManagerBusy, setBotManagerBusy] = useState(false);
   const [addMcpOpen, setAddMcpOpen] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const composerRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const dragDepthRef = useRef(0);
+  const [modelBusy, setModelBusy] = useState(false);
+  const historySearchRef = useRef<HTMLInputElement>(null);
+  const historyToggleRef = useRef<HTMLButtonElement>(null);
+  const themePickerRef = useRef<HTMLDivElement>(null);
+  const inspectorRef = useRef<HTMLDivElement>(null);
+  const botManagerRef = useRef<HTMLDialogElement>(null);
 
   const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
+    pushToast({ text: msg });
   };
+
+  useEffect(() => {
+    if (!managingBots) return;
+    const dialog = botManagerRef.current;
+    dialog?.showModal();
+    return () => dialog?.close();
+  }, [managingBots]);
+
+  useEffect(() => () => {
+    for (const { timer, toastId } of deleteTimers.current.values()) { window.clearTimeout(timer); dismissToast(toastId); }
+  }, []);
 
   useEffect(() => {
     const api = window.nimbus;
@@ -218,7 +254,99 @@ export const StudioApp: React.FC = () => {
 
   const activeBot = state?.projects.find((p) => p.id === state.activeProjectId) || state?.projects[0];
   const botThreads = (state?.threads || []).filter((t) => t.projectId === activeBot?.id);
-  const activeThread = botThreads.find((t) => t.id === state?.activeThreadId) || botThreads[0] || state?.threads[0];
+  const activeThread = botThreads.find((t) => t.id === state?.activeThreadId) || botThreads[0];
+
+  const closeHistory = () => { setHistoryOpen(false); historyToggleRef.current?.focus(); };
+  const openHistory = () => {
+    if (window.innerWidth < 1280) setDrawerTab(null);
+    setHistoryOpen(true);
+    requestAnimationFrame(() => historySearchRef.current?.focus());
+  };
+  const openPanel = (tab: InspectorTab) => {
+    if (window.innerWidth < 1280) setHistoryOpen(false);
+    setDrawerTab(tab);
+  };
+  const switchBot = async (id: string) => {
+    if (runningRef.current || creatingThread || !window.nimbus) throw new Error('Bot switching is unavailable');
+    setState(await window.nimbus.setActive(id));
+  };
+  const createChat = async () => {
+    if (creatingThread || isRunning || !window.nimbus || !activeBot) return;
+    setCreatingThread(true);
+    try {
+      await window.nimbus.createThread(activeBot.id, 'New chat');
+      if (!historyPinned) setHistoryOpen(false);
+      composerRef.current?.focus();
+    } catch { showToast('Could not create a chat. Try again.'); }
+    finally { setCreatingThread(false); }
+  };
+  const selectChat = async (thread: Thread) => {
+    if (!window.nimbus) throw new Error('Nimbus is unavailable');
+    setState(await window.nimbus.setActive(thread.projectId, thread.id));
+  };
+  const scheduleDelete = (thread: Thread) => {
+    if (deleteTimers.current.has(thread.id) || isRunning) return;
+    setPendingThreadIds((ids) => new Set(ids).add(thread.id));
+    const restore = () => setPendingThreadIds((ids) => { const next = new Set(ids); next.delete(thread.id); return next; });
+    const toastId = pushToast({
+      text: `Deleted “${threadTitle(thread, metadata[thread.id])}”`, durationMs: 8000,
+      action: { label: 'Undo', onClick: () => {
+        const pending = deleteTimers.current.get(thread.id);
+        if (!pending) return;
+        window.clearTimeout(pending.timer);
+        deleteTimers.current.delete(thread.id);
+        restore();
+      } },
+    });
+    const timer = window.setTimeout(async () => {
+      deleteTimers.current.delete(thread.id);
+      dismissToast(toastId);
+      try {
+        if (runningRef.current) throw new Error('A reply is running');
+        const deleted = await window.nimbus?.deleteThread(thread.id);
+        if (!deleted) throw new Error('Delete failed');
+        try { removeThreadMeta(thread.id); } catch { /* Stale metadata cannot restore a deleted chat. */ }
+      } catch { restore(); showToast('Chat kept. Could not delete it; try again after any reply finishes.'); }
+    }, 8000);
+    deleteTimers.current.set(thread.id, { timer, toastId });
+  };
+
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
+      const key = event.key.toLowerCase();
+      if (key === '.' && !event.shiftKey) {
+        event.preventDefault();
+        if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
+        setDrawerTab((tab) => (tab ? null : 'mcp'));
+        return;
+      }
+      if ((key === 'k' && !event.shiftKey) || (key === 'o' && event.shiftKey) || (key === 'p' && !event.shiftKey)) {
+        event.preventDefault();
+        if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
+        if (key === 'k') openHistory();
+        else if (key === 'p') setPaletteOpen(true);
+        else void createChat();
+      }
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [activeBot?.id, isRunning, creatingThread, historyPinned]);
+
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 1279px)');
+    const fit = () => { if (narrow.matches && drawerTab) setHistoryOpen(false); };
+    fit(); narrow.addEventListener('change', fit);
+    return () => narrow.removeEventListener('change', fit);
+  }, [drawerTab]);
+
+  useEffect(() => {
+    if (!panelTarget || drawerTab !== 'agents') return;
+    const heading = Array.from(inspectorRef.current?.querySelectorAll<HTMLElement>('h2, h3, div') || [])
+      .find((element) => element.textContent?.trim().toLowerCase().startsWith(panelTarget === 'skills' ? 'skills (' : '24/7 bot routines') && element.children.length === 0);
+    if (heading) { heading.tabIndex = -1; heading.scrollIntoView({ block: 'start' }); heading.focus({ preventScroll: true }); }
+    setPanelTarget(null);
+  }, [panelTarget, drawerTab]);
 
   useEffect(() => {
     // The list grows before any reply text arrives. Follow it, or the current part sits under the composer.
@@ -243,7 +371,7 @@ export const StudioApp: React.FC = () => {
 
   const sendPrompt = async (customText?: string) => {
     const rawText = (customText ?? promptInput).trim();
-    if ((!rawText && pendingFiles.length === 0) || isRunning || !window.nimbus) return;
+    if ((!rawText && pendingFiles.length === 0) || isRunning || runningRef.current || modelBusy || !window.nimbus) return;
 
     const filesPrefix =
       pendingFiles.length > 0
@@ -253,20 +381,27 @@ export const StudioApp: React.FC = () => {
 
     if (!customText) {
       setPromptInput('');
-      setPendingFiles([]);
     }
+    setPendingFiles([]);
     setOptimisticUserText(rawText || pendingFiles.map((f) => f.name).join(', '));
     setLiveStreamText('');
     setRunStartedAt(Date.now());
     setIsRunning(true);
+    runningRef.current = true;
     try {
-      await window.nimbus.runPrompt({
+      const result = await window.nimbus.runPrompt({
         prompt: finalPrompt,
         projectId: activeBot?.id,
         threadId: activeThread?.id,
         source: 'studio',
       });
+      if (!result.ok) throw new Error(result.error || 'The reply failed');
+    } catch {
+      if (!customText) setPromptInput((current) => current || rawText);
+      setPendingFiles((current) => [...pendingFiles, ...current]);
+      showToast('Could not complete the reply. Your attachments are kept so you can try again.');
     } finally {
+      runningRef.current = false;
       setIsRunning(false);
       setLiveTrace(null);
       setLiveStreamText('');
@@ -300,7 +435,7 @@ export const StudioApp: React.FC = () => {
     );
   }
 
-  const accent = activeBot.accent || '#0284c7';
+  const accent = activeBot.accent || 'var(--accent)';
   const botShortName = activeBot.name.toLowerCase();
   const pendingApprovals: PendingApproval[] = mcp.pendingApprovals || [];
   const isMac = platform === 'darwin';
@@ -325,25 +460,89 @@ export const StudioApp: React.FC = () => {
     }
   };
   const isEmptyChat = messages.length === 0 && !optimisticUserText && !isRunning;
+  const commands: PaletteCommand[] = [
+    { id: 'new', label: 'New chat', detail: 'Ctrl+Shift+O', disabled: isRunning || creatingThread, run: createChat },
+    ...state.projects.map((bot) => ({ id: `bot:${bot.id}`, label: `Switch bot: ${bot.name}`, detail: 'Bot', disabled: isRunning, run: async () => {
+      if (!window.nimbus) throw new Error('Nimbus is unavailable');
+      setState(await window.nimbus.setActive(bot.id));
+    } })),
+    { id: 'theme', label: 'Change theme', detail: 'System / Light / Dark', run: () => { themePickerRef.current?.querySelector<HTMLButtonElement>('[data-theme-trigger]')?.click(); } },
+    { id: 'skills', label: 'Open Skills', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('skills'); } },
+    { id: 'routines', label: 'Open Routines', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('routines'); } },
+    { id: 'mcp', label: 'Open MCP', detail: 'Panel', run: () => openPanel('mcp') },
+    { id: 'settings', label: 'Open Settings', detail: 'Panel', run: () => setSettingsOpen(true) },
+  ];
 
   return (
     <div
       className="h-full flex bg-canvas text-fg overflow-hidden"
-      onDragOver={(e) => {
+      onDragEnter={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
+        dragDepthRef.current += 1;
         setIsDraggingFile(true);
       }}
-      onDragLeave={() => setIsDraggingFile(false)}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (!dragDepthRef.current) setIsDraggingFile(false);
+      }}
+      onDragEnd={() => { dragDepthRef.current = 0; setIsDraggingFile(false); }}
       onDrop={(e) => {
         e.preventDefault();
+        dragDepthRef.current = 0;
         setIsDraggingFile(false);
         attachFiles(e.dataTransfer.files);
       }}
     >
       {/* SLIM LEFT ICON RAIL */}
-      <aside className="w-[62px] shrink-0 border-r-[0.8px] border-hairline bg-rail flex flex-col items-center justify-between pb-4 select-none">
-        {/* Bot switcher: quiet tiles, bot colour only as a small dot, active = accent ring */}
-        <nav aria-label="Bots" className={`flex flex-col items-center gap-2 w-full ${isMac ? 'pt-11' : 'pt-4'}`}>
+      <aside className={`w-[62px] shrink-0 border-r-[0.8px] border-hairline bg-rail flex flex-col items-center pb-3 select-none ${isMac ? 'pt-11' : 'pt-3'}`}>
+        {/* Top chat actions: Search, Chat history toggle, New chat */}
+        <div role="group" aria-label="Chat actions" className="flex flex-col items-center gap-1">
+          <button
+            type="button"
+            aria-label="Search chats"
+            title="Search chats · Ctrl+K"
+            onClick={() => openHistory()}
+            className="w-9 h-9 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          >
+            <Search aria-hidden className="w-4 h-4 stroke-[1.75]" />
+          </button>
+          <button
+            ref={historyToggleRef}
+            type="button"
+            aria-label="Toggle chat history"
+            aria-expanded={historyOpen}
+            aria-controls="chat-history"
+            title="Chat history · Ctrl+K"
+            onClick={() => (historyOpen ? closeHistory() : openHistory())}
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+              historyOpen ? 'bg-accent-tint text-accent-text' : 'text-fg-muted hover:text-fg hover:bg-hover'
+            }`}
+          >
+            <PanelLeft aria-hidden className="w-4 h-4 stroke-[1.75]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void createChat()}
+            disabled={isRunning || creatingThread}
+            title="New chat · Ctrl+Shift+O"
+            aria-label="New chat"
+            className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50 cursor-pointer"
+          >
+            <Plus className="w-4 h-4 stroke-[1.75]" />
+          </button>
+        </div>
+
+        <div role="separator" aria-label="Chat actions and bots" className="my-2 w-6 border-t border-hairline" />
+
+        {/* Bot switcher tiles + Manage bots button */}
+        <nav aria-label="Bots" className="flex flex-col items-center gap-1.5 w-full">
           {state.projects.map((bot) => {
             const active = bot.id === activeBot.id;
             const initial = (bot.name || 'N').slice(0, 1).toUpperCase();
@@ -355,7 +554,7 @@ export const StudioApp: React.FC = () => {
                 title={bot.name}
                 aria-label={bot.name}
                 aria-current={active ? 'true' : undefined}
-                className={`relative w-10 h-10 rounded-[14px] flex items-center justify-center text-[14px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                className={`relative w-9 h-9 rounded-[12px] flex items-center justify-center text-[13px] font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                   active
                     ? 'bg-accent-tint text-fg ring-2 ring-accent'
                     : 'bg-subtle text-fg-muted hover:bg-hover hover:text-fg'
@@ -365,90 +564,99 @@ export const StudioApp: React.FC = () => {
                 <span
                   aria-hidden
                   className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full ring-2 ring-rail"
-                  style={{ backgroundColor: bot.accent || '#0284c7' }}
+                  style={{ backgroundColor: bot.accent || 'var(--accent)' }}
                 />
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setManagingBots(true)}
+            title="Manage bots"
+            aria-label="Manage bots"
+            className="w-9 h-9 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          >
+            <Settings2 aria-hidden className="w-4 h-4 stroke-[1.75]" />
+          </button>
         </nav>
 
-        {/* Bottom Minimal Controls (+ New Bot, Apps/MCP Drawer, Settings) */}
-        <div className="flex flex-col items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setNewProjectOpen(true)}
-            title="New Bot"
-            aria-label="New Bot"
-            className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <Plus className="w-4 h-4 stroke-[1.75]" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDrawerTab((cur) => (cur ? null : 'mcp'))}
-            title="MCP Hub, Files & 24/7 Routines"
-            aria-label="MCP Hub, Files & 24/7 Routines"
-            aria-pressed={!!drawerTab}
-            className={`w-9 h-9 rounded-full flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-              drawerTab ? 'bg-accent-tint text-accent-text' : 'hover:bg-hover text-fg-muted hover:text-fg'
-            }`}
-          >
-            <LayoutGrid className="w-4 h-4 stroke-[1.75]" />
-          </button>
-
-          <ThemePicker />
+        {/* Bottom app controls: Apps, Theme roll-out, Settings */}
+        <div role="group" aria-label="App controls" className="mt-auto flex flex-col items-center gap-1">
+          <div ref={themePickerRef} className="flex w-9 items-center justify-center">
+            <ThemePicker />
+          </div>
 
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
             title="Settings & Install"
             aria-label="Settings & Install"
-            className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
           >
             <Settings className="w-4 h-4 stroke-[1.75]" />
           </button>
         </div>
       </aside>
 
+      <ThreadHistory
+        key={activeBot.id}
+        open={historyOpen}
+        pinned={historyPinned}
+        onPinnedChange={(pinned) => {
+          setHistoryPinned(pinned);
+          try { localStorage.setItem('nimbus.historyPinned', String(pinned)); } catch { showToast('Sidebar preference could not be saved.'); }
+        }}
+        onClose={closeHistory}
+        searchRef={historySearchRef}
+        threads={botThreads.filter((thread) => !pendingThreadIds.has(thread.id))}
+        metadata={metadata}
+        activeThreadId={activeThread?.id}
+        botName={activeBot.name}
+        disabled={isRunning || creatingThread}
+        onSelect={selectChat}
+        onNewChat={() => void createChat()}
+        onDelete={scheduleDelete}
+        onError={showToast}
+      />
+
       {/* CHAT CANVAS */}
       <main className="flex-1 flex flex-col min-w-0 relative bg-canvas">
-        {/* Subtle Drag Strip + Floating Center Bot Name Pill */}
-        <div className="h-12 shrink-0 relative flex items-center justify-center px-4 app-drag">
-          <button
-            type="button"
-            onClick={() => window.nimbus?.createThread(activeBot.id, 'New Thread')}
-            title="Click to start a fresh thread with this bot"
-            className="app-no-drag h-9 inline-flex items-center gap-2 rounded-full border-[0.8px] border-hairline bg-transparent hover:bg-hover px-3 transition active:scale-[0.98]"
-          >
+        {/* Header bot label and Setup */}
+        <div className={`h-12 shrink-0 relative flex items-center justify-between gap-2 pl-4 ${isMac || drawerTab ? 'pr-4' : 'pr-36'} app-drag`}>
+          <div className="min-w-0 inline-flex items-center gap-2 px-1 text-fg select-none">
             <span
-              className="relative w-4 h-4 rounded-full inline-flex items-center justify-center text-[9px] font-bold text-on-accent"
-              style={{ backgroundColor: accent }}
-            >
-              {activeBot.name.slice(0, 1).toUpperCase()}
-              {isRunning && (
-                <span
-                  className="absolute -inset-0.5 rounded-full animate-ping opacity-45"
-                  style={{ backgroundColor: accent }}
-                />
-              )}
-            </span>
-            <span className="text-[14px] font-medium text-fg">{botShortName}</span>
-            {isRunning && (
-              <span className="text-[11px] text-fg-faint font-normal">· working</span>
-            )}
-          </button>
+              aria-hidden
+              className="h-2 w-2 shrink-0 rounded-full"
+              style={{ backgroundColor: activeBot.accent || 'var(--accent)' }}
+            />
+            <span className="truncate text-sm font-medium text-fg">{activeBot.name}</span>
+            {isRunning && <span className="shrink-0 text-xs text-fg-muted">· working</span>}
+          </div>
 
-          <div className="absolute right-4 flex items-center gap-1.5 app-no-drag">
+          <div className="flex shrink-0 items-center gap-1.5 app-no-drag">
             <button
               type="button"
               onClick={() => setInstallOpen(true)}
-              className="h-9 inline-flex items-center gap-1.5 rounded-full border-[0.8px] border-hairline bg-transparent hover:bg-hover px-3 text-[14px] font-medium text-fg-muted hover:text-fg transition active:scale-95"
+              className="h-9 inline-flex items-center gap-1.5 rounded-full border-[0.8px] border-hairline bg-transparent px-3 text-[14px] font-medium text-fg-muted transition-[background-color,border-color,color,transform] duration-150 hover:bg-hover hover:border-fg-faint hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:text-fg active:scale-[0.97] active:bg-subtle"
             >
               {!state.settings.onboardingCompleted && (
                 <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
               )}
               <span>Setup</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => (drawerTab ? setDrawerTab(null) : openPanel('mcp'))}
+              title={`${drawerTab ? 'Hide' : 'Show'} tools & agents panel · Ctrl+.`}
+              aria-label="Tools and agents panel"
+              aria-pressed={!!drawerTab}
+              className={`h-9 w-9 inline-flex items-center justify-center rounded-full border-[0.8px] transition-[background-color,border-color,color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas active:scale-[0.97] ${
+                drawerTab
+                  ? 'border-transparent bg-accent-tint text-accent-text'
+                  : 'border-hairline text-fg-muted hover:bg-hover hover:border-fg-faint hover:text-fg'
+              }`}
+            >
+              <LayoutGrid className="w-4 h-4 stroke-[1.75]" />
             </button>
           </div>
         </div>
@@ -457,13 +665,6 @@ export const StudioApp: React.FC = () => {
         {isDraggingFile && (
           <div className="pointer-events-none absolute inset-4 z-40 rounded-3xl border-2 border-dashed border-accent bg-canvas/90 flex items-center justify-center text-[15px] font-medium text-fg">
             Drop files anywhere to send to {botShortName}
-          </div>
-        )}
-
-        {/* Quiet Toast */}
-        {toast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 rounded-full bg-fg px-3.5 py-1 text-xs text-canvas shadow-lg">
-            {toast}
           </div>
         )}
 
@@ -657,7 +858,7 @@ export const StudioApp: React.FC = () => {
           </div>
         </div>
 
-        {/* PILL COMPOSER (58px, hairline border, themed) */}
+        {/* Pill composer and empty-chat greeting */}
         <div
           className={
             isEmptyChat
@@ -703,7 +904,7 @@ export const StudioApp: React.FC = () => {
                       key={chip.label}
                       type="button"
                       onClick={() => sendPrompt(chip.prompt)}
-                      className="rounded-full border-[0.8px] border-hairline bg-transparent hover:bg-hover px-3.5 py-1.5 text-[13px] font-medium text-fg-muted hover:text-fg transition active:scale-95"
+                      className="h-10 inline-flex items-center rounded-full border-[0.8px] border-hairline bg-transparent px-4 text-[14px] font-medium text-fg-muted transition-[background-color,border-color,color,transform] duration-150 hover:bg-hover hover:border-fg-faint hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:text-fg active:scale-[0.97] active:bg-subtle"
                     >
                       {chip.label}
                     </button>
@@ -711,110 +912,49 @@ export const StudioApp: React.FC = () => {
                 </div>
               </div>
             )}
-            {/* Attached file pills */}
-            {pendingFiles.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 px-2">
-                {pendingFiles.map((f, idx) => (
-                  <span
-                    key={idx}
-                    className="inline-flex items-center gap-1.5 rounded-full border-[0.8px] border-hairline bg-raised px-3 py-1 text-xs text-fg"
-                  >
-                    <span className="truncate max-w-[180px]">{f.name}</span>
-                    <button
-                      type="button"
-                      onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
-                      aria-label={`Remove ${f.name}`}
-                      className="text-fg-muted hover:text-fg"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                sendPrompt();
+            <Composer
+              inputRef={composerRef}
+              value={promptInput}
+              onChange={setPromptInput}
+              botName={botShortName}
+              files={pendingFiles}
+              onFiles={attachFiles}
+              onRemoveFile={(index) => setPendingFiles((files) => files.filter((_, i) => i !== index))}
+              running={isRunning}
+              dragging={isDraggingFile}
+              onSend={() => void sendPrompt()}
+              onStop={() => { window.nimbus?.cancelRun().catch(() => showToast('Could not stop the reply. Try again.')); }}
+              voice={!!state.settings.mascotVoice}
+              onToggleVoice={() => { window.nimbus?.updateSettings({ mascotVoice: !state.settings.mascotVoice }).catch(() => showToast('Could not change voice replies.')); }}
+              model={state.settings.model}
+              models={state.settings.provider === 'antigravity-pro' ? [
+                { id: 'auto', label: 'Auto · task routing' },
+                { id: 'fast', label: 'Fast' },
+                { id: 'max', label: 'Max' },
+              ] : modelCatalog[state.settings.provider] || []}
+              modelBusy={modelBusy}
+              onModelChange={async (model) => {
+                if (!window.nimbus) return;
+                setModelBusy(true);
+                try {
+                  const settings = await window.nimbus.updateSettings({ model });
+                  setState((current) => current ? { ...current, settings } : current);
+                } catch { showToast('Could not change the model. Try again.'); }
+                finally { setModelBusy(false); }
               }}
-              className="h-[58px] flex items-center gap-2 rounded-[29px] border-[0.8px] border-hairline bg-input p-3 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint transition"
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => {
-                  attachFiles(e.target.files);
-                  e.target.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                title="Attach file"
-                aria-label="Attach file"
-                className="w-8 h-8 rounded-full bg-subtle hover:bg-hover text-fg flex items-center justify-center transition active:scale-95 shrink-0"
-              >
-                <Plus className="w-4 h-4 stroke-[2]" />
-              </button>
-
-              <input
-                ref={composerRef}
-                value={promptInput}
-                onChange={(e) => setPromptInput(e.target.value)}
-                placeholder={`Message ${botShortName}`}
-                className="flex-1 min-w-0 bg-transparent px-1.5 text-[15px] text-fg placeholder:text-fg-muted focus:outline-none"
-              />
-
-              <button
-                type="button"
-                onClick={() => window.nimbus?.updateSettings({ mascotVoice: !state.settings.mascotVoice })}
-                title={state.settings.mascotVoice ? 'Voice reply ON' : 'Voice reply OFF'}
-                aria-label={state.settings.mascotVoice ? 'Voice reply on' : 'Voice reply off'}
-                aria-pressed={!!state.settings.mascotVoice}
-                className={`w-8 h-8 rounded-full flex items-center justify-center transition active:scale-95 shrink-0 ${
-                  state.settings.mascotVoice
-                    ? 'bg-accent-tint text-accent-text'
-                    : 'hover:bg-hover text-fg-muted hover:text-fg'
-                }`}
-              >
-                <Mic className="w-4 h-4 stroke-[1.75]" />
-              </button>
-
-              {isRunning ? (
-                <button
-                  type="button"
-                  onClick={() => window.nimbus?.cancelRun()}
-                  aria-label="Stop"
-                  title="Stop"
-                  className="w-8 h-8 rounded-full bg-danger text-on-accent hover:opacity-90 flex items-center justify-center transition active:scale-95 shrink-0"
-                >
-                  <Square className="w-3 h-3 fill-current" />
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={!promptInput.trim() && pendingFiles.length === 0}
-                  aria-label="Send"
-                  title="Send"
-                  className="w-8 h-8 rounded-full bg-accent text-on-accent hover:opacity-90 disabled:bg-transparent disabled:text-fg-faint disabled:hover:opacity-100 flex items-center justify-center transition active:scale-95 shrink-0"
-                >
-                  <ArrowUp className="w-4 h-4 stroke-[2.25]" />
-                </button>
-              )}
-            </form>
+            />
           </div>
         </div>
       </main>
 
       {/* ON-DEMAND SLIDE-OVER DRAWER (MCP, Files, Routines, Project Brain) */}
       {drawerTab && (
+        <div ref={inspectorRef} className="contents">
         <RightInspector
           activeTab={drawerTab}
           onTabChange={setDrawerTab}
           onClose={() => setDrawerTab(null)}
+          platform={platform}
           agents={agents}
           cliAgents={cliAgents}
           gateway={gateway}
@@ -861,8 +1001,43 @@ export const StudioApp: React.FC = () => {
             await window.nimbus?.removeRoutine(id);
           }}
         />
+        </div>
       )}
 
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        commands={commands}
+        threads={state.threads.filter((thread) => !pendingThreadIds.has(thread.id) && (thread.messages.length || thread.id === activeThread?.id))}
+        projects={state.projects}
+        metadata={metadata}
+        disabled={isRunning || creatingThread}
+        onSelect={selectChat}
+        onError={showToast}
+      />
+      <dialog ref={botManagerRef} aria-label="Manage bots" onCancel={(event) => { event.preventDefault(); setManagingBots(false); }} onClick={(event) => { if (event.target === event.currentTarget) setManagingBots(false); }} className="fixed inset-0 m-auto w-[min(28rem,calc(100vw-2rem))] max-h-[75vh] overflow-y-auto rounded-2xl border border-hairline bg-surface p-5 text-fg shadow-xl backdrop:bg-fg/20">
+        <div className="mb-2 flex items-center justify-between gap-3">
+          <h2 className="text-lg font-medium">Manage bots</h2>
+          <button type="button" aria-label="Close bot manager" onClick={() => setManagingBots(false)} className="rounded-full p-2 text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"><X aria-hidden className="h-4 w-4" /></button>
+        </div>
+        <p className="mb-4 text-sm text-fg-muted">Choose a bot to edit its instructions and knowledge.</p>
+        <ul className="space-y-1">
+          {state.projects.map((bot) => <li key={bot.id}>
+            <button type="button" disabled={isRunning || creatingThread || botManagerBusy} aria-label={`Configure ${bot.name}`} onClick={async () => {
+              setBotManagerBusy(true);
+              try { await switchBot(bot.id); setManagingBots(false); openPanel('brain'); }
+              catch { showToast('Could not open this bot. Try again.'); }
+              finally { setBotManagerBusy(false); }
+            }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+              <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: bot.accent || 'var(--accent)' }} />
+              <span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
+              <span className="text-xs text-fg-muted">Configure</span>
+            </button>
+          </li>)}
+        </ul>
+        <button type="button" disabled={isRunning || botManagerBusy} onClick={() => { setManagingBots(false); setNewProjectOpen(true); }} className="mt-4 inline-flex items-center gap-2 rounded-full border border-hairline bg-raised px-4 py-2 text-sm hover:bg-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"><Plus aria-hidden className="h-4 w-4" />New bot</button>
+      </dialog>
+      <ToastStack />
       {/* Sheets */}
       <SettingsModal
         open={settingsOpen}
@@ -880,8 +1055,8 @@ export const StudioApp: React.FC = () => {
         open={newProjectOpen}
         onClose={() => setNewProjectOpen(false)}
         onCreate={async (payload) => {
-          const palette = ['#c02678', '#0284c7', '#0d9488', '#7c3aed', '#ea580c'];
-          const accentPick = palette[state.projects.length % palette.length];
+          const palette = ['--accent', '--success', '--warning', '--danger', '--accent-text'];
+          const accentPick = getComputedStyle(document.documentElement).getPropertyValue(palette[state.projects.length % palette.length]).trim();
           await window.nimbus?.createProject({ ...payload, accent: accentPick });
           showToast(`Created "${payload.name}"`);
         }}

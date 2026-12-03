@@ -1,0 +1,143 @@
+import React, { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface ToastInput {
+  text: string;
+  action?: ToastAction;
+  tone?: 'neutral' | 'success' | 'warning' | 'danger';
+  durationMs?: number;
+}
+
+export interface ToastItem extends ToastInput {
+  id: string;
+  closing?: boolean;
+}
+
+type Listener = (items: ToastItem[]) => void;
+
+const listeners = new Set<Listener>();
+const timers = new Map<string, number>();
+let toasts: ToastItem[] = [];
+let seq = 0;
+
+function emit() {
+  const snapshot = [...toasts];
+  listeners.forEach((fn) => fn(snapshot));
+}
+
+function clearTimer(id: string) {
+  const t = timers.get(id);
+  if (t !== undefined) {
+    window.clearTimeout(t);
+    timers.delete(id);
+  }
+}
+
+function scheduleDismiss(id: string, durationMs: number) {
+  if (durationMs <= 0) return;
+  clearTimer(id);
+  const t = window.setTimeout(() => dismissToast(id), durationMs);
+  timers.set(id, t);
+}
+
+export function dismissToast(id: string): void {
+  clearTimer(id);
+  const target = toasts.find((item) => item.id === id);
+  if (!target || target.closing) return;
+  toasts = toasts.map((item) => (item.id === id ? { ...item, closing: true } : item));
+  emit();
+  window.setTimeout(() => {
+    toasts = toasts.filter((item) => item.id !== id);
+    emit();
+  }, 160);
+}
+
+/**
+ * Push a pill toast onto the bottom stack.
+ * Supports an optional action slot (e.g. Undo on chat delete).
+ */
+export function showToast(input: ToastInput): string {
+  const id = `toast_${Date.now()}_${++seq}`;
+  const durationMs = input.durationMs ?? (input.action ? 5500 : 3500);
+  const next: ToastItem = { ...input, id, durationMs };
+  toasts = [...toasts.slice(-4), next];
+  emit();
+  scheduleDismiss(id, durationMs);
+  return id;
+}
+
+export function useToasts(): ToastItem[] {
+  const [items, setItems] = useState<ToastItem[]>(toasts);
+  useEffect(() => {
+    listeners.add(setItems);
+    setItems([...toasts]);
+    return () => {
+      listeners.delete(setItems);
+    };
+  }, []);
+  return items;
+}
+
+const TONE_DOT: Record<NonNullable<ToastInput['tone']>, string> = {
+  neutral: 'bg-accent',
+  success: 'bg-success',
+  warning: 'bg-warning',
+  danger: 'bg-danger',
+};
+
+export const ToastStack: React.FC = () => {
+  const items = useToasts();
+  if (items.length === 0) return null;
+
+  return (
+    <div
+      role="region"
+      aria-label="Notifications"
+      aria-live="polite"
+      className="pointer-events-none fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2 px-4"
+    >
+      {items.map((item) => {
+        const tone = item.tone ?? 'neutral';
+        return (
+          <div
+            key={item.id}
+            role="status"
+            onMouseEnter={() => clearTimer(item.id)}
+            onMouseLeave={() => scheduleDismiss(item.id, item.durationMs ?? 3500)}
+            className={`pointer-events-auto inline-flex max-w-[min(92vw,460px)] items-center gap-2.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs text-fg shadow-lg transition-all ${
+              item.closing ? 'animate-nimbus-hud-out' : 'animate-nimbus-hud-in'
+            }`}
+          >
+            <span className={`h-2 w-2 shrink-0 rounded-full ${TONE_DOT[tone]}`} aria-hidden />
+            <span className="truncate font-medium">{item.text}</span>
+            {item.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  item.action?.onClick();
+                  dismissToast(item.id);
+                }}
+                className="shrink-0 rounded-full bg-accent-tint px-2.5 py-0.5 text-[11px] font-semibold text-accent-text transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+              >
+                {item.action.label}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => dismissToast(item.id)}
+              aria-label="Dismiss notification"
+              className="ml-0.5 shrink-0 rounded-full p-0.5 text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+};

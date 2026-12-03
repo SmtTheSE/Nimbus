@@ -2,19 +2,84 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Check, Plug } from 'lucide-react';
 import type { AntigravityStatus, ModelOption, NimbusSettings, ProviderId, SafetyMode } from '../types';
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 function useModalRef(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDialogElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (open && !el.open) el.showModal();
-    if (!open && el.open) el.close();
+
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+
+    if (open) {
+      el.removeAttribute('data-closing');
+      if (!el.open) {
+        previousFocusRef.current = document.activeElement as HTMLElement | null;
+        el.showModal();
+        const firstFocusable = el.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
+        firstFocusable?.focus();
+      }
+    } else if (el.open) {
+      el.setAttribute('data-closing', 'true');
+      closeTimerRef.current = window.setTimeout(() => {
+        el.removeAttribute('data-closing');
+        if (el.open) el.close();
+        previousFocusRef.current?.focus();
+        previousFocusRef.current = null;
+        closeTimerRef.current = null;
+      }, 160);
+    }
+
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
   }, [open]);
+
+  const handleCancel = (e: React.SyntheticEvent<HTMLDialogElement>) => {
+    e.preventDefault();
+    onClose();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDialogElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onClose();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const el = ref.current;
+    if (!el) return;
+    const focusables = Array.from(el.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+      (node) => node.offsetParent !== null
+    );
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   const handleBackdropClick = (e: React.MouseEvent<HTMLDialogElement>) => {
     if (e.target === ref.current) onClose();
   };
-  return { ref, handleBackdropClick };
+
+  return { ref, handleBackdropClick, handleCancel, handleKeyDown };
 }
 
 export const SettingsModal: React.FC<{
@@ -26,7 +91,7 @@ export const SettingsModal: React.FC<{
   onSave: (patch: Partial<NimbusSettings>) => Promise<void>;
   onRegisterAntigravity: () => Promise<void>;
 }> = ({ open, onClose, settings, modelCatalog, antigravity, onSave, onRegisterAntigravity }) => {
-  const { ref, handleBackdropClick } = useModalRef(open, onClose);
+  const { ref, handleBackdropClick, handleCancel, handleKeyDown } = useModalRef(open, onClose);
   const [provider, setProvider] = useState<ProviderId>(settings.provider);
   const [model, setModel] = useState(settings.model);
   const [safetyMode, setSafetyMode] = useState<SafetyMode>(settings.safetyMode);
@@ -60,7 +125,13 @@ export const SettingsModal: React.FC<{
   };
 
   return (
-    <dialog ref={ref} onCancel={onClose} onClick={handleBackdropClick} className="nimbus-dialog">
+    <dialog
+      ref={ref}
+      onCancel={handleCancel}
+      onKeyDown={handleKeyDown}
+      onClick={handleBackdropClick}
+      className="nimbus-dialog"
+    >
       <div className="p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-hairline pb-3.5">
           <div>
@@ -72,30 +143,36 @@ export const SettingsModal: React.FC<{
           </button>
         </div>
 
-        {/* Antigravity Pro */}
-        <div className="rounded-2xl border border-hairline bg-raised p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-fg">Antigravity Pro Account</span>
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success-text">
-              <Check className="w-3 h-3" />
-              {antigravity?.ready ? 'Session Active' : antigravity?.mcpRegistered ? 'MCP Registered' : 'Ready'}
-            </span>
+        {/* Account */}
+        <section className="space-y-2">
+          <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">Account</div>
+          <div className="rounded-2xl border border-hairline bg-raised p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-fg">Antigravity Pro Account</span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-success-tint px-2 py-0.5 text-[11px] font-medium text-success-text">
+                <Check className="w-3 h-3" />
+                {antigravity?.ready ? 'Session Active' : antigravity?.mcpRegistered ? 'MCP Registered' : 'Ready'}
+              </span>
+            </div>
+            <p className="text-[11.5px] text-fg-muted">
+              Routes directly through your Antigravity Pro account with zero Gemini API key required.
+            </p>
+            <button
+              type="button"
+              onClick={onRegisterAntigravity}
+              className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:opacity-90 px-3.5 py-1.5 text-xs font-semibold text-on-accent transition cursor-pointer"
+            >
+              <Plug className="w-3.5 h-3.5" />
+              {antigravity?.mcpRegistered ? 'Re-sync OS MCP to Antigravity Pro' : 'Connect OS MCP to Antigravity Pro'}
+            </button>
           </div>
-          <p className="text-[11.5px] text-fg-muted">
-            Routes directly through your Antigravity Pro account with zero Gemini API key required.
-          </p>
-          <button
-            type="button"
-            onClick={onRegisterAntigravity}
-            className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:opacity-90 px-3.5 py-1.5 text-xs font-semibold text-on-accent transition"
-          >
-            <Plug className="w-3.5 h-3.5" />
-            {antigravity?.mcpRegistered ? 'Re-sync OS MCP to Antigravity Pro' : 'Connect OS MCP to Antigravity Pro'}
-          </button>
-        </div>
+        </section>
 
         {/* Provider & Model */}
-        <div className="grid grid-cols-2 gap-3">
+        <section className="space-y-2">
+          <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">Model &amp; Provider</div>
+          <div className="rounded-2xl border border-hairline bg-raised p-3.5 space-y-3">
+            <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-[11px] font-medium text-fg-muted mb-1.5">Provider</label>
             <select
@@ -187,52 +264,59 @@ export const SettingsModal: React.FC<{
             />
           </div>
         )}
-
-        {/* Safety Mode */}
-        <div>
-          <label className="block text-[11px] font-medium text-fg-muted mb-1.5">OS Control Guard</label>
-          <div className="grid grid-cols-3 gap-2">
-            {[
-              { id: 'smart', title: 'Smart Guard', sub: 'Confirm writes & shell' },
-              { id: 'auto', title: 'Full Auto', sub: 'No prompts' },
-              { id: 'strict', title: 'Strict', sub: 'Confirm every tool' },
-            ].map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setSafetyMode(opt.id as SafetyMode)}
-                className={`rounded-xl border p-2.5 text-left transition ${
-                  safetyMode === opt.id
-                    ? 'border-accent bg-accent text-on-accent'
-                    : 'border-hairline bg-surface text-fg-muted hover:border-fg-faint'
-                }`}
-              >
-                <div className="text-xs font-semibold">{opt.title}</div>
-                <div className={`text-[10px] ${safetyMode === opt.id ? 'text-on-accent/75' : 'text-fg-muted'}`}>
-                  {opt.sub}
-                </div>
-              </button>
-            ))}
           </div>
-        </div>
+        </section>
 
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <label className="text-xs text-fg-muted">Cloud Mascot Voice Readout</label>
-            <input
-              type="checkbox"
-              checked={mascotVoice}
-              onChange={(e) => setMascotVoice(e.target.checked)}
-              className="accent-[#3186ff] w-4 h-4 cursor-pointer"
-            />
+        {/* Safety & Mascot */}
+        <section className="space-y-2">
+          <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">Safety &amp; Mascot</div>
+          <div className="rounded-2xl border border-hairline bg-raised p-3.5 space-y-3">
+            <div>
+              <label className="block text-[11px] font-medium text-fg-muted mb-1.5">OS Control Guard</label>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'smart', title: 'Smart Guard', sub: 'Confirm writes & shell' },
+                  { id: 'auto', title: 'Full Auto', sub: 'No prompts' },
+                  { id: 'strict', title: 'Strict', sub: 'Confirm every tool' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSafetyMode(opt.id as SafetyMode)}
+                    className={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
+                      safetyMode === opt.id
+                        ? 'border-accent bg-accent text-on-accent'
+                        : 'border-hairline bg-surface text-fg-muted hover:border-fg-faint hover:text-fg'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold">{opt.title}</div>
+                    <div className={`text-[10px] ${safetyMode === opt.id ? 'text-on-accent/80' : 'text-fg-muted'}`}>
+                      {opt.sub}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-hairline pt-2.5">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-fg">Cloud Mascot Voice Readout</label>
+                <input
+                  type="checkbox"
+                  checked={mascotVoice}
+                  onChange={(e) => setMascotVoice(e.target.checked)}
+                  className="accent-accent w-4 h-4 cursor-pointer"
+                />
+              </div>
+              <input
+                value={mascotPersona}
+                onChange={(e) => setMascotPersona(e.target.value)}
+                placeholder="System persona…"
+                className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-2 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+              />
+            </div>
           </div>
-          <input
-            value={mascotPersona}
-            onChange={(e) => setMascotPersona(e.target.value)}
-            placeholder="System persona…"
-            className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-2 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-          />
-        </div>
+        </section>
 
         <div className="flex justify-end gap-2 border-t border-hairline pt-3.5">
           <button
@@ -273,13 +357,19 @@ export const NewProjectModal: React.FC<{
   onClose: () => void;
   onCreate: (payload: { name: string; emoji: string; accent: string; description: string; instructions: string }) => Promise<void>;
 }> = ({ open, onClose, onCreate }) => {
-  const { ref, handleBackdropClick } = useModalRef(open, onClose);
+  const { ref, handleBackdropClick, handleCancel, handleKeyDown } = useModalRef(open, onClose);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [instructions, setInstructions] = useState('');
 
   return (
-    <dialog ref={ref} onCancel={onClose} onClick={handleBackdropClick} className="nimbus-dialog">
+    <dialog
+      ref={ref}
+      onCancel={handleCancel}
+      onKeyDown={handleKeyDown}
+      onClick={handleBackdropClick}
+      className="nimbus-dialog"
+    >
       <div className="p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-hairline pb-3.5">
           <div>
@@ -330,7 +420,7 @@ export const NewProjectModal: React.FC<{
             type="button"
             onClick={async () => {
               if (!name.trim()) return;
-              await onCreate({ name: name.trim(), emoji: '', accent: '#09090b', description, instructions });
+              await onCreate({ name: name.trim(), emoji: '', accent: 'var(--accent)', description, instructions });
               setName('');
               setDescription('');
               setInstructions('');
@@ -351,7 +441,7 @@ export const AddMcpModal: React.FC<{
   onClose: () => void;
   onAdd: (cfg: Record<string, unknown>) => Promise<void>;
 }> = ({ open, onClose, onAdd }) => {
-  const { ref, handleBackdropClick } = useModalRef(open, onClose);
+  const { ref, handleBackdropClick, handleCancel, handleKeyDown } = useModalRef(open, onClose);
   const [name, setName] = useState('');
   const [transport, setTransport] = useState<'stdio' | 'http'>('stdio');
   const [command, setCommand] = useState('');
@@ -359,7 +449,13 @@ export const AddMcpModal: React.FC<{
   const [url, setUrl] = useState('');
 
   return (
-    <dialog ref={ref} onCancel={onClose} onClick={handleBackdropClick} className="nimbus-dialog">
+    <dialog
+      ref={ref}
+      onCancel={handleCancel}
+      onKeyDown={handleKeyDown}
+      onClick={handleBackdropClick}
+      className="nimbus-dialog"
+    >
       <div className="p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-hairline pb-3.5">
           <h2 className="text-[15px] font-semibold text-fg">Connect MCP Server</h2>

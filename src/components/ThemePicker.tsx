@@ -1,97 +1,115 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, Monitor, Moon, Sun } from 'lucide-react';
+import React, { useEffect, useId, useRef, useState } from 'react';
+import { Monitor, Moon, Sun } from 'lucide-react';
 import { THEME_LABELS, useTheme, type ThemePreference } from '../theme';
 
-const OPTIONS: { id: ThemePreference; label: string; hint?: string; Icon: typeof Sun }[] = [
-  { id: 'system', label: 'System', hint: 'Follows your computer', Icon: Monitor },
-  { id: 'light', label: 'Light', Icon: Sun },
-  { id: 'dark', label: 'Dark', Icon: Moon },
+const OPTIONS: { id: ThemePreference; tooltip: string; Icon: typeof Sun }[] = [
+  { id: 'system', tooltip: 'System (follows your computer)', Icon: Monitor },
+  { id: 'light', tooltip: 'Light', Icon: Sun },
+  { id: 'dark', tooltip: 'Dark', Icon: Moon },
 ];
 
+const SEGMENT_PX = 32;
+
+interface ThemePickerProps {
+  className?: string;
+}
+
 /**
- * Rail button that rolls out a small menu to its right with System / Light / Dark.
- * Keyboard: arrows move, Enter/Space pick, Esc or Tab close. Click outside closes.
+ * Single 36px rail icon button showing the current theme (Monitor / Sun / Moon).
+ * Clicking rolls out a horizontal segmented pill to the right with a sliding thumb.
+ * Picking a theme, clicking outside, or pressing Esc closes it and restores focus.
  */
-export function ThemePicker() {
+export function ThemePicker({ className = '' }: ThemePickerProps) {
   const { theme, setTheme } = useTheme();
   const [open, setOpen] = useState(false);
-  const [focusIdx, setFocusIdx] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const popupId = useId();
 
-  const current = OPTIONS.find((o) => o.id === theme) || OPTIONS[0];
+  const activeIndex = Math.max(0, OPTIONS.findIndex((o) => o.id === theme));
+  const current = OPTIONS[activeIndex] || OPTIONS[0];
+  const CurrentIcon = current.Icon;
 
   useEffect(() => {
     if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    const onPointerDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
     };
-    document.addEventListener('mousedown', onDown);
-    return () => document.removeEventListener('mousedown', onDown);
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
   }, [open]);
 
   useEffect(() => {
-    if (open) itemRefs.current[focusIdx]?.focus();
-  }, [open, focusIdx]);
+    if (open) {
+      itemRefs.current[activeIndex]?.focus();
+    }
+  }, [open]);
 
-  const openMenu = () => {
-    setFocusIdx(Math.max(0, OPTIONS.findIndex((o) => o.id === theme)));
-    setOpen(true);
-  };
-
-  const close = (refocus = true) => {
+  const closeAndRefocus = () => {
     setOpen(false);
-    if (refocus) buttonRef.current?.focus();
+    requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
-  const choose = (id: ThemePreference) => {
+  const pick = (id: ThemePreference, shouldClose = true) => {
     setTheme(id);
-    close();
+    if (shouldClose) closeAndRefocus();
   };
 
-  const onMenuKey = (e: React.KeyboardEvent) => {
+  const onRadioKeyDown = (e: React.KeyboardEvent) => {
     const n = OPTIONS.length;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+    if (e.key === 'Escape') {
       e.preventDefault();
-      setFocusIdx((i) => (i + 1) % n);
-    } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+      e.stopPropagation();
+      closeAndRefocus();
+    } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      setFocusIdx((i) => (i - 1 + n) % n);
+      closeAndRefocus();
+    } else if (e.key === 'Tab') {
+      setOpen(false);
+    } else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = (activeIndex + 1) % n;
+      setTheme(OPTIONS[next].id);
+      itemRefs.current[next]?.focus();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = (activeIndex - 1 + n) % n;
+      setTheme(OPTIONS[prev].id);
+      itemRefs.current[prev]?.focus();
     } else if (e.key === 'Home') {
       e.preventDefault();
-      setFocusIdx(0);
+      setTheme(OPTIONS[0].id);
+      itemRefs.current[0]?.focus();
     } else if (e.key === 'End') {
       e.preventDefault();
-      setFocusIdx(n - 1);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      close();
-    } else if (e.key === 'Tab') {
-      close(false);
+      setTheme(OPTIONS[n - 1].id);
+      itemRefs.current[n - 1]?.focus();
     }
   };
 
-  const CurrentIcon = current.Icon;
-
   return (
-    <div ref={wrapRef} className="relative">
+    <div ref={wrapRef} className={`relative flex items-center justify-center ${className}`}>
       <button
-        ref={buttonRef}
+        ref={triggerRef}
         type="button"
-        onClick={() => (open ? close() : openMenu())}
+        data-theme-trigger
+        onClick={() => (open ? closeAndRefocus() : setOpen(true))}
         onKeyDown={(e) => {
-          if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'ArrowRight')) {
+          if (!open && (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
             e.preventDefault();
-            openMenu();
+            setOpen(true);
           }
         }}
         title={THEME_LABELS[theme]}
         aria-label={THEME_LABELS[theme]}
-        aria-haspopup="menu"
+        aria-haspopup="true"
         aria-expanded={open}
-        className={`w-9 h-9 rounded-full flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-          open ? 'bg-hover text-fg' : 'hover:bg-hover text-fg-muted hover:text-fg'
+        aria-controls={open ? popupId : undefined}
+        className={`w-9 h-9 rounded-full flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+          open ? 'bg-accent-tint text-accent-text' : 'text-fg-muted hover:bg-hover hover:text-fg'
         }`}
       >
         <CurrentIcon className="w-4 h-4 stroke-[1.75]" />
@@ -99,37 +117,41 @@ export function ThemePicker() {
 
       {open && (
         <div
-          role="menu"
+          id={popupId}
+          role="radiogroup"
           aria-label="Theme"
-          onKeyDown={onMenuKey}
-          className="nimbus-rollout absolute left-full bottom-0 ml-3 z-50 w-52 rounded-2xl border-[0.8px] border-hairline bg-surface p-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.18)]"
+          aria-orientation="horizontal"
+          onKeyDown={onRadioKeyDown}
+          className="nimbus-rollout absolute left-full ml-2 top-1/2 -translate-y-1/2 z-50 inline-flex flex-row items-center rounded-full border-[0.8px] border-hairline bg-raised p-[2px] shadow-lg select-none"
         >
-          <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium uppercase tracking-wider text-fg-muted">Theme</div>
-          {OPTIONS.map((o, i) => {
-            const selected = o.id === theme;
-            const Icon = o.Icon;
+          {/* Sliding active thumb */}
+          <span
+            aria-hidden
+            style={{ transform: `translateX(${activeIndex * SEGMENT_PX}px)` }}
+            className="nimbus-theme-thumb pointer-events-none absolute top-[2px] left-[2px] h-8 w-8 rounded-full bg-surface shadow-xs"
+          />
+
+          {OPTIONS.map((opt, idx) => {
+            const selected = idx === activeIndex;
+            const Icon = opt.Icon;
             return (
               <button
-                key={o.id}
+                key={opt.id}
                 ref={(el) => {
-                  itemRefs.current[i] = el;
+                  itemRefs.current[idx] = el;
                 }}
                 type="button"
-                role="menuitemradio"
+                role="radio"
                 aria-checked={selected}
-                tabIndex={i === focusIdx ? 0 : -1}
-                onClick={() => choose(o.id)}
-                onMouseEnter={() => setFocusIdx(i)}
-                className={`w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[14px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                  selected ? 'bg-accent-tint text-fg' : 'text-fg hover:bg-hover focus:bg-hover'
+                aria-label={opt.tooltip}
+                title={opt.tooltip}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => pick(opt.id, true)}
+                className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer ${
+                  selected ? 'text-accent-text' : 'text-fg-muted hover:text-fg'
                 }`}
               >
-                <Icon className={`w-4 h-4 shrink-0 stroke-[1.75] ${selected ? 'text-accent-text' : 'text-fg-muted'}`} />
-                <span className="flex-1 min-w-0">
-                  <span className="block font-medium leading-tight">{o.label}</span>
-                  {o.hint && <span className="block text-[11.5px] leading-tight text-fg-muted">{o.hint}</span>}
-                </span>
-                {selected && <Check className="w-4 h-4 shrink-0 text-accent-text stroke-[2.25]" aria-hidden />}
+                <Icon className="h-4 w-4 stroke-[1.75]" />
               </button>
             );
           })}
