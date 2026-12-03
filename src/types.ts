@@ -510,6 +510,8 @@ export interface NimbusBridge {
   setMascotIgnoreMouse: (ignore: boolean) => void;
   moveMascotBy: (dx: number, dy: number) => void;
   openExternal: (url: string) => Promise<void>;
+  /** Recolours the Windows caption buttons to match the Studio theme (optional until main/preload support it). */
+  setTitleBarTheme?: (theme: 'light' | 'dark') => void;
   onStateUpdate: (cb: (state: NimbusState) => void) => () => void;
   onMcpStatus: (cb: (snap: McpSnapshot) => void) => () => void;
   onOrchestratorEvent: (cb: (ev: any) => void) => () => void;

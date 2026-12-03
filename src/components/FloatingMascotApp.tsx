@@ -17,8 +17,10 @@ import { botStatus } from '../lib/botStatus';
 import { useRunningThreads } from '../lib/useRunningThreads';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { LiveThinkingStatus, ThinkingDots } from './OrchestrationCard';
+import { useFollowSavedTheme } from '../theme';
 
 export const FloatingMascotApp: React.FC = () => {
+  useFollowSavedTheme();
   const [hudOpen, setHudOpen] = useState(false);
   const [command, setCommand] = useState('');
   const [busy, setBusy] = useState(false);
@@ -187,27 +189,27 @@ export const FloatingMascotApp: React.FC = () => {
           onMouseLeave={() => {
             if (!hudOpen && approvals.length === 0) setInteractive(false);
           }}
-          className="animate-nimbus-hud-in pointer-events-auto mb-2 w-[372px] rounded-[26px] border border-zinc-200/90 bg-white/95 backdrop-blur-2xl shadow-[0_24px_70px_rgba(9,9,11,0.16),0_2px_12px_rgba(9,9,11,0.05)] overflow-hidden text-zinc-950"
+          className="animate-nimbus-hud-in pointer-events-auto mb-2 w-[372px] rounded-[26px] border border-hairline bg-surface backdrop-blur-2xl shadow-[0_24px_70px_rgba(9,9,11,0.16),0_2px_12px_rgba(9,9,11,0.05)] overflow-hidden text-fg"
         >
           {/* Header with mini live Cloud Mascot */}
-          <div className="flex items-center justify-between px-4 py-2.5 border-b border-zinc-100">
+          <div className="flex items-center justify-between px-4 py-2.5 border-b border-hairline">
             <div className="flex items-center gap-2 min-w-0">
               <CloudMascotAvatar mood={effectiveMood} size={24} className="shrink-0" accent={activeBot?.accent} />
-              <span className="text-xs font-semibold tracking-tight text-zinc-950">{botName}</span>
+              <span className="text-xs font-semibold tracking-tight text-fg">{botName}</span>
               {isWorkingMood ? (
-                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-sky-600 truncate">
-                  <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse shrink-0" />
+                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-accent-text truncate">
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse shrink-0" />
                   <span className="truncate">{mascotState.statusText || 'Thinking'}</span>
                 </span>
               ) : (
-                <span className="text-[10.5px] font-mono text-zinc-400">{toolCount} MCP</span>
+                <span className="text-[10.5px] font-mono text-fg-faint">{toolCount} MCP</span>
               )}
             </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => window.nimbus?.openStudio()}
-                className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 px-2.5 py-0.5 text-[10.5px] font-medium text-zinc-700 hover:text-zinc-950 transition active:scale-95"
+                className="inline-flex items-center gap-1 rounded-full border border-hairline bg-raised hover:bg-hover px-2.5 py-0.5 text-[10.5px] font-medium text-fg-muted hover:text-fg transition active:scale-95"
               >
                 <ExternalLink className="w-2.5 h-2.5" /> Studio
               </button>
@@ -217,7 +219,7 @@ export const FloatingMascotApp: React.FC = () => {
                   setHudOpen(false);
                   setInteractive(false);
                 }}
-                className="p-1 rounded-full text-zinc-400 hover:text-zinc-950 hover:bg-zinc-100 transition"
+                className="p-1 rounded-full text-fg-faint hover:text-fg hover:bg-hover transition"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -238,7 +240,7 @@ export const FloatingMascotApp: React.FC = () => {
                     title={`${bot.name} · ${st.label}`}
                     aria-label={`${bot.name}, ${st.label}`}
                     className={`flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5 text-[11px] font-medium transition ${
-                      active ? 'bg-zinc-900 text-white' : 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200'
+                      active ? 'bg-accent text-on-accent' : 'bg-subtle text-fg hover:bg-hover'
                     }`}
                   >
                     <BotAvatar accent={bot.accent} status={st.status} size={22} active={active} />
@@ -251,33 +253,33 @@ export const FloatingMascotApp: React.FC = () => {
 
           {/* Smart Guard Approvals */}
           {approvals.map((apr) => (
-            <div key={apr.id} className="m-3 rounded-2xl border border-amber-300 bg-amber-50 p-3 space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-950">
-                <Shield className="w-3.5 h-3.5 text-amber-600" />
-                Approve <code className="font-mono text-zinc-950">{apr.toolName}</code>?
+            <div key={apr.id} className="m-3 rounded-2xl border border-warning/60 bg-warning-tint p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warning-text">
+                <Shield className="w-3.5 h-3.5 text-warning-text" />
+                Approve <code className="font-mono text-fg">{apr.toolName}</code>?
               </div>
-              <pre className="text-[10px] font-mono text-amber-900/80 max-h-14 overflow-auto">
+              <pre className="text-[10px] font-mono text-warning-text max-h-14 overflow-auto">
                 {JSON.stringify(apr.args)}
               </pre>
               <div className="flex gap-1.5">
                 <button
                   type="button"
                   onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow')}
-                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-full bg-zinc-950 hover:bg-zinc-800 py-1 text-[11px] font-semibold text-white transition active:scale-95"
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-full bg-accent hover:opacity-90 py-1 text-[11px] font-semibold text-on-accent transition active:scale-95"
                 >
                   <Check className="w-3 h-3" /> Allow
                 </button>
                 <button
                   type="button"
                   onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow_session')}
-                  className="rounded-full border border-zinc-300 bg-white hover:bg-zinc-50 px-2.5 py-1 text-[11px] font-medium text-zinc-800 transition"
+                  className="rounded-full border border-hairline bg-surface hover:bg-hover px-2.5 py-1 text-[11px] font-medium text-fg transition"
                 >
                   Always
                 </button>
                 <button
                   type="button"
                   onClick={() => window.nimbus?.resolveApproval(apr.id, 'deny')}
-                  className="rounded-full border border-rose-200 bg-white hover:bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-600 transition"
+                  className="rounded-full border border-danger/40 bg-surface hover:bg-danger-tint px-2.5 py-1 text-[11px] font-medium text-danger-text transition"
                 >
                   Deny
                 </button>
@@ -288,7 +290,7 @@ export const FloatingMascotApp: React.FC = () => {
           {/* Live Thinking / Reply & Quick Actions */}
           <div className="px-3.5 pt-3 pb-2 space-y-2.5">
             {(isWorkingMood || replyText) && (
-              <div className="rounded-2xl bg-[#f5f5f7] border border-zinc-200/60 px-3.5 py-2.5 text-xs text-zinc-800 leading-relaxed max-h-28 overflow-y-auto space-y-1.5">
+              <div className="rounded-2xl bg-raised border border-hairline px-3.5 py-2.5 text-xs text-fg leading-relaxed max-h-28 overflow-y-auto space-y-1.5">
                 {isWorkingMood && (
                   <LiveThinkingStatus
                     trace={liveTrace}
@@ -299,10 +301,10 @@ export const FloatingMascotApp: React.FC = () => {
                   />
                 )}
                 {replyText && (
-                  <div className="text-[12.5px] text-zinc-800 leading-relaxed">
+                  <div className="text-[12.5px] text-fg leading-relaxed">
                     {replyText}
                     {isWorkingMood && (
-                      <span className="inline-block ml-1 h-3 w-1.5 rounded-full bg-zinc-400 align-middle animate-nimbus-caret" />
+                      <span className="inline-block ml-1 h-3 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
                     )}
                   </div>
                 )}
@@ -323,9 +325,9 @@ export const FloatingMascotApp: React.FC = () => {
                     type="button"
                     disabled={busy}
                     onClick={() => runQuick(q.cmd)}
-                    className="inline-flex items-center justify-center gap-1 rounded-full border border-zinc-200/90 bg-white hover:bg-zinc-50 hover:border-zinc-300 disabled:opacity-45 py-1.5 text-[11px] font-medium text-zinc-700 hover:text-zinc-950 transition active:scale-95"
+                    className="inline-flex items-center justify-center gap-1 rounded-full border border-hairline bg-surface hover:bg-hover hover:border-fg-faint disabled:opacity-45 py-1.5 text-[11px] font-medium text-fg-muted hover:text-fg transition active:scale-95"
                   >
-                    <Icon className="w-3 h-3 text-zinc-400" />
+                    <Icon className="w-3 h-3 text-fg-faint" />
                     <span>{q.label}</span>
                   </button>
                 );
@@ -346,23 +348,23 @@ export const FloatingMascotApp: React.FC = () => {
               value={command}
               onChange={(e) => setCommand(e.target.value)}
               placeholder={`Ask ${botName} anything…`}
-              className="flex-1 rounded-full border border-zinc-200 bg-zinc-50/90 px-3.5 py-2 text-xs text-zinc-950 placeholder-zinc-400 focus:border-zinc-400 focus:bg-white focus:outline-none transition"
+              className="flex-1 rounded-full border border-hairline bg-raised px-3.5 py-2 text-xs text-fg placeholder:text-fg-muted focus:border-accent focus:bg-input focus:outline-none transition"
             />
             {busy ? (
               <button
                 type="button"
                 onClick={() => window.nimbus?.cancelRun()}
                 aria-label="Stop"
-                className="h-8 w-8 rounded-full bg-zinc-950 hover:bg-zinc-800 text-white flex items-center justify-center transition active:scale-95 shrink-0"
+                className="h-8 w-8 rounded-full bg-danger hover:opacity-90 text-on-accent flex items-center justify-center transition active:scale-95 shrink-0"
               >
-                <Square className="w-3 h-3 fill-white" />
+                <Square className="w-3 h-3 fill-current" />
               </button>
             ) : (
               <button
                 type="submit"
                 disabled={!command.trim()}
                 aria-label="Send"
-                className="h-8 w-8 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 text-white flex items-center justify-center transition active:scale-95 shrink-0"
+                className="h-8 w-8 rounded-full bg-accent hover:opacity-90 disabled:bg-hover disabled:text-fg-faint text-on-accent flex items-center justify-center transition active:scale-95 shrink-0"
               >
                 <ArrowUp className="w-3.5 h-3.5 stroke-[2.25]" />
               </button>
@@ -384,7 +386,7 @@ export const FloatingMascotApp: React.FC = () => {
             setInteractive(true);
             setTimeout(() => inputRef.current?.focus(), 60);
           }}
-          className="animate-nimbus-hud-in pointer-events-auto mb-1.5 mr-2 max-w-[260px] rounded-2xl rounded-br-md border border-zinc-200/90 bg-white/95 backdrop-blur-xl px-3 py-1.5 text-left shadow-[0_10px_28px_rgba(9,9,11,0.12)] hover:bg-white transition"
+          className="animate-nimbus-hud-in pointer-events-auto mb-1.5 mr-2 max-w-[260px] rounded-2xl rounded-br-md border border-hairline bg-surface backdrop-blur-xl px-3 py-1.5 text-left shadow-[0_10px_28px_rgba(9,9,11,0.12)] hover:bg-hover transition"
         >
           {isWorkingMood ? (
             <div className="flex items-center gap-2">
@@ -396,7 +398,7 @@ export const FloatingMascotApp: React.FC = () => {
               <ThinkingDots />
             </div>
           ) : (
-            <div className="text-[11.5px] text-zinc-700 line-clamp-2 leading-snug">{whisperText}</div>
+            <div className="text-[11.5px] text-fg-muted line-clamp-2 leading-snug">{whisperText}</div>
           )}
         </button>
       )}
@@ -419,7 +421,7 @@ export const FloatingMascotApp: React.FC = () => {
         >
           <CloudMascotAvatar mood={effectiveMood} size={92} interactive />
           {approvals.length > 0 && (
-            <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold text-white shadow ring-2 ring-white">
+            <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-warning text-[10px] font-bold text-[#1e1d1d] shadow ring-2 ring-surface">
               {approvals.length}
             </span>
           )}

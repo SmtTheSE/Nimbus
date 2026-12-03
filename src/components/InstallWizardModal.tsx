@@ -73,11 +73,11 @@ const PillSwitch: React.FC<{
     disabled={disabled}
     onClick={() => onChange(!checked)}
     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none disabled:opacity-45 cursor-pointer ${
-      checked ? 'bg-zinc-950' : 'bg-zinc-200 hover:bg-zinc-300/90'
+      checked ? 'bg-accent' : 'bg-hover hover:bg-fg-faint'
     }`}
   >
     <span
-      className={`inline-block h-5 w-5 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.2)] transition-transform duration-200 ${
+      className={`inline-block h-5 w-5 rounded-full bg-surface shadow-[0_1px_3px_rgba(0,0,0,0.2)] transition-transform duration-200 ${
         checked ? 'translate-x-[22px]' : 'translate-x-[2px]'
       }`}
     />
@@ -92,8 +92,8 @@ const Keycaps: React.FC<{ keys: string[]; dark?: boolean }> = ({ keys, dark }) =
         key={k}
         className={`inline-flex min-w-[24px] items-center justify-center rounded-lg px-1.5 py-0.5 font-sans text-[11.5px] font-semibold tracking-tight transition ${
           dark
-            ? 'bg-white/15 text-white border border-white/20 shadow-[inset_0_-1px_0_rgba(0,0,0,0.25)]'
-            : 'bg-white text-zinc-800 border border-zinc-200/90 shadow-[0_1px_0_rgba(9,9,11,0.08)]'
+            ? 'bg-white/15 text-on-accent border border-white/20 shadow-[inset_0_-1px_0_rgba(0,0,0,0.25)]'
+            : 'bg-surface text-fg border border-hairline shadow-[0_1px_0_rgba(9,9,11,0.08)]'
         }`}
       >
         {k}
@@ -348,10 +348,10 @@ export const InstallWizardModal: React.FC<Props> = ({
                   aria-label={`Step ${idx + 1}`}
                   className={`h-1.5 rounded-full transition-all duration-300 ${
                     active
-                      ? 'w-6 bg-zinc-950'
+                      ? 'w-6 bg-accent'
                       : passed
-                        ? 'w-2 bg-zinc-400 hover:bg-zinc-600'
-                        : 'w-2 bg-zinc-200 hover:bg-zinc-300'
+                        ? 'w-2 bg-fg-faint hover:bg-fg-muted'
+                        : 'w-2 bg-hover hover:bg-fg-faint'
                   }`}
                 />
               );
@@ -362,7 +362,7 @@ export const InstallWizardModal: React.FC<Props> = ({
             disabled={expressRunning}
             onClick={onClose}
             aria-label="Close setup"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-zinc-400 hover:text-zinc-900 hover:bg-zinc-100 transition disabled:opacity-30"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-fg-faint hover:text-fg hover:bg-hover transition disabled:opacity-30"
           >
             <X className="w-4 h-4" />
           </button>
@@ -374,8 +374,8 @@ export const InstallWizardModal: React.FC<Props> = ({
             <div className="flex flex-col items-center text-center space-y-2.5">
               <CloudMascotAvatar mood={mascotMood} size={102} interactive />
               <div className="space-y-1">
-                <h2 className="text-[22px] font-semibold tracking-tight text-zinc-950">Meet Nimbus</h2>
-                <p className="text-[13.5px] text-zinc-500 max-w-sm leading-relaxed">
+                <h2 className="text-[22px] font-semibold tracking-tight text-fg">Meet Nimbus</h2>
+                <p className="text-[13.5px] text-fg-muted max-w-sm leading-relaxed">
                   Your personal desktop assistant for {isMac ? 'Mac' : 'Windows'}, powered by your Antigravity account.
                 </p>
               </div>
@@ -386,19 +386,19 @@ export const InstallWizardModal: React.FC<Props> = ({
               {[
                 {
                   icon: Sparkles,
-                  tint: 'bg-sky-50 text-sky-600',
+                  tint: 'bg-accent-tint text-accent-text',
                   title: 'Uses your Antigravity plan',
                   desc: 'Connects automatically with your Google apps — no API keys or extra accounts.',
                 },
                 {
                   icon: Laptop,
-                  tint: 'bg-emerald-50 text-emerald-600',
+                  tint: 'bg-success-tint text-success-text',
                   title: `Works right on your ${isMac ? 'Mac' : 'PC'}`,
                   desc: 'Opens apps, reads documents, creates sheets, and handles everyday tasks for you.',
                 },
                 {
                   icon: Keyboard,
-                  tint: 'bg-violet-50 text-violet-600',
+                  tint: 'bg-accent-tint text-accent-text',
                   title: 'Always one shortcut away',
                   desc: `Press ${isMac ? '⌘I' : 'Ctrl+I'} over any window to summon your floating cloud companion.`,
                 },
@@ -407,14 +407,14 @@ export const InstallWizardModal: React.FC<Props> = ({
                 return (
                   <div
                     key={item.title}
-                    className="flex items-start gap-3.5 rounded-2xl border border-zinc-100 bg-zinc-50/70 px-4 py-3"
+                    className="flex items-start gap-3.5 rounded-2xl border border-hairline bg-raised px-4 py-3"
                   >
                     <div className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${item.tint}`}>
                       <Icon className="w-4 h-4" />
                     </div>
                     <div className="min-w-0">
-                      <div className="text-[13px] font-semibold text-zinc-900">{item.title}</div>
-                      <div className="text-[12px] text-zinc-500 leading-snug mt-0.5">{item.desc}</div>
+                      <div className="text-[13px] font-semibold text-fg">{item.title}</div>
+                      <div className="text-[12px] text-fg-muted leading-snug mt-0.5">{item.desc}</div>
                     </div>
                   </div>
                 );
@@ -427,12 +427,12 @@ export const InstallWizardModal: React.FC<Props> = ({
                 type="button"
                 disabled={expressRunning}
                 onClick={handleExpressSetup}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-zinc-950 hover:bg-zinc-800 disabled:opacity-80 py-3 px-5 text-[13.5px] font-semibold text-white shadow-[0_8px_24px_rgba(9,9,11,0.16)] transition active:scale-[0.985] cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-accent hover:opacity-90 disabled:opacity-80 py-3 px-5 text-[13.5px] font-semibold text-on-accent shadow-[0_8px_24px_rgba(9,9,11,0.16)] transition active:scale-[0.985] cursor-pointer"
               >
                 {expressRunning ? (
                   <>
                     <span>{expressPhase || 'Setting up Nimbus…'}</span>
-                    <ThinkingDots className="ml-0.5 [&>span]:bg-white/80" />
+                    <ThinkingDots className="ml-0.5 [&>span]:bg-surface" />
                   </>
                 ) : (
                   <>
@@ -447,7 +447,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                   type="button"
                   disabled={expressRunning}
                   onClick={() => setStep(1)}
-                  className="text-[12px] font-medium text-zinc-500 hover:text-zinc-900 transition py-1 cursor-pointer"
+                  className="text-[12px] font-medium text-fg-muted hover:text-fg transition py-1 cursor-pointer"
                 >
                   Customize step by step
                 </button>
@@ -456,7 +456,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                     type="button"
                     disabled={expressRunning}
                     onClick={onClose}
-                    className="text-[12px] text-zinc-400 hover:text-zinc-700 transition py-1 cursor-pointer"
+                    className="text-[12px] text-fg-faint hover:text-fg transition py-1 cursor-pointer"
                   >
                     Close
                   </button>
@@ -472,31 +472,31 @@ export const InstallWizardModal: React.FC<Props> = ({
             <div className="flex flex-col items-center text-center space-y-2">
               <CloudMascotAvatar mood={mascotMood} size={76} interactive />
               <div className="space-y-1">
-                <h2 className="text-[19px] font-semibold tracking-tight text-zinc-950">Connect Antigravity</h2>
-                <p className="text-[13px] text-zinc-500 max-w-sm leading-relaxed">
+                <h2 className="text-[19px] font-semibold tracking-tight text-fg">Connect Antigravity</h2>
+                <p className="text-[13px] text-fg-muted max-w-sm leading-relaxed">
                   Nimbus uses your signed-in Antigravity account and connected apps automatically.
                 </p>
               </div>
             </div>
 
             {/* Antigravity Live Status Card */}
-            <div className="rounded-2xl border border-zinc-200/90 bg-zinc-50/60 p-4 space-y-3.5">
+            <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-3.5">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span
                     className={`h-2.5 w-2.5 rounded-full shrink-0 ${
                       antigravity?.conversationServiceReady
-                        ? 'bg-emerald-500 shadow-[0_0_0_4px_rgba(16,185,129,0.15)]'
-                        : 'bg-amber-400 animate-pulse'
+                        ? 'bg-success shadow-[0_0_0_4px_rgba(0,185,92,0.18)]'
+                        : 'bg-warning animate-pulse'
                     }`}
                   />
                   <div className="min-w-0">
-                    <div className="text-[13.5px] font-semibold text-zinc-950 truncate">
+                    <div className="text-[13.5px] font-semibold text-fg truncate">
                       {antigravity?.conversationServiceReady
                         ? 'Antigravity is active'
                         : 'Waiting for Antigravity'}
                     </div>
-                    <div className="text-[11.5px] text-zinc-500 truncate">
+                    <div className="text-[11.5px] text-fg-muted truncate">
                       {accountLabel
                         ? `Signed in as ${accountLabel}`
                         : antigravity?.conversationServiceReady
@@ -507,7 +507,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                 </div>
 
                 {antigravity?.mcpRegistered && antigravity?.conversationServiceReady ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 shrink-0">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-success-tint border border-success/40 px-2.5 py-1 text-[11px] font-semibold text-success-text shrink-0">
                     <Check className="w-3 h-3 stroke-[2.5]" /> Linked
                   </span>
                 ) : (
@@ -515,7 +515,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                     type="button"
                     onClick={() => onRefreshAntigravity()}
                     title="Check again"
-                    className="p-1.5 rounded-full text-zinc-400 hover:text-zinc-900 hover:bg-white transition"
+                    className="p-1.5 rounded-full text-fg-faint hover:text-fg hover:bg-surface transition"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                   </button>
@@ -524,15 +524,15 @@ export const InstallWizardModal: React.FC<Props> = ({
 
               {/* Connected Apps Preview Chips */}
               {connectedIntegrations.length > 0 && (
-                <div className="pt-1 border-t border-zinc-200/70 space-y-2">
-                  <div className="text-[11px] font-medium text-zinc-400">Available apps from your Antigravity</div>
+                <div className="pt-1 border-t border-hairline space-y-2">
+                  <div className="text-[11px] font-medium text-fg-faint">Available apps from your Antigravity</div>
                   <div className="flex flex-wrap gap-1.5">
                     {connectedIntegrations.map((app) => (
                       <span
                         key={app.id}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-1 text-[11.5px] font-medium text-fg-muted"
                       >
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                        <span className="h-1.5 w-1.5 rounded-full bg-success" />
                         {app.name}
                       </span>
                     ))}
@@ -547,7 +547,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                     type="button"
                     disabled={launchingAg}
                     onClick={handleLaunchAntigravity}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 px-4 py-2 text-xs font-semibold text-zinc-900 shadow-2xs transition active:scale-95 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface hover:bg-hover px-4 py-2 text-xs font-semibold text-fg shadow-2xs transition active:scale-95 cursor-pointer"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     {launchingAg ? 'Opening…' : 'Open Antigravity'}
@@ -560,8 +560,8 @@ export const InstallWizardModal: React.FC<Props> = ({
                   onClick={handleConnectAntigravity}
                   className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95 cursor-pointer ${
                     antigravity?.mcpRegistered
-                      ? 'border border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700'
-                      : 'bg-zinc-950 hover:bg-zinc-800 text-white'
+                      ? 'border border-hairline bg-surface hover:bg-hover text-fg-muted'
+                      : 'bg-accent hover:opacity-90 text-on-accent'
                   }`}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
@@ -586,25 +586,25 @@ export const InstallWizardModal: React.FC<Props> = ({
         {step === 2 && (
           <div className="px-7 pt-3 pb-6 space-y-4 animate-nimbus-msg-in">
             <div className="text-center space-y-1">
-              <h2 className="text-[19px] font-semibold tracking-tight text-zinc-950">
+              <h2 className="text-[19px] font-semibold tracking-tight text-fg">
                 Add Nimbus to your {isMac ? 'Mac' : 'PC'}
               </h2>
-              <p className="text-[13px] text-zinc-500">
+              <p className="text-[13px] text-fg-muted">
                 Install like a native app and pick your favorite summon shortcut.
               </p>
             </div>
 
             {/* Native App Install Card */}
-            <div className="rounded-2xl border border-zinc-200/90 bg-zinc-50/70 p-4 flex items-center justify-between gap-4">
+            <div className="rounded-2xl border border-hairline bg-raised p-4 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white border border-zinc-200/80 shadow-xs">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-surface border border-hairline shadow-xs">
                   <CloudMascotAvatar mood={installing ? 'orchestrating' : install?.appInstalled ? 'success' : 'idle'} size={36} />
                 </div>
                 <div className="min-w-0">
-                  <div className="text-[13.5px] font-semibold text-zinc-950">
+                  <div className="text-[13.5px] font-semibold text-fg">
                     {isMac ? 'Nimbus in Applications' : 'Nimbus on Start Menu & Desktop'}
                   </div>
-                  <div className="text-[11.5px] text-zinc-500 leading-snug">
+                  <div className="text-[11.5px] text-fg-muted leading-snug">
                     {isMac
                       ? 'Open anytime from Spotlight, Launchpad, or your Dock.'
                       : 'Launch anytime from Start Menu or your Desktop.'}
@@ -625,8 +625,8 @@ export const InstallWizardModal: React.FC<Props> = ({
                 }}
                 className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition active:scale-95 cursor-pointer ${
                   install?.appInstalled
-                    ? 'bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100/70'
-                    : 'bg-zinc-950 hover:bg-zinc-800 text-white'
+                    ? 'bg-success-tint border border-success/40 text-success-text hover:bg-success-tint'
+                    : 'bg-accent hover:opacity-90 text-on-accent'
                 }`}
               >
                 {installing ? (
@@ -643,11 +643,11 @@ export const InstallWizardModal: React.FC<Props> = ({
             </div>
 
             {/* Clean Apple-Style Preference Toggles */}
-            <div className="rounded-2xl border border-zinc-200/90 bg-white divide-y divide-zinc-100">
+            <div className="rounded-2xl border border-hairline bg-surface divide-y divide-hairline">
               <div className="flex items-center justify-between gap-3 px-4 py-3">
                 <div>
-                  <div className="text-[13px] font-medium text-zinc-900">Start when I sign in</div>
-                  <div className="text-[11.5px] text-zinc-400">Keep your floating cloud ready automatically.</div>
+                  <div className="text-[13px] font-medium text-fg">Start when I sign in</div>
+                  <div className="text-[11.5px] text-fg-faint">Keep your floating cloud ready automatically.</div>
                 </div>
                 <PillSwitch
                   checked={Boolean(settings.launchAtLogin)}
@@ -659,8 +659,8 @@ export const InstallWizardModal: React.FC<Props> = ({
               {bgRunner?.supported && (
                 <div className="flex items-center justify-between gap-3 px-4 py-3">
                   <div>
-                    <div className="text-[13px] font-medium text-zinc-900">Keep working when closed</div>
-                    <div className="text-[11.5px] text-zinc-400">Finish routines and background replies even if the window is closed.</div>
+                    <div className="text-[13px] font-medium text-fg">Keep working when closed</div>
+                    <div className="text-[11.5px] text-fg-faint">Finish routines and background replies even if the window is closed.</div>
                   </div>
                   <PillSwitch
                     checked={Boolean(bgRunner.installed)}
@@ -673,8 +673,8 @@ export const InstallWizardModal: React.FC<Props> = ({
 
               <div className="flex items-center justify-between gap-3 px-4 py-3">
                 <div>
-                  <div className="text-[13px] font-medium text-zinc-900">Ask before big actions</div>
-                  <div className="text-[11.5px] text-zinc-400">Confirm before sending emails or modifying important files.</div>
+                  <div className="text-[13px] font-medium text-fg">Ask before big actions</div>
+                  <div className="text-[11.5px] text-fg-faint">Confirm before sending emails or modifying important files.</div>
                 </div>
                 <PillSwitch
                   checked={Boolean(approvalGate?.installed)}
@@ -688,10 +688,10 @@ export const InstallWizardModal: React.FC<Props> = ({
             {/* Tactile Shortcut Keycap Selector */}
             <div className="space-y-2">
               <div className="flex items-center justify-between px-1">
-                <span className="text-[12px] font-medium text-zinc-700">Summon shortcut</span>
+                <span className="text-[12px] font-medium text-fg-muted">Summon shortcut</span>
                 <span
                   className={`text-[11px] font-medium ${
-                    hotkeyStatus?.globalShortcut?.registered ? 'text-emerald-600' : 'text-amber-600'
+                    hotkeyStatus?.globalShortcut?.registered ? 'text-success-text' : 'text-warning-text'
                   }`}
                 >
                   {hotkeyStatus?.globalShortcut?.registered ? 'Active' : 'Choose another'}
@@ -707,12 +707,12 @@ export const InstallWizardModal: React.FC<Props> = ({
                       onClick={() => onUpdateHotkeys({ globalShortcut: sc.accel })}
                       className={`rounded-2xl border p-2.5 flex flex-col items-center gap-1.5 transition active:scale-[0.98] cursor-pointer ${
                         selected
-                          ? 'border-zinc-950 bg-zinc-950 text-white shadow-sm'
-                          : 'border-zinc-200 bg-zinc-50/70 hover:bg-zinc-100/80 text-zinc-800'
+                          ? 'border-accent bg-accent text-on-accent shadow-sm'
+                          : 'border-hairline bg-raised hover:bg-hover text-fg'
                       }`}
                     >
                       <Keycaps keys={isMac ? sc.mac : sc.win} dark={selected} />
-                      <span className={`text-[10.5px] ${selected ? 'text-zinc-300' : 'text-zinc-400'}`}>
+                      <span className={`text-[10.5px] ${selected ? 'text-on-accent/75' : 'text-fg-faint'}`}>
                         {sc.tag}
                       </span>
                     </button>
@@ -735,10 +735,10 @@ export const InstallWizardModal: React.FC<Props> = ({
             <div className="flex flex-col items-center text-center space-y-2">
               <CloudMascotAvatar mood={mascotMood} size={74} interactive />
               <div className="space-y-1">
-                <h2 className="text-[19px] font-semibold tracking-tight text-zinc-950">
+                <h2 className="text-[19px] font-semibold tracking-tight text-fg">
                   {isMac ? 'Allow Nimbus to help' : 'Ready on Windows'}
                 </h2>
-                <p className="text-[13px] text-zinc-500 max-w-sm leading-relaxed">
+                <p className="text-[13px] text-fg-muted max-w-sm leading-relaxed">
                   {isMac
                     ? 'Toggle these on in System Settings — Nimbus detects them automatically the moment you switch back.'
                     : 'Windows doesn’t require extra privacy toggles. Run a quick check if you like.'}
@@ -770,33 +770,33 @@ export const InstallWizardModal: React.FC<Props> = ({
                       key={perm.key}
                       className={`rounded-2xl border p-4 flex items-center justify-between gap-3 transition ${
                         perm.granted
-                          ? 'border-emerald-200/80 bg-emerald-50/40'
-                          : 'border-zinc-200 bg-white'
+                          ? 'border-success/40 bg-success-tint'
+                          : 'border-hairline bg-surface'
                       }`}
                     >
                       <div className="flex items-start gap-3 min-w-0">
                         <div
                           className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
-                            perm.granted ? 'bg-emerald-100 text-emerald-700' : 'bg-zinc-100 text-zinc-600'
+                            perm.granted ? 'bg-success-tint text-success-text' : 'bg-subtle text-fg-muted'
                           }`}
                         >
                           <Icon className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-[13px] font-semibold text-zinc-950">{perm.title}</div>
-                          <div className="text-[11.5px] text-zinc-500 leading-snug mt-0.5">{perm.desc}</div>
+                          <div className="text-[13px] font-semibold text-fg">{perm.title}</div>
+                          <div className="text-[11.5px] text-fg-muted leading-snug mt-0.5">{perm.desc}</div>
                         </div>
                       </div>
 
                       {perm.granted ? (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500 text-white px-2.5 py-1 text-[11px] font-semibold shrink-0">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-success text-on-accent px-2.5 py-1 text-[11px] font-semibold shrink-0">
                           <Check className="w-3 h-3 stroke-[2.75]" /> Allowed
                         </span>
                       ) : (
                         <button
                           type="button"
                           onClick={() => onOpenPrivacy(perm.key)}
-                          className="shrink-0 inline-flex items-center gap-1 rounded-full bg-zinc-950 hover:bg-zinc-800 px-3.5 py-1.5 text-[11.5px] font-semibold text-white transition active:scale-95 cursor-pointer"
+                          className="shrink-0 inline-flex items-center gap-1 rounded-full bg-accent hover:opacity-90 px-3.5 py-1.5 text-[11.5px] font-semibold text-on-accent transition active:scale-95 cursor-pointer"
                         >
                           Allow
                           <ArrowRight className="w-3 h-3" />
@@ -807,13 +807,13 @@ export const InstallWizardModal: React.FC<Props> = ({
                 })}
               </div>
             ) : (
-              <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4 flex items-center gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
+              <div className="rounded-2xl border border-success/40 bg-success-tint p-4 flex items-center gap-3">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-success-tint text-success-text">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="text-[13px] font-semibold text-emerald-950">All permissions ready</div>
-                  <div className="text-[12px] text-emerald-800/80">
+                  <div className="text-[13px] font-semibold text-success-text">All permissions ready</div>
+                  <div className="text-[12px] text-success-text">
                     Nimbus can help with your Windows apps and files right away.
                   </div>
                 </div>
@@ -821,22 +821,22 @@ export const InstallWizardModal: React.FC<Props> = ({
             )}
 
             {/* Friendly One-Click Check (never dumps raw JSON) */}
-            <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/70 p-3.5 flex items-center justify-between gap-3">
+            <div className="rounded-2xl border border-hairline bg-raised p-3.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 {testSummary ? (
                   <div className="flex items-center gap-2">
                     <CheckCircle2
-                      className={`w-4 h-4 shrink-0 ${testSummary.ok ? 'text-emerald-500' : 'text-amber-500'}`}
+                      className={`w-4 h-4 shrink-0 ${testSummary.ok ? 'text-success-text' : 'text-warning-text'}`}
                     />
                     <div className="min-w-0">
-                      <div className="text-[12.5px] font-semibold text-zinc-900 truncate">{testSummary.headline}</div>
-                      <div className="text-[11px] text-zinc-500 truncate">{testSummary.detail}</div>
+                      <div className="text-[12.5px] font-semibold text-fg truncate">{testSummary.headline}</div>
+                      <div className="text-[11px] text-fg-muted truncate">{testSummary.detail}</div>
                     </div>
                   </div>
                 ) : (
                   <div>
-                    <div className="text-[12.5px] font-medium text-zinc-800">Quick check</div>
-                    <div className="text-[11px] text-zinc-400">Make sure Nimbus can talk to your {isMac ? 'Mac' : 'PC'}.</div>
+                    <div className="text-[12.5px] font-medium text-fg">Quick check</div>
+                    <div className="text-[11px] text-fg-faint">Make sure Nimbus can talk to your {isMac ? 'Mac' : 'PC'}.</div>
                   </div>
                 )}
               </div>
@@ -854,7 +854,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                     setTesting(false);
                   }
                 }}
-                className="shrink-0 rounded-full border border-zinc-200 bg-white hover:bg-zinc-50 px-3.5 py-1.5 text-[11.5px] font-semibold text-zinc-800 shadow-2xs transition active:scale-95 cursor-pointer"
+                className="shrink-0 rounded-full border border-hairline bg-surface hover:bg-hover px-3.5 py-1.5 text-[11.5px] font-semibold text-fg shadow-2xs transition active:scale-95 cursor-pointer"
               >
                 {testing ? 'Checking…' : testSummary ? 'Check again' : 'Test now'}
               </button>
@@ -874,8 +874,8 @@ export const InstallWizardModal: React.FC<Props> = ({
             <div className="flex flex-col items-center text-center space-y-2.5">
               <CloudMascotAvatar mood="success" size={104} interactive />
               <div className="space-y-1">
-                <h2 className="text-[22px] font-semibold tracking-tight text-zinc-950">You&apos;re all set!</h2>
-                <p className="text-[13.5px] text-zinc-500 max-w-sm leading-relaxed">
+                <h2 className="text-[22px] font-semibold tracking-tight text-fg">You&apos;re all set!</h2>
+                <p className="text-[13.5px] text-fg-muted max-w-sm leading-relaxed">
                   Nimbus is ready on your {isMac ? 'Mac' : 'PC'}. Ask anything or drop in a file to get started.
                 </p>
               </div>
@@ -907,15 +907,15 @@ export const InstallWizardModal: React.FC<Props> = ({
               ].map((card) => (
                 <div
                   key={card.label}
-                  className="rounded-2xl border border-zinc-200/80 bg-zinc-50/70 px-3.5 py-2.5 flex items-center justify-between gap-2"
+                  className="rounded-2xl border border-hairline bg-raised px-3.5 py-2.5 flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
-                    <div className="text-[11px] text-zinc-400">{card.label}</div>
-                    <div className="text-[12.5px] font-semibold text-zinc-900 truncate">{card.value}</div>
+                    <div className="text-[11px] text-fg-faint">{card.label}</div>
+                    <div className="text-[12.5px] font-semibold text-fg truncate">{card.value}</div>
                   </div>
                   <span
                     className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                      card.ok ? 'bg-emerald-500 text-white' : 'bg-zinc-200 text-zinc-500'
+                      card.ok ? 'bg-success text-on-accent' : 'bg-hover text-fg-muted'
                     }`}
                   >
                     <Check className="w-3 h-3 stroke-[2.75]" />
@@ -925,8 +925,8 @@ export const InstallWizardModal: React.FC<Props> = ({
             </div>
 
             {/* Friendly Shortcut Tip */}
-            <div className="rounded-2xl border border-zinc-100 bg-zinc-50/60 px-4 py-3 flex items-center justify-between gap-3">
-              <span className="text-[12px] text-zinc-600">Summon your floating cloud anytime</span>
+            <div className="rounded-2xl border border-hairline bg-raised px-4 py-3 flex items-center justify-between gap-3">
+              <span className="text-[12px] text-fg-muted">Summon your floating cloud anytime</span>
               <Keycaps keys={isMac ? activeShortcutDef.mac : activeShortcutDef.win} />
             </div>
 
@@ -934,7 +934,7 @@ export const InstallWizardModal: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={handleFinish}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-zinc-950 hover:bg-zinc-800 py-3 px-5 text-[13.5px] font-semibold text-white shadow-[0_8px_24px_rgba(9,9,11,0.16)] transition active:scale-[0.985] cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-accent hover:opacity-90 py-3 px-5 text-[13.5px] font-semibold text-on-accent shadow-[0_8px_24px_rgba(9,9,11,0.16)] transition active:scale-[0.985] cursor-pointer"
               >
                 <span>Start Chatting with Nimbus</span>
                 <ArrowRight className="w-4 h-4" />
@@ -956,7 +956,7 @@ const StepFooter: React.FC<{
     <button
       type="button"
       onClick={onBack}
-      className="inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-xs font-medium text-zinc-500 hover:text-zinc-950 hover:bg-zinc-100 transition cursor-pointer"
+      className="inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-xs font-medium text-fg-muted hover:text-fg hover:bg-hover transition cursor-pointer"
     >
       <ArrowLeft className="w-3.5 h-3.5" />
       <span>Back</span>
@@ -964,7 +964,7 @@ const StepFooter: React.FC<{
     <button
       type="button"
       onClick={onNext}
-      className="inline-flex items-center gap-1.5 rounded-full bg-zinc-950 hover:bg-zinc-800 px-5 py-2 text-xs font-semibold text-white transition active:scale-95 cursor-pointer"
+      className="inline-flex items-center gap-1.5 rounded-full bg-accent hover:opacity-90 px-5 py-2 text-xs font-semibold text-on-accent transition active:scale-95 cursor-pointer"
     >
       <span>{nextLabel}</span>
       <ArrowRight className="w-3.5 h-3.5" />

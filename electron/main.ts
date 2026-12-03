@@ -12,6 +12,7 @@ import {
   Notification,
   powerMonitor,
   powerSaveBlocker,
+  nativeTheme,
 } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
@@ -286,6 +287,12 @@ function loadAppUrl(win: BrowserWindow, mode: WindowMode): void {
   }
 }
 
+/** Studio window background and Windows/Linux caption-button colours for a theme (matches src/index.css). */
+function studioChrome(dark: boolean) {
+  const bg = dark ? '#1e1d1d' : '#ffffff';
+  return { bg, overlay: { color: bg, symbolColor: dark ? '#e6e5e3' : '#1e1d1d', height: 44 } };
+}
+
 function createStudioWindow(): BrowserWindow {
   if (studioWindow && !studioWindow.isDestroyed()) {
     studioWindow.show();
@@ -294,24 +301,20 @@ function createStudioWindow(): BrowserWindow {
   }
 
   const isMac = process.platform === 'darwin';
+  // First paint follows the OS; the renderer corrects it via nimbus:titleBar:theme if the user forced a theme.
+  const chrome = studioChrome(nativeTheme.shouldUseDarkColors);
   studioWindow = new BrowserWindow({
     width: 1420,
     height: 900,
     minWidth: 1020,
     minHeight: 660,
     title: 'Nimbus',
-    backgroundColor: '#ffffff',
+    backgroundColor: chrome.bg,
     show: false,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     ...(isMac
       ? { trafficLightPosition: { x: 14, y: 16 } }
-      : {
-          titleBarOverlay: {
-            color: '#ffffff',
-            symbolColor: '#18181b',
-            height: 44,
-          },
-        }),
+      : { titleBarOverlay: chrome.overlay }),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
@@ -794,6 +797,19 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:window:openStudio', () => {
     createStudioWindow();
     return true;
+  });
+
+  // Studio caption buttons (Windows/Linux overlay) and window background follow the in-app theme.
+  ipcMain.on('nimbus:titleBar:theme', (e: IpcMainEvent, theme: unknown) => {
+    if (process.platform === 'darwin') return;
+    if (!studioWindow || studioWindow.isDestroyed() || e.sender !== studioWindow.webContents) return;
+    const c = studioChrome(theme === 'dark');
+    studioWindow.setBackgroundColor(c.bg);
+    try {
+      studioWindow.setTitleBarOverlay(c.overlay);
+    } catch {
+      /* overlay not enabled on this platform */
+    }
   });
 
   ipcMain.on('nimbus:mascot:ignoreMouse', (_e: IpcMainEvent, ignore: unknown) => {

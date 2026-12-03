@@ -1,12 +1,130 @@
 @import "tailwindcss";
 
+/* ── Nimbus theme tokens ─────────────────────────────────────────────
+   Surfaces follow a calm warm-neutral palette; brand roles use
+   Antigravity colours. Light is the base; dark applies when the OS
+   prefers dark (and no override is set) or when data-theme="dark".
+   Text-sized brand colours use the *-text variants (WCAG AA checked). */
 :root {
   color-scheme: light;
+  --bg-outer: #f7f7f6;
   --bg-canvas: #ffffff;
-  --bg-rail: #f7f7f8;
+  --bg-rail: #f7f7f6;
   --bg-surface: #ffffff;
-  --bg-subtle: #f4f4f5;
-  --border-hairline: #e4e4e7;
+  --bg-raised: #f4f4f3;
+  --bg-input: #f4f4f3;
+  --bg-bubble-user: #e9e9e6;
+  --bg-subtle: rgba(0, 0, 0, 0.05);
+  --bg-hover: rgba(0, 0, 0, 0.07);
+  --border-hairline: #e4e4e2;
+  --fg: #1e1d1d;
+  --fg-muted: #6b6a67;
+  --fg-faint: rgba(30, 29, 29, 0.45);
+
+  --accent: #3186ff;           /* fills, rings, icons */
+  --accent-text: #1a5fd6;      /* links / small text (5.75:1 on white) */
+  --accent-tint: rgba(49, 134, 255, 0.12);
+  --on-accent: #ffffff;
+  --success: #00b95c;
+  --success-text: #007f3f;
+  --success-tint: rgba(0, 185, 92, 0.12);
+  --warning: #fbbc04;
+  --warning-text: #7a5a00;
+  --warning-tint: #fef3cd;
+  --danger: #fc413d;
+  --danger-text: #d22b27;
+  --danger-tint: rgba(252, 65, 61, 0.1);
+
+  --scrollbar: rgba(30, 29, 29, 0.18);
+  --brand-gradient: linear-gradient(90deg, #3186ff, #749bff, #00b95c, #ffe432, #fbbc04, #fc413d);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg-outer: #282726;
+    --bg-canvas: #1e1d1d;
+    --bg-rail: #1a1919;
+    --bg-surface: #1e1d1d;
+    --bg-raised: #262524;
+    --bg-input: #191919;
+  --bg-bubble-user: #343332;
+    --bg-subtle: rgba(255, 255, 255, 0.08);
+    --bg-hover: rgba(255, 255, 255, 0.1);
+    --border-hairline: #383836;
+    --fg: #e6e5e3;
+    --fg-muted: rgba(230, 229, 227, 0.65);
+    --fg-faint: rgba(230, 229, 227, 0.47);
+    --accent-text: #749bff;
+    --accent-tint: rgba(49, 134, 255, 0.18);
+    --on-accent: #1e1d1d;
+    --success-text: #00b95c;
+    --success-tint: rgba(0, 185, 92, 0.16);
+    --warning-text: #fbbc04;
+    --warning-tint: #2a261c;
+    --danger-text: #fc413d;
+    --danger-tint: rgba(252, 65, 61, 0.14);
+    --scrollbar: rgba(230, 229, 227, 0.18);
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-outer: #282726;
+  --bg-canvas: #1e1d1d;
+  --bg-rail: #1a1919;
+  --bg-surface: #1e1d1d;
+  --bg-raised: #262524;
+  --bg-input: #191919;
+  --bg-bubble-user: #343332;
+  --bg-subtle: rgba(255, 255, 255, 0.08);
+  --bg-hover: rgba(255, 255, 255, 0.1);
+  --border-hairline: #383836;
+  --fg: #e6e5e3;
+  --fg-muted: rgba(230, 229, 227, 0.65);
+  --fg-faint: rgba(230, 229, 227, 0.47);
+  --accent-text: #749bff;
+  --accent-tint: rgba(49, 134, 255, 0.18);
+  --on-accent: #1e1d1d;
+  --success-text: #00b95c;
+  --success-tint: rgba(0, 185, 92, 0.16);
+  --warning-text: #fbbc04;
+  --warning-tint: #2a261c;
+  --danger-text: #fc413d;
+  --danger-tint: rgba(252, 65, 61, 0.14);
+  --scrollbar: rgba(230, 229, 227, 0.18);
+}
+
+/* Tailwind colour utilities backed by the tokens: bg-canvas, text-fg-muted,
+   border-hairline, bg-accent, text-accent-text, … */
+@theme inline {
+  --color-outer: var(--bg-outer);
+  --color-canvas: var(--bg-canvas);
+  --color-rail: var(--bg-rail);
+  --color-surface: var(--bg-surface);
+  --color-raised: var(--bg-raised);
+  --color-input: var(--bg-input);
+  --color-bubble-user: var(--bg-bubble-user);
+  --color-subtle: var(--bg-subtle);
+  --color-hover: var(--bg-hover);
+  --color-hairline: var(--border-hairline);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-faint: var(--fg-faint);
+  --color-accent: var(--accent);
+  --color-accent-text: var(--accent-text);
+  --color-accent-tint: var(--accent-tint);
+  --color-on-accent: var(--on-accent);
+  --color-success: var(--success);
+  --color-success-text: var(--success-text);
+  --color-success-tint: var(--success-tint);
+  --color-warning: var(--warning);
+  --color-warning-text: var(--warning-text);
+  --color-warning-tint: var(--warning-tint);
+  --color-danger: var(--danger);
+  --color-danger-text: var(--danger-text);
+  --color-danger-tint: var(--danger-tint);
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 html,
@@ -15,7 +133,7 @@ body,
   height: 100%;
   margin: 0;
   padding: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -25,8 +143,9 @@ html {
 }
 
 body.mode-studio {
-  background: #ffffff;
-  color: #09090b;
+  background: var(--bg-outer);
+  color: var(--fg);
+  font-size: 15px;
   overflow: hidden;
 }
 
@@ -53,6 +172,10 @@ body.mode-mascot {
   user-select: none;
 }
 
+::selection {
+  background: var(--accent-tint);
+}
+
 .app-drag {
   -webkit-app-region: drag;
 }
@@ -61,10 +184,10 @@ body.mode-mascot {
   -webkit-app-region: no-drag;
 }
 
-/* Minimal light scrollbars */
+/* Minimal themed scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(9, 9, 11, 0.16) transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 
 *::-webkit-scrollbar {
@@ -73,7 +196,7 @@ body.mode-mascot {
 }
 
 *::-webkit-scrollbar-thumb {
-  background: rgba(9, 9, 11, 0.16);
+  background: var(--scrollbar);
   border-radius: 9999px;
 }
 
@@ -81,11 +204,11 @@ body.mode-mascot {
   background: transparent;
 }
 
-/* Crisp macOS-style white <dialog> sheets */
+/* Themed <dialog> sheets */
 dialog.nimbus-dialog {
-  background: #ffffff;
-  color: #09090b;
-  border: 1px solid rgba(228, 228, 231, 0.9);
+  background: var(--bg-surface);
+  color: var(--fg);
+  border: 0.8px solid var(--border-hairline);
   border-radius: 26px;
   padding: 0;
   max-width: 540px;
@@ -101,6 +224,56 @@ dialog.nimbus-dialog[open] {
 dialog.nimbus-dialog::backdrop {
   background: rgba(9, 9, 11, 0.24);
   backdrop-filter: blur(10px);
+}
+
+:root[data-theme="dark"] dialog.nimbus-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) dialog.nimbus-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.5);
+  }
+}
+
+/* Soft Antigravity brand glow behind the empty-state mascot (special moments only) */
+.nimbus-brand-glow {
+  background: conic-gradient(from 200deg, #3186ff, #749bff, #00b95c, #ffe432, #fbbc04, #fc413d, #3186ff);
+  filter: blur(28px);
+  opacity: 0.16;
+}
+
+:root[data-theme="dark"] .nimbus-brand-glow {
+  opacity: 0.22;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .nimbus-brand-glow {
+    opacity: 0.22;
+  }
+}
+
+/* Theme picker roll-out (≈150ms, grows from the rail button) */
+@keyframes nimbus-rollout {
+  from {
+    opacity: 0;
+    transform: translateX(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.nimbus-rollout {
+  transform-origin: left bottom;
+  animation: nimbus-rollout 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nimbus-rollout {
+    animation: none;
+  }
 }
 
 /* ============================================================
@@ -368,11 +541,11 @@ dialog.nimbus-dialog::backdrop {
 .nimbus-shimmer-text {
   background: linear-gradient(
     90deg,
-    #71717a 0%,
-    #71717a 32%,
-    #18181b 50%,
-    #71717a 68%,
-    #71717a 100%
+    var(--fg-muted) 0%,
+    var(--fg-muted) 32%,
+    var(--fg) 50%,
+    var(--fg-muted) 68%,
+    var(--fg-muted) 100%
   );
   background-size: 260% 100%;
   -webkit-background-clip: text;

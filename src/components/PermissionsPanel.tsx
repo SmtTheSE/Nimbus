@@ -73,21 +73,21 @@ export function PermissionsPanel() {
   const recent = perms.recent.filter((e) => e.decision !== 'allow' || e.code === 'rule:allow').slice(0, 15);
 
   return (
-    <div className="space-y-2.5 rounded-2xl border border-zinc-200 bg-white p-3.5">
+    <div className="space-y-2.5 rounded-2xl border border-hairline bg-surface p-3.5">
       <div>
-        <div className="text-xs font-semibold text-zinc-950">What the bot may do on this computer</div>
-        <p className="mt-0.5 text-[10.5px] leading-snug text-zinc-500">
+        <div className="text-xs font-semibold text-fg">What the bot may do on this computer</div>
+        <p className="mt-0.5 text-[10.5px] leading-snug text-fg-muted">
           Always runs without asking, Ask waits for your OK in the chat, Never blocks it and tells the bot why.
         </p>
       </div>
 
       {perms.source === 'locked' && (
-        <div className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-[10.5px] text-rose-700">
+        <div className="rounded-lg bg-danger-tint px-2.5 py-1.5 text-[10.5px] text-danger-text">
           Everything is blocked because {perms.error}. Choose a setting below to save a fresh permissions file.
         </div>
       )}
       {gateOn === false && (
-        <div className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[10.5px] text-amber-800">
+        <div className="rounded-lg bg-warning-tint px-2.5 py-1.5 text-[10.5px] text-warning-text">
           Turn on <span className="font-semibold">Ask before sending, sharing or publishing</span> below so these settings also apply to the bot's own Antigravity tools. Nimbus's OS tools follow Never either way.
         </div>
       )}
@@ -95,16 +95,16 @@ export function PermissionsPanel() {
       <div className="space-y-2">
         {perms.categories.map((c) => (
           <div key={c.id} className="space-y-1">
-            <div className="text-[11px] font-semibold text-zinc-800">{c.label}</div>
+            <div className="text-[11px] font-semibold text-fg">{c.label}</div>
             {c.actions.map((a) => {
               const key = `${c.id}.${a.id}`;
               const mode = perms.modes[key];
               return (
                 <div key={key} className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate text-[10.5px] text-zinc-600" title={a.label}>
+                  <span className="min-w-0 truncate text-[10.5px] text-fg-muted" title={a.label}>
                     {a.label}
                   </span>
-                  <div role="radiogroup" aria-label={`${c.label}: ${a.label}`} className="flex shrink-0 overflow-hidden rounded-lg border border-zinc-200">
+                  <div role="radiogroup" aria-label={`${c.label}: ${a.label}`} className="flex shrink-0 overflow-hidden rounded-lg border border-hairline">
                     {MODES.map((m) => {
                       const sel = mode === m.id;
                       return (
@@ -118,11 +118,11 @@ export function PermissionsPanel() {
                           className={`px-2 py-0.5 text-[10px] font-medium transition ${
                             sel
                               ? m.id === 'never'
-                                ? 'bg-rose-600 text-white'
+                                ? 'bg-danger text-on-accent'
                                 : m.id === 'ask'
-                                  ? 'bg-amber-500 text-white'
-                                  : 'bg-zinc-950 text-white'
-                              : 'bg-white text-zinc-600 hover:bg-zinc-100'
+                                  ? 'bg-warning text-[#1e1d1d]'
+                                  : 'bg-accent text-on-accent'
+                              : 'bg-surface text-fg-muted hover:bg-hover'
                           }`}
                         >
                           {m.label}
@@ -133,17 +133,17 @@ export function PermissionsPanel() {
                 </div>
               );
             })}
-            {c.note && <div className="text-[10px] text-zinc-400">{c.note}</div>}
+            {c.note && <div className="text-[10px] text-fg-faint">{c.note}</div>}
           </div>
         ))}
       </div>
 
-      <p className="text-[10px] leading-snug text-zinc-400">
+      <p className="text-[10px] leading-snug text-fg-faint">
         Always locked: SSH and cloud keys, keychains, browser profiles and saved passwords, .env files, and Nimbus's own permission files. macOS must also allow Antigravity (Privacy &amp; Security) for mail, messages and screen access.
       </p>
 
       {recent.length > 0 && (
-        <div className="text-[10.5px] text-zinc-500">
+        <div className="text-[10.5px] text-fg-muted">
           <button type="button" onClick={() => setShowLog(!showLog)} className="underline">
             {showLog ? 'Hide' : 'Show'} recent decisions ({recent.length})
           </button>
@@ -151,12 +151,12 @@ export function PermissionsPanel() {
             <ul className="mt-1 space-y-1">
               {recent.map((e: DevicePermissionAuditEntry, i) => (
                 <li key={`${e.at}-${i}`} className="leading-snug">
-                  <span className={e.decision === 'deny' ? 'font-semibold text-rose-600' : e.decision === 'ask' ? 'font-semibold text-amber-700' : 'font-semibold text-zinc-700'}>
+                  <span className={e.decision === 'deny' ? 'font-semibold text-danger-text' : e.decision === 'ask' ? 'font-semibold text-warning-text' : 'font-semibold text-fg-muted'}>
                     {e.decision === 'deny' ? 'Blocked' : e.decision === 'ask' ? 'Asked' : 'Allowed'}
                   </span>{' '}
                   {labelFor(e.key)}
-                  {e.target ? <span className="font-mono text-zinc-400"> {e.target.slice(0, 60)}</span> : null}
-                  <span className="text-zinc-400">
+                  {e.target ? <span className="font-mono text-fg-faint"> {e.target.slice(0, 60)}</span> : null}
+                  <span className="text-fg-faint">
                     {' '}
                     · {CODE_TEXT[e.code] || e.code} · {timeAgo(e.at)}
                   </span>

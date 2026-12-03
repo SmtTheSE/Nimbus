@@ -1,4 +1,5 @@
 import { ApprovalCard } from './ApprovalCard';
+import { ThemePicker } from './ThemePicker';
 import { BotAvatar } from './BotAvatar';
 import { botStatus } from '../lib/botStatus';
 import { useRunningThreads } from '../lib/useRunningThreads';
@@ -100,15 +101,15 @@ const FileCard: React.FC<{ file: FileAttachment; onOpen?: () => void }> = ({ fil
       type="button"
       onClick={onOpen}
       title={file.path || file.name}
-      className="flex items-center gap-3 rounded-2xl border border-zinc-200/90 bg-white hover:bg-zinc-50 px-3.5 py-2.5 text-left shadow-[0_2px_10px_rgba(0,0,0,0.03)] transition max-w-[300px]"
+      className="flex items-center gap-3 rounded-2xl border-[0.8px] border-hairline bg-raised hover:bg-hover px-3.5 py-2.5 text-left transition max-w-[300px]"
     >
       <div
         className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
           isSheet
-            ? 'bg-emerald-50 text-emerald-600'
+            ? 'bg-success-tint text-success-text'
             : isPdf
-              ? 'bg-rose-50 text-rose-500'
-              : 'bg-zinc-100 text-zinc-600'
+              ? 'bg-danger-tint text-danger-text'
+              : 'bg-subtle text-fg-muted'
         }`}
       >
         {isSheet ? (
@@ -120,8 +121,8 @@ const FileCard: React.FC<{ file: FileAttachment; onOpen?: () => void }> = ({ fil
         )}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-medium text-zinc-900 truncate">{file.name}</div>
-        <div className="text-[11px] text-zinc-400">
+        <div className="text-[13px] font-medium text-fg truncate">{file.name}</div>
+        <div className="text-[11px] text-fg-muted">
           {file.size ? formatBytes(file.size) : ext ? ext.toUpperCase() : 'File'}
         </div>
       </div>
@@ -300,7 +301,7 @@ export const StudioApp: React.FC = () => {
 
   if (!state || !mcp || !activeBot || !mascotState) {
     return (
-      <div className="h-full flex items-center justify-center bg-white">
+      <div className="h-full flex items-center justify-center bg-canvas">
         <CloudMascotAvatar mood="thinking" size={64} />
       </div>
     );
@@ -331,10 +332,11 @@ export const StudioApp: React.FC = () => {
       // ignore clipboard errors
     }
   };
+  const isEmptyChat = messages.length === 0 && !optimisticUserText && !isRunning;
 
   return (
     <div
-      className="h-full flex bg-white text-zinc-900 overflow-hidden"
+      className="h-full flex bg-canvas text-fg overflow-hidden"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDraggingFile(true);
@@ -346,10 +348,10 @@ export const StudioApp: React.FC = () => {
         attachFiles(e.dataTransfer.files);
       }}
     >
-      {/* ULTRA-SLIM 60PX LEFT ICON RAIL */}
-      <aside className="w-[62px] shrink-0 border-r border-zinc-100 bg-[#fafafa] flex flex-col items-center justify-between pb-4 select-none">
-        {/* Top Bot Avatars */}
-        <div className={`flex flex-col items-center gap-2.5 w-full ${isMac ? 'pt-11' : 'pt-4'}`}>
+      {/* SLIM LEFT ICON RAIL */}
+      <aside className="w-[62px] shrink-0 border-r-[0.8px] border-hairline bg-rail flex flex-col items-center justify-between pb-4 select-none">
+        {/* Bot switcher: quiet tiles, bot colour only as a small dot, active = accent ring */}
+        <nav aria-label="Bots" className={`flex flex-col items-center gap-2 w-full ${isMac ? 'pt-11' : 'pt-4'}`}>
           {state.projects.map((bot) => {
             const active = bot.id === activeBot.id;
             const st = botStatus(bot.id, state.threads, runningThreads);
@@ -362,13 +364,14 @@ export const StudioApp: React.FC = () => {
                 }}
                 title={`${bot.name} · ${st.label}`}
                 aria-label={`${bot.name}, ${st.label}`}
-                className={`relative transition ${active ? 'scale-105' : 'opacity-85 hover:opacity-100 hover:scale-105'}`}
+                aria-current={active ? 'true' : undefined}
+                className={`relative rounded-2xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${active ? 'scale-105' : 'opacity-85 hover:opacity-100 hover:scale-105'}`}
               >
                 <BotAvatar accent={bot.accent} status={st.status} active={active} />
               </button>
             );
           })}
-        </div>
+        </nav>
 
         {/* Bottom Minimal Controls (+ New Bot, Apps/MCP Drawer, Settings) */}
         <div className="flex flex-col items-center gap-2">
@@ -376,7 +379,8 @@ export const StudioApp: React.FC = () => {
             type="button"
             onClick={() => setLibraryOpen(true)}
             title="Add a bot"
-            className="w-9 h-9 rounded-full hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900 flex items-center justify-center transition"
+            aria-label="Add a bot"
+            className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <Plus className="w-4 h-4 stroke-[1.75]" />
           </button>
@@ -385,39 +389,44 @@ export const StudioApp: React.FC = () => {
             type="button"
             onClick={() => setDrawerTab((cur) => (cur ? null : 'mcp'))}
             title="MCP Hub, Files & 24/7 Routines"
-            className={`w-9 h-9 rounded-full flex items-center justify-center transition ${
-              drawerTab ? 'bg-zinc-900 text-white' : 'hover:bg-zinc-200/70 text-zinc-500 hover:text-zinc-900'
+            aria-label="MCP Hub, Files & 24/7 Routines"
+            aria-pressed={!!drawerTab}
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+              drawerTab ? 'bg-accent-tint text-accent-text' : 'hover:bg-hover text-fg-muted hover:text-fg'
             }`}
           >
             <LayoutGrid className="w-4 h-4 stroke-[1.75]" />
           </button>
 
+          <ThemePicker />
+
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
             title="Settings & Install"
-            className="w-9 h-9 rounded-full border border-zinc-200 bg-white hover:bg-zinc-100 text-zinc-600 hover:text-zinc-950 flex items-center justify-center transition shadow-2xs"
+            aria-label="Settings & Install"
+            className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            <Settings className="w-3.5 h-3.5 stroke-[1.75]" />
+            <Settings className="w-4 h-4 stroke-[1.75]" />
           </button>
         </div>
       </aside>
 
-      {/* PURE WHITE CHAT CANVAS */}
-      <main className="flex-1 flex flex-col min-w-0 relative bg-white">
+      {/* CHAT CANVAS */}
+      <main className="flex-1 flex flex-col min-w-0 relative bg-canvas">
         {/* Subtle Drag Strip + Floating Center Bot Name Pill */}
         <div className="h-12 shrink-0 relative flex items-center justify-center px-4 app-drag">
           <button
             type="button"
             onClick={() => window.nimbus?.createThread(activeBot.id, 'New Thread')}
             title="Click to start a fresh thread with this bot"
-            className="app-no-drag inline-flex items-center gap-2 rounded-full border border-zinc-200/80 bg-white/95 hover:bg-zinc-50 px-3.5 py-1 shadow-[0_2px_12px_rgba(0,0,0,0.04)] transition active:scale-[0.98]"
+            className="app-no-drag h-9 inline-flex items-center gap-2 rounded-full border-[0.8px] border-hairline bg-transparent hover:bg-hover px-3 transition active:scale-[0.98]"
           >
             <BotAvatar accent={accent} status={activeStatus.status} size={20} />
-            <span className="text-[13px] font-medium text-zinc-800">{botShortName}</span>
+            <span className="text-[14px] font-medium text-fg">{botShortName}</span>
             <span
               className={`text-[11px] font-normal ${
-                activeStatus.status === 'waiting' ? 'text-amber-600' : activeStatus.status === 'working' ? 'text-sky-600' : 'text-zinc-400'
+                activeStatus.status === 'waiting' ? 'text-warning-text' : activeStatus.status === 'working' ? 'text-accent-text' : 'text-fg-faint'
               }`}
             >
               · {activeStatus.label.toLowerCase()}
@@ -428,10 +437,10 @@ export const StudioApp: React.FC = () => {
             <button
               type="button"
               onClick={() => setInstallOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white hover:bg-zinc-50 px-3 py-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 transition active:scale-95"
+              className="h-9 inline-flex items-center gap-1.5 rounded-full border-[0.8px] border-hairline bg-transparent hover:bg-hover px-3 text-[14px] font-medium text-fg-muted hover:text-fg transition active:scale-95"
             >
               {!state.settings.onboardingCompleted && (
-                <span className="h-1.5 w-1.5 rounded-full bg-sky-500 animate-pulse" />
+                <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
               )}
               <span>Setup</span>
             </button>
@@ -440,14 +449,14 @@ export const StudioApp: React.FC = () => {
 
         {/* Drag-and-drop file overlay */}
         {isDraggingFile && (
-          <div className="pointer-events-none absolute inset-4 z-40 rounded-3xl border-2 border-dashed border-zinc-400 bg-white/90 flex items-center justify-center text-sm font-medium text-zinc-700">
+          <div className="pointer-events-none absolute inset-4 z-40 rounded-3xl border-2 border-dashed border-accent bg-canvas/90 flex items-center justify-center text-[15px] font-medium text-fg">
             Drop files anywhere to send to {botShortName}
           </div>
         )}
 
         {/* Quiet Toast */}
         {toast && (
-          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 rounded-full bg-zinc-900 px-3.5 py-1 text-xs text-white shadow-lg">
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 rounded-full bg-fg px-3.5 py-1 text-xs text-canvas shadow-lg">
             {toast}
           </div>
         )}
@@ -458,24 +467,24 @@ export const StudioApp: React.FC = () => {
             {pendingApprovals.map((apr) => (
               <div
                 key={apr.id}
-                className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-2.5 flex items-center justify-between gap-3"
+                className="rounded-2xl border-[0.8px] border-warning bg-warning-tint px-4 py-2.5 flex items-center justify-between gap-3"
               >
-                <div className="text-xs text-amber-950 flex items-center gap-2 truncate">
-                  <Shield className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                <div className="text-[13px] text-warning-text flex items-center gap-2 truncate">
+                  <Shield className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">Allow {apr.toolName.replace(/^os_/, '').replace(/_/g, ' ')}?</span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow')}
-                    className="inline-flex items-center gap-1 rounded-full bg-zinc-950 px-3 py-1 text-xs font-medium text-white"
+                    className="inline-flex items-center gap-1 rounded-full bg-accent hover:opacity-90 px-3 py-1 text-xs font-medium text-on-accent transition"
                   >
                     <Check className="w-3 h-3" /> Allow
                   </button>
                   <button
                     type="button"
                     onClick={() => window.nimbus?.resolveApproval(apr.id, 'deny')}
-                    className="rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-xs text-zinc-600"
+                    className="rounded-full border-[0.8px] border-hairline bg-canvas hover:bg-danger-tint px-2.5 py-1 text-xs font-medium text-danger-text transition"
                   >
                     Deny
                   </button>
@@ -485,51 +494,9 @@ export const StudioApp: React.FC = () => {
           </div>
         )}
 
-        {/* MESSAGE STREAM (Bubble Layout) */}
-        <div className="flex-1 overflow-y-auto px-6 sm:px-10 py-4">
-          <div className="max-w-[740px] mx-auto space-y-3.5 pb-6">
-            {messages.length === 0 && !optimisticUserText && !isRunning && (
-              <div className="pt-20 flex flex-col items-center text-center space-y-4 animate-nimbus-msg-in">
-                <CloudMascotAvatar
-                  mood={effectiveMascotMood}
-                  size={108}
-                  interactive
-                  accent={accent}
-                  onPet={() => {
-                    const msg = petGreetings[petIndex % petGreetings.length];
-                    setPetIndex((i) => i + 1);
-                    showToast(msg);
-                  }}
-                />
-                <div className="space-y-1">
-                  <div className="text-[19px] font-semibold tracking-tight text-zinc-900">
-                    Hey, I&apos;m {botShortName}
-                  </div>
-                  <p className="text-[12.5px] text-zinc-400 max-w-xs leading-relaxed">
-                    {activeBot.description ||
-                      `Drop a file or ask anything. I handle your ${isMac ? 'Mac' : 'computer'} and connected apps.`}
-                  </p>
-                </div>
-
-                {/* GrokBot-inspired lightweight starter chips */}
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1 max-w-md">
-                  {[
-                    { label: 'See what’s on my screen', prompt: 'Take a quick look at my screen and summarize what I have open.' },
-                    { label: 'Check connected apps', prompt: 'What Google & MCP integrations are connected right now?' },
-                    { label: 'Organize my open apps', prompt: 'List my running apps and open windows.' },
-                  ].map((chip) => (
-                    <button
-                      key={chip.label}
-                      type="button"
-                      onClick={() => sendPrompt(chip.prompt)}
-                      className="rounded-full border border-zinc-200/90 bg-white hover:bg-zinc-50 hover:border-zinc-300 px-3.5 py-1.5 text-[12px] font-medium text-zinc-600 hover:text-zinc-900 shadow-[0_1px_4px_rgba(0,0,0,0.03)] transition active:scale-95"
-                    >
-                      {chip.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+        {/* MESSAGE STREAM (hidden on the empty state, where the composer is centred) */}
+        <div className={isEmptyChat ? 'hidden' : 'flex-1 overflow-y-auto px-6 sm:px-10 py-4'}>
+          <div className="max-w-[764px] mx-auto space-y-4 pb-6">
 
             {messages.map((msg, idx) => {
               const prev = idx > 0 ? messages[idx - 1] : null;
@@ -558,7 +525,7 @@ export const StudioApp: React.FC = () => {
               return (
                 <React.Fragment key={msg.id}>
                   {showDivider && (
-                    <div className="py-2 text-center text-[11px] font-medium text-zinc-400">
+                    <div className="py-2 text-center text-[11px] font-medium text-fg-faint">
                       {formatTimeDivider(msg.createdAt)}
                     </div>
                   )}
@@ -575,10 +542,7 @@ export const StudioApp: React.FC = () => {
                         />
                       ))}
                       {displayContent && (
-                        <div
-                          className="max-w-[74%] rounded-[22px] rounded-br-[8px] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-[0_1px_6px_rgba(0,0,0,0.06)]"
-                          style={{ backgroundColor: accent }}
-                        >
+                        <div className="max-w-[74%] whitespace-pre-wrap rounded-[22px] rounded-br-[8px] bg-bubble-user px-4 py-2.5 text-[15px] leading-relaxed text-fg">
                           {displayContent}
                         </div>
                       )}
@@ -594,7 +558,7 @@ export const StudioApp: React.FC = () => {
                           }
                         />
                       ))}
-                      <div className="max-w-[78%] rounded-[22px] rounded-bl-[8px] bg-[#f3f3f5] px-4 py-3 text-[14px] text-zinc-900">
+                      <div className="max-w-[85%] min-w-0 rounded-[22px] rounded-bl-[8px] border-[0.8px] border-hairline bg-raised px-4 py-3 text-[15px] text-fg">
                         <MarkdownLite content={msg.content} />
                         {msg.orchestration && <OrchestrationCard trace={msg.orchestration} />}
                         {msg.orchestration?.antigravity?.approval && (
@@ -606,9 +570,9 @@ export const StudioApp: React.FC = () => {
                           />
                         )}
                       </div>
-                      <div className="flex items-center gap-2 pl-2">
+                      <div className="flex items-center gap-2 pl-1">
                         {msg.orchestration?.antigravity && (
-                          <div className="text-[11px] text-zinc-400">
+                          <div className="text-[11px] text-fg-faint">
                             {msg.proactive ? 'Follow-up · ' : ''}
                             Antigravity{msg.orchestration.antigravity.model ? ` · ${modelLabel(msg.orchestration.antigravity.model)}` : ''}
                             {msg.orchestration.antigravity.routing ? ` (${msg.orchestration.antigravity.routing.reason})` : ''} ·{' '}
@@ -624,13 +588,13 @@ export const StudioApp: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => handleCopyMessage(msg.id, msg.content)}
-                          className="opacity-0 group-hover/msg:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 transition"
+                          className="opacity-0 group-hover/msg:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-fg-faint hover:text-fg hover:bg-hover transition"
                           title="Copy reply"
                         >
                           {copiedMsgId === msg.id ? (
                             <>
-                              <Check className="w-3 h-3 text-emerald-500" />
-                              <span className="text-emerald-600">Copied</span>
+                              <Check className="w-3 h-3 text-success-text" />
+                              <span className="text-success-text">Copied</span>
                             </>
                           ) : (
                             <>
@@ -654,10 +618,7 @@ export const StudioApp: React.FC = () => {
                 messages[messages.length - 1].content.endsWith(optimisticUserText)
               ) && (
                 <div className="flex justify-end animate-nimbus-msg-in">
-                  <div
-                    className="max-w-[74%] rounded-[22px] rounded-br-[8px] px-4 py-2.5 text-[14px] leading-relaxed text-white shadow-[0_1px_6px_rgba(0,0,0,0.06)]"
-                    style={{ backgroundColor: accent }}
-                  >
+                  <div className="max-w-[74%] whitespace-pre-wrap rounded-[22px] rounded-br-[8px] bg-bubble-user px-4 py-2.5 text-[15px] leading-relaxed text-fg">
                     {optimisticUserText}
                   </div>
                 </div>
@@ -666,7 +627,7 @@ export const StudioApp: React.FC = () => {
             {/* Live GrokBot-inspired thinking & streaming response bubble */}
             {isRunning && (
               <div className="flex flex-col items-start gap-2 animate-nimbus-msg-in">
-                <div className="max-w-[78%] rounded-[22px] rounded-bl-[8px] bg-[#f3f3f5] px-4 py-3 text-[14px] text-zinc-800 space-y-2">
+                <div className="max-w-[85%] min-w-0 rounded-[22px] rounded-bl-[8px] border-[0.8px] border-hairline bg-raised px-4 py-3 text-[15px] text-fg space-y-2">
                   {(!liveStreamText || (liveTrace && liveTrace.steps.some((s) => s.status === 'running'))) && (
                     <LiveThinkingStatus
                       trace={liveTrace}
@@ -676,9 +637,9 @@ export const StudioApp: React.FC = () => {
                     />
                   )}
                   {liveStreamText && (
-                    <div className="text-zinc-900">
+                    <div className="text-fg">
                       <MarkdownLite content={liveStreamText} />
-                      <span className="inline-block ml-1 h-3.5 w-1.5 rounded-full bg-zinc-400 align-middle animate-nimbus-caret" />
+                      <span className="inline-block ml-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
                     </div>
                   )}
                   {liveTrace && <OrchestrationCard trace={liveTrace} live />}
@@ -690,22 +651,75 @@ export const StudioApp: React.FC = () => {
           </div>
         </div>
 
-        {/* ULTRA-CLEAN SINGLE-LINE BOTTOM PILL COMPOSER */}
-        <div className="shrink-0 px-6 sm:px-10 pb-5 pt-2 bg-white">
-          <div className="max-w-[740px] mx-auto space-y-2">
+        {/* PILL COMPOSER (58px, hairline border, themed) */}
+        <div
+          className={
+            isEmptyChat
+              ? 'flex-1 overflow-y-auto px-6 sm:px-10 pb-5 pt-[12vh] bg-canvas'
+              : 'shrink-0 px-6 sm:px-10 pb-5 pt-2 bg-canvas'
+          }
+        >
+          <div className="max-w-[764px] mx-auto space-y-2">
+            {isEmptyChat && (
+              <div className="flex flex-col items-center text-center pb-[41px] animate-nimbus-msg-in">
+                <div className="relative">
+                  <div
+                    aria-hidden
+                    className="nimbus-brand-glow pointer-events-none absolute -inset-6 rounded-full"
+                  />
+                  <div className="relative">
+                    <CloudMascotAvatar
+                      mood={effectiveMascotMood}
+                      size={108}
+                      interactive
+                      accent={accent}
+                      onPet={() => {
+                        const msg = petGreetings[petIndex % petGreetings.length];
+                        setPetIndex((i) => i + 1);
+                        showToast(msg);
+                      }}
+                    />
+                  </div>
+                </div>
+                <h1 className="mt-4 text-[28px] font-[525] tracking-tight text-fg">Hey, I&apos;m {botShortName}</h1>
+                <p className="mt-2 text-[14px] text-fg-muted max-w-sm leading-relaxed">
+                  {activeBot.description ||
+                    `Drop a file or ask anything. I handle your ${isMac ? 'Mac' : 'computer'} and connected apps.`}
+                </p>
+
+                {/* Lightweight starter chips */}
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-4 max-w-md">
+                  {[
+                    { label: 'See what’s on my screen', prompt: 'Take a quick look at my screen and summarize what I have open.' },
+                    { label: 'Check connected apps', prompt: 'What Google & MCP integrations are connected right now?' },
+                    { label: 'Organize my open apps', prompt: 'List my running apps and open windows.' },
+                  ].map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      onClick={() => sendPrompt(chip.prompt)}
+                      className="rounded-full border-[0.8px] border-hairline bg-transparent hover:bg-hover px-3.5 py-1.5 text-[13px] font-medium text-fg-muted hover:text-fg transition active:scale-95"
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {/* Attached file pills */}
             {pendingFiles.length > 0 && (
               <div className="flex flex-wrap gap-1.5 px-2">
                 {pendingFiles.map((f, idx) => (
                   <span
                     key={idx}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-xs text-zinc-700"
+                    className="inline-flex items-center gap-1.5 rounded-full border-[0.8px] border-hairline bg-raised px-3 py-1 text-xs text-fg"
                   >
                     <span className="truncate max-w-[180px]">{f.name}</span>
                     <button
                       type="button"
                       onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
-                      className="text-zinc-400 hover:text-zinc-900"
+                      aria-label={`Remove ${f.name}`}
+                      className="text-fg-muted hover:text-fg"
                     >
                       <X className="w-3 h-3" />
                     </button>
@@ -719,7 +733,7 @@ export const StudioApp: React.FC = () => {
                 e.preventDefault();
                 sendPrompt();
               }}
-              className="flex items-center gap-2 rounded-full border border-zinc-200/95 bg-white px-2.5 py-2 shadow-[0_2px_16px_rgba(0,0,0,0.04)] focus-within:border-zinc-300 focus-within:shadow-[0_6px_26px_rgba(9,9,11,0.08)] transition-all duration-200"
+              className="h-[58px] flex items-center gap-2 rounded-[29px] border-[0.8px] border-hairline bg-input p-3 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint transition"
             >
               <input
                 ref={fileInputRef}
@@ -735,7 +749,8 @@ export const StudioApp: React.FC = () => {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 title="Attach file"
-                className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-zinc-200 text-zinc-600 flex items-center justify-center transition active:scale-95 shrink-0"
+                aria-label="Attach file"
+                className="w-8 h-8 rounded-full bg-subtle hover:bg-hover text-fg flex items-center justify-center transition active:scale-95 shrink-0"
               >
                 <Plus className="w-4 h-4 stroke-[2]" />
               </button>
@@ -745,17 +760,19 @@ export const StudioApp: React.FC = () => {
                 value={promptInput}
                 onChange={(e) => setPromptInput(e.target.value)}
                 placeholder={`Message ${botShortName}`}
-                className="flex-1 bg-transparent px-1.5 text-[14.5px] text-zinc-900 placeholder-zinc-400 focus:outline-none"
+                className="flex-1 min-w-0 bg-transparent px-1.5 text-[15px] text-fg placeholder:text-fg-muted focus:outline-none"
               />
 
               <button
                 type="button"
                 onClick={() => window.nimbus?.updateSettings({ mascotVoice: !state.settings.mascotVoice })}
                 title={state.settings.mascotVoice ? 'Voice reply ON' : 'Voice reply OFF'}
+                aria-label={state.settings.mascotVoice ? 'Voice reply on' : 'Voice reply off'}
+                aria-pressed={!!state.settings.mascotVoice}
                 className={`w-8 h-8 rounded-full flex items-center justify-center transition active:scale-95 shrink-0 ${
                   state.settings.mascotVoice
-                    ? 'bg-zinc-200 text-zinc-900'
-                    : 'bg-zinc-100 hover:bg-zinc-200 text-zinc-500'
+                    ? 'bg-accent-tint text-accent-text'
+                    : 'hover:bg-hover text-fg-muted hover:text-fg'
                 }`}
               >
                 <Mic className="w-4 h-4 stroke-[1.75]" />
@@ -766,18 +783,18 @@ export const StudioApp: React.FC = () => {
                   type="button"
                   onClick={() => window.nimbus?.cancelRun()}
                   aria-label="Stop"
-                  className="w-8 h-8 rounded-full text-white flex items-center justify-center transition active:scale-95 shrink-0"
-                  style={{ backgroundColor: accent }}
+                  title="Stop"
+                  className="w-8 h-8 rounded-full bg-danger text-on-accent hover:opacity-90 flex items-center justify-center transition active:scale-95 shrink-0"
                 >
-                  <Square className="w-3 h-3 fill-white" />
+                  <Square className="w-3 h-3 fill-current" />
                 </button>
               ) : (
                 <button
                   type="submit"
                   disabled={!promptInput.trim() && pendingFiles.length === 0}
                   aria-label="Send"
-                  className="w-8 h-8 rounded-full text-white disabled:opacity-35 flex items-center justify-center transition active:scale-95 shrink-0"
-                  style={{ backgroundColor: accent }}
+                  title="Send"
+                  className="w-8 h-8 rounded-full bg-accent text-on-accent hover:opacity-90 disabled:bg-transparent disabled:text-fg-faint disabled:hover:opacity-100 flex items-center justify-center transition active:scale-95 shrink-0"
                 >
                   <ArrowUp className="w-4 h-4 stroke-[2.25]" />
                 </button>

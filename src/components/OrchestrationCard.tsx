@@ -92,9 +92,9 @@ function formatElapsed(sec: number): string {
 /** Organic 3-dot wave used in live thinking indicators. */
 export const ThinkingDots: React.FC<{ className?: string }> = ({ className = '' }) => (
   <span className={`inline-flex items-center gap-[3px] ${className}`} aria-hidden>
-    <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 animate-nimbus-dot" style={{ animationDelay: '0ms' }} />
-    <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 animate-nimbus-dot" style={{ animationDelay: '160ms' }} />
-    <span className="h-1.5 w-1.5 rounded-full bg-zinc-400 animate-nimbus-dot" style={{ animationDelay: '320ms' }} />
+    <span className="h-1.5 w-1.5 rounded-full bg-fg-faint animate-nimbus-dot" style={{ animationDelay: '0ms' }} />
+    <span className="h-1.5 w-1.5 rounded-full bg-fg-faint animate-nimbus-dot" style={{ animationDelay: '160ms' }} />
+    <span className="h-1.5 w-1.5 rounded-full bg-fg-faint animate-nimbus-dot" style={{ animationDelay: '320ms' }} />
   </span>
 );
 
@@ -149,7 +149,7 @@ export const LiveThinkingStatus: React.FC<{
       <span className="nimbus-shimmer-text text-[13.5px] font-medium truncate leading-snug">{label}</span>
       <ThinkingDots className="shrink-0" />
       {elapsedLabel && (
-        <span className="text-[11px] font-mono tabular-nums text-zinc-400 shrink-0">{elapsedLabel}</span>
+        <span className="text-[11px] font-mono tabular-nums text-fg-faint shrink-0">{elapsedLabel}</span>
       )}
     </div>
   );
@@ -164,21 +164,21 @@ const JobChecklist: React.FC<{ items: ChecklistItem[]; live?: boolean }> = ({ it
   const pct = items.length > 0 ? Math.round((done / items.length) * 100) : 0;
 
   return (
-    <div className="mt-2.5 rounded-2xl border border-zinc-200/80 bg-white/95 px-3.5 py-2.5 shadow-[0_1px_6px_rgba(9,9,11,0.03)]">
+    <div className="mt-2.5 rounded-2xl border border-hairline bg-surface px-3.5 py-2.5 shadow-[0_1px_6px_rgba(9,9,11,0.03)]">
       <div className="mb-2 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 text-[11px] font-medium text-zinc-500">
-          <Sparkles className="w-3 h-3 text-zinc-400" />
+        <div className="flex items-center gap-1.5 text-[11px] font-medium text-fg-muted">
+          <Sparkles className="w-3 h-3 text-fg-faint" />
           <span>{live ? 'In progress' : 'Plan'}</span>
         </div>
-        <span className="text-[11px] tabular-nums text-zinc-400">
+        <span className="text-[11px] tabular-nums text-fg-faint">
           {done} of {items.length}
         </span>
       </div>
 
       {/* Subtle sleek progress rail */}
-      <div className="mb-2.5 h-1 w-full overflow-hidden rounded-full bg-zinc-100">
+      <div className="mb-2.5 h-1 w-full overflow-hidden rounded-full bg-subtle">
         <div
-          className="h-full rounded-full bg-zinc-900 transition-all duration-500 ease-out"
+          className="h-full rounded-full bg-accent transition-all duration-500 ease-out"
           style={{ width: `${Math.max(pct, live && done === 0 ? 12 : 0)}%` }}
         />
       </div>
@@ -193,27 +193,27 @@ const JobChecklist: React.FC<{ items: ChecklistItem[]; live?: boolean }> = ({ it
               <span
                 className={`mt-[2px] inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border transition-all ${
                   current
-                    ? 'border-zinc-900 bg-zinc-900/10'
+                    ? 'border-accent bg-accent-tint'
                     : finished
-                      ? 'border-emerald-500 bg-emerald-500 text-white'
-                      : 'border-zinc-300 bg-transparent'
+                      ? 'border-success/40 bg-success text-on-accent'
+                      : 'border-hairline bg-transparent'
                 }`}
                 aria-hidden
               >
                 {finished ? (
                   <Check className="w-2.5 h-2.5 stroke-[3]" />
                 ) : current ? (
-                  <span className="h-1.5 w-1.5 rounded-full bg-zinc-900 animate-pulse" />
+                  <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
                 ) : null}
               </span>
               <span className="sr-only">{STATUS_LABEL[item.status]}: </span>
               <span
                 className={
                   dropped || finished
-                    ? 'text-zinc-400'
+                    ? 'text-fg-faint'
                     : current
-                      ? 'font-medium text-zinc-900'
-                      : 'text-zinc-600'
+                      ? 'font-medium text-fg'
+                      : 'text-fg-muted'
                 }
               >
                 <span className={dropped ? 'line-through' : undefined}>{item.content}</span>
@@ -232,32 +232,32 @@ const StepRow: React.FC<{ step: TraceStep }> = ({ step }) => {
   const dur = formatDuration(step.durationMs);
 
   return (
-    <div className="rounded-xl bg-white border border-zinc-200/75 px-3 py-2 text-xs space-y-1.5 transition">
+    <div className="rounded-xl bg-surface border border-hairline px-3 py-2 text-xs space-y-1.5 transition">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full ${
               isDone
-                ? 'bg-emerald-500/15 text-emerald-600'
+                ? 'bg-success-tint text-success-text'
                 : isRunning
-                  ? 'bg-sky-500/15 text-sky-600'
-                  : 'bg-rose-500/15 text-rose-600'
+                  ? 'bg-accent-tint text-accent-text'
+                  : 'bg-danger-tint text-danger-text'
             }`}
           >
             {isDone ? (
               <Check className="w-2.5 h-2.5 stroke-[2.75]" />
             ) : (
-              <span className={`h-1.5 w-1.5 rounded-full ${isRunning ? 'bg-sky-500 animate-pulse' : 'bg-rose-500'}`} />
+              <span className={`h-1.5 w-1.5 rounded-full ${isRunning ? 'bg-accent animate-pulse' : 'bg-danger'}`} />
             )}
           </span>
-          <span className="font-medium text-zinc-800 truncate">{humanizeToolAction(step.toolName, isRunning)}</span>
+          <span className="font-medium text-fg truncate">{humanizeToolAction(step.toolName, isRunning)}</span>
         </div>
-        <span className="text-[11px] tabular-nums text-zinc-400 shrink-0">
+        <span className="text-[11px] tabular-nums text-fg-faint shrink-0">
           {isRunning ? 'Working…' : dur || (isDone ? 'Done' : 'Issue')}
         </span>
       </div>
       {step.outputPreview && (
-        <pre className="max-h-28 overflow-auto rounded-lg bg-zinc-50 px-2.5 py-1.5 font-mono text-[10.5px] text-zinc-600 leading-relaxed">
+        <pre className="max-h-28 overflow-auto rounded-lg bg-raised px-2.5 py-1.5 font-mono text-[10.5px] text-fg-muted leading-relaxed">
           {step.outputPreview}
         </pre>
       )}
@@ -298,11 +298,11 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white/80 hover:bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-500 hover:text-zinc-900 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition"
+          className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface hover:bg-hover px-2.5 py-1 text-[11.5px] font-medium text-fg-muted hover:text-fg shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition"
         >
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              live || runningStep ? 'bg-sky-500 animate-pulse' : 'bg-emerald-500'
+              live || runningStep ? 'bg-accent animate-pulse' : 'bg-success'
             }`}
           />
           <span>
@@ -310,13 +310,13 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
               ? humanizeToolAction(runningStep.toolName, true)
               : `Handled ${trace.steps.length} action${trace.steps.length === 1 ? '' : 's'}`}
           </span>
-          {!live && totalDur && <span className="text-zinc-400 font-normal tabular-nums">· {totalDur}</span>}
-          {expanded ? <ChevronDown className="w-3 h-3 text-zinc-400" /> : <ChevronRight className="w-3 h-3 text-zinc-400" />}
+          {!live && totalDur && <span className="text-fg-faint font-normal tabular-nums">· {totalDur}</span>}
+          {expanded ? <ChevronDown className="w-3 h-3 text-fg-faint" /> : <ChevronRight className="w-3 h-3 text-fg-faint" />}
         </button>
       )}
 
       {expanded && hasSteps && (
-        <div className="rounded-2xl border border-zinc-200/80 bg-[#fafafa] p-2 space-y-1.5 animate-nimbus-msg-in">
+        <div className="rounded-2xl border border-hairline bg-rail p-2 space-y-1.5 animate-nimbus-msg-in">
           {trace.steps.map((step) => (
             <StepRow key={step.id} step={step} />
           ))}
@@ -331,8 +331,8 @@ export const OrchestrationCard: React.FC<{ trace: OrchestrationTrace; live?: boo
 const ScreenshotList: React.FC<{ shots: OrchestrationTrace['screenshots'] }> = ({ shots }) => (
   <div className="mt-2.5 space-y-1.5">
     {shots.map((shot, idx) => (
-      <div key={idx} className="overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-50">
-        <img src={shot.dataUrl} alt="Desktop capture" className="w-full max-h-80 object-contain bg-zinc-100" />
+      <div key={idx} className="overflow-hidden rounded-2xl border-[0.8px] border-hairline bg-raised">
+        <img src={shot.dataUrl} alt="Desktop capture" className="w-full max-h-80 object-contain bg-subtle" />
       </div>
     ))}
   </div>

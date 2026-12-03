@@ -83,6 +83,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),
   moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
   openExternal: (url: string) => ipcRenderer.invoke('nimbus:openExternal', url),
+  setTitleBarTheme: (theme: 'light' | 'dark') => ipcRenderer.send('nimbus:titleBar:theme', theme),
 
   // Live Event Streams
   onStateUpdate: (cb: (payload: Payload) => void) => subscribe('nimbus:state:updated', cb),

@@ -17,7 +17,7 @@ export function tint(hex: string | undefined, alpha: number): string {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 }
 
-const DOT: Record<BotStatus, string> = { waiting: 'bg-amber-500', working: 'bg-sky-500', idle: '' };
+const DOT: Record<BotStatus, string> = { waiting: 'bg-warning', working: 'bg-accent', idle: '' };
 
 /** A bot's face: the mascot on its own colour, wearing its status. */
 export function BotAvatar({ accent, status, size = 40, active = false }: Props) {
@@ -35,7 +35,7 @@ export function BotAvatar({ accent, status, size = 40, active = false }: Props) 
       {status !== 'idle' && (
         <span className="absolute -right-0.5 -top-0.5 flex h-3 w-3">
           {status === 'working' && <span className={`absolute inset-0 rounded-full ${DOT[status]} animate-ping opacity-60`} />}
-          <span className={`relative h-3 w-3 rounded-full border-2 border-white ${DOT[status]}`} />
+          <span className={`relative h-3 w-3 rounded-full border-2 border-rail ${DOT[status]}`} />
         </span>
       )}
     </span>

@@ -51,16 +51,16 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
   };
 
   return (
-    <div className="space-y-2.5 rounded-2xl border border-zinc-200 bg-white p-3.5">
-      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-zinc-400">Skills ({skills.length})</div>
+    <div className="space-y-2.5 rounded-2xl border border-hairline bg-surface p-3.5">
+      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint">Skills ({skills.length})</div>
 
       <div className="space-y-1.5">
         {skills.map((s) => (
-          <div key={s.name} className="space-y-1 rounded-xl border border-zinc-200/80 bg-zinc-50 p-2.5">
+          <div key={s.name} className="space-y-1 rounded-xl border border-hairline bg-raised p-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-xs font-semibold text-zinc-900">{s.name.replace(/^nimbus-/, '')}</span>
+              <span className="truncate text-xs font-semibold text-fg">{s.name.replace(/^nimbus-/, '')}</span>
               <div className="flex shrink-0 items-center gap-1">
-                <button type="button" onClick={() => setPromoting(promoting === s.name ? null : s.name)} title="Make it a routine" className="rounded p-1 text-zinc-700 hover:bg-zinc-200">
+                <button type="button" onClick={() => setPromoting(promoting === s.name ? null : s.name)} title="Make it a routine" className="rounded p-1 text-fg-muted hover:bg-hover">
                   <Repeat className="h-3 w-3" />
                 </button>
                 <button
@@ -70,24 +70,24 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
                     refresh();
                   }}
                   title="Delete skill"
-                  className="rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600"
+                  className="rounded p-1 text-fg-faint hover:bg-danger-tint hover:text-danger-text"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
               </div>
             </div>
-            <div className="line-clamp-2 text-[11px] leading-snug text-zinc-500">{s.description}</div>
+            <div className="line-clamp-2 text-[11px] leading-snug text-fg-muted">{s.description}</div>
             {promoting === s.name && (
               <div className="flex items-center gap-1.5 pt-1">
-                <select value={schedule} onChange={(e) => setSchedule(e.target.value)} className="rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[11px]">
+                <select value={schedule} onChange={(e) => setSchedule(e.target.value)} className="rounded-lg border border-hairline bg-surface px-1.5 py-1 text-[11px]">
                   <option value="daily">Daily at…</option>
                   <option value="hourly">Every hour</option>
                   <option value="manual">Manual only</option>
                 </select>
                 {schedule === 'daily' && (
-                  <input type="time" value={dailyAt} onChange={(e) => setDailyAt(e.target.value)} className="rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[11px]" />
+                  <input type="time" value={dailyAt} onChange={(e) => setDailyAt(e.target.value)} className="rounded-lg border border-hairline bg-surface px-1.5 py-1 text-[11px]" />
                 )}
-                <button type="button" onClick={() => promote(s.name)} className="flex-1 rounded-full bg-zinc-950 py-1 text-[11px] font-semibold text-white">
+                <button type="button" onClick={() => promote(s.name)} className="flex-1 rounded-full bg-accent py-1 text-[11px] font-semibold text-on-accent">
                   Create routine
                 </button>
               </div>
@@ -95,26 +95,26 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
           </div>
         ))}
         {skills.length === 0 && (
-          <p className="text-[11px] leading-snug text-zinc-500">Do a task with the bot, correct it until it's right, then save it here so it does it the same way next time.</p>
+          <p className="text-[11px] leading-snug text-fg-muted">Do a task with the bot, correct it until it's right, then save it here so it does it the same way next time.</p>
         )}
       </div>
 
-      <div className="space-y-1.5 border-t border-zinc-100 pt-2">
+      <div className="space-y-1.5 border-t border-hairline pt-2">
         <input
           value={hint}
           onChange={(e) => setHint(e.target.value)}
           placeholder="What is this workflow for? (optional)"
-          className="w-full rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 focus:outline-none"
+          className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-2.5 py-1.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
         />
         <button
           type="button"
           disabled={!activeThreadId || busy}
           onClick={capture}
-          className="w-full rounded-full bg-zinc-950 py-1 text-xs font-semibold text-white hover:bg-zinc-800 disabled:opacity-40"
+          className="w-full rounded-full bg-accent py-1 text-xs font-semibold text-on-accent hover:opacity-90 disabled:opacity-40"
         >
           {busy ? 'Writing skill…' : 'Save this thread as a skill'}
         </button>
-        {message && <p className={`text-[11px] ${message.ok ? 'text-emerald-700' : 'text-rose-600'}`}>{message.text}</p>}
+        {message && <p className={`text-[11px] ${message.ok ? 'text-success-text' : 'text-danger-text'}`}>{message.text}</p>}
       </div>
     </div>
   );

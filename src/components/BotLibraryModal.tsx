@@ -43,37 +43,37 @@ export function BotLibraryModal({ open, onClose, onAdd, onScratch }: Props) {
       <div className="p-5">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-[15px] font-semibold text-zinc-950">Pick a bot, give it a job</h2>
-            <p className="text-xs text-zinc-500">
+            <h2 className="text-[15px] font-semibold text-fg">Pick a bot, give it a job</h2>
+            <p className="text-xs text-fg-muted">
               Each bot comes with its role, the access its job needs, and routines you can switch on later. Anything outside its job, it asks first.
             </p>
           </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100">
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-fg-muted hover:bg-hover">
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="grid max-h-[62vh] grid-cols-1 gap-2.5 overflow-y-auto pr-0.5 sm:grid-cols-2">
           {BOT_TEMPLATES.map((t) => (
-            <div key={t.id} className="flex flex-col rounded-2xl border border-zinc-200 bg-white p-3.5">
+            <div key={t.id} className="flex flex-col rounded-2xl border-[0.8px] border-hairline bg-surface p-3.5">
               <div className="mb-2 flex items-center gap-2.5">
                 <span className="flex h-11 w-11 items-center justify-center rounded-2xl" style={{ backgroundColor: tint(t.accent, 0.15) }}>
                   <CloudMascotAvatar size={38} accent={t.accent} />
                 </span>
                 <div className="min-w-0">
-                  <div className="text-[13.5px] font-semibold text-zinc-950">{t.name}</div>
-                  <div className="text-[11.5px] leading-snug text-zinc-500">{t.tagline}</div>
+                  <div className="text-[13.5px] font-semibold text-fg">{t.name}</div>
+                  <div className="text-[11.5px] leading-snug text-fg-muted">{t.tagline}</div>
                 </div>
               </div>
               <div className="mb-2 flex flex-wrap gap-1">
                 {scopeWords(t).map((w) => (
-                  <span key={w} className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10.5px] text-zinc-600">
+                  <span key={w} className="rounded-full bg-subtle px-2 py-0.5 text-[10.5px] text-fg-muted">
                     {w}
                   </span>
                 ))}
               </div>
               {t.routines.length > 0 && (
-                <p className="mb-2 text-[11px] text-zinc-500">
+                <p className="mb-2 text-[11px] text-fg-muted">
                   Suggested routine: {t.routines.map((r) => `${r.name}${r.dailyAt ? ` at ${r.dailyAt}` : ''}`).join(', ')} (off until you switch it on)
                 </p>
               )}
@@ -98,15 +98,15 @@ export function BotLibraryModal({ open, onClose, onAdd, onScratch }: Props) {
           ))}
         </div>
 
-        <div className="mt-4 flex items-center justify-between border-t border-zinc-200 pt-3.5">
-          <span className="text-[11px] text-zinc-400">Each bot gets its own threads and memory.</span>
+        <div className="mt-4 flex items-center justify-between border-t border-hairline pt-3.5">
+          <span className="text-[11px] text-fg-faint">Each bot gets its own threads and memory.</span>
           <button
             type="button"
             onClick={() => {
               onClose();
               onScratch();
             }}
-            className="rounded-full border border-zinc-200 px-4 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+            className="rounded-full border-[0.8px] border-hairline px-4 py-1.5 text-xs font-medium text-fg hover:bg-hover"
           >
             Start from scratch
           </button>
