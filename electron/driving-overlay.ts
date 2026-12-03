@@ -22,19 +22,41 @@ export interface DrivingOverlayOptions {
   /** Tell the user they have the controls. */
   notify: (title: string, body: string) => void;
   formatAccel: (accel: string) => string;
+  /** Keep the overlay out of screenshots, so the bot never sees its own frame (default true). */
+  hideFromCapture?: boolean;
 }
 
 const PAGE = `<!doctype html><html><head><meta charset="utf-8"><style>
-html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.frame{position:fixed;inset:0;border:3px solid rgba(66,133,244,.85);border-radius:10px;box-shadow:inset 0 0 28px rgba(66,133,244,.35)}
-.pill{position:fixed;top:10px;left:50%;transform:translateX(-50%);display:flex;gap:8px;align-items:center;padding:7px 14px;border-radius:999px;
-background:rgba(20,20,22,.88);color:#fff;font-size:13px;box-shadow:0 6px 24px rgba(0,0,0,.25);white-space:nowrap}
-.dot{width:8px;height:8px;border-radius:50%;background:#4285f4;animation:p 1.2s ease-in-out infinite}
-kbd{font:inherit;font-weight:600;background:rgba(255,255,255,.16);padding:1px 6px;border-radius:5px}
+html,body{margin:0;height:100%;background:transparent;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+.frame{position:fixed;inset:0;border:3px solid rgba(66,133,244,.9);border-radius:12px;box-shadow:inset 0 0 32px rgba(66,133,244,.32)}
+.pill{position:fixed;left:50%;bottom:var(--bottom,28px);transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:8px 10px 8px 14px;
+border-radius:999px;background:rgba(24,24,27,.92);color:#fafafa;font-size:13px;line-height:20px;letter-spacing:.01em;white-space:nowrap;
+box-shadow:0 8px 28px rgba(0,0,0,.28),0 0 0 1px rgba(255,255,255,.08)}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;background:#4285f4;box-shadow:0 0 0 3px rgba(66,133,244,.25);animation:p 1.2s ease-in-out infinite}
+.what{font-weight:500}
+.take{display:flex;align-items:center;gap:6px;padding-left:10px;border-left:1px solid rgba(255,255,255,.16);color:rgba(250,250,250,.72)}
+.take[hidden]{display:none}
+.keys{display:flex;gap:3px}
+kbd{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:5px;
+font:600 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:#fff;background:rgba(255,255,255,.14);box-shadow:inset 0 -1px 0 rgba(255,255,255,.12)}
 @keyframes p{50%{opacity:.35}}
-</style></head><body><div class="frame"></div><div class="pill"><span class="dot"></span><span id="what">Nimbus is driving</span>
-<span>&middot; Press <kbd id="key"></kbd> to take over</span></div>
-<script>window.setInfo=(what,key)=>{document.getElementById('what').textContent=what;document.getElementById('key').textContent=key;}</script>
+</style></head><body><div class="frame"></div>
+<div class="pill"><span class="dot"></span><span class="what" id="what">Nimbus is driving</span>
+<span class="take" id="take" hidden><span id="press">Press</span><span class="keys" id="keys"></span><span id="after">to take over</span></span></div>
+<script>
+window.setInfo = (what, key, bottom) => {
+  document.body.style.setProperty('--bottom', (bottom || 28) + 'px');
+  document.getElementById('what').textContent = what;
+  const take = document.getElementById('take');
+  const keys = document.getElementById('keys');
+  keys.replaceChildren();
+  if (!key) { take.hidden = true; return; }
+  const m = key.includes('+') ? null : /^([\u2318\u21e7\u2325\u2303]*)(.*)$/.exec(key);
+  const parts = m ? [...Array.from(m[1]), ...(m[2] ? [m[2]] : [])] : key.split('+');
+  for (const k of parts) { const el = document.createElement('kbd'); el.textContent = k; keys.appendChild(el); }
+  take.hidden = false;
+};
+</script>
 </body></html>`;
 
 const ACTION_WORDS: Record<string, string> = {
@@ -53,11 +75,19 @@ export function startDrivingOverlay(opts: DrivingOverlayOptions): () => void {
   let key: string | null = null;
   let shown = false;
 
+  /** The display the pointer is on: the bot's clicks move the pointer, so that is where it is working. */
+  const activeDisplay = () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const activeBounds = () => activeDisplay().bounds;
+
   const ensureWindow = (): BrowserWindow => {
-    if (win && !win.isDestroyed()) return win;
-    const { bounds } = screen.getPrimaryDisplay();
+    if (win && !win.isDestroyed()) {
+      const b = activeBounds();
+      const c = win.getBounds();
+      if (b.x !== c.x || b.y !== c.y || b.width !== c.width || b.height !== c.height) win.setBounds(b);
+      return win;
+    }
     win = new BrowserWindow({
-      ...bounds,
+      ...activeBounds(),
       transparent: true,
       frame: false,
       focusable: false,
@@ -67,9 +97,11 @@ export function startDrivingOverlay(opts: DrivingOverlayOptions): () => void {
       hasShadow: false,
       show: false,
       alwaysOnTop: true,
+      enableLargerThanScreen: true,
       webPreferences: { sandbox: true, contextIsolation: true },
     });
     win.setIgnoreMouseEvents(true);
+    if (opts.hideFromCapture !== false) win.setContentProtection(true);
     win.setAlwaysOnTop(true, 'screen-saver');
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(PAGE)}`);
@@ -119,8 +151,12 @@ export function startDrivingOverlay(opts: DrivingOverlayOptions): () => void {
     const w = ensureWindow();
     const doing = ACTION_WORDS[d.action] || 'driving';
     const what = `Nimbus is ${doing}${d.app ? ` in ${d.app}` : ''}`;
-    const label = key ? opts.formatAccel(key) : 'the Nimbus menu';
-    const update = () => w.webContents.executeJavaScript(`setInfo(${JSON.stringify(what)}, ${JSON.stringify(label)})`).catch(() => {});
+    const label = key ? opts.formatAccel(key) : '';
+    // Sit above the Dock / taskbar: the window covers the whole display, the pill stays inside the work area.
+    const disp = activeDisplay();
+    const bottom = disp.bounds.y + disp.bounds.height - (disp.workArea.y + disp.workArea.height) + 24;
+    const update = () =>
+      w.webContents.executeJavaScript(`setInfo(${JSON.stringify(what)}, ${JSON.stringify(label)}, ${bottom})`).catch(() => {});
     if (w.webContents.isLoading()) w.webContents.once('did-finish-load', update);
     else update();
     if (!shown) {
