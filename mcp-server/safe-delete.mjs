@@ -85,10 +85,13 @@ function uniqueName(dir, base) {
   return name;
 }
 
-/** Moves one path to the Trash. Returns { from, to }. `trashDir` and `runner` can be injected for tests. */
+/**
+ * Moves one path to the Trash. Returns { from, to }. `trashDir` and `runner` can be injected for tests.
+ * A given `trashDir` is used on every platform (Windows included), so tests never touch the real bin.
+ */
 export function moveToTrash(target, { platform = process.platform, home = os.homedir(), trashDir, runner = execFileSync } = {}) {
   const st = fs.lstatSync(target); // throws ENOENT when missing
-  if (platform === 'win32') {
+  if (platform === 'win32' && !trashDir) {
     const lit = target.replace(/'/g, "''");
     const call = st.isDirectory() && !st.isSymbolicLink()
       ? `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('${lit}','OnlyErrorDialogs','SendToRecycleBin')`
