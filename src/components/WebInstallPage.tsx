@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Check, Copy, Download, Lock, Mic, Plus, Search } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRight, ArrowUpRight, Check, Copy, Download, Lock, Mic, Plus, RotateCcw, Search, X } from 'lucide-react';
 import type { MascotMood } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { DraggableMascot } from './DraggableMascot';
 
 /**
  * Public landing page (GitHub Pages, or the app opened without the Electron bridge).
@@ -233,6 +234,306 @@ const JOBS = [
   { b: BOTS[3], t: 'Desktop Pilot', d: 'Arranges windows, launches your setup and handles the clicks you repeat every day.', rows: [['Writing setup', 'Chrome + Notes'], ['Focus', 'Muted 1 hour'], ['End of day', 'Apps closed']] },
 ];
 
+/* -------------------------------------------------------- floating companion ----------------------------------------------------------- */
+
+interface FloatingCompanionProps {
+  isMac: boolean;
+  primaryHref: string;
+  triedBotSwitch: boolean;
+  approved: boolean;
+}
+
+/**
+ * Self-contained viewport-wide draggable Nimbus companion for the landing page.
+ * Drives position & tilt directly on DOM refs in requestAnimationFrame (zero React re-renders while dragging).
+ */
+const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isMac, primaryHref, triedBotSwitch, approved }) => {
+  const [dismissed, setDismissed] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [triedDrag, setTriedDrag] = useState(false);
+  const [popoverSide, setPopoverSide] = useState<{ left: boolean; above: boolean }>({ left: true, above: true });
+
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const tiltRef = useRef<HTMLDivElement>(null);
+  const posRef = useRef<{ x: number; y: number }>({
+    x: typeof window !== 'undefined' ? Math.max(16, window.innerWidth - 104) : 24,
+    y: typeof window !== 'undefined' ? Math.max(16, window.innerHeight - 110) : 24,
+  });
+
+  const dragRef = useRef({
+    active: false,
+    moved: false,
+    pointerId: -1,
+    startClientX: 0,
+    startClientY: 0,
+    latestClientX: 0,
+    latestClientY: 0,
+    prevFrameX: 0,
+    startX: 0,
+    startY: 0,
+    tilt: 0,
+    rafId: null as number | null,
+  });
+
+  const applyPos = (x: number, y: number, animate: boolean) => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    el.style.transition = animate ? 'transform 320ms cubic-bezier(0.34, 1.4, 0.64, 1)' : 'none';
+    el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+  };
+
+  const applyTilt = (scale: number, tiltDeg: number, animate: boolean) => {
+    const el = tiltRef.current;
+    if (!el) return;
+    el.style.transition = animate ? 'transform 220ms cubic-bezier(0.34, 1.4, 0.64, 1)' : 'none';
+    el.style.transform = `scale(${scale}) rotate(${tiltDeg.toFixed(2)}deg)`;
+  };
+
+  useEffect(() => {
+    const p = posRef.current;
+    applyPos(p.x, p.y, false);
+    const keepInViewport = () => {
+      const next = {
+        x: Math.max(12, Math.min(window.innerWidth - 96, posRef.current.x)),
+        y: Math.max(12, Math.min(window.innerHeight - 96, posRef.current.y)),
+      };
+      posRef.current = next;
+      applyPos(next.x, next.y, false);
+    };
+    window.addEventListener('resize', keepInViewport);
+    return () => {
+      window.removeEventListener('resize', keepInViewport);
+      if (dragRef.current.rafId !== null) cancelAnimationFrame(dragRef.current.rafId);
+    };
+  }, []);
+
+  if (dismissed) return null;
+
+  const stopRaf = () => {
+    if (dragRef.current.rafId !== null) {
+      cancelAnimationFrame(dragRef.current.rafId);
+      dragRef.current.rafId = null;
+    }
+  };
+
+  const stepFrame = () => {
+    const s = dragRef.current;
+    if (!s.active) {
+      s.rafId = null;
+      return;
+    }
+    if (s.moved) {
+      const dx = s.latestClientX - s.startClientX;
+      const dy = s.latestClientY - s.startClientY;
+      const vx = s.latestClientX - s.prevFrameX;
+      s.prevFrameX = s.latestClientX;
+      s.tilt = s.tilt * 0.65 + Math.max(-12, Math.min(12, vx * 0.55)) * 0.35;
+      const nextX = Math.max(12, Math.min(window.innerWidth - 96, s.startX + dx));
+      const nextY = Math.max(12, Math.min(window.innerHeight - 96, s.startY + dy));
+      posRef.current = { x: nextX, y: nextY };
+      applyPos(nextX, nextY, false);
+      applyTilt(1.06, s.tilt, false);
+    }
+    s.rafId = requestAnimationFrame(stepFrame);
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    stopRaf();
+    // Freeze any in-flight snap transition at its real visual position
+    if (wrapperRef.current) {
+      try {
+        const raw = window.getComputedStyle(wrapperRef.current).transform;
+        if (raw && raw !== 'none') {
+          const m = new DOMMatrixReadOnly(raw);
+          if (Number.isFinite(m.m41) && Number.isFinite(m.m42)) {
+            posRef.current = { x: m.m41, y: m.m42 };
+          }
+        }
+      } catch {
+        /* ignore */
+      }
+      applyPos(posRef.current.x, posRef.current.y, false);
+    }
+    const s = dragRef.current;
+    s.active = true;
+    s.moved = false;
+    s.pointerId = e.pointerId;
+    s.startClientX = e.clientX;
+    s.startClientY = e.clientY;
+    s.latestClientX = e.clientX;
+    s.latestClientY = e.clientY;
+    s.prevFrameX = e.clientX;
+    s.startX = posRef.current.x;
+    s.startY = posRef.current.y;
+    s.tilt = 0;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    s.rafId = requestAnimationFrame(stepFrame);
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const s = dragRef.current;
+    if (!s.active) return;
+    s.latestClientX = e.clientX;
+    s.latestClientY = e.clientY;
+    if (!s.moved && Math.hypot(e.clientX - s.startClientX, e.clientY - s.startClientY) > 4) {
+      s.moved = true;
+      s.prevFrameX = e.clientX;
+      setDragging(true);
+      setOpen(false);
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>, cancelled = false) => {
+    const s = dragRef.current;
+    if (!s.active) return;
+    s.active = false;
+    stopRaf();
+    try {
+      if (e.currentTarget.hasPointerCapture(s.pointerId)) {
+        e.currentTarget.releasePointerCapture(s.pointerId);
+      }
+    } catch {
+      /* ignore */
+    }
+    setDragging(false);
+    applyTilt(1, 0, true);
+    if (s.moved) {
+      if (!cancelled) {
+        setTriedDrag(true);
+        const maxX = Math.max(12, window.innerWidth - 96);
+        const maxY = Math.max(12, window.innerHeight - 96);
+        const cur = posRef.current;
+        const snapped = {
+          x: cur.x <= 36 ? 16 : maxX - cur.x <= 24 ? maxX - 8 : Math.round(cur.x),
+          y: cur.y <= 36 ? 16 : maxY - cur.y <= 24 ? maxY - 8 : Math.round(cur.y),
+        };
+        posRef.current = snapped;
+        applyPos(snapped.x, snapped.y, true);
+      }
+    } else if (!cancelled) {
+      setPopoverSide({
+        left: posRef.current.x > window.innerWidth / 2,
+        above: posRef.current.y > window.innerHeight / 2,
+      });
+      setOpen((o) => !o);
+    }
+  };
+
+  const doneCount = [triedDrag, triedBotSwitch, approved].filter(Boolean).length;
+
+  return (
+    <div
+      ref={wrapperRef}
+      style={{
+        position: 'fixed',
+        left: 0,
+        top: 0,
+        zIndex: 60,
+        willChange: dragging ? 'transform' : undefined,
+      }}
+      className="select-none"
+    >
+      {open && !dragging && (
+        <div
+          style={{
+            position: 'absolute',
+            [popoverSide.left ? 'right' : 'left']: 0,
+            [popoverSide.above ? 'bottom' : 'top']: 88,
+          }}
+          className="animate-nimbus-hud-in w-[272px] rounded-2xl border border-black/[0.08] bg-white/95 p-4 text-left shadow-[0_20px_50px_rgba(15,23,42,0.16)] backdrop-blur-xl"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CloudMascotAvatar mood={doneCount === 3 ? 'success' : 'speaking'} size={24} bare />
+              <span className="text-[13px] font-semibold text-[#0a0a0a]">Try Nimbus right here</span>
+            </div>
+            <button
+              type="button"
+              aria-label="Hide floating preview"
+              onClick={() => setDismissed(true)}
+              className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-full text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <p className="mt-1.5 text-[12px] leading-relaxed text-zinc-500">
+            Drag me to any corner of your screen — just like the floating desktop companion on macOS &amp; Windows.
+          </p>
+          <div className="mt-3 space-y-1.5 text-[12px]">
+            {[
+              { label: 'Drag Nimbus anywhere on screen', done: triedDrag },
+              { label: 'Switch a bot in the live preview', done: triedBotSwitch },
+              { label: 'Approve an action in the preview', done: approved },
+            ].map((stepItem) => (
+              <div key={stepItem.label} className="flex items-center gap-2">
+                <span
+                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
+                    stepItem.done ? 'bg-emerald-500 text-white' : 'border border-zinc-300 bg-white'
+                  }`}
+                >
+                  {stepItem.done && <Check className="h-2.5 w-2.5 stroke-[2.5]" />}
+                </span>
+                <span className={stepItem.done ? 'text-zinc-400 line-through' : 'text-zinc-700'}>
+                  {stepItem.label}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-black/[0.06] pt-3">
+            <span className="text-[11px] font-medium text-zinc-400">{doneCount}/3 tried</span>
+            <a
+              href={primaryHref}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#0a0a0a] px-3 py-1.5 text-[12px] font-medium text-white transition hover:bg-zinc-800"
+            >
+              <Download className="h-3 w-3" />
+              {isMac ? 'Get for Mac' : 'Get for Windows'}
+            </a>
+          </div>
+        </div>
+      )}
+
+      <div
+        ref={tiltRef}
+        role="button"
+        tabIndex={0}
+        aria-label="Drag Nimbus anywhere on screen or click for interactive tour"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={(e) => onPointerUp(e, false)}
+        onPointerCancel={(e) => onPointerUp(e, true)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setOpen((o) => !o);
+          }
+        }}
+        style={{ touchAction: 'none' }}
+        className={`group relative flex h-[80px] w-[80px] items-center justify-center rounded-full ${
+          dragging ? 'cursor-grabbing' : 'cursor-grab'
+        }`}
+      >
+        {!open && !dragging && !triedDrag && (
+          <span className="pointer-events-none absolute -top-7 right-0 whitespace-nowrap rounded-full border border-black/[0.08] bg-white/95 px-2.5 py-1 text-[11px] font-medium text-zinc-600 shadow-sm">
+            Drag me anywhere
+          </span>
+        )}
+        <CloudMascotAvatar
+          mood={dragging ? 'speaking' : triedDrag ? 'success' : 'idle'}
+          size={76}
+          interactive
+          hovered={dragging}
+        />
+      </div>
+    </div>
+  );
+});
+
 /* ------------------------------------------------------------------ page ---------------------------------------------------------------- */
 
 export const WebInstallPage: React.FC = () => {
@@ -241,6 +542,18 @@ export const WebInstallPage: React.FC = () => {
   const [approved, setApproved] = useState<null | 'sent' | 'review'>(null);
   const [copied, setCopied] = useState(false);
   const [teamTick, setTeamTick] = useState(0);
+  const [castMoved, setCastMoved] = useState(false);
+  const [castResetKey, setCastResetKey] = useState(0);
+  const [draggingBotId, setDraggingBotId] = useState<string | null>(null);
+  const [bannerDragged, setBannerDragged] = useState(false);
+  const [bannerDragging, setBannerDragging] = useState(false);
+  const [cardDragged, setCardDragged] = useState(false);
+  const [cardDragging, setCardDragging] = useState(false);
+  const [triedBotSwitch, setTriedBotSwitch] = useState(false);
+  const castStageRef = useRef<HTMLDivElement>(null);
+  const bannerStageRef = useRef<HTMLDivElement>(null);
+  const floatingCardRef = useRef<HTMLDivElement>(null);
+
   const isMac = os === 'mac';
   const bot = BOTS[botIdx];
   const primaryHref = isMac ? DOWNLOADS.macArm : DOWNLOADS.win;
@@ -251,6 +564,11 @@ export const WebInstallPage: React.FC = () => {
     const t = window.setInterval(() => setTeamTick((m) => m + 1), 2400);
     return () => window.clearInterval(t);
   }, []);
+
+  const selectBot = (idx: number) => {
+    setBotIdx(idx);
+    setTriedBotSwitch(true);
+  };
 
   const copySource = async () => {
     try {
@@ -375,7 +693,7 @@ export const WebInstallPage: React.FC = () => {
                     <button
                       key={b.id}
                       type="button"
-                      onClick={() => setBotIdx(i)}
+                      onClick={() => selectBot(i)}
                       className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-2xl px-1 pb-2 pt-3 text-[12px] transition ${botIdx === i ? 'bg-zinc-100' : 'hover:bg-zinc-50'}`}
                     >
                       <BotFace bot={b} size={58} />
@@ -390,7 +708,7 @@ export const WebInstallPage: React.FC = () => {
                       <button
                         key={b.id}
                         type="button"
-                        onClick={() => setBotIdx(i)}
+                        onClick={() => selectBot(i)}
                         className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-left transition ${botIdx === i ? 'bg-zinc-100' : 'hover:bg-zinc-50'}`}
                       >
                         <BotFace bot={b} size={40} />
@@ -408,7 +726,7 @@ export const WebInstallPage: React.FC = () => {
                 <div className="flex items-center justify-between px-4 pt-4 sm:px-5">
                   <div className="flex gap-1.5 md:hidden">
                     {BOTS.map((b, i) => (
-                      <button key={b.id} type="button" onClick={() => setBotIdx(i)} className={`cursor-pointer rounded-xl p-0.5 ${botIdx === i ? 'ring-2 ring-black/10' : ''}`}>
+                      <button key={b.id} type="button" onClick={() => selectBot(i)} className={`cursor-pointer rounded-xl p-0.5 ${botIdx === i ? 'ring-2 ring-black/10' : ''}`}>
                         <BotFace bot={b} size={30} />
                       </button>
                     ))}
@@ -489,23 +807,93 @@ export const WebInstallPage: React.FC = () => {
                 <p>Each bot keeps its own thread and memory, finishes the whole chore, and only pings you for a yes or with the result.</p>
               </div>
             </div>
-            <div className="mt-14 flex flex-wrap items-end gap-5 sm:gap-8">
-              {BOTS.map((b, i) => (
-                <div key={b.id} className="landing-drift" style={{ animationDelay: `${i * -1.1}s` }}>
-                  <BotFace bot={{ ...b, mood: TEAM_MOODS[(i + teamTick) % TEAM_MOODS.length] }} size={i % 2 ? 84 : 104} />
-                </div>
-              ))}
+            <div
+              ref={castStageRef}
+              className="relative mt-10 rounded-[24px] border border-dashed border-black/[0.08] bg-white/60 px-6 pb-8 pt-6"
+            >
+              <div className="mb-6 flex items-center justify-between gap-3 text-[12.5px] text-zinc-400">
+                <span>Grab &amp; drag any bot around — click to preview its thread above</span>
+                {castMoved && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCastResetKey((k) => k + 1);
+                      setCastMoved(false);
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-black/[0.08] bg-white px-2.5 py-0.5 text-[11.5px] font-medium text-zinc-600 transition hover:text-[#0a0a0a]"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Reset
+                  </button>
+                )}
+              </div>
+              <div className="flex flex-wrap items-end gap-5 sm:gap-8">
+                {BOTS.map((b, i) => {
+                  const isDragged = draggingBotId === b.id;
+                  return (
+                    <DraggableMascot
+                      key={b.id}
+                      mode="free"
+                      boundsRef={castStageRef}
+                      resetKey={castResetKey}
+                      ariaLabel={`Drag ${b.name}`}
+                      onDragStart={() => {
+                        setDraggingBotId(b.id);
+                        setCastMoved(true);
+                      }}
+                      onDragEnd={() => setDraggingBotId(null)}
+                      onTap={() => selectBot(i)}
+                      className="group relative flex flex-col items-center gap-2"
+                    >
+                      <div
+                        className="landing-drift"
+                        style={{ animationDelay: `${i * -1.1}s`, animationPlayState: isDragged ? 'paused' : 'running' }}
+                      >
+                        <BotFace
+                          bot={{ ...b, mood: isDragged ? 'speaking' : TEAM_MOODS[(i + teamTick) % TEAM_MOODS.length] }}
+                          size={i % 2 ? 84 : 104}
+                          className="shadow-[0_10px_24px_rgba(15,23,42,0.08)] ring-2 ring-white/80"
+                        />
+                      </div>
+                      <span className="rounded-full border border-black/[0.06] bg-white/95 px-2.5 py-0.5 text-[11.5px] font-medium text-zinc-600 shadow-sm">
+                        {isDragged ? 'Wheee!' : b.name}
+                      </span>
+                    </DraggableMascot>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </section>
 
         {/* INTRO BANNER */}
         <section className="mx-auto max-w-[1240px] px-5 pt-20 sm:px-6">
-          <div className="relative flex min-h-[440px] flex-col items-center justify-center overflow-hidden rounded-[28px] bg-[radial-gradient(circle_at_30%_20%,#bae6fd_0%,transparent_45%),radial-gradient(circle_at_75%_70%,#e9d5ff_0%,transparent_50%),linear-gradient(180deg,#e0f2fe_0%,#ede9fe_100%)] px-6 py-12 text-center">
-            <div className="landing-drift">
-              <CloudMascotAvatar mood="speaking" size={210} interactive />
-            </div>
-            <h2 className="mt-2 text-[40px] font-medium tracking-[-0.03em] sm:text-[60px]">Say hi to Nimbus.</h2>
+          <div
+            ref={bannerStageRef}
+            className="relative flex min-h-[440px] flex-col items-center justify-center overflow-hidden rounded-[28px] bg-[radial-gradient(circle_at_30%_20%,#bae6fd_0%,transparent_45%),radial-gradient(circle_at_75%_70%,#e9d5ff_0%,transparent_50%),linear-gradient(180deg,#e0f2fe_0%,#ede9fe_100%)] px-6 py-12 text-center"
+          >
+            <DraggableMascot
+              mode="free"
+              boundsRef={bannerStageRef}
+              ariaLabel="Drag Nimbus across the banner"
+              onDragStart={() => setBannerDragging(true)}
+              onDragEnd={() => {
+                setBannerDragging(false);
+                setBannerDragged(true);
+              }}
+              className="relative flex flex-col items-center"
+            >
+              <div className="landing-drift" style={{ animationPlayState: bannerDragging ? 'paused' : 'running' }}>
+                <CloudMascotAvatar mood={bannerDragging ? 'success' : 'speaking'} size={210} interactive hovered={bannerDragging} />
+              </div>
+              <span className="mt-1 rounded-full bg-white/85 px-3 py-1 text-[12px] font-medium text-zinc-600 shadow-sm backdrop-blur">
+                {bannerDragging
+                  ? 'Wheee — glides smoothly!'
+                  : bannerDragged
+                    ? 'Nice spot! Double-click to reset'
+                    : 'Grab & drag me anywhere here'}
+              </span>
+            </DraggableMascot>
+            <h2 className="mt-3 text-[40px] font-medium tracking-[-0.03em] sm:text-[60px]">Say hi to Nimbus.</h2>
             <p className="mt-3 max-w-[540px] text-[16px] text-zinc-600">
               A small cloud that does your chores. Version 1.0 is out now for macOS and Windows, free and open source.
             </p>
@@ -689,7 +1077,10 @@ export const WebInstallPage: React.FC = () => {
           />
           <div className="mt-12 grid grid-cols-1 gap-4 lg:grid-cols-[1fr_1fr_0.9fr]">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-2">{JOBS.map(jobCard)}</div>
-            <div className="hidden flex-col overflow-hidden rounded-[22px] border border-black/[0.07] bg-gradient-to-b from-sky-100 via-indigo-50 to-white p-5 lg:flex">
+            <div
+              ref={floatingCardRef}
+              className="hidden flex-col overflow-hidden rounded-[22px] border border-black/[0.07] bg-gradient-to-b from-sky-100 via-indigo-50 to-white p-5 lg:flex"
+            >
               <div className="flex items-center justify-between text-[12.5px]">
                 <span className="font-medium text-zinc-600">Floating bot</span>
                 <span className="rounded-full bg-white px-2.5 py-0.5 font-medium text-zinc-500 shadow-sm">{shortcut} from any app</span>
@@ -706,9 +1097,24 @@ export const WebInstallPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="mt-2 self-end rounded-2xl rounded-br-md bg-[#0a0a0a] px-3 py-2 text-[13px] text-white">send it, then do the other two</div>
-                <div className="landing-drift mt-auto pt-4">
-                  <CloudMascotAvatar mood="speaking" size={150} interactive />
-                </div>
+                <DraggableMascot
+                  mode="free"
+                  boundsRef={floatingCardRef}
+                  ariaLabel="Drag floating bot around this card"
+                  onDragStart={() => setCardDragging(true)}
+                  onDragEnd={() => {
+                    setCardDragging(false);
+                    setCardDragged(true);
+                  }}
+                  className="mt-auto flex flex-col items-center pt-4"
+                >
+                  <div className="landing-drift" style={{ animationPlayState: cardDragging ? 'paused' : 'running' }}>
+                    <CloudMascotAvatar mood={cardDragging ? 'success' : 'speaking'} size={150} interactive hovered={cardDragging} />
+                  </div>
+                  <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-[11px] font-medium text-zinc-500 shadow-sm">
+                    {cardDragging ? 'Smooth flight!' : cardDragged ? 'Double-click to reset' : 'Drag me around'}
+                  </span>
+                </DraggableMascot>
               </div>
             </div>
           </div>
@@ -879,6 +1285,13 @@ export const WebInstallPage: React.FC = () => {
           </a>
         </div>
       </footer>
+
+      <FloatingWebCompanion
+        isMac={isMac}
+        primaryHref={primaryHref}
+        triedBotSwitch={triedBotSwitch}
+        approved={Boolean(approved)}
+      />
     </div>
   );
 };

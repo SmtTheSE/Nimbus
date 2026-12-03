@@ -581,14 +581,16 @@ export interface NimbusBridge {
   startDictation: () => Promise<{ started: boolean; hint?: string }>;
   setMascotIgnoreMouse: (ignore: boolean) => void;
   moveMascotBy: (dx: number, dy: number) => void;
-  /** Main process follows the cursor until mascotDragEnd; resolves true if the cloud actually moved. */
+  /** Main process follows the cursor until mascotDragEnd; resolves whether the cloud moved. */
   mascotDragStart?: () => void;
-  mascotDragEnd?: () => Promise<boolean>;
+  mascotDragEnd?: () => Promise<boolean | { moved: boolean }>;
   /** Tell the main process where the cloud sits inside its window, so moves keep the cloud itself on screen. */
   setMascotCloudRect?: (rect: { x: number; y: number; width: number; height: number }) => void;
   openExternal: (url: string) => Promise<void>;
   /** Recolours the Windows caption buttons to match the Studio theme (optional until main/preload support it). */
   setTitleBarTheme?: (theme: 'light' | 'dark') => void;
+  /** Dock / taskbar and menu bar / tray icons from the active bot's mascot (PNG data URLs); null restores the official icons. */
+  setAppIcon?: (icons: { dock: string; tray: string } | null) => void;
   listHandoffs: () => Promise<Handoff[]>;
   /** Google Workspace coverage. throughAntigravity costs one fast-model turn. */
   checkWorkspace: (opts?: { throughAntigravity?: boolean; projectId?: string }) => Promise<WorkspaceReport>;

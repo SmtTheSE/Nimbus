@@ -40,9 +40,9 @@ interface HudPlacement {
 const HOVER_COUNT_KEY = 'nimbus.mascot.hoverCount';
 const ANCHOR_STORAGE_KEY = 'nimbus.mascot.anchor';
 const EDGE_MARGIN = 12;
-const WINDOW_PAD = 12;
-const EDGE_SNAP_MARGIN = 8;
-const EDGE_SNAP_THRESHOLD = 24;
+const CLOUD_SIZE = 92;
+/** Gap between the cloud and a pop-up. */
+const POP_GAP = 10;
 
 interface CloudRect {
   x: number;
@@ -92,42 +92,47 @@ function readHoverCount(): number {
   }
 }
 
-/** Pick the best corner inside the 420x520 window so the pop-up always has on-screen room. */
-function pickAnchorForScreen(
-  cloudRect: DOMRect | null,
-  popW: number,
-  popH: number,
-  offsetX = 0,
-  offsetY = 0
-): MascotAnchor {
-  const winW = window.innerWidth || 420;
-  const winH = window.innerHeight || 520;
+/** The cloud sits at the centre of the (fixed-size) window. Its rect in window coords, before it is measured. */
+function defaultCloudRect(): { left: number; top: number; right: number; bottom: number; width: number; height: number } {
+  const w = window.innerWidth || 720;
+  const h = window.innerHeight || 980;
+  const left = Math.round((w - CLOUD_SIZE) / 2);
+  const top = Math.round((h - CLOUD_SIZE) / 2);
+  return { left, top, right: left + CLOUD_SIZE, bottom: top + CLOUD_SIZE, width: CLOUD_SIZE, height: CLOUD_SIZE };
+}
+
+/**
+ * Which side of the cloud the pop-ups open on so they stay on screen. Only the pop-ups move;
+ * the cloud and the window stay put. Prefers the default (up and to the left of the cloud).
+ */
+function pickAnchorForScreen(cloudRect: DOMRect | null, popW: number, popH: number): MascotAnchor {
+  const rect = cloudRect || defaultCloudRect();
   const scr = window.screen as Screen & { availLeft?: number; availTop?: number };
   const availLeft = typeof scr.availLeft === 'number' ? scr.availLeft : 0;
   const availTop = typeof scr.availTop === 'number' ? scr.availTop : 0;
-  const sx = (window.screenX || 0) + offsetX;
-  const sy = (window.screenY || 0) + offsetY;
+  const availRight = availLeft + (scr.availWidth || window.screen.width);
+  const sx = window.screenX || 0;
+  const sy = window.screenY || 0;
 
-  const cLeft = cloudRect ? cloudRect.left : winW - WINDOW_PAD - 92;
-  const cTop = cloudRect ? cloudRect.top : winH - WINDOW_PAD - 92;
-
-  const spaceLeft = sx + cLeft - availLeft;
-  const spaceAbove = sy + cTop - availTop;
-
-  const h: AnchorH = spaceLeft < popW + 24 ? 'left' : 'right';
-  const v: AnchorV = spaceAbove < popH + 24 ? 'top' : 'bottom';
+  // 'right': the pop-up's right edge lines up with the cloud's and it extends left.
+  const fitsLeftward = sx + rect.right - popW >= availLeft + EDGE_MARGIN;
+  const fitsRightward = sx + rect.left + popW <= availRight - EDGE_MARGIN;
+  const h: AnchorH = fitsLeftward || !fitsRightward ? 'right' : 'left';
+  // 'bottom': the pop-up opens above the cloud.
+  const fitsAbove = sy + rect.top - POP_GAP - popH >= availTop + EDGE_MARGIN;
+  const v: AnchorV = fitsAbove ? 'bottom' : 'top';
   return { h, v };
 }
 
-/** Compute final pop-up coordinates inside the window for the active corner anchor. */
+/** Where the HUD goes inside the window: beside the cloud on the anchor's side. */
 function computePlacement(anchor: MascotAnchor, cloudRect: DOMRect | null, popW: number, popH: number): HudPlacement {
-  const winW = window.innerWidth || 420;
-  const winH = window.innerHeight || 520;
-  const cH = cloudRect ? cloudRect.height : 92;
+  const winW = window.innerWidth || 720;
+  const winH = window.innerHeight || 980;
+  const rect = cloudRect || defaultCloudRect();
 
   const side: PlacementSide = anchor.v === 'top' ? 'below' : 'above';
-  let left = anchor.h === 'left' ? WINDOW_PAD : winW - WINDOW_PAD - popW;
-  let top = anchor.v === 'top' ? WINDOW_PAD + cH + 10 : winH - WINDOW_PAD - cH - 10 - popH;
+  let left = anchor.h === 'left' ? rect.left : rect.right - popW;
+  let top = anchor.v === 'top' ? rect.bottom + POP_GAP : rect.top - POP_GAP - popH;
 
   left = Math.max(EDGE_MARGIN, Math.min(winW - popW - EDGE_MARGIN, left));
   top = Math.max(EDGE_MARGIN, Math.min(winH - popH - EDGE_MARGIN, top));
@@ -234,6 +239,7 @@ export const FloatingMascotApp: React.FC = () => {
   };
 
   const reportMeasuredCloudRect = () => {
+    if (dragRef.current.active) return;
     const r = cloudRef.current?.getBoundingClientRect();
     if (!r) return;
     reportCloudRect({ x: r.left, y: r.top, width: r.width, height: r.height });
@@ -257,47 +263,6 @@ export const FloatingMascotApp: React.FC = () => {
     window.nimbus?.moveMascotBy(dx, dy);
   };
 
-  /** K2: After a drag ends, if the cloud is within 24px of a work-area edge, nudge it flush to the 8px margin. */
-  const snapToEdgeIfClose = (): { dx: number; dy: number } => {
-    const rect = cloudRef.current?.getBoundingClientRect();
-    if (!rect) return { dx: 0, dy: 0 };
-
-    const scr = window.screen as Screen & { availLeft?: number; availTop?: number };
-    const availLeft = typeof scr.availLeft === 'number' ? scr.availLeft : 0;
-    const availTop = typeof scr.availTop === 'number' ? scr.availTop : 0;
-    const availRight = availLeft + (scr.availWidth || window.screen.width);
-    const availBottom = availTop + (scr.availHeight || window.screen.height);
-
-    const cLeft = (window.screenX || 0) + rect.left;
-    const cTop = (window.screenY || 0) + rect.top;
-    const cRight = cLeft + rect.width;
-    const cBottom = cTop + rect.height;
-
-    const distLeft = cLeft - availLeft;
-    const distRight = availRight - cRight;
-    const distTop = cTop - availTop;
-    const distBottom = availBottom - cBottom;
-
-    let snapDx = 0;
-    if (distLeft <= EDGE_SNAP_THRESHOLD && distLeft <= distRight) {
-      snapDx = Math.round(availLeft + EDGE_SNAP_MARGIN - cLeft);
-    } else if (distRight <= EDGE_SNAP_THRESHOLD) {
-      snapDx = Math.round(availRight - EDGE_SNAP_MARGIN - cRight);
-    }
-
-    let snapDy = 0;
-    if (distTop <= EDGE_SNAP_THRESHOLD && distTop <= distBottom) {
-      snapDy = Math.round(availTop + EDGE_SNAP_MARGIN - cTop);
-    } else if (distBottom <= EDGE_SNAP_THRESHOLD) {
-      snapDy = Math.round(availBottom - EDGE_SNAP_MARGIN - cBottom);
-    }
-
-    if (snapDx !== 0 || snapDy !== 0) {
-      moveWindowBy(snapDx, snapDy);
-    }
-    return { dx: snapDx, dy: snapDy };
-  };
-
   const recalcPlacement = (nextAnchor: MascotAnchor = anchorRef.current) => {
     const rect = cloudRef.current?.getBoundingClientRect() || null;
     const popW = hudRef.current?.offsetWidth || 380;
@@ -305,45 +270,19 @@ export const FloatingMascotApp: React.FC = () => {
     setPlacement(computePlacement(nextAnchor, rect, popW, popH));
   };
 
-  /**
-   * Re-pick the cloud's corner inside the 420x520 window based on screen work area,
-   * report the new cloud rect BEFORE compensating with moveMascotBy so main clamps
-   * against the new corner (K2), keeping the cloud completely still on screen.
-   */
-  const syncAnchorToScreen = (offsetX = 0, offsetY = 0) => {
+  /** Re-pick which side the pop-ups open on for where the cloud is now. Never moves the cloud or the window. */
+  const syncAnchorToScreen = () => {
     const rect = cloudRef.current?.getBoundingClientRect() || null;
     const popW = hudRef.current?.offsetWidth || 380;
     const popH = hudRef.current?.offsetHeight || 340;
     const cur = anchorRef.current;
-    const next = pickAnchorForScreen(rect, popW, popH, offsetX, offsetY);
-
+    const next = pickAnchorForScreen(rect, popW, popH);
     if (next.h !== cur.h || next.v !== cur.v) {
-      const winW = window.innerWidth || 420;
-      const winH = window.innerHeight || 520;
-      const cW = rect ? rect.width : 92;
-      const cH = rect ? rect.height : 92;
-
-      const oldX = cur.h === 'left' ? WINDOW_PAD : winW - WINDOW_PAD - cW;
-      const newX = next.h === 'left' ? WINDOW_PAD : winW - WINDOW_PAD - cW;
-      const oldY = cur.v === 'top' ? WINDOW_PAD : winH - WINDOW_PAD - cH;
-      const newY = next.v === 'top' ? WINDOW_PAD : winH - WINDOW_PAD - cH;
-
-      const dx = Math.round(newX - oldX);
-      const dy = Math.round(newY - oldY);
-
       anchorRef.current = next;
       setAnchor(next);
       saveAnchor(next);
-      setPlacement(computePlacement(next, rect, popW, popH));
-      ignoreLeaveUntilRef.current = Date.now() + 150;
-      requestAnimationFrame(() => {
-        // K2: report the new cloud rect BEFORE moveMascotBy so main clamps against the new corner.
-        reportCloudRect({ x: newX, y: newY, width: cW, height: cH });
-        moveWindowBy(-dx, -dy);
-      });
-    } else {
-      setPlacement(computePlacement(cur, rect, popW, popH));
     }
+    setPlacement(computePlacement(next, rect, popW, popH));
   };
 
   const flashWhisper = (text: string, durationMs = 5500) => {
@@ -412,7 +351,15 @@ export const FloatingMascotApp: React.FC = () => {
       }),
     ];
 
+    const onResize = () => {
+      if (dragRef.current.active) return;
+      recalcPlacement(anchorRef.current);
+      reportMeasuredCloudRect();
+    };
+    window.addEventListener('resize', onResize);
+
     return () => {
+      window.removeEventListener('resize', onResize);
       if (whisperTimerRef.current) window.clearTimeout(whisperTimerRef.current);
       if (hoverTagTimerRef.current) window.clearTimeout(hoverTagTimerRef.current);
       if (dragRef.current.rafId !== null) cancelAnimationFrame(dragRef.current.rafId);
@@ -578,7 +525,6 @@ export const FloatingMascotApp: React.FC = () => {
       rafId: null,
     };
     cloudMotionRef.current?.style.setProperty('--cloud-tilt', '0deg');
-    setIsDragging(true);
     setHoverTagVisible(false);
     if (hoverTagTimerRef.current) {
       window.clearTimeout(hoverTagTimerRef.current);
@@ -596,6 +542,7 @@ export const FloatingMascotApp: React.FC = () => {
     d.latestY = e.screenY;
     if (!d.moved && Math.hypot(e.screenX - d.startX, e.screenY - d.startY) > 3) {
       d.moved = true;
+      setIsDragging(true);
     }
   };
 
@@ -606,9 +553,10 @@ export const FloatingMascotApp: React.FC = () => {
     let wasMoved = d.moved;
     if (nativeDrag) {
       d.active = false;
-      ignoreLeaveUntilRef.current = Date.now() + 150;
-      const movedByMain = await window.nimbus?.mascotDragEnd?.().catch(() => false);
-      wasMoved = wasMoved || Boolean(movedByMain);
+      ignoreLeaveUntilRef.current = Date.now() + 180;
+      // Main moved the window; it stays exactly where it was dropped.
+      const res = await window.nimbus?.mascotDragEnd?.().catch(() => false);
+      wasMoved = wasMoved || (typeof res === 'boolean' ? res : Boolean(res?.moved));
     } else if (wasMoved) {
       const targetX = Math.round(d.latestX - d.startX);
       const targetY = Math.round(d.latestY - d.startY);
@@ -626,8 +574,8 @@ export const FloatingMascotApp: React.FC = () => {
     setIsDragging(false);
 
     if (wasMoved) {
-      const snapped = snapToEdgeIfClose();
-      syncAnchorToScreen(snapped.dx, snapped.dy);
+      // Only the pop-ups' side can change; nothing moves.
+      syncAnchorToScreen();
     } else if (allowClick) {
       syncAnchorToScreen();
       const next = !hudOpenRef.current;
@@ -652,7 +600,7 @@ export const FloatingMascotApp: React.FC = () => {
   const botName = mascotLook?.name || activeBot?.name || 'Nimbus';
 
   const isWorkingMood = busy || mascotState.mood === 'thinking' || mascotState.mood === 'orchestrating';
-  const showWhisper = !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
+  const showWhisper = !isDragging && !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
 
   // K2: re-measure and report cloud rect after anchor or whisper layout changes commit
   useEffect(() => {
@@ -672,12 +620,19 @@ export const FloatingMascotApp: React.FC = () => {
       : null;
 
   const hudOrigin = `${anchor.v === 'top' ? 'top' : 'bottom'} ${anchor.h}`;
-  const containerAlign = `${anchor.h === 'left' ? 'items-start' : 'items-end'} ${anchor.v === 'top' ? 'justify-start' : 'justify-end'}`;
+  // The cloud is pinned to the window's centre; the whisper sits just above or below it, on the anchor's side.
+  const cloudOffset = `calc(50% - ${CLOUD_SIZE / 2}px)`;
+  const besideCloud = `calc(50% + ${CLOUD_SIZE / 2 + 6}px)`;
+  const whisperStyle: React.CSSProperties = {
+    position: 'absolute',
+    ...(anchor.h === 'left' ? { left: cloudOffset } : { right: cloudOffset }),
+    ...(anchor.v === 'top' ? { top: besideCloud } : { bottom: besideCloud }),
+  };
 
   return (
-    <div className={`relative h-screen w-screen flex flex-col ${containerAlign} p-3 pointer-events-none`}>
+    <div className="relative h-screen w-screen pointer-events-none">
       {/* Studio-Matched Floating Spotlight HUD (edge-clamped via E1) */}
-      {(hudOpen || approvals.length > 0) && (
+      {!isDragging && (hudOpen || approvals.length > 0) && (
         <div
           ref={hudRef}
           data-mascot-hit
@@ -909,9 +864,10 @@ export const FloatingMascotApp: React.FC = () => {
             setHudOpen(true);
             window.setTimeout(() => inputRef.current?.focus(), 60);
           }}
-          className={`animate-nimbus-hud-in pointer-events-auto max-w-[260px] rounded-2xl border border-hairline bg-surface backdrop-blur-xl px-3.5 py-2 text-left shadow-lg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer ${
-            anchor.v === 'top' ? 'order-last mt-1.5' : 'mb-1.5'
-          } ${anchor.h === 'left' ? 'ml-2 rounded-tl-md' : 'mr-2 rounded-br-md'}`}
+          style={whisperStyle}
+          className={`animate-nimbus-hud-in pointer-events-auto w-max max-w-[260px] rounded-2xl border border-hairline bg-surface backdrop-blur-xl px-3.5 py-2 text-left shadow-lg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer ${
+            anchor.h === 'left' ? 'rounded-tl-md' : 'rounded-br-md'
+          }`}
         >
           {isWorkingMood ? (
             <div className="flex items-center gap-2">
@@ -956,7 +912,8 @@ export const FloatingMascotApp: React.FC = () => {
         onPointerUp={onPointerUpCloud}
         onPointerCancel={onPointerCancelCloud}
         onLostPointerCapture={() => { if (!nativeDrag) void finishDrag(false); }}
-        className={`pointer-events-auto relative flex flex-col items-center ${isDragging ? 'cursor-grabbing' : 'cursor-grab'} ${dropping ? 'scale-110' : ''}`}
+        style={{ position: 'absolute', left: cloudOffset, top: cloudOffset, width: CLOUD_SIZE }}
+        className={`pointer-events-auto flex flex-col items-center ${isDragging ? 'cursor-grabbing' : 'cursor-grab'} ${dropping ? 'scale-110' : ''}`}
       >
         {/* E2 #5: Name and status hover tag (250ms delay, flips with anchor corner, pointer-events-none) */}
         {hoverTagVisible && !hudOpen && approvals.length === 0 && !isDragging && (

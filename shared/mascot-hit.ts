@@ -25,3 +25,19 @@ export function cursorOverCloud(win: Rect, cloud: Rect | null, cursor: Point): b
 
 /** Click-through only when the page asks for it and the cursor is not over the cloud. */
 export const effectiveIgnore = (pageWantsIgnore: boolean, overCloud: boolean): boolean => pageWantsIgnore && !overCloud;
+
+/**
+ * Window position that keeps the cloud fully inside the work area, `margin` px in. The window itself may
+ * extend past the screen. A position whose cloud is already inside comes back unchanged: the cloud stays
+ * exactly where it was dropped, with no snapping to edges.
+ */
+export function clampCloudWindowPos(pos: Point, cloud: Rect, workArea: Rect, margin: number): Point {
+  const minX = workArea.x + margin - cloud.x;
+  const maxX = workArea.x + workArea.width - margin - cloud.x - cloud.width;
+  const minY = workArea.y + margin - cloud.y;
+  const maxY = workArea.y + workArea.height - margin - cloud.y - cloud.height;
+  return {
+    x: Math.round(Math.min(Math.max(pos.x, minX), Math.max(minX, maxX))),
+    y: Math.round(Math.min(Math.max(pos.y, minY), Math.max(minY, maxY))),
+  };
+}

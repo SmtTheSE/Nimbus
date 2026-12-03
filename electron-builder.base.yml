@@ -13,6 +13,7 @@ files:
   - dist/**
   - dist-node/**
   - mcp-server/**
+  - assets/*.png
   - "!**/*.map"
   - "!dist-node/tests/**"
 # No asar: Antigravity's hook, the Antigravity MCP entry and the background runner run Nimbus's

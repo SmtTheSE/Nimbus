@@ -105,11 +105,12 @@ contextBridge.exposeInMainWorld('nimbus', {
   setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),
   moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
   mascotDragStart: () => ipcRenderer.send('nimbus:mascot:dragStart'),
-  mascotDragEnd: (): Promise<boolean> => ipcRenderer.invoke('nimbus:mascot:dragEnd'),
+  mascotDragEnd: (): Promise<{ moved: boolean }> => ipcRenderer.invoke('nimbus:mascot:dragEnd'),
   setMascotCloudRect: (rect: { x: number; y: number; width: number; height: number }) =>
     ipcRenderer.send('nimbus:mascot:cloudRect', rect),
   openExternal: (url: string) => ipcRenderer.invoke('nimbus:openExternal', url),
   setTitleBarTheme: (theme: 'light' | 'dark') => ipcRenderer.send('nimbus:titleBar:theme', theme),
+  setAppIcon: (icons: { dock: string; tray: string } | null) => ipcRenderer.send('nimbus:appIcon:set', icons),
 
   // Live Event Streams
   onStateUpdate: (cb: (payload: Payload) => void) => subscribe('nimbus:state:updated', cb),

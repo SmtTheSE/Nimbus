@@ -31,19 +31,19 @@ import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts'
 import { parseSchedule } from '../shared/schedule.ts';
 import { checkForUpdate, downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
 import { dictationPlan } from '../shared/dictation.ts';
-import { cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
+import { clampCloudWindowPos, cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
 import { antigravityAsk } from '../backend/ask.ts';
 import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
 import { defaultMailSource } from '../backend/mail-source.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
+import { readFile } from 'node:fs/promises';
 import { backgroundRunnerStatus, setBackgroundRunner } from '../backend/background-runner.ts';
 import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/approval-hook-install.ts';
 import type { MemoryTarget } from '../backend/antigravity-bot/bot.ts';
 import { getDataDir } from '../backend/store.ts';
 import type { SettingsPatch } from '../backend/store.ts';
-import { createCloudTrayPngBuffer } from './tray-icon.ts';
 import { startDrivingOverlay } from './driving-overlay.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
@@ -95,12 +95,24 @@ interface OrchestratorEvent {
   [key: string]: unknown;
 }
 
+// Run from source, Electron names the app after package.json ("nimbus-orchestrator"), so menus read
+// "Quit nimbus-orchestrator". Call it Nimbus, but keep the browser data (where mascot looks live) in the
+// folder it already uses. Packaged builds are already named Nimbus by the installer.
+if (app.getName() !== 'Nimbus') {
+  const userData = app.getPath('userData');
+  app.setName('Nimbus');
+  app.setPath('userData', userData);
+}
+
 // The directory of this module: dist-node/electron/ when compiled, where preload.mts lands as preload.mjs
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const IS_DEV = process.env.ELECTRON_DEV === '1';
 const DEV_URL = 'http://localhost:5177';
 const DIST_INDEX = path.join(projectRoot(), 'dist', 'index.html');
 const PRELOAD_PATH = path.join(__dirname, 'preload.mjs');
+// The mascot icons (assets/, rendered by scripts/render-icons.mjs). main.js sits in dist-node/electron/.
+const ASSETS_DIR = path.join(__dirname, '..', '..', 'assets');
+const APP_ICON_PATH = path.join(ASSETS_DIR, 'icon.png');
 
 let studioWindow: BrowserWindow | null = null;
 let mascotWindow: BrowserWindow | null = null;
@@ -127,6 +139,26 @@ function isTempDataDir(dir: string): boolean {
   const resolved = path.resolve(dir);
   const tmp = path.resolve(os.tmpdir());
   return resolved === tmp || resolved.startsWith(tmp + path.sep) || resolved.startsWith('/tmp/') || resolved.startsWith('/private/tmp/');
+}
+
+/** How the background runner login agent starts: this Electron, run as Node, on the compiled runner. */
+function backgroundRunnerOptions() {
+  return {
+    nodePath: process.execPath,
+    env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : ({} as Record<string, string>),
+    runnerScript: compiledScript('nimbus-runner'),
+    dataDir: getDataDir(),
+    logDir: path.join(getDataDir(), 'logs'),
+  };
+}
+
+/** If Nimbus moved (an update, or the dev bundle renamed to Nimbus.app), point the login agent at where it is now. */
+async function repairBackgroundRunner(): Promise<void> {
+  const st = await backgroundRunnerStatus();
+  if (!st.installed || !st.plist) return;
+  const plist = await readFile(st.plist, 'utf8');
+  if (plist.includes(process.execPath)) return;
+  await setBackgroundRunner(true, backgroundRunnerOptions());
 }
 
 /** How the approval hook is installed: this Node (or Electron as Node) running the compiled hook script. */
@@ -313,33 +345,40 @@ function loadAppUrl(win: BrowserWindow, mode: WindowMode): void {
   }
 }
 
-/** Fixed size of the transparent mascot window. Moves use setBounds with this size, because on Windows with
- *  display scaling setPosition() on a frameless transparent window grows it by a pixel or two on every call. */
-const MASCOT_WIN_SIZE = { width: 420, height: 520 } as const;
-/** Where the cloud sits inside the transparent window (window coords). The renderer reports it, because the
- *  cloud moves between corners for pop-up edge detection. Default: bottom-right, 92x92, 18px inset. */
-let mascotCloudRect = { x: MASCOT_WIN_SIZE.width - 110, y: MASCOT_WIN_SIZE.height - 110, width: 92, height: 92 };
+/** The floating mascot is one transparent window of a fixed size with the cloud at its centre, so pop-ups
+ *  (HUD, hover tag, whisper) open on whichever side has room without the cloud or the window moving.
+ *  It never resizes, during a drag or after: a move is only a move, so the cloud never jumps.
+ *  420 + 300 wide fits the 380px HUD on either side; the height fits a ~400px HUD above or below. */
+const MASCOT_WIN_SIZE = { width: 720, height: 980 } as const;
+const MASCOT_CLOUD_SIZE = 92;
+/** Where the cloud sits inside the window (window coords). The renderer reports its measured rect. */
+let mascotCloudRect = {
+  x: Math.round((MASCOT_WIN_SIZE.width - MASCOT_CLOUD_SIZE) / 2),
+  y: Math.round((MASCOT_WIN_SIZE.height - MASCOT_CLOUD_SIZE) / 2),
+  width: MASCOT_CLOUD_SIZE,
+  height: MASCOT_CLOUD_SIZE,
+};
 const MASCOT_EDGE_MARGIN = 8;
+
+/** Move the mascot window. setBounds with the fixed size on Windows, so DPI scaling never drifts its size. */
+function setMascotWinPos(win: BrowserWindow, x: number, y: number): void {
+  try {
+    if (process.platform === 'darwin') win.setPosition(x, y);
+    else win.setBounds({ x, y, width: MASCOT_WIN_SIZE.width, height: MASCOT_WIN_SIZE.height });
+  } catch { /* window going away */ }
+}
 
 /** Keep the cloud itself (not the whole transparent window) fully inside the work area of the display it is on. */
 function clampMascotPos(x: number, y: number): { x: number; y: number } {
   const r = mascotCloudRect;
   const centre = { x: Math.round(x + r.x + r.width / 2), y: Math.round(y + r.y + r.height / 2) };
-  const wa = screen.getDisplayNearestPoint(centre).workArea;
-  const minX = wa.x + MASCOT_EDGE_MARGIN - r.x;
-  const maxX = wa.x + wa.width - MASCOT_EDGE_MARGIN - r.x - r.width;
-  const minY = wa.y + MASCOT_EDGE_MARGIN - r.y;
-  const maxY = wa.y + wa.height - MASCOT_EDGE_MARGIN - r.y - r.height;
-  return {
-    x: Math.round(Math.min(Math.max(x, minX), Math.max(minX, maxX))),
-    y: Math.round(Math.min(Math.max(y, minY), Math.max(minY, maxY))),
-  };
+  return clampCloudWindowPos({ x, y }, r, screen.getDisplayNearestPoint(centre).workArea, MASCOT_EDGE_MARGIN);
 }
 
 function placeMascotWindow(win: BrowserWindow, x: number, y: number): void {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   const p = clampMascotPos(x, y);
-  try { win.setBounds({ x: p.x, y: p.y, width: MASCOT_WIN_SIZE.width, height: MASCOT_WIN_SIZE.height }); } catch { /* skip */ }
+  setMascotWinPos(win, p.x, p.y);
 }
 
 /** Re-apply the clamp at the window's current position (after a display change or a new cloud rect). */
@@ -371,6 +410,8 @@ function createStudioWindow(): BrowserWindow {
     minWidth: 1020,
     minHeight: 660,
     title: 'Nimbus',
+    // Windows taskbar and Alt+Tab icon (macOS takes the Dock icon from the app bundle).
+    ...(isMac ? {} : { icon: APP_ICON_PATH }),
     backgroundColor: chrome.bg,
     show: false,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
@@ -409,12 +450,17 @@ function createMascotWindow(): BrowserWindow {
   const { x, y, width, height } = display.workArea;
   const winW = MASCOT_WIN_SIZE.width;
   const winH = MASCOT_WIN_SIZE.height;
+  // Start with the cloud (centred in the window) 18px in from the bottom-right of the work area.
+  const r = mascotCloudRect;
 
   mascotWindow = new BrowserWindow({
     width: winW,
     height: winH,
-    x: x + width - winW - 18,
-    y: y + height - winH - 18,
+    x: x + width - 18 - (r.x + r.width),
+    y: y + height - 18 - (r.y + r.height),
+    // The window is much bigger than the cloud and may extend past the screen edges and behind the
+    // menu bar, so the cloud itself can reach every corner without the window ever resizing.
+    enableLargerThanScreen: true,
     // Empty title: Windows shows a frameless window's title as a hover tooltip over the mascot.
     title: '',
     transparent: true,
@@ -451,13 +497,48 @@ function createMascotWindow(): BrowserWindow {
   return mascotWindow;
 }
 
-function createSystemTray(): void {
-  const pngBuf = createCloudTrayPngBuffer();
-  let icon = nativeImage.createFromBuffer(pngBuf).resize({ width: 18, height: 18 });
-  if (process.platform === 'darwin') {
-    icon.setTemplateImage(true);
+const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+const MAX_ICON_URL = 4 * 1024 * 1024;
+
+/** The renderer's icons, or null for the official ones. Anything malformed also means the official icons. */
+function parseAppIcons(v: unknown): { dock: Electron.NativeImage; tray: Electron.NativeImage } | null {
+  if (!v || typeof v !== 'object') return null;
+  const { dock, tray } = v as Record<string, unknown>;
+  const ok = (s: unknown): s is string => typeof s === 'string' && s.length < MAX_ICON_URL && PNG_DATA_URL.test(s);
+  if (!ok(dock) || !ok(tray)) return null;
+  const images = { dock: nativeImage.createFromDataURL(dock), tray: nativeImage.createFromDataURL(tray) };
+  return images.dock.isEmpty() || images.tray.isEmpty() ? null : images;
+}
+
+/** Menu bar / tray image at 1x and 2x: 18pt on macOS, 16px on Windows. */
+function trayImage(source: Electron.NativeImage): Electron.NativeImage {
+  const base = process.platform === 'darwin' ? 18 : 16;
+  const out = nativeImage.createEmpty();
+  for (const scaleFactor of [1, 2]) {
+    const px = base * scaleFactor;
+    out.addRepresentation({ scaleFactor, width: px, height: px, buffer: source.resize({ width: px, height: px, quality: 'best' }).toPNG() });
   }
-  tray = new Tray(icon);
+  return out;
+}
+
+function applyAppIcons(icons: { dock: Electron.NativeImage; tray: Electron.NativeImage } | null): void {
+  const dock = icons?.dock ?? nativeImage.createFromPath(APP_ICON_PATH);
+  if (process.platform === 'darwin') {
+    // The official icon is the same art as the bundle icon, so restoring it is just setting it back.
+    if (!dock.isEmpty()) app.dock?.setIcon(dock);
+  } else if (studioWindow && !studioWindow.isDestroyed()) {
+    studioWindow.setIcon(dock);
+  }
+  if (tray && !tray.isDestroyed()) {
+    tray.setImage(icons ? trayImage(icons.tray) : nativeImage.createFromPath(path.join(ASSETS_DIR, process.platform === 'darwin' ? 'tray.png' : 'tray-win.png')));
+  }
+}
+
+function createSystemTray(): void {
+  // The colour mascot, with an @2x file for Retina and high-DPI Windows. Not a template image,
+  // so macOS keeps its colours in the menu bar.
+  const file = process.platform === 'darwin' ? 'tray.png' : 'tray-win.png';
+  tray = new Tray(nativeImage.createFromPath(path.join(ASSETS_DIR, file)));
   tray.setToolTip('Nimbus — Floating Cloud Mascot & OS MCP Orchestrator');
 
   const rebuildMenu = () => {
@@ -779,13 +860,7 @@ function registerIpc(): void {
   // "Keep working when Nimbus is closed": opt-in macOS login agent running the compiled scripts/nimbus-runner.ts
   ipcMain.handle('nimbus:runner:status', () => backgroundRunnerStatus());
   ipcMain.handle('nimbus:runner:set', async (_e: IpcMainInvokeEvent, enabled: unknown) => {
-    const res = await setBackgroundRunner(Boolean(enabled), {
-      nodePath: process.execPath,
-      env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-      runnerScript: compiledScript('nimbus-runner'),
-      dataDir: getDataDir(),
-      logDir: path.join(getDataDir(), 'logs'),
-    });
+    const res = await setBackgroundRunner(Boolean(enabled), backgroundRunnerOptions());
     store.updateSettings({ backgroundRunner: Boolean(res.installed) } satisfies HostFlags as SettingsPatch);
     broadcast('nimbus:state:updated', store.getState());
     return res;
@@ -966,6 +1041,12 @@ function registerIpc(): void {
     return true;
   });
 
+  // Dock / taskbar and menu bar / tray icons follow the active bot's customized mascot.
+  ipcMain.on('nimbus:appIcon:set', (e: IpcMainEvent, icons: unknown) => {
+    if (!studioWindow || studioWindow.isDestroyed() || e.sender !== studioWindow.webContents) return;
+    applyAppIcons(parseAppIcons(icons));
+  });
+
   // Studio caption buttons (Windows/Linux overlay) and window background follow the in-app theme.
   ipcMain.on('nimbus:titleBar:theme', (e: IpcMainEvent, theme: unknown) => {
     if (process.platform === 'darwin') return;
@@ -982,58 +1063,68 @@ function registerIpc(): void {
   // The page asks for click-through; over the cloud the window stays interactive so a file dragged
   // from Finder or Explorer can land on it (a click-through window never sees drags)
   let mascotPageIgnores = true;
+  interface MascotDragState {
+    timer: NodeJS.Timeout;
+    startCursor: Electron.Point;
+    startWin: { x: number; y: number };
+    moved: boolean;
+    startedAt: number;
+  }
+  let mascotDrag: MascotDragState | null = null;
+
   const applyMascotIgnore = () => {
     if (!mascotWindow || mascotWindow.isDestroyed()) return;
+    if (mascotDrag) {
+      mascotWindow.setIgnoreMouseEvents(false);
+      return;
+    }
     const over = cursorOverCloud(mascotWindow.getBounds(), mascotCloudRect, screen.getCursorScreenPoint());
     mascotWindow.setIgnoreMouseEvents(effectiveIgnore(mascotPageIgnores, over), { forward: true });
   };
   setInterval(() => {
-    if (mascotPageIgnores) applyMascotIgnore();
+    if (mascotPageIgnores && !mascotDrag) applyMascotIgnore();
   }, 120).unref();
   ipcMain.on('nimbus:mascot:ignoreMouse', (_e: IpcMainEvent, ignore: unknown) => {
     mascotPageIgnores = Boolean(ignore);
     applyMascotIgnore();
   });
 
-  // Main-process drag for the floating cloud: the window follows the real cursor ~60x/s, so there is no
-  // per-move IPC and no feedback loop from the page measuring a window that is moving under it.
-  let mascotDrag: { timer: NodeJS.Timeout; startCursor: Electron.Point; startWin: [number, number]; moved: boolean; startedAt: number } | null = null;
-  const stopMascotDrag = (): boolean => {
-    if (!mascotDrag) return false;
+  // Main-process drag for the floating cloud. Main follows the real cursor, so the cloud stays under the
+  // pointer however fast it moves, with no IPC per step. The window keeps its size and only moves; the
+  // cloud is kept on the work area of the display under it. On release it stays exactly where it was dropped.
+  const stopMascotDrag = (): { moved: boolean } => {
+    if (!mascotDrag) return { moved: false };
     clearInterval(mascotDrag.timer);
-    const moved = mascotDrag.moved;
+    const { moved } = mascotDrag;
     mascotDrag = null;
-    return moved;
+    return { moved };
   };
+
   ipcMain.on('nimbus:mascot:dragStart', (e: IpcMainEvent) => {
     stopMascotDrag();
     if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents) return;
-    const startCursor = screen.getCursorScreenPoint();
-    const startWin = mascotWindow.getPosition() as [number, number];
-    placeMascotWindow(mascotWindow, startWin[0], startWin[1]);
-    const drag = {
-      startCursor,
-      startWin,
+    mascotWindow.setIgnoreMouseEvents(false);
+    const [wx, wy] = mascotWindow.getPosition() as [number, number];
+    const drag: MascotDragState = {
+      startCursor: screen.getCursorScreenPoint(),
+      startWin: { x: wx, y: wy },
       moved: false,
       startedAt: Date.now(),
+      // ~120 Hz: at least one move per display frame on 60-120 Hz screens.
       timer: setInterval(() => {
         if (!mascotWindow || mascotWindow.isDestroyed() || Date.now() - drag.startedAt > 30_000) {
           stopMascotDrag();
           return;
         }
         const p = screen.getCursorScreenPoint();
-        const dx = p.x - startCursor.x;
-        const dy = p.y - startCursor.y;
+        const dx = p.x - drag.startCursor.x;
+        const dy = p.y - drag.startCursor.y;
         if (!drag.moved && Math.hypot(dx, dy) <= 3) return; // a click, not a drag (yet)
         drag.moved = true;
-        const x = Math.round(startWin[0] + dx);
-        const y = Math.round(startWin[1] + dy);
-        if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return;
-        const target = clampMascotPos(x, y);
+        const target = clampMascotPos(drag.startWin.x + dx, drag.startWin.y + dy);
         const [cx, cy] = mascotWindow.getPosition();
-        if (cx === target.x && cy === target.y) return;
-        placeMascotWindow(mascotWindow, target.x, target.y);
-      }, 16),
+        if (cx !== target.x || cy !== target.y) setMascotWinPos(mascotWindow, target.x, target.y);
+      }, 8),
     };
     mascotDrag = drag;
   });
@@ -1041,7 +1132,7 @@ function registerIpc(): void {
 
   // The renderer reports where the cloud sits inside its window, so the on-screen clamp protects the cloud itself.
   ipcMain.on('nimbus:mascot:cloudRect', (e: IpcMainEvent, rect: { x?: unknown; y?: unknown; width?: unknown; height?: unknown } | undefined) => {
-    if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents) return;
+    if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents || mascotDrag) return;
     const n = (v: unknown) => Number(v);
     const w = n(rect?.width), h = n(rect?.height), x = n(rect?.x), y = n(rect?.y);
     if (![w, h, x, y].every(Number.isFinite) || w < 8 || h < 8) return;
@@ -1052,12 +1143,14 @@ function registerIpc(): void {
       width: Math.round(cw),
       height: Math.round(ch),
     };
-    if (!mascotDrag) reclampMascotWindow();
+    reclampMascotWindow();
   });
 
   // Monitor unplugged, added, or rescaled: bring the cloud back onto a visible work area.
   for (const ev of ['display-removed', 'display-added', 'display-metrics-changed'] as const) {
-    screen.on(ev as 'display-added', () => setTimeout(reclampMascotWindow, 100));
+    screen.on(ev as 'display-added', () => setTimeout(() => {
+      if (!mascotDrag) reclampMascotWindow();
+    }, 100));
   }
 
   ipcMain.on('nimbus:mascot:moveBy', (_e: IpcMainEvent, payload: { dx?: unknown; dy?: unknown } | undefined) => {
@@ -1112,7 +1205,16 @@ orchestrator.on('bot:notify', ({ threadId, title, body }: BotNotifyEvent) => {
 
 let stopDrivingOverlay: (() => void) | null = null;
 
+// Windows groups the taskbar button, pins and notifications under this id (the installer's appId).
+if (process.platform === 'win32') app.setAppUserModelId('io.github.smtthese.nimbus');
+
 app.whenReady().then(async () => {
+  // A real app in the Dock. The packaged app uses its bundle icon; run from source, use the mascot too.
+  if (process.platform === 'darwin' && app.dock) {
+    void app.dock.show();
+    const dockIcon = nativeImage.createFromPath(APP_ICON_PATH);
+    if (!app.isPackaged && !dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
+  }
   await store.load();
   registerIpc();
   createStudioWindow();
@@ -1129,6 +1231,10 @@ app.whenReady().then(async () => {
     approvalHookStatus()
       .then((st) => (st.installed && st.outdated ? setApprovalHook(true, approvalHookOptions()) : null))
       .catch((err) => console.warn('[nimbus] approval hook upgrade skipped:', (err as Error).message));
+  }
+
+  if (!isTempDataDir(getDataDir())) {
+    repairBackgroundRunner().catch((err) => console.warn('[nimbus] background runner repair skipped:', (err as Error).message));
   }
 
   // One host runs routines and the bot inbox: take over from the background runner if it is active
