@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { nodeRuntime } from '../shared/paths.ts';
 
 import { discoverLanguageServer } from './antigravity-bot/ls-client.ts';
 
@@ -255,9 +256,11 @@ export async function registerNimbusMcpInAntigravity(builtinMcpPath: string): Pr
   if (!json.mcpServers || typeof json.mcpServers !== 'object') {
     json.mcpServers = {};
   }
+  const runtime = nodeRuntime();
   json.mcpServers['nimbus-os-control'] = {
-    command: 'node',
+    command: runtime.command,
     args: [builtinMcpPath],
+    ...(Object.keys(runtime.env).length ? { env: runtime.env } : {}),
   };
   await fs.writeFile(configPath, JSON.stringify(json, null, 2) + '\n', 'utf8');
   return { ok: true, configPath, mcpServers: Object.keys(json.mcpServers) };

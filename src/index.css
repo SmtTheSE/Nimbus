@@ -37,16 +37,14 @@ body.mode-web {
   overflow-y: auto;
   height: auto;
   min-height: 100%;
-  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "cv11", "ss01", "ss03";
+  letter-spacing: -0.006em;
 }
 
 body.mode-web #root {
   height: auto;
   min-height: 100%;
-}
-
-.font-editorial {
-  font-family: "Instrument Serif", Georgia, "Times New Roman", serif;
 }
 
 body.mode-mascot {
@@ -397,4 +395,26 @@ dialog.nimbus-dialog::backdrop {
 
 .animate-nimbus-caret {
   animation: nimbus-caret-pulse 1s ease-in-out infinite;
+}
+
+/* Landing page: floating "work done" cards around the hero mascot, and the soft colour field behind it. */
+@keyframes landing-drift {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+.landing-drift {
+  animation: landing-drift 6s ease-in-out infinite;
+}
+@keyframes landing-glow {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+.landing-glow {
+  animation: landing-glow 8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing-drift,
+  .landing-glow {
+    animation: none;
+  }
 }

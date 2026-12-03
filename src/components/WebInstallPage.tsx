@@ -19,6 +19,49 @@ import { ThinkingDots } from './OrchestrationCard';
 
 const REPO_URL = 'https://github.com/SmtTheSE/Nimbus';
 const RELEASES_URL = 'https://github.com/SmtTheSE/Nimbus/releases/latest';
+// Stable file names (electron-builder artifactName) so these always point at the newest release.
+const DOWNLOAD_BASE = 'https://github.com/SmtTheSE/Nimbus/releases/latest/download';
+const DOWNLOADS = {
+  macArm: `${DOWNLOAD_BASE}/Nimbus-mac-arm64.dmg`,
+  macIntel: `${DOWNLOAD_BASE}/Nimbus-mac-x64.dmg`,
+  win: `${DOWNLOAD_BASE}/Nimbus-win-x64.exe`,
+};
+
+const HERO_POINTS = ['Uses your Google AI plan, no API keys', 'Asks before anything leaves your computer', 'Free and open source'];
+
+const HERO_MOODS: MascotMood[] = ['idle', 'listening', 'thinking', 'orchestrating', 'success'];
+
+const HERO_CARDS = [
+  { label: 'Done', tone: 'text-emerald-700', dot: 'bg-emerald-500', title: 'Inbox cleared: 41 archived, 3 replies drafted', pos: 'left-0 top-0', action: '' },
+  { label: 'Needs your OK', tone: 'text-amber-700', dot: 'bg-amber-500', title: 'Send q4-pricing.pdf to Alex?', pos: 'right-0 top-[16%]', action: 'Send' },
+  { label: 'Every morning', tone: 'text-sky-700', dot: 'bg-sky-500', title: 'Your 8:30 brief is ready', pos: 'right-[8%] bottom-0', action: '' },
+];
+
+const MOOD_TILES: { mood: MascotMood; title: string; body: string }[] = [
+  { mood: 'listening', title: 'Listens', body: 'One shortcut from any app' },
+  { mood: 'thinking', title: 'Plans', body: 'Breaks the job into steps' },
+  { mood: 'orchestrating', title: 'Works', body: 'Mail, files, docs and apps' },
+  { mood: 'approval', title: 'Asks first', body: 'Before it sends or deletes' },
+  { mood: 'success', title: 'Delivers', body: 'Finished work, not advice' },
+];
+
+const HOW_STEPS = [
+  {
+    n: '1',
+    title: 'Open Antigravity',
+    body: 'Install Google Antigravity and sign in with the Google account that has your AI plan. That is the only account Nimbus needs.',
+  },
+  {
+    n: '2',
+    title: 'Install Nimbus',
+    body: 'Download the app for your Mac or PC. On first launch it connects to Antigravity for you, with no terminal and no config files.',
+  },
+  {
+    n: '3',
+    title: 'Ask your bot',
+    body: 'Press the shortcut from any app and say what you need. The bot does the work and shows each step as it goes.',
+  },
+];
 
 type OsTarget = 'mac' | 'win';
 type StageTab = 'studio' | 'setup';
@@ -168,6 +211,7 @@ const PillSwitch: React.FC<{ checked: boolean; onChange: (v: boolean) => void; l
 
 export const WebInstallPage: React.FC = () => {
   const [os, setOs] = useState<OsTarget>(detectInitialOs);
+  const [heroMood, setHeroMood] = useState<MascotMood>('idle');
   const [stageTab, setStageTab] = useState<StageTab>('studio');
 
   // Live Studio preview state
@@ -305,27 +349,23 @@ export const WebInstallPage: React.FC = () => {
           </a>
 
           <div className="flex items-center gap-5">
-            <button
-              type="button"
-              onClick={() => {
-                setStageTab('setup');
-                stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              }}
-              className="hidden sm:inline text-[13px] font-medium text-zinc-500 hover:text-[#0e0e10] transition cursor-pointer"
-            >
-              Setup
-            </button>
-            <a
-              href="#ai-usage"
-              className="hidden sm:inline text-[13px] font-medium text-zinc-500 hover:text-[#0e0e10] transition"
-            >
-              AI Usage
-            </a>
             <a
               href="#capabilities"
               className="hidden sm:inline text-[13px] font-medium text-zinc-500 hover:text-[#0e0e10] transition"
             >
-              Capabilities
+              Features
+            </a>
+            <a
+              href="#ai-usage"
+              className="hidden sm:inline text-[13px] font-medium text-zinc-500 hover:text-[#0e0e10] transition"
+            >
+              Models
+            </a>
+            <a
+              href="#how"
+              className="hidden sm:inline text-[13px] font-medium text-zinc-500 hover:text-[#0e0e10] transition"
+            >
+              How it works
             </a>
             <a
               href={REPO_URL}
@@ -346,56 +386,145 @@ export const WebInstallPage: React.FC = () => {
       </header>
 
       <main id="top">
-        {/* HERO — RESTRAINED EDITORIAL CONFIDENCE (CLAUDE / OPENAI / CURSOR CALIBER) */}
-        <section className="mx-auto max-w-[1080px] px-5 sm:px-8 pt-14 sm:pt-20 pb-10 text-center">
-          <h1 className="mx-auto max-w-3xl text-[42px] sm:text-[64px] font-semibold tracking-[-0.04em] leading-[1.03] text-[#0e0e10]">
-            Your desktop,{' '}
-            <span className="font-editorial font-normal italic tracking-[-0.01em] text-zinc-600">
-              handled quietly.
-            </span>
-          </h1>
+        {/* HERO: the bot itself, centre stage */}
+        <section className="relative overflow-hidden">
+          <div className="mx-auto grid max-w-[1180px] grid-cols-1 items-center gap-12 px-5 pb-16 pt-14 sm:px-8 sm:pt-20 lg:grid-cols-[1.05fr_1fr] lg:gap-6">
+            <div className="text-center lg:text-left">
+              <div className="inline-flex items-center gap-2.5 text-[12px] font-semibold uppercase tracking-[0.1em] text-zinc-500">
+                <span className="text-[#0e0e10]">Nimbus Bot</span>
+                <span className="h-3 w-px bg-zinc-300" />
+                <span className="font-medium normal-case tracking-normal text-zinc-500">For Antigravity and Google AI plans</span>
+              </div>
 
-          <p className="mx-auto mt-5 max-w-[540px] text-[16px] sm:text-[17.5px] leading-[1.55] text-zinc-500">
-            Nimbus runs on your Antigravity account and works across your apps, files, and Google Workspace — zero
-            terminal commands, zero extra API keys.
-          </p>
+              <h1 className="mt-5 text-[44px] font-semibold leading-[1.02] tracking-[-0.045em] text-[#0e0e10] sm:text-[68px]">
+                Your own{' '}
+                <span className="bg-gradient-to-r from-sky-500 via-indigo-500 to-fuchsia-500 bg-clip-text text-transparent">
+                  AI bot
+                </span>
+                , working on your computer.
+              </h1>
 
-          {/* Primary Download CTA + Quiet Platform Switch */}
-          <div className="mt-8 flex flex-col items-center gap-3">
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <a
-                href={RELEASES_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-2 rounded-full bg-[#0e0e10] hover:bg-zinc-800 px-6 py-3 text-[14px] font-medium text-white shadow-[0_10px_30px_rgba(14,14,16,0.16)] transition active:scale-[0.98]"
-              >
-                <Download className="w-4 h-4" />
-                <span>{isMac ? 'Download for macOS' : 'Download for Windows'}</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => {
-                  setStageTab('setup');
-                  stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.1] bg-white hover:bg-zinc-50 px-5 py-3 text-[14px] font-medium text-[#0e0e10] transition active:scale-[0.98] cursor-pointer"
-              >
-                <span>Preview Setup</span>
-                <ArrowRight className="w-3.5 h-3.5 text-zinc-400" />
-              </button>
+              <p className="mx-auto mt-6 max-w-[540px] text-[17px] leading-[1.6] text-zinc-500 lg:mx-0 sm:text-[18px]">
+                <span className="font-medium text-[#0e0e10]">You already pay for Google AI. Put it to work.</span> Nimbus
+                turns your Antigravity plan into a bot that clears your inbox, builds documents, organizes files and
+                drives your apps, then reports back with finished work.
+              </p>
+
+              <div className="mt-8 flex flex-col items-center gap-3 lg:items-start">
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <a
+                    href={isMac ? DOWNLOADS.macArm : DOWNLOADS.win}
+                    className="inline-flex items-center gap-2 rounded-full bg-[#0e0e10] px-6 py-3 text-[14px] font-medium text-white shadow-[0_10px_30px_rgba(14,14,16,0.18)] transition hover:bg-zinc-800 active:scale-[0.98]"
+                  >
+                    <Download className="h-4 w-4" />
+                    <span>{isMac ? 'Download for macOS' : 'Download for Windows'}</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStageTab('studio');
+                      stageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-black/[0.1] bg-white px-5 py-3 text-[14px] font-medium text-[#0e0e10] transition hover:bg-zinc-50 active:scale-[0.98]"
+                  >
+                    <span>Watch it work</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[12px] text-zinc-400">
+                  {isMac ? (
+                    <span>
+                      Apple Silicon ·{' '}
+                      <a href={DOWNLOADS.macIntel} className="text-zinc-500 underline decoration-zinc-300 underline-offset-4 hover:text-[#0e0e10]">
+                        Intel build
+                      </a>{' '}
+                      · macOS 11+
+                    </span>
+                  ) : (
+                    <span>Windows 10 and 11, 64-bit</span>
+                  )}
+                  <span>·</span>
+                  <button
+                    type="button"
+                    onClick={() => setOs(isMac ? 'win' : 'mac')}
+                    className="cursor-pointer text-zinc-500 underline decoration-zinc-300 underline-offset-4 transition hover:text-[#0e0e10]"
+                  >
+                    {isMac ? 'Switch to Windows' : 'Switch to macOS'}
+                  </button>
+                </div>
+                <ul className="mt-2 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[13px] text-zinc-600 lg:justify-start">
+                  {HERO_POINTS.map((point) => (
+                    <li key={point} className="inline-flex items-center gap-1.5">
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      {point}
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
 
-            <div className="flex items-center gap-3 text-[12px] text-zinc-400">
-              <span>{isMac ? 'macOS 13+ · Apple Silicon & Intel' : 'Windows 10 & 11 (x64)'}</span>
-              <span>·</span>
-              <button
-                type="button"
-                onClick={() => setOs(isMac ? 'win' : 'mac')}
-                className="text-zinc-500 hover:text-[#0e0e10] underline underline-offset-4 decoration-zinc-300 transition cursor-pointer"
-              >
-                {isMac ? 'Switch to Windows' : 'Switch to macOS'}
-              </button>
+            {/* The mascot, large and alive, with the work it just finished floating around it */}
+            <div className="relative mx-auto h-[420px] w-full max-w-[540px] sm:h-[500px]">
+              <div className="landing-glow absolute inset-[8%] rounded-full bg-[radial-gradient(circle_at_35%_35%,#bae6fd_0%,#c7d2fe_38%,#fbcfe8_62%,transparent_72%)] blur-2xl" />
+              <div className="absolute inset-0 flex items-center justify-center">
+                <button
+                  type="button"
+                  onClick={() => setHeroMood((m) => HERO_MOODS[(HERO_MOODS.indexOf(m) + 1) % HERO_MOODS.length])}
+                  title="Say hi"
+                  className="cursor-pointer transition-transform hover:scale-[1.03] active:scale-95"
+                >
+                  <CloudMascotAvatar mood={heroMood} size={330} interactive />
+                </button>
+              </div>
+              {HERO_CARDS.map((card, i) => (
+                <div
+                  key={card.title}
+                  className={`landing-drift absolute ${card.pos} w-[200px] rounded-2xl border border-black/[0.06] bg-white/90 px-3.5 py-2.5 text-left shadow-[0_12px_32px_rgba(15,23,42,0.10)] backdrop-blur sm:w-[220px]`}
+                  style={{ animationDelay: `${i * -1.6}s` }}
+                >
+                  <div className="flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-[0.06em]">
+                    <span className={`h-1.5 w-1.5 rounded-full ${card.dot}`} />
+                    <span className={card.tone}>{card.label}</span>
+                  </div>
+                  <div className="mt-1 text-[13px] font-medium leading-snug text-[#0e0e10]">{card.title}</div>
+                  {card.action && (
+                    <div className="mt-2 flex gap-1.5">
+                      <span className="rounded-full bg-[#0e0e10] px-2.5 py-0.5 text-[11px] font-medium text-white">{card.action}</span>
+                      <span className="rounded-full border border-zinc-200 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">Review</span>
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
+          </div>
+        </section>
+
+        {/* MEET THE BOT: the mascot in each of its working moods */}
+        <section className="mx-auto max-w-[1080px] px-5 pb-20 sm:px-8">
+          <div className="grid grid-cols-1 gap-6 border-t border-black/[0.07] pt-12 lg:grid-cols-2">
+            <h2 className="text-[30px] font-semibold leading-[1.08] tracking-[-0.04em] text-[#0e0e10] sm:text-[42px]">
+              Work with your bot like a teammate.
+            </h2>
+            <div className="space-y-3 text-[15.5px] leading-relaxed text-zinc-500 lg:pt-2">
+              <p>
+                <span className="font-medium text-[#0e0e10]">Hand it a job, not a prompt.</span> Nimbus takes it from
+                start to finish across your mail, files and apps, remembers every thread, and keeps going when you look
+                away.
+              </p>
+              <p>It checks in only when it needs your OK or has finished work to show you. You always see what it is doing.</p>
+            </div>
+          </div>
+          <div className="mt-12 grid grid-cols-2 gap-4 sm:grid-cols-5">
+            {MOOD_TILES.map((tile) => (
+              <div
+                key={tile.mood}
+                className="group flex flex-col items-center rounded-[22px] border border-black/[0.06] bg-white px-3 pb-4 pt-5 text-center shadow-[0_2px_16px_rgba(0,0,0,0.03)] transition hover:-translate-y-1 hover:shadow-[0_14px_36px_rgba(15,23,42,0.08)]"
+              >
+                <CloudMascotAvatar mood={tile.mood} size={92} interactive />
+                <div className="mt-2 text-[13.5px] font-semibold text-[#0e0e10]">{tile.title}</div>
+                <div className="mt-0.5 text-[12px] leading-snug text-zinc-500">{tile.body}</div>
+              </div>
+            ))}
           </div>
         </section>
 
@@ -411,7 +540,7 @@ export const WebInstallPage: React.FC = () => {
                   stageTab === 'studio' ? 'bg-[#0e0e10] text-white' : 'text-zinc-500 hover:text-[#0e0e10]'
                 }`}
               >
-                Live Assistant
+                The bot at work
               </button>
               <button
                 type="button"
@@ -420,7 +549,7 @@ export const WebInstallPage: React.FC = () => {
                   stageTab === 'setup' ? 'bg-[#0e0e10] text-white' : 'text-zinc-500 hover:text-[#0e0e10]'
                 }`}
               >
-                Zero-CLI Setup Panel
+                Setup
               </button>
             </div>
           </div>
@@ -951,15 +1080,14 @@ export const WebInstallPage: React.FC = () => {
         <section id="ai-usage" className="mx-auto max-w-[1080px] px-5 sm:px-8 pb-24">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
             <div className="max-w-xl space-y-2">
-              <div className="text-[12px] font-medium text-zinc-400">Intelligent AI Usage</div>
-              <h2 className="text-[30px] sm:text-[40px] font-semibold tracking-[-0.035em] leading-[1.08] text-[#0e0e10]">
-                The right model for every task,{' '}
-                <span className="font-editorial font-normal italic text-zinc-500">zero wasted quota.</span>
+              <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-zinc-400">Smart model routing</div>
+              <h2 className="text-[30px] sm:text-[40px] font-bold tracking-[-0.04em] leading-[1.08] text-[#0e0e10]">
+                Fast when it can be. Thorough when it has to be.
               </h2>
             </div>
-            <div className="text-[13px] text-zinc-500 max-w-xs leading-relaxed">
-              Every turn runs on your Antigravity Google AI Pro plan — automatically picking fast, reasoning, or full
-              orchestration models.
+            <div className="text-[14px] text-zinc-500 max-w-sm leading-relaxed">
+              The bot picks the Gemini model for each conversation: quick actions stay fast, documents and multi-step
+              jobs get deeper reasoning, and a correction moves it up automatically. All of it on your existing plan.
             </div>
           </div>
 
@@ -1011,7 +1139,7 @@ export const WebInstallPage: React.FC = () => {
                   <span className="text-[12px] font-medium text-zinc-400">Auto-routed Antigravity tier</span>
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/70 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    $0.00 extra API bill
+                    No separate API bill
                   </span>
                 </div>
 
@@ -1098,7 +1226,7 @@ export const WebInstallPage: React.FC = () => {
                       </span>
                     ))}
                   </div>
-                  <span className="text-[11px] text-zinc-400">Correct once → auto-escalates</span>
+                  <span className="text-[11px] text-zinc-400">Correct it once and it moves up a tier</span>
                 </div>
               </div>
             </div>
@@ -1108,10 +1236,14 @@ export const WebInstallPage: React.FC = () => {
         {/* ASYMMETRIC EDITORIAL CAPABILITIES — REAL INTERACTIVE MICRO-ARTIFACTS */}
         <section id="capabilities" className="mx-auto max-w-[1080px] px-5 sm:px-8 pb-24 space-y-6">
           <div className="max-w-xl mb-10">
-            <h2 className="text-[30px] sm:text-[40px] font-semibold tracking-[-0.035em] leading-[1.08] text-[#0e0e10]">
-              Built to feel like a colleague,{' '}
-              <span className="font-editorial font-normal italic text-zinc-500">not a command line.</span>
+            <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-zinc-400 mb-2">Why Nimbus</div>
+            <h2 className="text-[30px] sm:text-[40px] font-bold tracking-[-0.04em] leading-[1.08] text-[#0e0e10]">
+              A bot that does the work, not just the talking.
             </h2>
+            <p className="mt-3 text-[15px] leading-relaxed text-zinc-500">
+              Chatbots tell you what to do. Nimbus does it: on your files, in your apps and in your Google account, and
+              it keeps going after you close the window.
+            </p>
           </div>
 
           {/* Row 1: 7 + 5 Asymmetric Split */}
@@ -1119,20 +1251,20 @@ export const WebInstallPage: React.FC = () => {
             {/* Wide Card: Antigravity Plan & Google Workspace */}
             <div className="lg:col-span-7 rounded-[26px] border border-black/[0.08] bg-white p-7 sm:p-8 flex flex-col justify-between gap-8 shadow-[0_2px_16px_rgba(0,0,0,0.02)]">
               <div className="space-y-2 max-w-md">
-                <div className="text-[12px] font-medium text-zinc-400">Antigravity Native</div>
+                <div className="text-[12px] font-medium text-zinc-400">No extra cost</div>
                 <h3 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0e0e10]">
                   Runs on the plan you already pay for.
                 </h3>
                 <p className="text-[14px] leading-relaxed text-zinc-500">
-                  Nimbus connects straight to your signed-in Antigravity app. Your Google Docs, Sheets, Gmail,
-                  Calendar, and Drive work out of the box with zero API keys.
+                  The bot works through your signed-in Antigravity app, so Gmail, Docs, Sheets, Calendar and Drive work
+                  from day one. No API keys to paste, no usage bill, no second subscription.
                 </p>
               </div>
 
               <div className="rounded-2xl border border-zinc-200/80 bg-[#fafaf8] p-4 space-y-3">
                 <div className="flex items-center justify-between text-[12px]">
                   <span className="font-medium text-[#0e0e10]">Connected via Antigravity</span>
-                  <span className="font-mono text-[11px] text-emerald-700">$0 extra API cost</span>
+                  <span className="text-[11px] font-medium text-emerald-700">No API keys</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   {['Google Docs', 'Google Sheets', 'Gmail', 'Calendar', 'Drive', 'Local Files', 'macOS & Windows'].map(
@@ -1153,12 +1285,13 @@ export const WebInstallPage: React.FC = () => {
             {/* Narrow Card: Interactive Sculpted Keycaps */}
             <div className="lg:col-span-5 rounded-[26px] border border-black/[0.08] bg-white p-7 sm:p-8 flex flex-col justify-between gap-8 shadow-[0_2px_16px_rgba(0,0,0,0.02)]">
               <div className="space-y-2">
-                <div className="text-[12px] font-medium text-zinc-400">Always Ready</div>
+                <div className="text-[12px] font-medium text-zinc-400">Always one shortcut away</div>
                 <h3 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0e0e10]">
-                  One keystroke from any app.
+                  Ask from any app.
                 </h3>
                 <p className="text-[14px] leading-relaxed text-zinc-500">
-                  Press {isMac ? '⌘I' : 'Ctrl+I'} right now — or tap the keys below — to summon your floating cloud.
+                  No tab to find. Press {isMac ? '⌘I' : 'Ctrl+I'} wherever you are and the bot is there. Try it on this
+                  page.
                 </p>
               </div>
 
@@ -1196,12 +1329,13 @@ export const WebInstallPage: React.FC = () => {
             {/* Interactive Approval Guard Card */}
             <div className="lg:col-span-5 rounded-[26px] border border-black/[0.08] bg-white p-7 sm:p-8 flex flex-col justify-between gap-7 shadow-[0_2px_16px_rgba(0,0,0,0.02)]">
               <div className="space-y-2">
-                <div className="text-[12px] font-medium text-zinc-400">Safe by Default</div>
+                <div className="text-[12px] font-medium text-zinc-400">You stay in control</div>
                 <h3 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0e0e10]">
-                  Asks before anything irreversible.
+                  It asks before it sends, shares or deletes.
                 </h3>
                 <p className="text-[14px] leading-relaxed text-zinc-500">
-                  Ordinary work happens automatically. Outward emails, deletes, and shares wait for your single-click OK.
+                  Set files, shell, mail, messages and screen control to Always, Ask or Never. Passwords and keys are
+                  always off limits, and every decision is logged.
                 </p>
               </div>
 
@@ -1262,12 +1396,13 @@ export const WebInstallPage: React.FC = () => {
             {/* Interactive Routine Timeline Card */}
             <div className="lg:col-span-7 rounded-[26px] border border-black/[0.08] bg-white p-7 sm:p-8 flex flex-col justify-between gap-7 shadow-[0_2px_16px_rgba(0,0,0,0.02)]">
               <div className="space-y-2 max-w-md">
-                <div className="text-[12px] font-medium text-zinc-400">24/7 Routines</div>
+                <div className="text-[12px] font-medium text-zinc-400">Works on a schedule</div>
                 <h3 className="text-[22px] font-semibold tracking-[-0.025em] text-[#0e0e10]">
-                  Keeps working quietly while you&apos;re away.
+                  Keeps working while you are away.
                 </h3>
                 <p className="text-[14px] leading-relaxed text-zinc-500">
-                  Turn any thread into a scheduled routine. Nimbus checks in only when there is real news to share.
+                  Turn any request into a routine: a morning inbox brief, a nightly report, a weekly cleanup. The bot
+                  only messages you when there is something worth your attention.
                 </p>
               </div>
 
@@ -1295,6 +1430,30 @@ export const WebInstallPage: React.FC = () => {
           </div>
         </section>
 
+        {/* HOW IT WORKS */}
+        <section id="how" className="mx-auto max-w-[1080px] px-5 sm:px-8 pb-24">
+          <div className="max-w-xl mb-10">
+            <div className="text-[12px] font-semibold uppercase tracking-[0.08em] text-zinc-400 mb-2">How it works</div>
+            <h2 className="text-[30px] sm:text-[40px] font-bold tracking-[-0.04em] leading-[1.08] text-[#0e0e10]">
+              Up and running in about two minutes.
+            </h2>
+          </div>
+          <ol className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {HOW_STEPS.map((step) => (
+              <li
+                key={step.n}
+                className="rounded-[22px] border border-black/[0.08] bg-white p-6 shadow-[0_2px_16px_rgba(0,0,0,0.02)]"
+              >
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#0e0e10] text-[12px] font-semibold text-white">
+                  {step.n}
+                </span>
+                <h3 className="mt-4 text-[17px] font-semibold tracking-[-0.02em] text-[#0e0e10]">{step.title}</h3>
+                <p className="mt-1.5 text-[14px] leading-relaxed text-zinc-500">{step.body}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
+
         {/* CLOSING DOWNLOAD DOCK (CURSOR / CLAUDE DESKTOP STYLE) */}
         <section id="download" className="border-t border-black/[0.06] bg-white py-20 sm:py-24">
           <div className="mx-auto max-w-[820px] px-5 sm:px-8 text-center">
@@ -1302,12 +1461,11 @@ export const WebInstallPage: React.FC = () => {
               <CloudMascotAvatar mood="idle" size={88} interactive />
             </div>
 
-            <h2 className="text-[32px] sm:text-[44px] font-semibold tracking-[-0.035em] text-[#0e0e10]">
-              Ready for your{' '}
-              <span className="font-editorial font-normal italic text-zinc-600">desktop.</span>
+            <h2 className="text-[32px] sm:text-[44px] font-bold tracking-[-0.04em] text-[#0e0e10]">
+              Put your bot to work today.
             </h2>
             <p className="mt-3 text-[15px] text-zinc-500">
-              Free, open-source (MIT), and built for everyday Antigravity users.
+              Free and open source under MIT. Requires the Antigravity app, signed in with your Google account.
             </p>
 
             {/* Clean Side-by-Side OS Download Cards */}
@@ -1316,23 +1474,23 @@ export const WebInstallPage: React.FC = () => {
                 {
                   id: 'mac',
                   name: 'Nimbus for macOS',
-                  meta: 'macOS 13+ · Apple Silicon & Intel',
-                  detail: 'Installs cleanly into Applications with instant ⌘I summon.',
+                  meta: 'macOS 11 or later · Apple Silicon',
+                  detail: 'Drag to Applications, then press ⌘I from any app.',
+                  href: DOWNLOADS.macArm,
                   primary: isMac,
                 },
                 {
                   id: 'win',
                   name: 'Nimbus for Windows',
-                  meta: 'Windows 10 & 11 (64-bit)',
-                  detail: 'Adds Start Menu & Desktop shortcuts with instant Ctrl+I summon.',
+                  meta: 'Windows 10 and 11 · 64-bit',
+                  detail: 'Installs to the Start Menu, then press Ctrl+I from any app.',
+                  href: DOWNLOADS.win,
                   primary: !isMac,
                 },
               ].map((dl) => (
                 <a
                   key={dl.id}
-                  href={RELEASES_URL}
-                  target="_blank"
-                  rel="noreferrer"
+                  href={dl.href}
                   className={`group rounded-[22px] border p-6 flex flex-col justify-between gap-6 transition active:scale-[0.99] ${
                     dl.primary
                       ? 'border-[#0e0e10] bg-[#0e0e10] text-white shadow-[0_18px_48px_rgba(14,14,16,0.16)]'
@@ -1356,6 +1514,18 @@ export const WebInstallPage: React.FC = () => {
                 </a>
               ))}
             </div>
+
+            <p className="mt-5 text-[12.5px] leading-relaxed text-zinc-400">
+              On an Intel Mac?{' '}
+              <a href={DOWNLOADS.macIntel} className="text-zinc-600 underline underline-offset-4 decoration-zinc-300 hover:text-[#0e0e10]">
+                Download the Intel build
+              </a>
+              . The first version is not yet notarized: on macOS, right-click Nimbus and choose Open the first time;
+              on Windows, choose More info, then Run anyway.{' '}
+              <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="text-zinc-600 underline underline-offset-4 decoration-zinc-300 hover:text-[#0e0e10]">
+                All downloads and checksums
+              </a>
+            </p>
 
             {/* Quiet Developer Source Install Disclosure */}
             <div className="mt-8 mx-auto max-w-xl">

@@ -4,6 +4,20 @@
 
 Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API key needed!) plus optional Grok (xAI), Claude, OpenAI, or local Ollama models — combining a Claude-Projects-style workspace-free IDE, a 5-agent Quality Control orchestrator, an **Everything-MCP Hub**, and an always-on-top **Floating Cloud Mascot** on both **macOS and Windows**.
 
+## Download
+
+| Platform | Installer |
+| --- | --- |
+| macOS, Apple Silicon | [Nimbus-mac-arm64.dmg](https://github.com/SmtTheSE/Nimbus/releases/latest/download/Nimbus-mac-arm64.dmg) |
+| macOS, Intel | [Nimbus-mac-x64.dmg](https://github.com/SmtTheSE/Nimbus/releases/latest/download/Nimbus-mac-x64.dmg) |
+| Windows 10 / 11, 64-bit | [Nimbus-win-x64.exe](https://github.com/SmtTheSE/Nimbus/releases/latest/download/Nimbus-win-x64.exe) |
+
+All files and SHA-256 checksums are on the [latest release](https://github.com/SmtTheSE/Nimbus/releases/latest). You need the Antigravity app signed in with your Google account; no API key and no terminal.
+
+These builds are not yet notarized or code-signed, so the first launch asks once. On macOS, right-click Nimbus in Applications and choose **Open** (or use System Settings > Privacy & Security > **Open Anyway**). On Windows, choose **More info**, then **Run anyway** in SmartScreen.
+
+To build the installers yourself: `npm ci && npm run dist` (macOS builds the dmg and zip, Windows builds the setup exe, into `release/`). Pushing a `v*` tag builds both on CI and attaches them to a GitHub Release ([release.yml](.github/workflows/release.yml)).
+
 ---
 
 ## Vision: Antigravity Bot

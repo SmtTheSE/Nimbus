@@ -38,7 +38,10 @@
     "runner": "node scripts/nimbus-runner.ts",
     "approval-gate": "npm run build:node --silent && node dist-node/scripts/approval-gate.js",
     "build:node": "tsc -p tsconfig.node.json && node scripts/copy-node-assets.mjs",
-    "postinstall": "npm run build:node || node -e \"\""
+    "postinstall": "npm run build:node || node -e \"\"",
+    "dist": "npm run build:node && npm run build:web && electron-builder --publish never",
+    "dist:mac": "npm run build:node && npm run build:web && electron-builder --mac --publish never",
+    "dist:win": "npm run build:node && npm run build:web && electron-builder --win --publish never"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",
@@ -55,9 +58,16 @@
     "@vitejs/plugin-react": "^4.4.1",
     "concurrently": "^9.1.2",
     "electron": "^35.2.1",
+    "electron-builder": "^26.18.0",
     "tailwindcss": "^4.1.4",
     "typescript": "^5.8.3",
     "vite": "^6.3.3",
     "wait-on": "^8.0.3"
+  },
+  "author": "Nimbus contributors",
+  "homepage": "https://smtthese.github.io/Nimbus/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/SmtTheSE/Nimbus.git"
   }
 }

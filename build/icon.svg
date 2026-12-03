@@ -1,0 +1,31 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!-- App icon: the Nimbus cloud mascot (src/components/CloudMascotAvatar.tsx, idle) on a soft sky tile. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f0f9ff"/>
+      <stop offset="100%" stop-color="#dbeafe"/>
+    </linearGradient>
+    <radialGradient id="body" cx="44%" cy="32%" r="68%" fx="40%" fy="26%"><stop offset="0%" stop-color="#ffffff"/><stop offset="58%" stop-color="#f8fbff"/><stop offset="88%" stop-color="#e9f2fc"/><stop offset="100%" stop-color="#dbe8f7"/></radialGradient>
+    <radialGradient id="cheek" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#fb7185" stop-opacity="0.62"/><stop offset="70%" stop-color="#fb7185" stop-opacity="0.28"/><stop offset="100%" stop-color="#fb7185" stop-opacity="0"/></radialGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#18181b"/><stop offset="72%" stop-color="#1e293b"/><stop offset="100%" stop-color="#334155"/></linearGradient>
+    <filter id="tileShadow" x="-10%" y="-10%" width="120%" height="125%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#0f172a" flood-opacity="0.18"/></filter>
+    <filter id="shadow" x="-26%" y="-24%" width="152%" height="156%"><feDropShadow dx="0" dy="6" stdDeviation="5.5" flood-color="#1e293b" flood-opacity="0.13"/></filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)" filter="url(#tileShadow)"/>
+  <rect x="100.5" y="100.5" width="823" height="823" rx="184.5" stroke="#ffffff" stroke-opacity="0.7"/>
+  <g transform="translate(152 158) scale(6)" filter="url(#shadow)">
+    <path d="M34 90H86C98.2 90 107 81.2 107 69.8C107 59.6 99.6 51.4 89.6 49.8C87.8 35.4 75.8 25 61 25C49.6 25 39.8 31.4 35.1 40.9C32.7 39.9 30 39.4 27.2 39.8C18.5 41 12.5 49 13.3 58C13.6 61.5 14.9 64.7 16.9 67.3C14.7 70.1 13.8 73.7 14.5 77.6C16.1 85.1 23.8 90 34 90Z" fill="url(#body)" stroke="#cbd5e1" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M44 37.5C48.5 32.5 55.5 30 62.5 30.8" stroke="#ffffff" stroke-width="3.6" stroke-linecap="round" opacity="0.92"/>
+    <circle cx="38.5" cy="43.5" r="2.1" fill="#ffffff" opacity="0.85"/>
+    <path d="M58.5 25.5C58 20.5 62.8 18 65.8 20.8C67.5 22.3 66.8 25.4 64.2 26.1" stroke="#cbd5e1" stroke-width="1.5" stroke-linecap="round" fill="#ffffff"/>
+    <ellipse cx="36.5" cy="71" rx="7.2" ry="4.2" fill="url(#cheek)"/>
+    <ellipse cx="83.5" cy="71" rx="7.2" ry="4.2" fill="url(#cheek)"/>
+    <ellipse cx="46" cy="62" rx="5.5" ry="6.1" fill="url(#iris)"/>
+    <circle cx="44.1" cy="59.6" r="2.2" fill="#ffffff"/>
+    <circle cx="48.1" cy="64.6" r="1" fill="#ffffff" opacity="0.88"/>
+    <ellipse cx="74" cy="62" rx="5.5" ry="6.1" fill="url(#iris)"/>
+    <circle cx="72.1" cy="59.6" r="2.2" fill="#ffffff"/>
+    <circle cx="76.1" cy="64.6" r="1" fill="#ffffff" opacity="0.88"/>
+    <path d="M53.5 70.5C55.2 73.6 58.2 73.6 60 71.4C61.8 73.6 64.8 73.6 66.5 70.5" stroke="#18181b" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

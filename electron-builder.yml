@@ -1,0 +1,50 @@
+# Desktop installers for macOS (dmg + zip, Apple Silicon and Intel) and Windows (NSIS setup.exe).
+# Build locally with `npm run dist`; tagged releases are built and attached by .github/workflows/release.yml.
+appId: io.github.smtthese.nimbus
+productName: Nimbus
+copyright: Copyright (c) Nimbus contributors
+directories:
+  output: release
+  buildResources: build
+files:
+  - package.json
+  - dist/**
+  - dist-node/**
+  - mcp-server/**
+  - "!**/*.map"
+  - "!dist-node/tests/**"
+# No asar: Antigravity's hook, the Antigravity MCP entry and the background runner run Nimbus's
+# scripts by file path from outside the app, so they must be plain files on disk.
+asar: false
+npmRebuild: false
+artifactName: ${productName}-${os}-${arch}.${ext}
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  # Ad-hoc signed (no Apple Developer ID yet): the app runs, but macOS asks the user to confirm
+  # the first launch (right-click > Open, or System Settings > Privacy & Security > Open Anyway).
+  identity: '-'
+  hardenedRuntime: false
+  extendInfo:
+    NSAppleEventsUsageDescription: Nimbus controls other apps (Mail, Messages, Finder) when you ask it to.
+    NSDesktopFolderUsageDescription: Nimbus reads and organizes files on your Desktop when you ask it to.
+    NSDocumentsFolderUsageDescription: Nimbus reads and edits files in Documents when you ask it to.
+    NSDownloadsFolderUsageDescription: Nimbus reads and organizes files in Downloads when you ask it to.
+dmg:
+  title: Nimbus ${version}
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Nimbus
+publish: null
