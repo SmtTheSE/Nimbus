@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Play, Trash2, FlaskConical, ChevronDown, ChevronRight } from 'lucide-react';
 import type { Routine, RoutineRun, RoutineRunStatus } from '../types';
+import { describeSchedule } from '../../shared/schedule.ts';
 
 const STATUS: Record<RoutineRunStatus, { label: string; cls: string }> = {
   running: { label: 'Running', cls: 'bg-accent-tint text-accent-text' },
@@ -63,7 +64,7 @@ export function RoutineCardSkeleton() {
 export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: Props) {
   const [open, setOpen] = useState(false);
   const history = r.history || [];
-  const schedule = r.dailyAt ? `Daily at ${r.dailyAt}` : r.intervalMinutes > 0 ? `Every ${r.intervalMinutes}m` : 'Manual';
+  const schedule = describeSchedule(r.schedule);
 
   return (
     <div className="space-y-2 rounded-2xl border border-hairline bg-raised p-3">

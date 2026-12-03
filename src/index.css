@@ -349,7 +349,7 @@ dialog.nimbus-dialog::backdrop {
 }
 
 /* ============================================================
-   Nimbus Cute Cloud Mascot & GrokBot-Inspired Micro-Animations
+   Nimbus cloud mascot and micro-animations
    ============================================================ */
 
 @keyframes nimbus-float {
@@ -488,7 +488,7 @@ dialog.nimbus-dialog::backdrop {
   }
 }
 
-/* GrokBot-inspired text shimmer for Thinking / active tool status */
+/* Text shimmer for Thinking / active tool status */
 @keyframes nimbus-shimmer {
   0% {
     background-position: 200% 50%;
@@ -679,7 +679,7 @@ dialog.nimbus-dialog::backdrop {
   }
 }
 
-/* Landing page: floating "work done" cards around the hero mascot, and the soft colour field behind it. */
+/* Landing page: gentle float for the bot characters. */
 @keyframes landing-drift {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-8px); }
@@ -687,16 +687,8 @@ dialog.nimbus-dialog::backdrop {
 .landing-drift {
   animation: landing-drift 6s ease-in-out infinite;
 }
-@keyframes landing-glow {
-  0%, 100% { transform: scale(1); opacity: 0.85; }
-  50% { transform: scale(1.06); opacity: 1; }
-}
-.landing-glow {
-  animation: landing-glow 8s ease-in-out infinite;
-}
 @media (prefers-reduced-motion: reduce) {
-  .landing-drift,
-  .landing-glow {
+  .landing-drift {
     animation: none;
   }
 }

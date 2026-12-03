@@ -90,7 +90,7 @@ test('a routine never runs twice at once', async () => {
 
 test('scheduled runs pause while the user has been away, test runs still work', async () => {
   const { sched, calls, settle } = setup({ lastUserActivityAt: '2026-11-20T09:00:00Z' });
-  const r = sched.create({ name: 'Hourly check', prompt: 'check', intervalMinutes: 60, enabled: true });
+  const r = sched.create({ name: 'Hourly check', prompt: 'check', schedule: { kind: 'every', minutes: 60 }, enabled: true });
   sched._tick();
   await settle();
   assert.equal(calls.length, 0, 'no tokens spent while nobody is reading');
@@ -104,7 +104,7 @@ test('scheduled runs pause while the user has been away, test runs still work', 
 test('after 3 failures in a row a routine pauses itself with the reason', async () => {
   const fail = { ok: false, error: 'Antigravity is not running.' };
   const { sched, advance, settle } = setup({ results: [fail, fail, fail, { ok: true }] });
-  const r = sched.create({ name: 'Flaky', prompt: 'x', intervalMinutes: 1, enabled: true });
+  const r = sched.create({ name: 'Flaky', prompt: 'x', schedule: { kind: 'every', minutes: 1 }, enabled: true });
   for (let i = 0; i < 4; i++) {
     sched._tick();
     await settle();

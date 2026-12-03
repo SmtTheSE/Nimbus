@@ -1,0 +1,26 @@
+export const TAKEOVER_FILE: string;
+export const DRIVING_FILE: string;
+export const DRIVING_FRESH_MS: number;
+export const SENSITIVE_APPS: readonly string[];
+export function isSensitiveApp(appName: string | null | undefined): boolean;
+export function readTakeover(dataDir: string): { active: boolean; at: string | null };
+export function setTakeover(dataDir: string, active: boolean, now?: number): void;
+export function markDriving(dataDir: string, info?: { action?: string; app?: string }, now?: number): void;
+export function readDriving(dataDir: string, now?: number): { at: number; action: string; app: string } | null;
+export function controlRefusal(dataDir: string, frontApp: string): string | null;
+export interface PointerAction {
+  action: 'move' | 'click' | 'double_click' | 'right_click' | 'drag' | 'scroll';
+  x: number;
+  y: number;
+  toX?: number;
+  toY?: number;
+  dx?: number;
+  dy?: number;
+  space?: 'screenshot' | 'points';
+}
+export function macPointerScript(a: PointerAction): string;
+export function winPointerScript(a: PointerAction): string;
+
+export const SENSITIVE_WINDOW: string;
+export function frontAppNameSync(platform?: NodeJS.Platform, run?: (file: string, args: string[], opts: object) => string | Buffer): string;
+export function clearDriving(dataDir: string): void;

@@ -1,3 +1,4 @@
+import type { Schedule } from '../shared/schedule.ts';
 export type SafetyMode = 'smart' | 'auto' | 'strict';
 export type ProviderId =
   | 'cli-agy'
@@ -55,6 +56,10 @@ export interface Project {
   pinnedPaths: string[];
   enabledServerIds: string[];
   disabledIntegrationIds?: string[];
+  /** Library template this bot was made from. */
+  templateId?: string;
+  /** What this bot's job covers (device actions and programs); anything else is asked first. */
+  scope?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -129,6 +134,10 @@ export interface AntigravityApproval {
   pattern?: string;
   requestedAt: string;
   expiresAt: string;
+  /** The part the user can rewrite before it goes out (a message body, else the whole action). */
+  draft?: string;
+  /** Set when this action follows the user's edit: whether it carries their text. */
+  draftCheck?: { expected: string; matches: boolean };
 }
 
 /** Device permission modes: Always, Ask first, or Never. */
@@ -337,8 +346,7 @@ export interface Routine {
   name: string;
   prompt: string;
   projectId: string;
-  intervalMinutes: number;
-  dailyAt?: string;
+  schedule: Schedule;
   enabled: boolean;
   lastRunAt: string | null;
   lastStatus: RoutineRunStatus | string | null;
@@ -435,6 +443,8 @@ export interface NimbusBridge {
   getBootstrap: () => Promise<NimbusBootstrap>;
   updateSettings: (patch: Partial<NimbusSettings>) => Promise<NimbusSettings>;
   setActive: (projectId?: string, threadId?: string) => Promise<NimbusState>;
+  /** Adds a bot from the library; its routines start switched off. Returns the suggested first request. */
+  addBotFromTemplate: (templateId: string) => Promise<{ project: Project; thread: Thread; routines: Routine[]; firstRun: string }>;
   createProject: (payload: {
     name: string;
     emoji?: string;
@@ -453,7 +463,7 @@ export interface NimbusBridge {
     source?: 'studio' | 'mascot';
   }) => Promise<{ ok: boolean; error?: string; threadId: string; trace: OrchestrationTrace }>;
   cancelRun: () => Promise<boolean>;
-  createRoutine: (payload: { name: string; prompt: string; projectId?: string; intervalMinutes?: number; dailyAt?: string; enabled?: boolean }) => Promise<Routine>;
+  createRoutine: (payload: { name: string; prompt: string; projectId?: string; schedule: Schedule; enabled?: boolean }) => Promise<Routine>;
   updateRoutine: (id: string, patch: Partial<Routine>) => Promise<Routine>;
   removeRoutine: (id: string) => Promise<boolean>;
   runRoutine: (id: string) => Promise<any>;
@@ -468,7 +478,7 @@ export interface NimbusBridge {
   saveSkill: (skill: Pick<BotSkill, 'name' | 'description' | 'body'>) => Promise<BotSkill>;
   removeSkill: (name: string) => Promise<boolean>;
   captureSkill: (threadId: string, hint?: string) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
-  promoteSkill: (payload: { name: string; title?: string; projectId?: string; intervalMinutes?: number; dailyAt?: string }) => Promise<Routine>;
+  promoteSkill: (payload: { name: string; title?: string; projectId?: string; schedule: Schedule }) => Promise<Routine>;
   getMcpSnapshot: () => Promise<McpSnapshot>;
   addMcpServer: (config: Record<string, unknown>) => Promise<McpSnapshot>;
   removeMcpServer: (serverId: string) => Promise<McpSnapshot>;

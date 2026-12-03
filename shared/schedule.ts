@@ -1,0 +1,132 @@
+/**
+ * When a routine runs. One tagged union instead of loose `intervalMinutes` / `dailyAt` fields, so a
+ * routine can't be "every 30 minutes and daily at 8" at once, and each kind carries only what it needs.
+ *
+ * Pure: shared by the scheduler (backend/routines.ts), the store migration and the Studio UI.
+ */
+
+/** 0 = Sunday … 6 = Saturday, as `Date.prototype.getDay()` returns. */
+export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+
+/** Local wall-clock time, "HH:MM" (24-hour). Only `parseClock` makes one. */
+export type Clock = string & { readonly __brand: 'Clock' };
+
+export type Schedule =
+  | { kind: 'manual' }
+  | { kind: 'every'; minutes: number }
+  /** Daily is all seven days; weekdays is Monday to Friday. */
+  | { kind: 'weekly'; days: readonly Weekday[]; at: Clock }
+  /** Runs when a new file lands in `dir` (top level only). `extensions` is lower-case without the dot; empty matches any file. */
+  | { kind: 'folder'; dir: string; extensions: readonly string[] };
+
+export type ScheduleKind = Schedule['kind'];
+
+export const EVERY_DAY: readonly Weekday[] = Object.freeze([0, 1, 2, 3, 4, 5, 6]);
+export const WEEKDAYS: readonly Weekday[] = Object.freeze([1, 2, 3, 4, 5]);
+export const MANUAL: Schedule = Object.freeze({ kind: 'manual' });
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+
+export function parseClock(v: unknown): Clock | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(v ?? '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return null;
+  return `${String(h).padStart(2, '0')}:${m[2]}` as Clock;
+}
+
+const isWeekday = (d: unknown): d is Weekday => Number.isInteger(d) && (d as number) >= 0 && (d as number) <= 6;
+
+/**
+ * Parses a schedule that crossed a boundary (IPC payload, saved state, gateway). Anything malformed is
+ * an error the caller shows, never a silent "manual".
+ */
+export function parseSchedule(raw: unknown): Schedule {
+  if (!raw || typeof raw !== 'object') throw new ScheduleError('A schedule is required.');
+  const r = raw as Record<string, unknown>;
+  switch (r.kind) {
+    case 'manual':
+      return MANUAL;
+    case 'every': {
+      const minutes = Number(r.minutes);
+      if (!Number.isInteger(minutes) || minutes < 1) throw new ScheduleError('"Every" needs a whole number of minutes, at least 1.');
+      return { kind: 'every', minutes };
+    }
+    case 'weekly': {
+      const at = parseClock(r.at);
+      if (!at) throw new ScheduleError('The time must look like 08:30.');
+      if (!Array.isArray(r.days) || !r.days.length || !r.days.every(isWeekday)) throw new ScheduleError('Pick at least one day.');
+      const days = [...new Set(r.days as Weekday[])].sort((a, b) => a - b);
+      return { kind: 'weekly', days, at };
+    }
+    case 'folder': {
+      const dir = String(r.dir ?? '').trim();
+      if (!dir) throw new ScheduleError('Pick a folder to watch.');
+      const list = Array.isArray(r.extensions) ? r.extensions : [];
+      const extensions = [...new Set(list.map((e) => String(e).trim().toLowerCase().replace(/^\*?\./, '')).filter(Boolean))];
+      return { kind: 'folder', dir, extensions };
+    }
+    default:
+      throw new ScheduleError(`Unknown schedule kind "${String(r.kind)}".`);
+  }
+}
+
+export class ScheduleError extends Error {
+  override name = 'ScheduleError';
+}
+
+/** The schedule saved by Nimbus before routines had one (`intervalMinutes` and `dailyAt`). */
+export function legacySchedule(r: { intervalMinutes?: unknown; dailyAt?: unknown }): Schedule {
+  const at = parseClock(r.dailyAt);
+  if (at) return { kind: 'weekly', days: EVERY_DAY, at };
+  const minutes = Number(r.intervalMinutes);
+  return Number.isInteger(minutes) && minutes > 0 ? { kind: 'every', minutes } : MANUAL;
+}
+
+/**
+ * The latest moment at or before `nowMs` a weekly schedule was meant to run, in local time.
+ * Built with `setDate` so daylight-saving shifts keep the wall-clock time.
+ */
+export function latestSlot(s: Extract<Schedule, { kind: 'weekly' }>, nowMs: number): number {
+  const [h, m] = s.at.split(':').map(Number);
+  for (let back = 0; back <= 7; back++) {
+    const d = new Date(nowMs);
+    d.setDate(d.getDate() - back);
+    d.setHours(h, m, 0, 0);
+    if (s.days.includes(d.getDay() as Weekday) && d.getTime() <= nowMs) return d.getTime();
+  }
+  return -Infinity; // unreachable for a parsed schedule (days is never empty)
+}
+
+/**
+ * Whether a clock schedule is due. `sinceMs` is the last run, or for a routine that hasn't run yet
+ * the moment it was switched on, so a new "Fridays 17:00" routine doesn't fire for last Friday.
+ */
+export function isClockDue(s: Schedule, sinceMs: number, nowMs: number): boolean {
+  switch (s.kind) {
+    case 'every':
+      return nowMs - sinceMs >= s.minutes * 60_000;
+    case 'weekly':
+      return latestSlot(s, nowMs) > sinceMs;
+    case 'manual':
+    case 'folder':
+      return false;
+  }
+}
+
+export function describeSchedule(s: Schedule): string {
+  switch (s.kind) {
+    case 'manual':
+      return 'Manual';
+    case 'every':
+      return s.minutes % 60 === 0 ? `Every ${s.minutes / 60}h` : `Every ${s.minutes}m`;
+    case 'weekly': {
+      const key = s.days.join(',');
+      const when = key === EVERY_DAY.join(',') ? 'Daily' : key === WEEKDAYS.join(',') ? 'Weekdays' : s.days.map((d) => DAY_NAMES[d].slice(0, 3)).join(', ');
+      return `${when} at ${s.at}`;
+    }
+    case 'folder':
+      return `When ${s.extensions.length ? s.extensions.map((e) => `.${e}`).join('/') : 'a file'} lands in ${s.dir}`;
+  }
+}

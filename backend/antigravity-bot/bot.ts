@@ -1,3 +1,5 @@
+import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
+import { readBack, planReadBacks, execRunner, antigravityBinDir, type ReadBackDeps } from './read-back.ts';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -17,13 +19,14 @@ import type {
   TokenCounts,
   TranscriptError,
   TranscriptToolCall,
+  TranscriptToolResult,
 } from './ls-client.ts';
 import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage } from './persona.ts';
 import { BotLogger } from './logger.ts';
 import { SkillStore, buildSkillCaptureMessage, extractSkillFromReply } from './skills.ts';
 import type { Skill } from './skills.ts';
-import { approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, APPROVAL_TTL_MS } from './approvals.ts';
-import type { Approval, ApprovalDecision, ApprovalRules, PendingApproval, PermissionsConfig } from './approvals.ts';
+import { applyScope, approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, draftOf, draftMatches, draftUnchanged, editedDraftInstruction, rewriteDraft, compareToEdit, editedCommandInstruction, APPROVAL_TTL_MS } from './approvals.ts';
+import type { Approval, ApprovalDecision, ApprovalRules, EditedCommand, PendingApproval, PermissionsConfig } from './approvals.ts';
 import { routeTurn, exhaustedModels } from './model-router.ts';
 import { loadPolicy, audit } from '../../mcp-server/permissions.mjs';
 import type { RouteDecision, RoutingMode, Route } from './model-router.ts';
@@ -105,6 +108,14 @@ export interface BotSession {
   deliveredStep: number;
   tokens: TokenCounts;
   pendingApproval?: Approval | null;
+  /** The text the user wrote in "Edit draft": the next held action is checked against it. */
+  expectedDraft?: string | null;
+  /** The approval pattern the edited draft belongs to: only a re-issue of that action is checked against it. */
+  expectedDraftPattern?: string | null;
+  /** The command Nimbus built from the user's edit: the only one of its kind the hook lets run. */
+  editedCommand?: EditedCommand | null;
+  /** Device actions this bot's job covers; the approval hook asks before anything else. */
+  scope?: string[] | null;
   pendingQuestion?: PendingQuestion | null;
   /** Transcript mtime the inbox last handled. */
   inboxMtime?: number;
@@ -125,6 +136,8 @@ export interface AntigravityBotOptions {
   timings?: Partial<BotTimings>;
   launchApp?: () => Promise<boolean>;
   skillsDir?: string;
+  /** Runs the read-back lookups for sends and events (tests inject a fake). */
+  readBackRunner?: ReadBackDeps['run'];
 }
 
 export interface ConnectionSnapshot {
@@ -174,6 +187,8 @@ export interface TurnOptions {
   registerCancel?: (cancel: () => void) => void;
   /** Answer to a pending approval; without it, the prompt text is read as the answer. */
   approvalDecision?: ApprovalDecision;
+  /** Device actions this bot's job covers (from its template). Anything else is asked first. */
+  scope?: string[] | null;
 }
 
 /** What a finished turn returns. */
@@ -227,6 +242,8 @@ interface FollowResult {
   silent: boolean;
   pending: boolean;
   checklist: ChecklistItem[];
+  toolCalls: TranscriptToolCall[];
+  toolResults: TranscriptToolResult[];
 }
 
 export interface ApprovalRulesView extends Required<ApprovalRules> {
@@ -315,11 +332,13 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   getSettings: () => BotSettings;
   timings: BotTimings;
   launchApp: () => Promise<boolean>;
+  readBackRunner: ReadBackDeps['run'];
   client: AntigravityLsClient | null;
   state: BotState;
   log: BotLogger;
   private _loaded: Promise<void> | null;
   private _saveTimer: NodeJS.Timeout | undefined;
+  private _writing: Promise<void> = Promise.resolve();
   private _chains: Map<string, Promise<unknown>>;
   private _active: Set<string>;
   private _inboxTimer: NodeJS.Timeout | null;
@@ -327,8 +346,9 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private _connecting: Promise<AntigravityLsClient> | null;
   private _exhausted: { at: number; models: string[] } = { at: 0, models: [] };
 
-  constructor({ dataDir, getSettings = () => ({}), timings = {}, launchApp = launchAntigravityApp, skillsDir }: AntigravityBotOptions) {
+  constructor({ dataDir, getSettings = () => ({}), timings = {}, launchApp = launchAntigravityApp, skillsDir, readBackRunner = execRunner }: AntigravityBotOptions) {
     super();
+    this.readBackRunner = readBackRunner;
     this.skills = new SkillStore(skillsDir);
     this.dataDir = dataDir;
     this.getSettings = getSettings;
@@ -383,8 +403,19 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     this._saveTimer = setTimeout(() => this.flush().catch((err: Error) => this.log.warn('save failed', { error: err.message })), 250);
   }
 
-  async flush(): Promise<void> {
+  /**
+   * Writes the state now. Writes run one at a time: they share one temp file, so two at once would
+   * rename it out from under each other. Each write snapshots the state when it starts, so the last
+   * one to finish holds the latest state.
+   */
+  flush(): Promise<void> {
     clearTimeout(this._saveTimer);
+    const write = this._writing.then(() => this._writeState());
+    this._writing = write.catch(() => {}); // a failed write must not block the next one
+    return write;
+  }
+
+  private async _writeState(): Promise<void> {
     await fs.mkdir(this.dataDir, { recursive: true });
     const tmp = `${this.stateFile}.${process.pid}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(this.state, null, 2) + '\n', 'utf8');
@@ -528,6 +559,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     onChecklist,
     registerCancel,
     approvalDecision,
+    scope = null,
   }: TurnOptions): Promise<TurnResult> {
     await this._load();
     this._active.add(threadKey);
@@ -559,12 +591,22 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       let reused = false;
 
       if (session?.conversationId && session.model === modelTier) {
+        if (JSON.stringify(session.scope || null) !== JSON.stringify(scope)) {
+          session.scope = scope;
+          await this.flush(); // the hook reads the scope from disk before the next command runs
+        }
         const before = await readTranscript(session.conversationId);
         try {
+          if (!session.pendingApproval) {
+            // A new request: an edit the bot never re-issued belongs to the old one
+            session.expectedDraft = null;
+            session.expectedDraftPattern = null;
+            session.editedCommand = null;
+          }
           if (session.pendingApproval) {
             // Antigravity is holding a step for the user's OK: answer it (a free-form reply means "no, do this instead")
             const d = approvalDecision ? { decision: approvalDecision, instruction: prompt } : decisionFromText(prompt);
-            await this._answerApproval(client, session, d.decision, d.instruction);
+            await this._answerApproval(client, session, d.decision, d.instruction, { editedDraft: 'editedDraft' in d ? d.editedDraft : undefined });
           } else if (session.pendingQuestion) {
             // Antigravity is blocked on ask_question: stop that wait, then answer in plain words
             await client.cancel(session.conversationId).catch(() => {});
@@ -610,6 +652,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           deliveredStep: -1,
           tokens: zeroTokens(),
           escalations: decision?.escalated ? (previous?.escalations || 0) + 1 : 0,
+          scope,
         };
         this.state.sessions[threadKey] = session;
         // Persist before the first message: the approval hook identifies bot conversations from this file
@@ -676,7 +719,12 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       });
 
       sess.checklist = result.checklist;
-      const spoken = stripChecklist(result.reply);
+      // The edited command ran (the hook let it through): it may not run a second time
+      const edit = sess.editedCommand;
+      if (edit && result.toolCalls.some((c) => typeof c.args.CommandLine === 'string' && compareToEdit(c.args.CommandLine, edit) === 'exact')) {
+        sess.editedCommand = null;
+      }
+      const spoken = await this._checkReply(threadKey, stripChecklist(result.reply), result, started);
       const base = {
         conversationId: convId,
         reused,
@@ -814,7 +862,20 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   /** Answers a held step when the user's rules already decide it. Returns true if answered. */
   private async _answerByRule(conversationId: string, found: PendingApproval): Promise<boolean> {
     const policy = loadPolicy(this.dataDir);
-    const v = approvalVerdict(found, this.state.approvalRules, policy.modes);
+    const owner = Object.values(this.state.sessions).find((x) => x.conversationId === conversationId);
+    const edit = owner?.editedCommand;
+    if (edit && found.action === 'command' && compareToEdit(found.target, edit, { windows: process.platform === 'win32' }) === 'exact' && this.client) {
+      // The exact command Nimbus built from the user's edit: they already approved this text
+      await this.client.respondToPermission({ conversationId, trajectoryId: found.trajectoryId, stepIndex: found.stepIndex, allow: true, scope: 'PERMISSION_SCOPE_ONCE' });
+      owner.editedCommand = null;
+      owner.expectedDraft = null;
+      owner.expectedDraftPattern = null;
+      audit(this.dataDir, { source: 'bot', conversationId, tool: `command:${found.target}`, decision: 'allow', code: 'edited', key: 'edited', target: found.target.slice(0, 200) });
+      this.log.info('edited command let through', { conversationId });
+      this._save();
+      return true;
+    }
+    const v = applyScope(approvalVerdict(found, this.state.approvalRules, policy.modes), owner?.scope, owner?.botName, found.action === 'command' ? found.target : '');
     audit(this.dataDir, { source: 'bot', conversationId, tool: `${found.action}:${found.target}`, decision: v.decision, code: v.code, key: v.key, target: v.target });
     if (v.decision === 'ask') return false;
     const verdict = v.decision;
@@ -844,7 +905,15 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       pattern: patternFor(found),
       requestedAt: new Date(now).toISOString(),
       expiresAt: new Date(now + this.timings.approvalTtlMs).toISOString(),
+      draft: draftOf(found.target),
     };
+    if (session.expectedDraft && (!session.expectedDraftPattern || session.expectedDraftPattern === approval.pattern)) {
+      // The user rewrote the last draft: say plainly whether this one carries their text
+      approval.draftCheck = { expected: session.expectedDraft, matches: draftMatches(found.target, session.expectedDraft) };
+    }
+    // One check per edit: an unrelated approval later is never compared with an old edit
+    session.expectedDraft = null;
+    session.expectedDraftPattern = null;
     session.pendingApproval = approval;
     this.log.info('approval requested', { threadKey, action: approval.action, pattern: approval.pattern });
     this.emit('approval', { threadKey, botName: session.botName, approval });
@@ -856,10 +925,26 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     session: BotSession,
     decision: ApprovalDecision,
     instruction: string = '',
-    { expired = false }: { expired?: boolean } = {}
+    { expired = false, editedDraft }: { expired?: boolean; editedDraft?: string } = {}
   ): Promise<void> {
     const a = session.pendingApproval;
     if (!a) return;
+    if (editedDraft !== undefined) {
+      const original = a.draft ?? draftOf(a.target);
+      if (draftUnchanged(original, editedDraft)) {
+        decision = 'once'; // nothing was changed: the user sent it as it was
+      } else {
+        // Never run the original: deny it and have the bot re-issue the action with the user's text.
+        // The re-issued action is held again (it is the same kind of action) and checked against the edit.
+        decision = 'deny';
+        instruction = '';
+        session.expectedDraft = editedDraft;
+        session.expectedDraftPattern = a.pattern || null;
+        // For a shell command Nimbus puts the text in itself; only that exact command may then run
+        session.editedCommand = a.action === 'command' ? rewriteDraft(a.target, editedDraft, { windows: process.platform === 'win32' }) : null;
+        if (session.editedCommand) await this.flush(); // the hook reads it from disk before the next command
+      }
+    }
     const allow = decision === 'once' || decision === 'always';
     if (decision === 'always' && a.pattern) {
       const rules = this.state.approvalRules;
@@ -872,7 +957,17 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       stepIndex: a.stepIndex,
       allow,
       scope: decision === 'always' ? 'PERMISSION_SCOPE_CONVERSATION' : 'PERMISSION_SCOPE_ONCE',
-      denyInstruction: allow ? '' : expired ? DENY_EXPIRED : instruction ? `The user said no, and instead: ${instruction}` : DENY_DEFAULT,
+      denyInstruction: allow
+        ? ''
+        : expired
+          ? DENY_EXPIRED
+          : session.editedCommand && editedDraft !== undefined
+            ? editedCommandInstruction(session.editedCommand, editedDraft)
+            : session.expectedDraft && editedDraft !== undefined
+              ? editedDraftInstruction(a.draft ?? draftOf(a.target), editedDraft)
+            : instruction
+              ? `The user said no, and instead: ${instruction}`
+              : DENY_DEFAULT,
     });
     session.pendingApproval = null;
     this.log.info('approval answered', { conversationId: session.conversationId, decision, expired, pattern: a.pattern });
@@ -984,6 +1079,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       silent: isSilentReply(t.reply),
       pending: !isCancelled() && !pendingApproval && !t.pendingQuestion && !t.error && (t.waitingOnBackground || (timedOut && !t.finalDone)),
       checklist: foldChecklist(t.plannerTexts, carried),
+      toolCalls: t.toolCalls,
+      toolResults: t.toolResults,
     };
   }
 
@@ -1084,7 +1181,9 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         } else if (t.error && !t.reply) {
           text = FRIENDLY[t.error.kind] || FRIENDLY.model;
         } else if (t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply)) {
-          text = stripChecklist(t.reply);
+          // Background work is checked like a live turn: it may have written files or sent things too
+          const since = sess.updatedAt ? Date.parse(sess.updatedAt) - 60_000 : Date.now() - maxAge;
+          text = await this._checkReply(threadKey, stripChecklist(t.reply), t, since);
         }
         this._save();
         if (!text) continue;
@@ -1101,6 +1200,26 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     } finally {
       this._inboxBusy = false;
     }
+  }
+
+  /**
+   * Checks a reply before the user sees it: claimed file writes against the disk, then every send and
+   * calendar change against where it should now be (Gmail, Calendar, Messages, Mail). Anything that
+   * does not check out is appended as a plain warning. Used by live turns and inbox deliveries alike.
+   */
+  private async _checkReply(
+    threadKey: string,
+    reply: string,
+    t: { toolCalls: TranscriptToolCall[]; toolResults: TranscriptToolResult[] },
+    sinceMs: number,
+  ): Promise<string> {
+    const readBackProblems = await readBack(planReadBacks(t.toolCalls, t.toolResults), {
+      run: this.readBackRunner,
+      binDir: antigravityBinDir(),
+      sinceMs,
+    });
+    if (readBackProblems.length) this.log.warn('read-back failed', { threadKey, problems: readBackProblems });
+    return flagUnconfirmedSends(flagUnverifiedWrites(reply, t.toolCalls), t.toolCalls, t.toolResults, readBackProblems);
   }
 
   stopAll(): void {

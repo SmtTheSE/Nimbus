@@ -19,6 +19,8 @@ import type { NimbusStore, Thread, Project, Settings, Message } from './store.ts
 import type { McpHub, HubTool, ToolRisk } from './mcp-hub.ts';
 // @ts-ignore -- mcp-server/ stays plain JS without declarations (TS7016); typed via ToolRisk below.
 import { classifyToolRisk as classifyToolRiskUntyped } from '../mcp-server/tool-risk.mjs';
+import { readTakeover, setTakeover } from '../mcp-server/computer-use.mjs';
+import { getDataDir } from './store.ts';
 import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
 
@@ -335,7 +337,15 @@ export class NimbusOrchestrator extends EventEmitter {
       state.projects[0];
 
     const settings = state.settings;
-    if (source === 'studio' || source === 'mascot') state.lastUserActivityAt = new Date().toISOString(); // routines pause when the user is away
+    if (source === 'studio' || source === 'mascot') {
+      state.lastUserActivityAt = new Date().toISOString(); // routines pause when the user is away
+      // The user took over the computer earlier; a new message from them hands the controls back
+      try {
+        if (readTakeover(getDataDir()).active) setTakeover(getDataDir(), false);
+      } catch {
+        /* a missing data dir means there is nothing to clear */
+      }
+    }
     const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
     const startedAt = Date.now();
 
@@ -506,6 +516,7 @@ export class NimbusOrchestrator extends EventEmitter {
           persona: settings.mascotPersona || '',
           instructions: project.instructions || '',
           integrations: activeIntegrations,
+          scope: project.scope?.length ? project.scope : null,
           historyContext,
           routing: routingModeOf(settings.model),
           title: thread.title || project.name || 'Nimbus',

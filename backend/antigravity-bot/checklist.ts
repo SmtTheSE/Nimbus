@@ -1,7 +1,7 @@
 /**
  * The job checklist a person sees during a long turn.
  *
- * Same contract as Grok's task list: the model keeps a short list of the parts of the job,
+ * The contract: the model keeps a short list of the parts of the job,
  * the user sees that list (not each tool call), and a status change does not throw away the wording.
  * Statuses are pending, in_progress, completed, cancelled. One in-progress line is the milestone.
  */
@@ -99,7 +99,7 @@ function parseBlock(attrs: string, body: string): { merge: boolean; updates: Che
 /**
  * Apply one block to the list.
  * A normal block replaces the list. A status-only block merges, so the sentences survive
- * when the model forgets to repeat them (the same wipe Grok's list had to stop).
+ * when the model forgets to repeat them (otherwise a status update would wipe the wording).
  * A duplicate id or a line that is not a task leaves the previous list untouched.
  */
 export function applyChecklist(state: readonly ChecklistItem[], attrs: string, body: string): ChecklistItem[] {

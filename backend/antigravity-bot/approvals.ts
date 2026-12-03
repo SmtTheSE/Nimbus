@@ -17,8 +17,11 @@
  * category settings (Files, Shell, Mail, Messages, Computer use: Always / Ask / Never), locked
  * credential and control files, and the user's own allow / ask / deny rules on top.
  */
-import { classifyCommand, classifyMcpCall, classifyToolCall, decide, unsafeToRemember, DEFAULT_MODES } from '../../mcp-server/permissions.mjs';
+import { classifyCommand, classifyMcpCall, classifyToolCall, decide, shellWords, unsafeToRemember, DEFAULT_MODES } from '../../mcp-server/permissions.mjs';
 import type { PermissionAction, PermissionDecision, PermissionModes } from '../../mcp-server/permissions.mjs';
+import { planShellDelete, trashCommand } from '../../mcp-server/safe-delete.mjs';
+import { controlRefusal, markDriving } from '../../mcp-server/computer-use.mjs';
+import { EDITED_DRAFT_PREFIX } from '../../shared/approval-text.ts';
 
 /** Rule lists the user keeps: `command(...)` / `mcp(server/tool)` patterns. */
 export interface ApprovalRules {
@@ -55,11 +58,17 @@ export interface Approval extends PendingApproval {
   pattern: string;
   requestedAt: string;
   expiresAt: string;
+  /** The part the user can rewrite before it goes out (a message body, else the whole action). */
+  draft?: string;
+  /** Set when this action follows an edit: whether it carries the user's text. */
+  draftCheck?: { expected: string; matches: boolean };
 }
 
 export interface DecisionFromText {
   decision: ApprovalDecision;
   instruction?: string;
+  /** The user rewrote the draft: the original is denied and the bot re-issues it with this text. */
+  editedDraft?: string;
 }
 
 /** What Antigravity's PreToolUse hook sends on stdin (only the fields Nimbus reads). */
@@ -71,7 +80,7 @@ export interface HookPayload {
 
 /** The slice of the bot's state file the hook reads. */
 export interface HookState {
-  sessions?: Record<string, { conversationId?: string | null }>;
+  sessions?: Record<string, { conversationId?: string | null; botName?: string; scope?: string[] | null; editedCommand?: EditedCommand | null }>;
   approvalRules?: ApprovalRules;
 }
 
@@ -244,20 +253,223 @@ export function patternFor(approval: Pick<PendingApproval, 'action' | 'target' |
 }
 
 /** Card text for chat surfaces that cannot render buttons. */
-export function formatApproval(lead: string, approval: Pick<PendingApproval, 'action' | 'target' | 'description' | 'reason'>): string {
+export function formatApproval(lead: string, approval: Pick<PendingApproval, 'action' | 'target' | 'description' | 'reason'> & Pick<Approval, 'draftCheck'>): string {
   const what = approval.description || (approval.action === 'command' ? 'run this command' : approval.action);
   const lines: string[] = [];
   if (lead) lines.push(lead.trim(), '');
   lines.push(`**Needs your OK:** ${what}`);
   if (approval.target) lines.push('```', approval.target.slice(0, 800), '```');
   if (approval.reason) lines.push(`_${approval.reason}_`);
+  if (approval.draftCheck && !approval.draftCheck.matches) lines.push('', '**This is not the text you wrote.** Check it before you allow it, or edit it again.');
   lines.push('', 'Reply **yes** to allow once, **always** to allow this from now on, or **no** (you can say what to do instead).');
   return lines.join('\n');
 }
 
+// ---- edit before send -------------------------------------------------------------------------
+
+export { EDITED_DRAFT_PREFIX };
+
+/** The quoted strings in a command line, unescaped (double and single quotes). */
+function quotedStrings(line: string): string[] {
+  const out: string[] = [];
+  const re = /"((?:[^"\\]|\\.)*)"|'([^']*)'/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(line))) out.push(m[1] !== undefined ? m[1].replace(/\\(.)/g, '$1') : m[2]);
+  return out;
+}
+
+/** Text fields an MCP call carries in its JSON arguments (body, text, message, content...). */
+function jsonTexts(target: string): string[] {
+  const start = target.indexOf('{');
+  if (start < 0) return [];
+  try {
+    const args = JSON.parse(target.slice(start)) as Record<string, unknown>;
+    return Object.values(args).filter((v): v is string => typeof v === 'string');
+  } catch {
+    return [];
+  }
+}
+
+/** Fields that hold the words a person writes, most likely first. */
+const TEXT_FIELDS = ['body', 'text', 'message', 'content', 'description', 'summary', 'subject'];
+
+/** The value of the first text field the action names: `--body "..."` on a command line, or a JSON key. */
+function textField(target: string): string | null {
+  const start = target.indexOf('{');
+  if (start >= 0) {
+    try {
+      const args = JSON.parse(target.slice(start)) as Record<string, unknown>;
+      for (const k of TEXT_FIELDS) if (typeof args[k] === 'string' && args[k]) return args[k] as string;
+    } catch {
+      /* not JSON: try flags */
+    }
+  }
+  const words = shellWords(target, { windows: false });
+  if (!words) return null;
+  for (const k of TEXT_FIELDS) {
+    for (let i = 0; i < words.length; i++) {
+      if (words[i] === `--${k}` && i + 1 < words.length) return words[i + 1];
+      if (words[i].startsWith(`--${k}=`)) return words[i].slice(k.length + 3);
+    }
+  }
+  return null;
+}
+
+/**
+ * The part of a held action a person would want to rewrite: its body / text / message field when it
+ * names one, else the longest piece of prose in it, else the whole action. Short values (addresses,
+ * flags, calendar names) never win over a named text field.
+ */
+export function draftOf(target: string = ''): string {
+  const named = textField(target);
+  if (named && named.trim()) return named;
+  const prose = [...quotedStrings(target), ...jsonTexts(target)].filter((t) => t.trim().length >= 8 && /\s/.test(t.trim()));
+  if (!prose.length) return target;
+  return prose.reduce((a, b) => (b.length > a.length ? b : a));
+}
+
+/** Compares text the way a person reads it: escapes decoded (\n is a line break), quotes and spacing aside. */
+const norm = (t: string): string =>
+  t
+    .replace(/\\[ntr]/g, ' ')
+    .replace(/\\(.)/g, '$1')
+    .replace(/["'`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+/**
+ * True when the re-issued action carries exactly the user's edited text: one of its text values
+ * equals the edit. Text added around it (a signature, a PS) makes it not match.
+ */
+export function draftMatches(target: string, draft: string): boolean {
+  const want = norm(draft);
+  if (!want) return false;
+  const candidates = [draftOf(target), ...quotedStrings(target), ...jsonTexts(target)];
+  return candidates.some((c) => norm(c) === want);
+}
+
+/** True when the "edit" changed nothing, so it is a plain yes. */
+export function draftUnchanged(original: string, edited: string): boolean {
+  return norm(original) === norm(edited);
+}
+
+/**
+ * The held command with the user's edit put in place of the draft, built by Nimbus (not the bot).
+ * Only this exact command may run next: the hook refuses any other command of the same kind, and
+ * the bot lets the exact one through without asking again, since the user already approved its text.
+ */
+export interface EditedCommand {
+  /** The rewritten command line, quoted for the shell it runs in. */
+  line: string;
+  /** Its words from the program on (program as a basename), for comparing what the bot runs. */
+  words: string[];
+  /** The kind of action (`gmail mutate send`): any command of this kind must be the exact one. */
+  kind: string[];
+  expiresAt: string;
+}
+
+const ENV_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const SAFE_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+/** Quotes one word for a POSIX shell or PowerShell so it parses back to exactly itself. */
+function quoteWord(w: string, windows: boolean): string {
+  if (w && SAFE_WORD.test(w)) return w;
+  if (windows) return `'${w.replace(/'/g, "''")}'`;
+  const env = /^([A-Za-z_][A-Za-z0-9_]*=)([\s\S]*)$/.exec(w);
+  if (env) return env[1] + quoteWord(env[2], false); // VAR='a b', not 'VAR=a b'
+  return `'${w.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Words from the program on, with the program reduced to its basename (/x/gmail -> gmail). */
+export function commandWords(line: string, windows = false): string[] | null {
+  const w = shellWords(line, { windows });
+  if (!w) return null;
+  let i = 0;
+  while (i < w.length && ENV_WORD.test(w[i])) i++;
+  const rest = w.slice(i);
+  if (rest[0]) rest[0] = rest[0].split(/[\\/]/).pop()!.replace(/\.exe$/i, '');
+  return rest;
+}
+
+/** The program and its subcommands (`gmail mutate send`): the words before the first flag or argument value. */
+function commandKind(words: string[]): string[] {
+  const kind: string[] = [];
+  for (const w of words) {
+    if (w.startsWith('-') || kind.length >= 3 || /[^a-z0-9_-]/i.test(w)) break;
+    kind.push(w);
+  }
+  return kind;
+}
+
+/**
+ * Builds the edited command: the held command with the draft replaced by the user's text. Returns
+ * null when Nimbus cannot do it exactly (a chain of commands, or the draft is not one whole word of
+ * the command); the bot is then asked to re-issue it, and the result is checked against the edit.
+ */
+export function rewriteDraft(target: string, edited: string, { windows = false, now = Date.now(), ttlMs = 15 * 60_000 } = {}): EditedCommand | null {
+  if (commandSegments(target).length !== 1) return null;
+  const words = shellWords(target, { windows });
+  const original = draftOf(target);
+  if (!words || !original || original === target) return null;
+  let replaced = false;
+  const next = words.map((w) => {
+    if (replaced) return w;
+    if (w === original) {
+      replaced = true;
+      return edited;
+    }
+    const flag = /^(--[A-Za-z][\w-]*=)([\s\S]*)$/.exec(w);
+    if (flag && flag[2] === original) {
+      replaced = true;
+      return flag[1] + edited;
+    }
+    return w;
+  });
+  if (!replaced) return null;
+  const line = next.map((w) => quoteWord(w, windows)).join(' ');
+  const cw = commandWords(line, windows);
+  if (!cw || !cw.length) return null;
+  return { line, words: cw, kind: commandKind(cw), expiresAt: new Date(now + ttlMs).toISOString() };
+}
+
+/** How a command the bot runs compares with the edited one: the exact one, the same kind but different, or unrelated. */
+export function compareToEdit(line: string, edit: EditedCommand, { windows = false, now = Date.now() } = {}): 'exact' | 'different' | 'unrelated' {
+  if (now > Date.parse(edit.expiresAt)) return 'unrelated';
+  const w = commandWords(line, windows);
+  if (!w) return 'unrelated';
+  if (w.length === edit.words.length && w.every((x, i) => x === edit.words[i])) return 'exact';
+  return edit.kind.length && edit.kind.every((k, i) => w[i] === k) ? 'different' : 'unrelated';
+}
+
+/** What the bot is told when Nimbus built the edited command itself. */
+export function editedCommandInstruction(edit: EditedCommand, edited: string): string {
+  return [
+    'The user edited this before it went out, so the original was NOT run and must not be.',
+    'Nimbus has put their text in. Run exactly this command next, copied character for character, with nothing added, removed or reworded. Only this exact command will be let through:',
+    `<<<\n${edit.line}\n>>>`,
+    `User's text:\n<<<\n${edited}\n>>>`,
+  ].join('\n');
+}
+
+/** What the bot is told when the user rewrote the draft: the original never runs. */
+export function editedDraftInstruction(original: string, edited: string): string {
+  return [
+    'The user edited this before it went out, so the original was NOT run and must not be.',
+    'Do the same action again with the user\'s text in place of the original, exactly as written, with no additions, signature or rewording.',
+    `Original text:\n<<<\n${original}\n>>>`,
+    `User's text:\n<<<\n${edited}\n>>>`,
+  ].join('\n');
+}
+
 /** Maps a plain chat reply to a decision. Anything else counts as "no, do this instead". */
 export function decisionFromText(text: string = ''): DecisionFromText {
-  const t = text.trim().toLowerCase().replace(/[.!]+$/, '');
+  const raw = text.trim();
+  if (raw.toLowerCase().startsWith(EDITED_DRAFT_PREFIX.toLowerCase())) {
+    const editedDraft = raw.slice(EDITED_DRAFT_PREFIX.length).replace(/^[ \t]*\n?/, '').trimEnd();
+    if (editedDraft) return { decision: 'deny', editedDraft };
+  }
+  const t = raw.toLowerCase().replace(/[.!]+$/, '');
   if (/^(y|yes|ok|okay|approve|approved|allow|allow once|go|go ahead|do it|send it|sure)$/.test(t)) return { decision: 'once' };
   if (/^(always|always allow|allow always|yes always)$/.test(t)) return { decision: 'always' };
   if (/^(n|no|nope|deny|denied|don'?t|stop|cancel)$/.test(t)) return { decision: 'deny' };
@@ -312,8 +524,108 @@ export function ownsConversation(state: HookState, conversationId: string | unde
   return !!conversationId && Object.values(state.sessions || {}).some((s) => s.conversationId === conversationId);
 }
 
+/** Shell redirections (`< file`, `2>&1`, `>> log`), removed to see what the program alone does. */
+const REDIRECT = /\d*(?:<<?|>>?|&>)&?\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?/g;
+
+/**
+ * Why a call falls outside a bot's scope, or null when the job covers it.
+ *
+ * A scope lists device actions (`mail.read`, `files.change`, ...) and the programs the bot runs as
+ * command patterns (`command(gdocs)`). Each simple command in a shell line is checked on its own:
+ * whatever it does (read mail, change files...) must be in scope, and a program that does nothing
+ * Nimbus can name (curl, python, gdocs) must match a pattern, unless the scope has `shell.run`.
+ * A pattern names the program; it never adds actions (`command(gmail)` does not allow sending).
+ */
+export function outsideScope(actions: PermissionAction[], scope: readonly string[], line: string = ''): { key: string; target: string } | null {
+  const keys = new Set(scope);
+  if (!line) {
+    const out = actions.find((a) => !keys.has(a.key));
+    return out ? { key: out.key, target: out.target } : null;
+  }
+  const patterns = scope.filter((x) => x.startsWith('command('));
+  for (const seg of commandSegments(line)) {
+    const specific = classifyCommand(seg).filter((a) => a.key !== 'shell.run');
+    const out = specific.find((a) => !keys.has(a.key));
+    if (out) return { key: out.key, target: out.target };
+    // The program itself must be one Nimbus can name, or match a pattern: a redirect (`nc host < file`)
+    // makes the line read a file, but says nothing about what the program does with it
+    const program = classifyCommand(seg.replace(REDIRECT, ' ')).filter((a) => a.key !== 'shell.run');
+    if (!program.length && !keys.has('shell.run') && !patterns.some((p) => commandMatches(seg, p))) return { key: 'shell.run', target: seg.slice(0, 200) };
+  }
+  return null;
+}
+
+/**
+ * A bot's scope: what its job covers (e.g. an inbox bot reads and sends mail with the gmail tool).
+ * Scope only tightens: an action the settings allow but the job does not cover is asked first.
+ * It never loosens a setting, and a rule the user saved with "Always allow" still wins.
+ */
+export function applyScope(v: CallVerdict, scope: readonly string[] | null | undefined, botName: string = 'This bot', line: string = ''): CallVerdict {
+  if (!scope || v.decision !== 'allow' || v.code === 'rule:allow') return v;
+  const out = outsideScope(v.actions, scope, line);
+  if (!out) return v;
+  const what = out.key === 'shell.run' ? `running ${out.target.split(/\s+/)[0] || 'this program'}` : out.key.replace('.', ': ');
+  const reason = `${botName}'s job does not include ${what}, so it asks first.`;
+  return { ...v, decision: 'ask', code: 'scope', key: out.key, target: out.target, reason, agentReason: reason };
+}
+
+/** The edited command waiting to run in `conversationId`, if the user rewrote a draft there. */
+export function editedCommandOf(state: HookState, conversationId: string | undefined): EditedCommand | null {
+  const s = Object.values(state.sessions || {}).find((x) => !!conversationId && x.conversationId === conversationId);
+  return s?.editedCommand || null;
+}
+
+/** The scope of the bot that owns `conversationId`, if it has one. */
+export function scopeOf(state: HookState, conversationId: string | undefined): { scope: string[] | null; botName?: string } {
+  const s = Object.values(state.sessions || {}).find((x) => !!conversationId && x.conversationId === conversationId);
+  return { scope: s?.scope || null, botName: s?.botName };
+}
+
+/**
+ * Deletes in Antigravity's own shell never remove files for good. A plain `rm` / `Remove-Item` is
+ * refused, and the refusal hands the model the exact command that moves the same files to the
+ * Trash; deletes that can only be permanent (shred, find -delete, patterns, chains) are refused
+ * with the reason. A delete the settings already refuse stays refused as it was.
+ */
+export function trashInstead(v: CallVerdict, line: string, opts: { platform?: string; cwd?: string | null; home?: string } = {}): CallVerdict {
+  if (!line || v.decision === 'deny') return v;
+  const plan = planShellDelete(line, opts as { platform?: NodeJS.Platform; cwd?: string | null; home?: string });
+  if (plan.kind === 'none') return v;
+  if (plan.kind === 'refuse') {
+    return { ...v, decision: 'deny', code: 'trash', reason: `Not run: ${plan.reason}`, agentReason: `Not run: ${plan.reason}` };
+  }
+  const cmd = trashCommand(plan.paths, { platform: opts.platform });
+  const agentReason = `Nimbus keeps deletes recoverable, so this delete was not run. Move the same files to the Trash with exactly this command, then carry on:\n${cmd}`;
+  return { ...v, decision: 'deny', code: 'trash', reason: 'A delete was turned into a move to the Trash.', agentReason };
+}
+
+/**
+ * Clicking, typing or moving windows from Antigravity's own tools (osascript keystrokes, automation
+ * scripts) gets the same checks as Nimbus's control tools: refused while the user has taken over or
+ * a password app is in front, and it shows the "Nimbus is driving" overlay when it runs.
+ */
+export function controlVerdict(v: CallVerdict, actions: PermissionAction[], ctx: { dataDir?: string; frontApp?: () => string } = {}): CallVerdict {
+  if (v.decision === 'deny' || !ctx.dataDir || !actions.some((a) => a.key === 'computer.control')) return v;
+  const app = ctx.frontApp ? ctx.frontApp() : '';
+  const reason = controlRefusal(ctx.dataDir, app);
+  if (reason) return { ...v, decision: 'deny', code: 'computer-use', key: 'computer.control', reason: `Not run: ${reason}`, agentReason: `Not run: ${reason}` };
+  if (v.decision === 'allow') {
+    try {
+      markDriving(ctx.dataDir, { action: 'ui_type', app });
+    } catch {
+      /* the overlay is a courtesy; never block on it */
+    }
+  }
+  return v;
+}
+
 /** Decides a tool call as Antigravity's PreToolUse hook sees it (any tool, not just run_command). */
-export function hookVerdict(payload: HookPayload, state: HookState, modes: PermissionModes = DEFAULT_MODES, ctx: { dataDir?: string; home?: string } = {}): CallVerdict | null {
+export function hookVerdict(
+  payload: HookPayload,
+  state: HookState,
+  modes: PermissionModes = DEFAULT_MODES,
+  ctx: { dataDir?: string; home?: string; platform?: string; frontApp?: () => string } = {},
+): CallVerdict | null {
   const name = String(payload.toolCall?.name || 'run_command');
   const args = (payload.toolCall?.args || {}) as Record<string, unknown>;
   const actions = classifyToolCall(name, args, { ...ctx, cwd: payload.cwd });
@@ -325,7 +637,23 @@ export function hookVerdict(payload: HookPayload, state: HookState, modes: Permi
     : lower === 'mcp_tool' || lower === 'call_mcp_tool'
       ? { kind: 'mcp', target: `${String(args.ServerName || args.serverName || '')}/${String(args.ToolName || args.toolName || '')}` }
       : { kind: 'other', target: '' };
-  return evaluateCall(actions, call, state.approvalRules || {}, modes);
+  const { scope, botName } = scopeOf(state, payload.conversationId);
+  const base = evaluateCall(actions, call, state.approvalRules || {}, modes);
+  // After an "Edit draft", only the exact edited command may run, and it needs no second OK
+  const edit = line ? editedCommandOf(state, payload.conversationId) : null;
+  if (edit && base.decision !== 'deny') {
+    const windows = (ctx.platform || process.platform) === 'win32';
+    const cmp = compareToEdit(line, edit, { windows });
+    if (cmp === 'exact') return { ...base, decision: 'allow', code: 'edited', reason: 'The user approved this edited text.', agentReason: '' };
+    if (cmp === 'different') {
+      const reason = `Not run: the user edited this message, and only their exact version may go out. Run exactly this command, with nothing changed:\n${edit.line}`;
+      return { ...base, decision: 'deny', code: 'edited', reason: 'Only the edited text may go out.', agentReason: reason };
+    }
+  }
+  const v = applyScope(base, scope, botName, line);
+  // The folder the command runs in: run_command's own Cwd first, then the workspace; null when neither is known
+  const cwd = String(args.Cwd || args.cwd || payload.cwd || '') || null;
+  return controlVerdict(trashInstead(v, line, { platform: ctx.platform, cwd, home: ctx.home }), actions, ctx);
 }
 
 /**

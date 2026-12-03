@@ -21,10 +21,12 @@ import { NimbusStore } from '../backend/store.ts';
 import { McpHub } from '../backend/mcp-hub.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
-import { detectAntigravityProStatus, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
+import { detectAntigravityProStatus, discoverAntigravityCustomizations, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
+import { addBotFromTemplate } from '../backend/bot-library.ts';
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
+import { parseSchedule } from '../shared/schedule.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { backgroundRunnerStatus, setBackgroundRunner } from '../backend/background-runner.ts';
@@ -32,6 +34,7 @@ import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/
 import { getDataDir } from '../backend/store.ts';
 import type { SettingsPatch } from '../backend/store.ts';
 import { createCloudTrayPngBuffer } from './tray-icon.ts';
+import { startDrivingOverlay } from './driving-overlay.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy } from '../mcp-server/permissions.mjs';
 
@@ -67,8 +70,7 @@ interface PromoteSkillPayload {
   name: string;
   title?: string;
   projectId?: string;
-  intervalMinutes?: number;
-  dailyAt?: string;
+  schedule: unknown;
 }
 
 /** Persisted flags this file writes that store.ts's Settings type does not declare (yet). */
@@ -525,13 +527,13 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('nimbus:routines:create', (_e: IpcMainInvokeEvent, payload: any) => {
-    const r = routines.create(payload);
+    const r = routines.create({ ...payload, schedule: parseSchedule(payload?.schedule ?? { kind: 'manual' }) });
     broadcast('nimbus:state:updated', store.getState());
     return r;
   });
 
   ipcMain.handle('nimbus:routines:update', (_e: IpcMainInvokeEvent, { id, patch }: { id: string; patch: any }) => {
-    const r = routines.update(id, patch);
+    const r = routines.update(id, patch?.schedule === undefined ? patch : { ...patch, schedule: parseSchedule(patch.schedule) });
     broadcast('nimbus:state:updated', store.getState());
     return r;
   });
@@ -568,15 +570,15 @@ function registerIpc(): void {
       return { ok: false, error: (err as Error).message };
     }
   });
-  ipcMain.handle('nimbus:skills:promote', (_e: IpcMainInvokeEvent, { name, title, projectId, intervalMinutes = 0, dailyAt = '' }: PromoteSkillPayload) => {
+  ipcMain.handle('nimbus:skills:promote', (_e: IpcMainInvokeEvent, { name, title, projectId, schedule: raw }: PromoteSkillPayload) => {
+    const schedule = parseSchedule(raw);
     const r = routines.create({
       name: title || name.replace(/^nimbus-/, '').replace(/-/g, ' '),
       prompt: routinePromptForSkill(name),
       projectId,
-      intervalMinutes,
-      dailyAt,
+      schedule,
       skill: name,
-      enabled: Boolean(intervalMinutes || dailyAt),
+      enabled: schedule.kind !== 'manual',
     });
     broadcast('nimbus:state:updated', store.getState());
     return r;
@@ -703,6 +705,13 @@ function registerIpc(): void {
     const res = store.createProject(payload);
     broadcast('nimbus:state:updated', store.getState());
     return res;
+  });
+
+  ipcMain.handle('nimbus:library:add', async (_e: IpcMainInvokeEvent, { templateId }: { templateId: string }) => {
+    const integrations = await discoverAntigravityCustomizations().catch(() => []);
+    const added = addBotFromTemplate(templateId, { store, routines, integrations });
+    broadcast('nimbus:state:updated', store.getState());
+    return { project: added.project, thread: added.thread, routines: added.routines, firstRun: added.template.firstRun };
   });
 
   ipcMain.handle('nimbus:project:update', (_e: IpcMainInvokeEvent, { projectId, patch }: { projectId: string; patch: any }) => {
@@ -854,6 +863,8 @@ orchestrator.on('bot:notify', ({ threadId, title, body }: BotNotifyEvent) => {
   n.show();
 });
 
+let stopDrivingOverlay: (() => void) | null = null;
+
 app.whenReady().then(async () => {
   await store.load();
   registerIpc();
@@ -891,6 +902,16 @@ app.whenReady().then(async () => {
 
   // Always-on inbox: deliver Antigravity Bot results that land after a turn (subagents, schedules, slow jobs)
   orchestrator.agBot.startInbox();
+
+  // "Nimbus is driving" frame and the take-over key while the bot clicks or types
+  stopDrivingOverlay = startDrivingOverlay({
+    dataDir: getDataDir(),
+    cancelRun: () => orchestrator.cancelActiveRun(),
+    notify: (title, body) => {
+      if (Notification.isSupported()) new Notification({ title, body, silent: false }).show();
+    },
+    formatAccel: formatAccelLabel,
+  });
 });
 
 app.on('activate', () => {
@@ -899,6 +920,7 @@ app.on('activate', () => {
 
 app.on('before-quit', async () => {
   isQuitting = true;
+  stopDrivingOverlay?.();
   globalShortcut.unregisterAll();
   routines.stop();
   orchestrator.agBot.stopAll();

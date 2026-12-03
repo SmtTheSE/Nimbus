@@ -12,6 +12,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
+import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
+import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
+import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW } from './computer-use.mjs';
 
 const execFileAsync = promisify(execFile);
 const IS_MAC = process.platform === 'darwin';
@@ -76,8 +79,7 @@ const server = new McpServer({
  * a Never setting and the locked credential / control files, with the path resolved right before use.
  */
 const DATA_DIR = defaultDataDir();
-function permissionRefusal(toolName, args) {
-  const actions = classifyMcpCall('nimbus-os-control', toolName, args || {}, { dataDir: DATA_DIR });
+function permissionRefusal(toolName, args, actions) {
   if (!actions.length) return null;
   const policy = loadPolicy(DATA_DIR);
   const v = decide(actions, policy.modes);
@@ -87,12 +89,55 @@ function permissionRefusal(toolName, args) {
   return { content: [{ type: 'text', text: `Permission denied: ${v.agentReason}${note}` }], isError: true };
 }
 
-// Every tool registered below goes through the check: the handler is always the last argument
+/** The app that would receive clicks and keys right now ('' when it cannot be told). */
+async function frontAppName() {
+  try {
+    if (IS_MAC) {
+      const { stdout } = await execFileAsync('osascript', ['-e', 'tell application "System Events" to get name of first application process whose frontmost is true'], { timeout: 4000 });
+      return stdout.trim();
+    }
+    if (IS_WIN) {
+      const ps = `Add-Type -Namespace Nimbus -Name Fg -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(System.IntPtr h, out int p);'; $p = 0; [Nimbus.Fg]::GetWindowThreadProcessId([Nimbus.Fg]::GetForegroundWindow(), [ref]$p) | Out-Null; (Get-Process -Id $p).ProcessName`;
+      const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 6000 });
+      return stdout.trim();
+    }
+  } catch {
+    /* unknown front app: the take-over check still applies */
+  }
+  return '';
+}
+
+/** Tools that drive the computer: gated by take-over and sensitive apps, and shown as "driving". */
+/**
+ * Take-over and password-app checks for anything that clicks, types or moves windows: the control
+ * tools, and any other tool whose call is classified computer.control (an automation script that
+ * sends keystrokes, osascript through os_shell_exec).
+ */
+async function controlGuard(name, args, actions) {
+  if (!actions.some((a) => a.key === 'computer.control')) return null;
+  const app = await frontAppName();
+  const reason = controlRefusal(DATA_DIR, app);
+  if (reason) {
+    audit(DATA_DIR, { source: 'mcp-server', tool: name, decision: 'deny', code: 'computer-use', key: 'computer.control', target: app || 'screen' });
+    return { content: [{ type: 'text', text: `Not done: ${reason}` }], isError: true };
+  }
+  try {
+    markDriving(DATA_DIR, { action: name === 'os_pointer' ? String(args?.action || 'pointer') : name.replace('os_', ''), app });
+  } catch {
+    /* the overlay is a courtesy; never block the action on it */
+  }
+  return null;
+}
+
+// Every tool registered below goes through the checks: the handler is always the last argument
 const registerTool = server.tool.bind(server);
 server.tool = (name, ...rest) => {
   const handler = rest.pop();
   if (typeof handler !== 'function') throw new Error(`tool ${name} has no handler`);
-  return registerTool(name, ...rest, async (args, extra) => permissionRefusal(name, args) ?? handler(args, extra));
+  return registerTool(name, ...rest, async (args, extra) => {
+    const actions = classifyMcpCall('nimbus-os-control', name, args || {}, { dataDir: DATA_DIR });
+    return permissionRefusal(name, args, actions) ?? (await controlGuard(name, args, actions)) ?? handler(args, extra);
+  });
 };
 
 let cachedOsVersion = null;
@@ -540,7 +585,7 @@ server.tool(
       }
 
       const stat = await fs.stat(filePath);
-      const result = { status: 'captured', filePath, bytes: stat.size };
+      const result = { status: 'captured', filePath, bytes: stat.size, note: 'To click something in this image, pass its x, y in these pixels to os_pointer.' };
       if (includeBase64 && stat.size < 8 * 1024 * 1024) {
         const buf = await fs.readFile(filePath);
         result.dataUrl = `data:image/png;base64,${buf.toString('base64')}`;
@@ -591,7 +636,12 @@ server.tool(
       } else if (IS_WIN) {
         await runPowerShell(`Set-Clipboard -Value '${escapePS(text)}'`);
       }
-      return okText({ status: 'copied', length: text.length });
+      const readBack = IS_MAC ? async () => (await runExec('pbpaste')).stdout : IS_WIN ? async () => (await runPowerShell('Get-Clipboard -Raw')).stdout : null;
+      if (readBack) {
+        const check = await verifyClipboard(text, readBack);
+        if (!check.ok) return { content: [{ type: 'text', text: `Copy NOT verified: ${check.reason}. Do not report it as copied.` }], isError: true };
+      }
+      return okText({ status: 'copied', verified: Boolean(readBack), length: text.length });
     } catch (e) {
       return errText(e);
     }
@@ -957,7 +1007,9 @@ server.tool(
       const target = expandPath(filePath);
       await fs.mkdir(path.dirname(target), { recursive: true });
       await fs.writeFile(target, content, 'utf8');
-      return okText({ status: 'written', filePath: target, bytes: Buffer.byteLength(content, 'utf8') });
+      const check = verifyFileContent(target, content);
+      if (!check.ok) return { content: [{ type: 'text', text: `Write NOT verified: ${check.reason}. Do not report this file as saved.` }], isError: true };
+      return okText({ status: 'written', verified: true, filePath: target, bytes: check.bytes });
     } catch (e) {
       return errText(e);
     }
@@ -1099,6 +1151,48 @@ server.tool(
   }
 );
 
+// os_pointer (guarded): clicks and scrolls for apps with no API
+server.tool(
+  'os_pointer',
+  'Move, click, double-click, right-click, drag or scroll the mouse. Take an os_screenshot first and pass x, y in that screenshot\'s pixels (space "screenshot", the default); they are converted to screen points. Refused while the user has taken over, and never in password managers.',
+  {
+    action: z.enum(['move', 'click', 'double_click', 'right_click', 'drag', 'scroll']),
+    x: z.number().describe('X of the target, in screenshot pixels unless space is "points"'),
+    y: z.number().describe('Y of the target'),
+    toX: z.number().optional().describe('Drag end X'),
+    toY: z.number().optional().describe('Drag end Y'),
+    dx: z.number().optional().describe('Scroll lines right (negative: left)'),
+    dy: z.number().optional().describe('Scroll lines down (negative: up)'),
+    space: z.enum(['screenshot', 'points']).default('screenshot'),
+  },
+  async (args) => {
+    try {
+      if (args.action === 'drag' && (args.toX === undefined || args.toY === undefined)) return errText(new Error('A drag needs toX and toY.'));
+      if (IS_MAC) {
+        const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', macPointerScript(args)], { timeout: 10000 });
+        return okText({ status: 'done', action: args.action, at: JSON.parse(stdout.trim() || '{}') });
+      }
+      if (IS_WIN) {
+        await runPowerShell(winPointerScript(args));
+        return okText({ status: 'done', action: args.action, at: { x: args.x, y: args.y } });
+      }
+      return errText(new Error(`Pointer control is not supported on ${process.platform}`));
+    } catch (e) {
+      const msg = String(e?.message || e);
+      const sensitive = msg.indexOf(SENSITIVE_WINDOW);
+      if (sensitive >= 0) {
+        const app = msg.slice(sensitive + SENSITIVE_WINDOW.length).split(/[\r\n"]/)[0].trim();
+        audit(DATA_DIR, { source: 'mcp-server', tool: 'os_pointer', decision: 'deny', code: 'computer-use', key: 'computer.control', target: app });
+        return { content: [{ type: 'text', text: `Not done: ${controlRefusal(DATA_DIR, app) || `${app} holds passwords, so Nimbus never clicks in it.`}` }], isError: true };
+      }
+      if (/not allowed|assistive|accessibility|1002|-25211/i.test(msg)) {
+        return errText(new Error('macOS blocked the click: give Nimbus Accessibility access in System Settings > Privacy & Security > Accessibility.'));
+      }
+      return errText(e);
+    }
+  }
+);
+
 // 24. os_shell_exec (guarded)
 server.tool(
   'os_shell_exec',
@@ -1111,6 +1205,17 @@ server.tool(
   async ({ command, cwd, timeoutMs }) => {
     try {
       const workDir = expandPath(cwd || '~');
+      // Nothing is deleted for good: plain deletes go to the Trash, permanent-only ones are refused
+      const del = planShellDelete(command, { cwd: workDir });
+      if (del.kind === 'refuse') {
+        audit(DATA_DIR, { source: 'mcp-server', tool: 'os_shell_exec', decision: 'deny', code: 'safe-delete', target: command.slice(0, 200) });
+        return { content: [{ type: 'text', text: `Not run: ${del.reason}` }], isError: true };
+      }
+      if (del.kind === 'trash') {
+        const r = runTrashPlan(del);
+        audit(DATA_DIR, { source: 'mcp-server', tool: 'os_shell_exec', decision: 'allow', code: 'safe-delete', target: del.paths.join(' ').slice(0, 200) });
+        return okText({ status: r.failed.length ? 'partial' : 'ok', note: 'Moved to the Trash instead of deleting for good.', trashed: r.moved, failed: r.failed });
+      }
       const res = IS_WIN
         ? await runPowerShell(command, { cwd: workDir, timeout: timeoutMs })
         : await runExec('/bin/zsh', ['-lc', command], { cwd: workDir, timeout: timeoutMs });

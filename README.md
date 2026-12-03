@@ -43,7 +43,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Human persona contract (first person, verdict-first, no tool narration, asks before irreversible actions) |
 | Done | "Work landed" follow-ups: background work keeps being watched, then posted to the thread with a notification that respects your presence |
 | Done | Plan-token meter per reply and per day |
-| Done | Routines on an interval or daily at a set time; local HTTP + SSE gateway; `agbot` terminal client |
+| Done | Routines on an interval, daily, on weekdays or set days of the week at a set time, or when a file lands in a watched folder; local HTTP + SSE gateway; `agbot` terminal client |
 | Done | Clear errors (quota, signed out, overloaded, network) with one automatic retry for temporary failures |
 | Done | Questions the bot needs answered come back as normal chat messages; your next message answers them |
 | Done | Always-on inbox: results from subagents, background tasks, scheduled wake-ups and slow turns are delivered, and non-news stays silent |
@@ -58,13 +58,53 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
 | Done | Background runner: `nimbus-runner` keeps routines and the inbox going when Nimbus is quit (opt-in macOS login agent, one host at a time via a lock); catches up after sleep |
 | Done | Device permissions: Files, Shell, Mail, Messages and Computer use, each split into look / act and set to Always, Ask or Never; enforced by the Antigravity hook (every tool), the OS MCP server at run time and the Nimbus hub; credential stores and Nimbus's own settings are locked; every refusal says what was blocked, why, and where to change it |
-| Next | Verify writes in code, not just in the prompt: check that files, events and messages really exist afterwards |
-| Next | Messaging channels (Mail, Messages): read freely, send only with explicit opt-in |
-| Next | Computer use (click / type / screenshot) through an on-demand helper, with password managers and other sensitive apps blocked |
-| Later | Voice: a fast real-time talker in front, the bot working behind it, and results relayed as they land |
-| Later | Multiple bots with hand-off between them and a chief-of-staff bot, plus triggers from webhooks, email and apps |
-| Later | A bot that reviews the other bots' transcripts and suggests new skills, splits overloaded bots and trims costly routines |
-| Later | Menu-bar avatar with a working state, and a global hotkey that can pick a window or element as context |
+| Done | Downloadable installers (macOS dmg / zip for Apple Silicon and Intel, Windows setup.exe) built and attached to a GitHub Release on every `v*` tag; the installed app needs no Node |
+| Done | Bots you can see: each bot wears the mascot in its own colour, with a status (working / idle / waiting for you) built from its threads, in the Studio rail and a bot switcher on the floating bot; clicking a waiting bot opens the thread that needs you |
+| Done | Bot library: Inbox, Research, Meetings, Desktop, Docs and Files, each with role instructions, a scope (what its job covers; the hook asks before anything else), the integrations it needs, and routines that start switched off; an eval runs every template's first-run calls through the real hook verdict |
+| Done | Edit draft on approval cards: the original is denied and never runs. For a shell command (Gmail, Calendar and other CLIs) Nimbus puts your text in itself and builds the exact command; the hook lets only that command through, without asking again, and refuses any other send of that kind (a signature or rewording added by the bot never goes out). For other tools the bot re-issues the action and the new card says whether it carries your edit |
+| Done | Safe deletes: a bot's `rm`, `rmdir`, `unlink` or PowerShell `Remove-Item` / `del` run through `os_shell_exec` moves files to the Trash (macOS Trash, Windows Recycle Bin) and says so; `shred`, `srm`, `find -delete`, patterns, chained commands and over-broad targets like `~` are refused with a reason |
+| Done | Verified writes: `os_fs_write` and `os_clipboard_write` read the result back and return an error ("Write NOT verified") on a mismatch; a reply that says a file was saved, or whose write tool call left no matching file, gets a plain "Not verified" warning. Checked: files, calendar events, Gmail, Messages and Apple Mail (see below) |
+| Done | Computer use: `os_pointer` clicks, double-clicks, right-clicks, drags and scrolls at the pixels the bot saw in `os_screenshot` (macOS CoreGraphics, Windows user32; needs Accessibility permission on macOS); while the bot drives, a click-through frame and a "Nimbus is clicking in X" label show on screen, and ⌘⇧. (or Ctrl+Alt+Space) takes over: the running turn stops and every later click, type or window move is refused until you message the bot again; password managers, Keychain Access and the system password prompt are never clicked or typed into: every click checks the app that owns the window under the pointer, and the same take-over and password-app checks apply to automation scripts and to `osascript` keystrokes through any shell |
+| Done | Deletes through Antigravity's own shell tool: the hook stops the `rm` / `Remove-Item` (also `/bin/rm`, `"rm"`, `\rm`) and gives the bot the exact command that moves the same files to the Trash instead (Finder on macOS, Recycle Bin on Windows, `gio trash` on Linux), resolved in the folder the command runs in; a delete inside `bash -c`, `cmd /c`, `powershell -c` or behind `sudo` / `env` is refused; Finder deletes in AppleScript count as file changes in device permissions |
+| Done | Sends and events are read back: after the turn, Nimbus looks each one up where it should now be, with the same program and account the bot used. Calendar events with `gcalendar readonly get` (exists, not cancelled, title matches); Gmail with `gmail readonly get` (exists, in Sent and not Drafts, subject matches); Messages in the Messages history (sent this turn with the same text, no delivery error; needs Full Disk Access); Apple Mail in the Sent mailbox (same subject, sent this turn). Anything that fails, has no id, cannot be found or never ran is marked "Not confirmed" in the reply, and a send Nimbus has no way to look up (Outlook, a non-Google tool) says it could not be checked rather than passing. Work that finishes later in the background is checked the same way. Read-back only runs Antigravity's own `gmail` / `gcalendar` and carries over only its account setting |
+
+**Landing page promises vs. today**
+
+The [landing page](https://smtthese.github.io/Nimbus/) describes the product we are building. This table keeps it honest: every promise, whether the code does it today, and which phase below closes the gap.
+
+| Landing page promise | Today | Phase |
+| --- | --- | --- |
+| Runs on your Google AI plan through Antigravity, no API keys | Done | |
+| One thread per conversation, memory per bot, routines, approvals, model routing | Done | |
+| Floating bot summoned with ⌘I / Ctrl+I from any app | Done | |
+| Device permissions (Always / Ask / Never), locked secrets, audit log | Done | |
+| Several named bots (Inbox, Docs, Files, Desktop, Research), each with its own mascot colour, thread list and memory | Done | |
+| Bot library: start from Inbox Manager, Research Analyst, Meeting Prep, Desktop Pilot | Done | |
+| Approval card with "Send" and "Edit draft" | Done | |
+| Bot status at a glance: working, idle, waiting for you | Done | |
+| Clicks, types and exports in apps with no API, with "you can take over" | Done: pointer clicks and scrolling, a "Nimbus is driving" overlay and a take-over key; not yet run end to end on a clean machine | 2 |
+| Nothing deleted for good without asking: old files go to the Trash | Done for `os_shell_exec` and Antigravity's own shell tool | |
+| Writes are checked: files, events and messages really exist afterwards | Done: files, clipboard, calendar events, Gmail, Messages and Apple Mail are read back after each turn | |
+| Routines every morning, every Friday, or when a file shows up | Partial: interval, daily, weekday, weekly and folder triggers work; no mail triggers yet | 3 |
+| Spots work before you ask (due dates, unanswered threads, renewals) and offers to handle it | Missing: routines run only what you scheduled | 3 |
+| Bots pass work along (@Inbox Bot) and every handoff shows in the thread | Missing | 4 |
+| Remembers how you like it, across every thread | Partial: per-bot memory; no shared "about me" memory across bots | 4 |
+| Gmail, Docs, Sheets, Calendar and Drive from day one | Depends on Antigravity's Workspace tools; not verified end to end | 5 |
+| Drop a file on the bot | Partial: Studio accepts dropped files; the floating bot does not | 5 |
+| Voice (mic in the composer) | Partial: spoken replies (`os_speak`); no dictation | 5 |
+
+**Plan**
+
+| Phase | Work | Done when |
+| --- | --- | --- |
+| 2. Prove computer use end to end | Run the Numbers to PDF example on a clean Mac and on Windows, and run the read-backs against a signed-in Google account | The example works with the overlay up and the take-over key stops it; a real sent mail and a real event read back clean |
+| 3. Mail triggers | Run a routine when a matching email arrives | A matching test email starts the routine once, and nothing else does |
+| 3. Initiative | A quiet daily scan of mail, calendar and files for due dates, unanswered threads and renewals; each finding becomes an offer card ("Want me to…?") and nothing runs without a yes | Offers are deduplicated, rate-limited, can be muted per bot, and stay silent when there is nothing new |
+| 4. Hand-offs | @mention another bot in a thread; the receiving bot works in its own thread and replies back; handoffs show in both threads, with loop and depth limits | Files Bot to Inbox Bot handoff runs in a scenario test; a cycle between two bots is stopped |
+| 4. Shared memory | An "about me" memory read by every bot, alongside each bot's own memory; "remember" from any thread can write to either | A preference set in one bot is used by another in the next conversation |
+| 5. Channels and reach | Mail and Messages: read freely, send only with explicit opt-in; verified Google Workspace coverage through Antigravity; drop files on the floating bot; dictation in the composer | Each landing page example in "Real requests" runs end to end |
+| 5. Distribution | Apple notarization and Windows code signing, auto-update from GitHub Releases | First launch needs no right-click or SmartScreen bypass; installed apps update themselves |
+| Later | A bot that reviews the other bots' transcripts and suggests skills, splits overloaded bots and trims costly routines; a real-time voice front end | |
 
 ---
 

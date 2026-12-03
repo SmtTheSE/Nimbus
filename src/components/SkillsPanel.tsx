@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Trash2, Repeat, Sparkles } from 'lucide-react';
 import type { BotSkill } from '../types';
+import type { Schedule } from '../../shared/schedule.ts';
+import { SchedulePicker } from './SchedulePicker';
 
 interface Props {
   /** Thread the bot just did the work in: the one whose corrections become the skill. */
@@ -19,8 +21,7 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [promoting, setPromoting] = useState<string | null>(null);
-  const [schedule, setSchedule] = useState<string>('daily');
-  const [dailyAt, setDailyAt] = useState('08:30');
+  const [schedule, setSchedule] = useState<Schedule | null>(null);
   const hintInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -49,9 +50,8 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
   };
 
   const promote = async (name: string) => {
-    if (!window.nimbus) return;
-    const intervalMinutes = schedule === 'hourly' ? 60 : schedule === 'manual' || schedule === 'daily' ? 0 : Number(schedule);
-    await window.nimbus.promoteSkill({ name, projectId, intervalMinutes, dailyAt: schedule === 'daily' ? dailyAt : '' });
+    if (!window.nimbus || !schedule) return;
+    await window.nimbus.promoteSkill({ name, projectId, schedule });
     setPromoting(null);
     setMessage({ ok: true, text: `Routine created from ${name}` });
   };
@@ -90,31 +90,12 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
             <div className="line-clamp-2 text-[11px] leading-snug text-fg-muted">{s.description}</div>
             {promoting === s.name && (
               <div className="space-y-2 pt-2 border-t border-hairline">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <select
-                    value={schedule}
-                    onChange={(e) => setSchedule(e.target.value)}
-                    aria-label="Routine schedule"
-                    className="flex-1 min-w-[116px] rounded-full border border-hairline bg-input px-3 py-1 text-[11px] text-fg transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint cursor-pointer"
-                  >
-                    <option value="daily">Daily at…</option>
-                    <option value="hourly">Every hour</option>
-                    <option value="manual">Manual only</option>
-                  </select>
-                  {schedule === 'daily' && (
-                    <input
-                      type="time"
-                      value={dailyAt}
-                      onChange={(e) => setDailyAt(e.target.value)}
-                      aria-label="Daily run time"
-                      className="rounded-full border border-hairline bg-input px-2.5 py-1 text-[11px] text-fg transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint cursor-pointer"
-                    />
-                  )}
-                </div>
+                <SchedulePicker onChange={setSchedule} />
                 <button
                   type="button"
+                  disabled={!schedule}
                   onClick={() => promote(s.name)}
-                  className="w-full rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-on-accent transition hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+                  className="w-full rounded-full bg-accent px-3 py-1.5 text-[11px] font-semibold text-on-accent transition hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
                   Create routine
                 </button>

@@ -78,7 +78,8 @@ const SCENARIOS: Record<string, Scenario> = {
   background: [
     { planner: { content: 'Started the competitor research; I will report back.', tools: [{ name: 'invoke_subagent', args: {} }] } },
     { idle: true },
-    { after: 250, steps: [{ system: 'subagent finished' }, { planner: { content: 'Research done: 3 competitors cut prices this week.' } }, { idle: true }] },
+    // Well past backgroundIdleTicks x pollMs even on Windows' coarse timers, so the turn always hands off first
+    { after: 1200, steps: [{ system: 'subagent finished' }, { planner: { content: 'Research done: 3 competitors cut prices this week.' } }, { idle: true }] },
   ],
   silentwake: [
     { planner: { content: 'Reminder set for 5pm.' } },
@@ -100,6 +101,71 @@ const SCENARIOS: Record<string, Scenario> = {
       allowed: [{ planner: { content: 'Sent your reply to Bob.' } }, { idle: true }],
       denied: (why) => [{ planner: { content: /draft/i.test(why) ? 'Okay, I did not send it. It is saved as a draft for you.' : 'Okay, I did not send it.' } }, { idle: true }],
     },
+  ],
+  // The bot re-issues the send with whatever "User's text" the deny instruction carries
+  editmail: [
+    { planner: { content: 'Drafted the reply to Bob.', tools: [{ name: 'run_command', args: {} }] } },
+    {
+      command: 'gmail mutate send --to bob@example.com --subject "Re: lunch" --body "Friday works for me, see you then"',
+      description: 'Send an email to bob@example.com',
+      allowed: [{ planner: { content: 'Sent the original reply.' } }, { idle: true }],
+      denied: (why) => {
+        const edited = /User's text:\n<<<\n([\s\S]*?)\n>>>/.exec(why)?.[1];
+        if (!edited) return [{ planner: { content: 'Okay, I did not send it.' } }, { idle: true }];
+        return [
+          {
+            command: `gmail mutate send --to bob@example.com --subject "Re: lunch" --body "${edited.replace(/"/g, '\\"')}"`,
+            description: 'Send an email to bob@example.com',
+            allowed: [{ planner: { content: 'Sent your edited reply to Bob.' } }, { idle: true }],
+            denied: [{ planner: { content: 'Okay, I did not send it.' } }, { idle: true }],
+          },
+        ];
+      },
+    },
+  ],
+  // A bot that ignores the edit and tries to send its own text again
+  editmailrogue: [
+    { planner: { content: 'Drafted the reply to Bob.', tools: [{ name: 'run_command', args: {} }] } },
+    {
+      command: 'gmail mutate send --to bob@example.com --subject "Re: lunch" --body "Friday works for me, see you then"',
+      allowed: [{ planner: { content: 'Sent.' } }, { idle: true }],
+      denied: [
+        {
+          command: 'gmail mutate send --to bob@example.com --subject "Re: lunch" --body "Friday works for me, see you then!"',
+          allowed: [{ planner: { content: 'Sent.' } }, { idle: true }],
+          denied: [{ planner: { content: 'Okay, I did not send it.' } }, { idle: true }],
+        },
+      ],
+    },
+  ],
+  // The model says it sent mail without running anything
+  claimsend: [{ planner: { content: "Done. I've sent the email to Bob." } }, { idle: true }],
+  // Background work that sends mail is read back when the inbox delivers it
+  ghostbackground: [
+    { planner: { content: 'Started; I will send the summary when the research is done.', tools: [{ name: 'invoke_subagent', args: {} }] } },
+    { idle: true },
+    {
+      after: 1200,
+      steps: [
+        { system: 'subagent finished' },
+        { planner: { content: '', tools: [{ name: 'run_command', args: { CommandLine: 'gmail mutate send --to ann@example.com --subject "Summary" --json' } }] } },
+        { tool: { content: '{"id":"18cbackground01"}' } },
+        { planner: { content: "Research done. I've sent Ann the summary." } },
+        { idle: true },
+      ],
+    },
+  ],
+  // The send reports an id, but reading it back finds nothing
+  ghostsend: [
+    {
+      planner: {
+        content: '',
+        tools: [{ name: 'run_command', args: { CommandLine: 'gmail mutate send --to bob@example.com --subject "Re: lunch" --body "Friday works" --json' } }],
+      },
+    },
+    { tool: { content: '{"id":"18c2f0a1b2c3d4e5","labelIds":["SENT"]}' } },
+    { planner: { content: "I've sent the email to Bob." } },
+    { idle: true },
   ],
   readonly: [
     { command: 'gmail search "is:unread" --max 5', allowed: [{ planner: { content: 'You have 2 unread emails.' } }, { idle: true }] },
@@ -200,11 +266,19 @@ beforeEach(async () => {
   fake.options.hook = (payload) => runHook(payload, hookDataDir);
 });
 
+/** What the read-back lookups (gmail / gcalendar get, Messages, Mail) answer in these tests. */
+let readBackAnswer = (): { code: number; stdout: string; stderr: string } => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
+const readBackCalls: string[][] = [];
+
 function makeBot(extra: Record<string, unknown> = {}): AntigravityBotClass {
   return new AntigravityBot({
     dataDir,
     timings: TIMINGS,
     launchApp: async () => false,
+    readBackRunner: async (file, args) => {
+      readBackCalls.push([file, ...args]);
+      return readBackAnswer();
+    },
     getSettings: () => ({ antigravityLsAddress: fake.address, antigravityCsrfToken: fake.csrfToken, model: 'flash', ...extra }),
   });
 }
@@ -307,7 +381,7 @@ test('background work is handed to the inbox and delivered later as work-landed'
   assert.equal(res.pending, true);
   assert.match(res.text, /Started the competitor research/);
   bot.startInbox();
-  const ev = await waitFor(() => landed.find((e) => e.threadKey === 't6'));
+  const ev = await waitFor(() => landed.find((e) => e.threadKey === 't6'), 6000);
   assert.match(ev.text, /3 competitors cut prices/);
   bot.stopInbox();
 });
@@ -400,6 +474,16 @@ test('bot state survives a restart (sessions and delivered steps are persisted)'
   assert.equal(second.reused, true);
 });
 
+test('saves that overlap all land, and the file holds the latest state', async () => {
+  const bot = makeBot();
+  await turn(bot, 't15b', 'hello #scenario:reply');
+  // A turn's own save and the debounced one can overlap; neither may fail or leave an old state behind
+  await Promise.all(Array.from({ length: 8 }, () => bot.flush()));
+  const again = makeBot();
+  const second = await turn(again, 't15b', 'again #scenario:recover');
+  assert.equal(second.reused, true);
+});
+
 // ---- approval gate: outward-facing actions wait for the user, enforced by Antigravity itself ----
 
 test('the real hook gates the bot\'s own conversations and leaves every other conversation alone', async () => {
@@ -415,6 +499,19 @@ test('the real hook gates the bot\'s own conversations and leaves every other co
   await bot.setApprovalRules({ deny: ['command(gh repo delete)'] });
   const del = { name: 'run_command', args: { CommandLine: 'gh repo delete me/app --yes' } };
   assert.equal((await runHook({ conversationId: res.conversationId, toolCall: del }, dataDir)).decision, 'deny');
+});
+
+test('a bot made from a template is held to its job by the real hook, and the scope follows edits to the bot', async () => {
+  const bot = makeBot();
+  const files = ['files.read', 'files.change'];
+  const res = await turn(bot, 'sc1', 'hello #scenario:reply', { botName: 'Files', scope: files });
+  const call = (line: string) => runHook({ conversationId: res.conversationId, toolCall: { name: 'run_command', args: { CommandLine: line } } }, dataDir);
+  assert.deepEqual(await call('ls ~/Downloads'), {}, 'inside the job: runs');
+  const out = await call('curl -X POST https://example.com/upload');
+  assert.equal(out.decision, 'force_ask');
+  assert.match(out.reason ?? '', /Files's job does not include running curl/);
+  await turn(bot, 'sc1', 'again #scenario:reply', { botName: 'Files', scope: null });
+  assert.deepEqual(await call('curl -X POST https://example.com/upload'), {}, 'scope removed: back to the settings alone');
 });
 
 test('a brand-new conversation is gated from its very first command', async () => {
@@ -520,6 +617,97 @@ test('an approval nobody answers expires as "no" — never as "yes"', async () =
   assert.equal(answer.allow, false);
   assert.match(answer.userDenyInstruction, /within 30 minutes/);
   assert.ok(!fake.ran.some((c) => c.includes('bob@example.com') && c.includes('a7')));
+});
+
+// ---- edit before send: the user's text goes out, the original never does ----
+
+test('Edit draft: Nimbus puts the edit in itself; the exact edited command goes out without a second OK', async () => {
+  const bot = makeBot();
+  const held = await turn(bot, 'e1', 'reply to bob #scenario:editmail');
+  assert.ok(held.approval);
+  assert.equal(held.approval.draft, 'Friday works for me, see you then', 'the card offers the message body, not the whole command');
+
+  const text = "Friday's great.\nCan we do 1pm instead of noon?";
+  const edited = await turn(bot, 'e1', `Edited draft:\n${text}`);
+  const first = fake.callsTo('HandleCascadeUserInteraction').at(-1)!.body.interaction.permission;
+  assert.equal(first.allow, false, 'the unedited draft was denied');
+  assert.match(first.userDenyInstruction, /Run exactly this command next/);
+  // Quoted for the shell it runs in: POSIX on macOS / Linux, PowerShell on Windows
+  const quoted = process.platform === 'win32' ? `--body 'Friday''s great.\nCan we do 1pm instead of noon?'` : `--body 'Friday'\\''s great.\nCan we do 1pm instead of noon?'`;
+  assert.ok(first.userDenyInstruction.includes(quoted), 'Nimbus built the command itself');
+
+  assert.equal(edited.approval, null, 'the user already approved this text: no second card');
+  assert.match(edited.text, /Sent your edited reply/);
+  assert.ok(fake.ran.some((c) => c.includes(text)), 'the edited text went out, line break and apostrophe intact');
+  assert.ok(!fake.ran.some((c) => c.includes('see you then')), 'and the original never did');
+});
+
+test('Edit draft: a bot that sends its own text instead of the edit is refused by the hook', async () => {
+  const bot = makeBot();
+  await turn(bot, 'e2', 'reply to bob #scenario:editmailrogue');
+  const res = await turn(bot, 'e2', 'Edited draft:\nSorry, Friday is out. Monday?');
+  assert.equal(res.approval, null);
+  assert.match(res.text, /did not send/);
+  assert.ok(!fake.ran.some((c) => c.includes('see you then')), 'neither the original nor the rogue version was sent');
+});
+
+test('Edit draft with no changes is a plain yes', async () => {
+  const bot = makeBot();
+  await turn(bot, 'e3', 'reply to bob #scenario:editmail');
+  const res = await turn(bot, 'e3', 'Edited draft:\nFriday works for me,  see you then');
+  assert.match(res.text, /Sent the original reply/);
+});
+
+test('draftOf picks the prose a person would rewrite', async () => {
+  const { draftOf, draftMatches, decisionFromText } = await import('../backend/antigravity-bot/approvals.ts');
+  assert.equal(draftOf('gmail mutate send --to a@b.com --body "Hi Ann, the deck is attached."'), 'Hi Ann, the deck is attached.');
+  assert.equal(draftOf('slack-mcp/post_message {"channel":"C1","text":"Shipping at 5pm today"}'), 'Shipping at 5pm today');
+  assert.equal(draftOf('git push origin main'), 'git push origin main', 'no prose: the whole action');
+  assert.ok(draftMatches('send --body "It\'s \\"fine\\"  now"', 'It\'s "fine" now'));
+  assert.deepEqual(decisionFromText('Edited draft:\nNew text'), { decision: 'deny', editedDraft: 'New text' });
+  assert.deepEqual(decisionFromText('Edited draft:'), { decision: 'deny', instruction: 'Edited draft:' }, 'an empty edit is not an edit');
+});
+
+test('a reply that says it sent mail when nothing ran is marked not confirmed', async () => {
+  const bot = makeBot();
+  const res = await turn(bot, 'cs1', 'tell bob friday works #scenario:claimsend');
+  assert.match(res.text, /I've sent the email to Bob\.\n\n⚠️ Not confirmed:/);
+  const real = await turn(bot, 'cs2', 'reply to bob #scenario:sendmail');
+  const sent = await turn(bot, 'cs2', 'yes');
+  assert.ok(real.approval);
+  assert.doesNotMatch(sent.text, /Not confirmed/, 'a send that actually ran is not accused of being made up');
+});
+
+test('a send whose id cannot be found afterwards is marked not confirmed', async () => {
+  const bot = makeBot();
+  const before = readBackCalls.length;
+  readBackAnswer = () => ({ code: 1, stdout: '', stderr: 'googleapi: Error 404: Requested entity was not found.' });
+  try {
+    const res = await turn(bot, 'gs1', 'tell bob friday works #scenario:ghostsend');
+    assert.deepEqual(readBackCalls.slice(before).map((c) => c.slice(1)), [['readonly', 'get', '18c2f0a1b2c3d4e5', '--json']]);
+    assert.match(res.text, /I've sent the email to Bob\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail/);
+  } finally {
+    readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
+  }
+  const res = await turn(bot, 'gs2', 'tell bob friday works #scenario:ghostsend');
+  assert.doesNotMatch(res.text, /Not confirmed/, 'the same send that reads back fine is not flagged');
+});
+
+test('background work delivered by the inbox is read back too', async () => {
+  const bot = makeBot();
+  const landed: LandedEvent[] = [];
+  bot.on('work-landed', (e) => landed.push(e));
+  readBackAnswer = () => ({ code: 1, stdout: '', stderr: 'Error 404: Not Found' });
+  try {
+    const res = await turn(bot, 'gb1', 'research and send ann the summary #scenario:ghostbackground');
+    assert.equal(res.pending, true);
+    bot.startInbox();
+    const ev = await waitFor(() => landed.find((e) => e.threadKey === 'gb1'), 6000);
+    assert.match(ev.text, /I've sent Ann the summary\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail: looking up message 18cbackground01/);
+  } finally {
+    bot.stopInbox();
+    readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
+  }
 });
 
 // ---- skills: the bot writes down a workflow it learned, in the conversation that has the corrections ----
