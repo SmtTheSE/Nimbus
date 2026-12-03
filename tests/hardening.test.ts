@@ -53,8 +53,11 @@ const hook = (args: Record<string, unknown>, cwd: string | undefined, ctx: Recor
 test("the Trash command uses run_command's own Cwd, and refuses a relative path when no folder is known", () => {
   const v = hook({ CommandLine: 'rm notes.txt', Cwd: '/Users/me/proj' }, '/Users/me/other');
   assert.equal(v.code, 'trash');
-  assert.match(v.agentReason, /\/Users\/me\/proj\/notes\.txt/);
-  assert.doesNotMatch(v.agentReason, /other\/notes/);
+  // Paths resolve with the host's rules (the hook runs on the user's own machine), so build them the same way
+  const inProj = path.resolve('/Users/me/proj', 'notes.txt');
+  const inOther = path.resolve('/Users/me/other', 'notes.txt');
+  assert.ok(v.agentReason.includes(inProj) || v.agentReason.includes(inProj.replace(/\\/g, '\\\\')), v.agentReason);
+  assert.ok(!v.agentReason.includes(inOther) && !v.agentReason.includes(inOther.replace(/\\/g, '\\\\')), 'not the workspace folder');
   const unknown = hook({ CommandLine: 'rm notes.txt' }, undefined);
   assert.equal(unknown.decision, 'deny');
   assert.match(unknown.agentReason, /relative and the folder it runs in is unknown/);
