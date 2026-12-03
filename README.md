@@ -284,7 +284,7 @@ Studio's inspector has a **What the bot may do on this computer** panel. Each pe
 | Files | Read | Create, change or delete | Always / Always |
 | Shell | | Run commands | Always |
 | Mail | Read | Send or change | Always / Ask |
-| Messages | Read | Send | Ask / Ask |
+| Messages | Read | Send | Always / Ask |
 | Computer use | See screen and clipboard | Control mouse, keyboard and windows | Ask / Ask |
 
 - **Locked, whatever the settings:** SSH, cloud and package-registry keys, keychains, browser profiles and saved passwords, `.env` and key files. The bot can also never change Nimbus's own permission files, its hook in Antigravity or its launch agents. Paths are resolved through symlinks, and a path counts as locked if either its written form or its real target is locked.

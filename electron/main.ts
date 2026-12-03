@@ -13,6 +13,7 @@ import {
   powerMonitor,
   powerSaveBlocker,
   nativeTheme,
+  dialog,
 } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
@@ -40,7 +41,7 @@ import type { SettingsPatch } from '../backend/store.ts';
 import { createCloudTrayPngBuffer } from './tray-icon.ts';
 import { startDrivingOverlay } from './driving-overlay.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
-import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy } from '../mcp-server/permissions.mjs';
+import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
 
 type WindowMode = 'studio' | 'mascot';
 type SafetyMode = 'smart' | 'auto' | 'strict';
@@ -702,7 +703,24 @@ function registerIpc(): void {
       const current = loadPolicy(getDataDir());
       // A corrupt file is replaced only by a full, valid set of modes
       const base = current.source === 'locked' ? DEFAULT_MODES : current.modes;
-      savePolicy(getDataDir(), { ...base, ...(modes && typeof modes === 'object' ? (modes as Record<string, unknown>) : {}) });
+      const next = { ...base, ...(modes && typeof modes === 'object' ? (modes as Record<string, unknown>) : {}) };
+      // Sending for the user without asking is an explicit opt-in, confirmed here in the main process
+      const optIns = sendOptIns(current.source === 'locked' ? {} : current.modes, next);
+      if (optIns.length) {
+        const what = optIns.map((k) => (k === 'mail.send' ? 'send or change email' : 'send messages')).join(' and ');
+        const win = BrowserWindow.fromWebContents(_e.sender);
+        const opts = {
+          type: 'warning' as const,
+          buttons: ['Keep asking', 'Send without asking'],
+          defaultId: 0,
+          cancelId: 0,
+          message: `Let your bots ${what} without asking you first?`,
+          detail: 'They will send in your name with no approval card. You can switch back to Ask at any time.',
+        };
+        const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts);
+        if (response !== 1) return { ...permissionsView(), error: `Kept on Ask: your bots still ask before they ${what}.` };
+      }
+      savePolicy(getDataDir(), next);
       return permissionsView();
     } catch (err) {
       return { ...permissionsView(), error: (err as Error).message };

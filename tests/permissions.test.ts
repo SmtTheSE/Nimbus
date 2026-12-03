@@ -19,6 +19,7 @@ import {
   readAudit,
   DEFAULT_MODES,
   PERMISSION_KEYS,
+  sendOptIns,
 } from '../mcp-server/permissions.mjs';
 import type { PermissionModes } from '../mcp-server/permissions.mjs';
 import { hookDecision, matchRules, approvalVerdict, patternFor } from '../backend/antigravity-bot/approvals.ts';
@@ -193,6 +194,19 @@ test('precedence: locked > Never > never-rule > always-rule > ask-rule > Ask > o
   assert.equal(decide(secret, modes({ 'files.read': 'always' }), { rule: 'allow' }).code, 'locked:credentials', 'nothing unlocks credentials');
   assert.equal(decide(classifyCommand('git push', ctx), modes(), { builtinAsk: 'git push' }).code, 'builtin');
   assert.equal(decide(classifyCommand('git push', ctx), modes({ 'shell.run': 'never' }), { builtinAsk: 'git push' }).code, 'never');
+});
+
+test('reading mail and messages is free by default; sending asks, and switching a send to Always is an explicit opt-in', () => {
+  assert.equal(DEFAULT_MODES['mail.read'], 'always');
+  assert.equal(DEFAULT_MODES['messages.read'], 'always');
+  assert.equal(cmd('sqlite3 ~/Library/Messages/chat.db "select text from message"').decision, 'allow');
+  assert.equal(DEFAULT_MODES['mail.send'], 'ask');
+  assert.equal(DEFAULT_MODES['messages.send'], 'ask');
+  assert.deepEqual(sendOptIns(DEFAULT_MODES, { ...DEFAULT_MODES, 'mail.send': 'always' }), ['mail.send']);
+  assert.deepEqual(sendOptIns(DEFAULT_MODES, { ...DEFAULT_MODES, 'mail.send': 'always', 'messages.send': 'always' }), ['mail.send', 'messages.send']);
+  assert.deepEqual(sendOptIns({ ...DEFAULT_MODES, 'mail.send': 'always' }, { ...DEFAULT_MODES, 'mail.send': 'always' }), [], 'already opted in');
+  assert.deepEqual(sendOptIns(DEFAULT_MODES, { ...DEFAULT_MODES, 'files.change': 'never', 'mail.send': 'never' }), [], 'narrowing needs no confirmation');
+  assert.deepEqual(sendOptIns({}, { 'messages.send': 'always' }), ['messages.send'], 'a locked or missing policy still asks');
 });
 
 test('a Never refusal names the setting, the target and where to change it, and tells the bot not to work around it', () => {

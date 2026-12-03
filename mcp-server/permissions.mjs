@@ -85,13 +85,21 @@ export const DEFAULT_MODES = Object.freeze({
   'shell.run': 'always',
   'mail.read': 'always',
   'mail.send': 'ask',
-  'messages.read': 'ask',
+  'messages.read': 'always',
   'messages.send': 'ask',
   'computer.see': 'ask',
   'computer.control': 'ask',
 });
 
 export const PERMISSION_KEYS = Object.freeze(Object.keys(DEFAULT_MODES));
+
+/** Actions that speak for the user outside this computer. Switching one to Always is an explicit opt-in. */
+export const SEND_KEYS = Object.freeze(['mail.send', 'messages.send']);
+
+/** The send permissions that `next` would newly switch to Always (each needs the user's confirmation). */
+export function sendOptIns(current = {}, next = {}) {
+  return SEND_KEYS.filter((k) => next?.[k] === 'always' && current?.[k] !== 'always');
+}
 
 const actionInfo = (key) => {
   const [cat, act] = key.split('.');
