@@ -19,7 +19,8 @@ Checksums for every file are in `SHA256SUMS.txt`.
 
 ### What is in this release
 
-New in 1.2.0:
+New in 1.2.0, including the setup push that landed just before this one:
 
+- **Setup wizard.** Six steps: welcome, connect Antigravity, permissions (or the Windows check), pick a bot, floating-cloud tour, all set. Closing the window no longer marks setup finished. The connection check follows the live Antigravity service, a wait that runs long shows troubleshooting, and the first prompt runs on the bot you picked. `npm run dev` sets its env on Windows too.
 - **Talks like a person.** When you hand Nimbus a job it answers On it, Got it, Yes on it, or I'm in, then comes back with the result. No help-desk filler and no tool narration.
 - **Install buttons follow the latest release.** The landing page download links stay on `releases/latest`, and the version label is read from that release each time the page loads.
