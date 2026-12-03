@@ -521,6 +521,16 @@ export const StudioApp: React.FC = () => {
     composerRef.current?.focus();
   };
 
+  /** Starter prompt from setup, sent once the bot it was picked for is active (see effect below). */
+  const [pendingStarter, setPendingStarter] = useState<{ prompt: string; threadId: string } | null>(null);
+  useEffect(() => {
+    if (!pendingStarter || activeThread?.id !== pendingStarter.threadId) return;
+    const { prompt } = pendingStarter;
+    setPendingStarter(null);
+    void sendPrompt(prompt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingStarter, activeThread?.id]);
+
   const sendPrompt = async (customText?: string) => {
     const rawText = (customText ?? promptInput).trim();
     if ((!rawText && pendingFiles.length === 0) || isRunning || runningRef.current || modelBusy || !window.nimbus) return;
@@ -1460,9 +1470,16 @@ export const StudioApp: React.FC = () => {
           const res = await window.nimbus?.addBotFromTemplate(templateId);
           if (!res) return;
           showToast(`Added ${res.project.name}`);
+          return { projectId: res.project.id, threadId: res.thread.id };
         }}
-        onTryPrompt={(prompt) => {
-          void sendPrompt(prompt);
+        onTryPrompt={async (prompt, target) => {
+          if (!target || !window.nimbus) {
+            void sendPrompt(prompt);
+            return;
+          }
+          // Switch to the bot picked in setup, then send once its thread is the active one.
+          setState(await window.nimbus.setActive(target.projectId, target.threadId));
+          setPendingStarter({ prompt, threadId: target.threadId });
         }}
         onInstallApp={async () => {
           if (!window.nimbus) return;

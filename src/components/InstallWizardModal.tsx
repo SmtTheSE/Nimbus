@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Check,
@@ -8,6 +8,17 @@ import {
   ExternalLink,
   Play,
   RefreshCw,
+  MessageSquare,
+  Layers,
+  Cloud,
+  Search,
+  Keyboard,
+  Move,
+  FileUp,
+  ShieldCheck,
+  Monitor,
+  Terminal,
+  Pencil,
 } from 'lucide-react';
 import type {
   AntigravityStatus,
@@ -39,11 +50,21 @@ interface Props {
   onLaunchAntigravity: () => Promise<void>;
   onRunLiveTest: () => Promise<string>;
   onCompleteOnboarding: () => Promise<void>;
-  onAddBotTemplate?: (templateId: string) => Promise<void>;
-  onTryPrompt?: (prompt: string) => void;
+  /** Adds the bot and returns where its first thread lives, so the starter prompt runs on it. */
+  onAddBotTemplate?: (templateId: string) => Promise<AddedBot | void>;
+  /** Runs a starter prompt; with a target, on that bot's thread instead of the active one. */
+  onTryPrompt?: (prompt: string, target?: AddedBot) => void;
 }
 
-const TOTAL_STEPS = 3; // 0: Connect Antigravity, 1: Pick a bot, 2: Try a starter prompt
+export interface AddedBot {
+  projectId: string;
+  threadId: string;
+}
+
+/** Stop polling for Antigravity or permissions after this long. */
+const CONNECT_WAIT_MS = 60_000;
+
+const TOTAL_STEPS = 6;
 
 const STARTER_PROMPTS = [
   {
@@ -63,48 +84,190 @@ const STARTER_PROMPTS = [
   },
 ];
 
+function formatShortcutKeys(accelerator: string, isMac: boolean): string[] {
+  const raw = accelerator.trim();
+  if (!raw) return isMac ? ['⌘', 'I'] : ['Ctrl', 'I'];
+  return raw
+    .split('+')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const lower = part.toLowerCase();
+      if (lower === 'commandorcontrol' || lower === 'cmdorctrl') return isMac ? '⌘' : 'Ctrl';
+      if (lower === 'command' || lower === 'cmd' || lower === 'meta' || lower === 'super') {
+        return isMac ? '⌘' : 'Win';
+      }
+      if (lower === 'control' || lower === 'ctrl') return isMac ? '⌃' : 'Ctrl';
+      if (lower === 'alt' || lower === 'option') return isMac ? '⌥' : 'Alt';
+      if (lower === 'shift') return isMac ? '⇧' : 'Shift';
+      if (part.length === 1) return part.toUpperCase();
+      return part;
+    });
+}
+
 export const InstallWizardModal: React.FC<Props> = ({
   open,
   onClose,
   platform,
+  settings,
   install,
   permissions,
+  hotkeyStatus,
   antigravity,
+  onInstallApp,
+  onUpdateHotkeys,
+  onToggleLoginItem,
+  onRefreshPermissions,
+  onOpenPrivacy,
   onRegisterAntigravity,
   onRefreshAntigravity,
   onLaunchAntigravity,
+  onRunLiveTest,
   onCompleteOnboarding,
   onAddBotTemplate,
   onTryPrompt,
 }) => {
   const ref = useRef<HTMLDialogElement>(null);
+  const primaryBtnRef = useRef<HTMLButtonElement>(null);
+
   const [step, setStep] = useState(0);
+  const [slideDir, setSlideDir] = useState<'forward' | 'back'>('forward');
   const [connecting, setConnecting] = useState(false);
   const [launching, setLaunching] = useState(false);
   const [addingBotId, setAddingBotId] = useState<string | null>(null);
+  /** Template the user has selected on step 4 (not added until they continue). */
   const [pickedBotId, setPickedBotId] = useState<string | null>(null);
+  /** Templates already added in this wizard run, so going back never adds a duplicate. */
+  const [addedBots, setAddedBots] = useState<Record<string, AddedBot>>({});
+  /** Furthest step reached; the progress segments only allow going back to visited steps. */
+  const [maxStep, setMaxStep] = useState(0);
+  const [waitTimedOut, setWaitTimedOut] = useState(false);
+  const [pollKey, setPollKey] = useState(0);
+
+  // Step 3 (Permissions / system check) state
+  const [permPollKey, setPermPollKey] = useState(0);
+  const [installingApp, setInstallingApp] = useState(false);
+  const [loginItemEnabled, setLoginItemEnabled] = useState(Boolean(settings.launchAtLogin));
+  const [togglingLogin, setTogglingLogin] = useState(false);
+  const [testingLive, setTestingLive] = useState(false);
+  const [liveTestResult, setLiveTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Step 4 (Pick a bot) state
+  const [showAllBots, setShowAllBots] = useState(false);
+  const [botQuery, setBotQuery] = useState('');
+
+  // Step 5 (Floating cloud) shortcut editor state
+  const [editingShortcut, setEditingShortcut] = useState(false);
+  const [shortcutDraft, setShortcutDraft] = useState('');
+  const [savingShortcut, setSavingShortcut] = useState(false);
+  const [shortcutError, setShortcutError] = useState<string | null>(null);
 
   const isMac = platform === 'darwin';
-  const agReady = Boolean(antigravity?.ready || antigravity?.conversationServiceReady || antigravity?.mcpRegistered);
+  const stepLabels = useMemo(
+    () => [
+      'Welcome',
+      'Connect Antigravity',
+      isMac ? 'Permissions' : 'System check',
+      'Pick a bot',
+      'Floating cloud',
+      'All set',
+    ],
+    [isMac]
+  );
+
+  // Only a live conversation service means chats will work. `ready` is also true when Antigravity is
+  // merely installed, and `mcpRegistered` only means Nimbus is listed in its config.
+  const agReady = Boolean(antigravity?.conversationServiceReady);
+  const agInstalled = Boolean(antigravity?.agyInstalled || antigravity?.agyPath);
+  const agMcpRegistered = Boolean(antigravity?.mcpRegistered);
+  const agError = antigravity?.conversationServiceError || null;
+  const pickedBot = pickedBotId ? addedBots[pickedBotId] : undefined;
+
+  const currentAccelerator =
+    hotkeyStatus?.globalShortcut?.accelerator ||
+    settings.globalShortcut ||
+    (isMac ? 'CommandOrControl+I' : 'Ctrl+I');
+  const shortcutKeys = useMemo(
+    () => formatShortcutKeys(currentAccelerator, isMac),
+    [currentAccelerator, isMac]
+  );
+
+  useEffect(() => {
+    setLoginItemEnabled(Boolean(settings.launchAtLogin));
+  }, [settings.launchAtLogin]);
+
+  const goTo = (next: number) => {
+    setSlideDir(next >= step ? 'forward' : 'back');
+    setStep(next);
+    setMaxStep((m) => Math.max(m, next));
+  };
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (open && !el.open) {
-      setStep(0);
+      // Resume where the user left off; a fresh wizard starts at step 1 anyway.
       el.showModal();
     }
     if (!open && el.open) el.close();
   }, [open]);
 
-  // Poll Antigravity status on Step 0 while waiting
+  // Focus the primary button whenever the step changes or the dialog opens.
   useEffect(() => {
-    if (!open || step !== 0 || agReady) return;
+    if (!open) return;
+    const frame = window.requestAnimationFrame(() => {
+      primaryBtnRef.current?.focus();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open, step]);
+
+  // Poll Antigravity status on step 2 (index 1) while waiting, for at most CONNECT_WAIT_MS.
+  useEffect(() => {
+    if (!open || step !== 1 || agReady) return;
+    setWaitTimedOut(false);
     const id = window.setInterval(() => {
       onRefreshAntigravity().catch(() => {});
     }, 2500);
-    return () => window.clearInterval(id);
-  }, [open, step, agReady, onRefreshAntigravity]);
+    const stop = window.setTimeout(() => {
+      window.clearInterval(id);
+      setWaitTimedOut(true);
+    }, CONNECT_WAIT_MS);
+    return () => {
+      window.clearInterval(id);
+      window.clearTimeout(stop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, step, agReady, pollKey]);
+
+  // Poll macOS permissions every 3 s while on step 3 (index 2), stopping after 60 s.
+  useEffect(() => {
+    if (!open || !isMac || step !== 2) return;
+    if (permissions?.accessibility && permissions?.screenRecording) return;
+    const id = window.setInterval(() => {
+      onRefreshPermissions().catch(() => {});
+    }, 3000);
+    const stop = window.setTimeout(() => {
+      window.clearInterval(id);
+    }, CONNECT_WAIT_MS);
+    return () => {
+      window.clearInterval(id);
+      window.clearTimeout(stop);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isMac, step, permissions?.accessibility, permissions?.screenRecording, permPollKey]);
+
+  const checkAgain = () => {
+    setPollKey((k) => k + 1);
+    onRefreshAntigravity().catch(() => {});
+  };
+
+  const checkPermissionsAgain = () => {
+    setPermPollKey((k) => k + 1);
+    onRefreshPermissions().catch(() => {});
+  };
+
+  /** Close without finishing: setup opens again next launch and stays in the header. */
+  const closeForNow = () => onClose();
 
   const skipAndClose = async () => {
     await onCompleteOnboarding();
@@ -133,273 +296,1151 @@ export const InstallWizardModal: React.FC<Props> = ({
     }
   };
 
-  const handlePickTemplate = async (templateId: string) => {
-    if (!onAddBotTemplate) {
-      setPickedBotId(templateId);
-      setStep(2);
+  const handleInstallApp = async () => {
+    setInstallingApp(true);
+    try {
+      await onInstallApp();
+    } finally {
+      setInstallingApp(false);
+    }
+  };
+
+  const handleToggleLogin = async () => {
+    const next = !loginItemEnabled;
+    setTogglingLogin(true);
+    setLoginItemEnabled(next);
+    try {
+      await onToggleLoginItem(next);
+    } catch {
+      setLoginItemEnabled(!next);
+    } finally {
+      setTogglingLogin(false);
+    }
+  };
+
+  const handleLiveTest = async () => {
+    setTestingLive(true);
+    setLiveTestResult(null);
+    try {
+      const text = await onRunLiveTest();
+      setLiveTestResult({ ok: true, text: text || 'System check passed.' });
+    } catch (err) {
+      setLiveTestResult({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Quick test failed.',
+      });
+    } finally {
+      setTestingLive(false);
+    }
+  };
+
+  /** Selecting a card only marks it; the bot is added when the user continues. */
+  const handleSelectTemplate = (templateId: string) => {
+    setPickedBotId((cur) => (cur === templateId ? null : templateId));
+  };
+
+  const handleContinueFromBots = async () => {
+    if (!pickedBotId || addedBots[pickedBotId] || !onAddBotTemplate) {
+      goTo(4);
       return;
     }
-    setAddingBotId(templateId);
+    setAddingBotId(pickedBotId);
     try {
-      await onAddBotTemplate(templateId);
-      setPickedBotId(templateId);
-      setStep(2);
+      const added = await onAddBotTemplate(pickedBotId);
+      if (added) setAddedBots((m) => ({ ...m, [pickedBotId]: added }));
+      goTo(4);
     } finally {
       setAddingBotId(null);
+    }
+  };
+
+  const handleSaveShortcut = async () => {
+    const trimmed = shortcutDraft.trim();
+    if (!trimmed) {
+      setShortcutError('Enter a shortcut such as Ctrl+I or Alt+Space.');
+      return;
+    }
+    setSavingShortcut(true);
+    setShortcutError(null);
+    try {
+      await onUpdateHotkeys({ globalShortcut: trimmed });
+      setEditingShortcut(false);
+    } catch (err) {
+      setShortcutError(err instanceof Error ? err.message : 'Could not update shortcut.');
+    } finally {
+      setSavingShortcut(false);
     }
   };
 
   const handleRunStarter = async (prompt: string) => {
     await onCompleteOnboarding();
     onClose();
-    onTryPrompt?.(prompt);
+    onTryPrompt?.(prompt, pickedBot);
   };
 
+  const visibleBots = useMemo(() => {
+    const base = showAllBots ? BOT_TEMPLATES : BOT_TEMPLATES.slice(0, 6);
+    const q = botQuery.trim().toLowerCase();
+    if (!showAllBots || !q) return base;
+    return base.filter(
+      (t) =>
+        t.name.toLowerCase().includes(q) ||
+        t.tagline.toLowerCase().includes(q) ||
+        t.integrations.some((i) => i.toLowerCase().includes(q))
+    );
+  }, [showAllBots, botQuery]);
+
+  const systemReady = isMac
+    ? Boolean(permissions?.accessibility && permissions?.screenRecording)
+    : Boolean(install?.appInstalled);
+
   const checklist = [
-    { label: 'Connect Antigravity', done: agReady },
-    { label: 'Pick a bot', done: Boolean(pickedBotId) },
-    { label: isMac ? 'Permissions ready' : 'App ready on Windows', done: !isMac || Boolean(permissions?.accessibility && permissions?.screenRecording) || Boolean(install?.appInstalled) },
+    {
+      label: 'Connect Antigravity',
+      done: agReady,
+      actionLabel: 'Connect',
+      targetStep: 1,
+    },
+    {
+      label: isMac ? 'Permissions ready' : 'App ready on Windows',
+      done: systemReady,
+      actionLabel: isMac ? 'Grant' : 'Set up',
+      targetStep: 2,
+    },
+    {
+      label: 'Pick a bot',
+      done: Boolean(pickedBotId),
+      actionLabel: 'Pick a bot',
+      targetStep: 3,
+    },
   ];
+
+  const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDialogElement>) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    const tag = target.tagName;
+    // Never hijack Enter when typing in an input/textarea or activating another interactive control.
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON' || tag === 'A') return;
+    e.preventDefault();
+    primaryBtnRef.current?.click();
+  };
+
+  const stepAnimClass =
+    slideDir === 'forward' ? 'animate-nimbus-wizard-forward' : 'animate-nimbus-wizard-back';
+
+  const pickedTemplate = pickedBotId ? BOT_TEMPLATES.find((b) => b.id === pickedBotId) : null;
 
   return (
     <dialog
       ref={ref}
       aria-label="Nimbus Setup"
       onCancel={(e) => {
+        // Esc closes for now; it never marks setup as done.
         e.preventDefault();
-        void skipAndClose();
+        closeForNow();
       }}
-      onClick={(e) => {
-        if (e.target === ref.current) void skipAndClose();
-      }}
-      className="nimbus-dialog max-w-[560px]"
+      onKeyDown={handleDialogKeyDown}
+      className="nimbus-dialog nimbus-dialog-wizard max-w-[720px]"
     >
-      <div className="flex flex-col">
-        {/* Step indicator + Skip/Close */}
-        <div className="flex items-center justify-between px-6 pt-5 pb-2">
-          <span className="text-xs font-medium text-fg-muted">Step {step + 1} of {TOTAL_STEPS}</span>
-          <div className="flex items-center gap-1.5" role="tablist" aria-label="Onboarding steps">
-            {[0, 1, 2].map((idx) => (
-              <button
-                key={idx}
-                type="button"
-                role="tab"
-                aria-selected={step === idx}
-                aria-label={`Step ${idx + 1}`}
-                onClick={() => setStep(idx)}
-                className={`h-1.5 rounded-full transition-all duration-200 cursor-pointer ${
-                  step === idx ? 'w-6 bg-accent' : step > idx ? 'w-2 bg-fg-muted' : 'w-2 bg-hover'
-                }`}
-              />
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => void skipAndClose()}
-            aria-label="Skip setup"
-            className="flex h-7 w-7 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
+      <div className="flex min-h-[560px] flex-col overflow-x-hidden">
+        {/* Top bar: Step N of 6 · label | 6-segment progress bar | Close (finish later) */}
+        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-hairline px-8 py-4">
+          <span className="text-xs font-medium text-fg-muted truncate">
+            Step {step + 1} of {TOTAL_STEPS} · {stepLabels[step]}
+          </span>
+
+          <div
+            className="flex items-center gap-1.5"
+            role="tablist"
+            aria-label="Setup steps"
           >
-            <X className="h-4 w-4 stroke-[1.75]" />
-          </button>
+            {stepLabels.map((label, idx) => {
+              const isCurrent = step === idx;
+              const isDone = idx < step;
+              const canVisit = idx <= maxStep;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  role="tab"
+                  aria-selected={isCurrent}
+                  aria-label={`Step ${idx + 1}: ${label}`}
+                  title={`Step ${idx + 1}: ${label}`}
+                  disabled={!canVisit}
+                  onClick={() => goTo(idx)}
+                  className={`h-1.5 w-8 rounded-full transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 ${
+                    canVisit ? 'cursor-pointer' : 'cursor-default'
+                  } ${
+                    isCurrent
+                      ? 'bg-accent'
+                      : isDone
+                        ? 'bg-fg-muted'
+                        : idx <= maxStep
+                          ? 'bg-fg-faint'
+                          : 'bg-hover'
+                  }`}
+                />
+              );
+            })}
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={closeForNow}
+              aria-label="Close setup (finish later)"
+              title="Finish later"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+            >
+              <X className="h-4 w-4 stroke-[1.75]" />
+            </button>
+          </div>
         </div>
 
-        {/* Step 0: Connect Antigravity */}
-        {step === 0 && (
-          <div className="px-6 pt-2 pb-6 space-y-5 animate-nimbus-msg-in">
-            <div className="flex flex-col items-center text-center space-y-2">
-              <CloudMascotAvatar mood={agReady ? 'success' : 'idle'} size={84} interactive />
-              <h2 className="text-xl font-semibold tracking-tight text-fg">Connect Antigravity</h2>
-              <p className="text-sm text-fg-muted max-w-sm">
-                Nimbus uses your signed-in Antigravity account and connected tools automatically.
-              </p>
-            </div>
+        {/* Step body */}
+        <div
+          key={step}
+          className={`flex flex-1 flex-col justify-between px-8 py-7 ${stepAnimClass}`}
+        >
+          {/* STEP 0: Welcome */}
+          {step === 0 && (
+            <>
+              <div className="flex flex-1 flex-col items-center justify-center space-y-6 text-center">
+                <CloudMascotAvatar mood="idle" size={120} interactive />
+                <div className="space-y-2 max-w-md">
+                  <h2 className="text-2xl font-semibold tracking-tight text-fg">Meet Nimbus</h2>
+                  <p className="text-sm text-fg-muted">
+                    Your AI that lives on your desktop and works with your apps.
+                  </p>
+                </div>
 
-            <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${agReady ? 'bg-success ring-4 ring-success-tint' : 'bg-warning animate-pulse'}`} />
-                  <div className="min-w-0">
-                    <div className="text-sm font-semibold text-fg truncate">
-                      {agReady ? 'Antigravity is connected' : 'Waiting for Antigravity'}
+                <div className="grid w-full grid-cols-1 gap-3 pt-2 text-left sm:grid-cols-3">
+                  <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-2">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent-tint text-accent-text">
+                      <MessageSquare className="h-4 w-4 stroke-[1.75]" />
+                    </span>
+                    <div className="text-sm font-semibold text-fg">Chat &amp; ask</div>
+                    <p className="text-xs text-fg-muted">
+                      Ask questions, draft replies, and organize work without switching tabs.
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-2">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-success-tint text-success-text">
+                      <Layers className="h-4 w-4 stroke-[1.75]" />
+                    </span>
+                    <div className="text-sm font-semibold text-fg">Works with your apps</div>
+                    <p className="text-xs text-fg-muted">
+                      Connects to your local tools, files, and Antigravity integrations safely.
+                    </p>
+                  </div>
+
+                  <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-2">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-warning-tint text-warning-text">
+                      <Cloud className="h-4 w-4 stroke-[1.75]" />
+                    </span>
+                    <div className="text-sm font-semibold text-fg">Floating cloud</div>
+                    <p className="text-xs text-fg-muted">
+                      Summon Nimbus from any window with one shortcut or drop files onto it.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-6">
+                <button
+                  type="button"
+                  onClick={() => void skipAndClose()}
+                  className="rounded-full px-3 py-1.5 text-sm font-medium text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                >
+                  Skip for now
+                </button>
+                <button
+                  ref={primaryBtnRef}
+                  type="button"
+                  onClick={() => goTo(1)}
+                  className="inline-flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-on-accent hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 transition cursor-pointer"
+                >
+                  <span>Get started</span>
+                  <ArrowRight className="h-4 w-4 stroke-[1.75]" />
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* STEP 1: Connect Antigravity */}
+          {step === 1 && (
+            <>
+              <div className="space-y-5">
+                <div className="space-y-1">
+                  <h2 className="text-2xl font-semibold tracking-tight text-fg">
+                    Connect Antigravity
+                  </h2>
+                  <p className="text-sm text-fg-muted">
+                    Nimbus uses your signed-in Antigravity account and connected tools automatically.
+                  </p>
+                </div>
+
+                {/* Live status banner */}
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+                        agReady
+                          ? 'bg-success ring-4 ring-success-tint'
+                          : !agInstalled
+                            ? 'bg-danger ring-4 ring-danger-tint'
+                            : 'bg-warning animate-pulse'
+                      }`}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-fg truncate">
+                        {agReady
+                          ? 'Antigravity is connected'
+                          : !agInstalled
+                            ? 'Antigravity is not installed'
+                            : waitTimedOut
+                              ? 'Still can’t reach Antigravity'
+                              : 'Waiting for Antigravity'}
+                      </div>
+                      <div className="text-xs text-fg-muted truncate">
+                        {agReady
+                          ? 'Your account session is ready.'
+                          : !agInstalled
+                            ? 'Install Antigravity and sign in, then check again.'
+                            : 'Open Antigravity and sign in. Nimbus detects it automatically.'}
+                      </div>
                     </div>
-                    <div className="text-xs text-fg-muted truncate">
-                      {agReady ? 'Your account session is ready.' : 'Open Antigravity to sign in — Nimbus detects it automatically.'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={checkAgain}
+                    title="Refresh connection"
+                    aria-label="Refresh connection"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                  >
+                    <RefreshCw className="h-4 w-4 stroke-[1.75]" />
+                  </button>
+                </div>
+
+                {/* Numbered steps ① → ② → ③ */}
+                <ol className="space-y-2.5">
+                  {/* Step ① */}
+                  <li className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                          agInstalled && agReady
+                            ? 'bg-success-tint text-success-text'
+                            : 'bg-surface border border-hairline text-fg'
+                        }`}
+                      >
+                        {agInstalled && agReady ? <Check className="h-4 w-4 stroke-[2.25]" /> : '1'}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-fg">
+                          Open Antigravity and sign in
+                        </div>
+                        <div className="text-xs text-fg-muted">
+                          {agInstalled && agReady
+                            ? 'Antigravity is running and signed in.'
+                            : !agInstalled
+                              ? 'Install Antigravity first, then open it.'
+                              : 'Launch Antigravity so Nimbus can reach your account.'}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={launching}
+                      onClick={() => void handleLaunch()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer disabled:opacity-60"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5 stroke-[1.75]" />
+                      {launching ? 'Opening…' : 'Open Antigravity'}
+                    </button>
+                  </li>
+
+                  {/* Step ② */}
+                  <li className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                          agMcpRegistered
+                            ? 'bg-success-tint text-success-text'
+                            : 'bg-surface border border-hairline text-fg'
+                        }`}
+                      >
+                        {agMcpRegistered ? <Check className="h-4 w-4 stroke-[2.25]" /> : '2'}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-fg">Connect Nimbus</div>
+                        <div className="text-xs text-fg-muted">
+                          {agMcpRegistered
+                            ? 'Nimbus is registered with Antigravity.'
+                            : 'Registers Nimbus tools in your Antigravity config.'}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={connecting}
+                      onClick={() => void handleConnect()}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer disabled:opacity-60"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 stroke-[1.75]" />
+                      {connecting ? 'Connecting…' : agMcpRegistered ? 'Re-sync' : 'Connect Nimbus'}
+                    </button>
+                  </li>
+
+                  {/* Step ③ */}
+                  <li className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                          agReady
+                            ? 'bg-success-tint text-success-text'
+                            : 'bg-surface border border-hairline text-fg'
+                        }`}
+                      >
+                        {agReady ? <Check className="h-4 w-4 stroke-[2.25]" /> : '3'}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-fg">
+                          Status shows connected
+                        </div>
+                        <div className="text-xs text-fg-muted">
+                          {agReady
+                            ? 'Ready to chat and run tools.'
+                            : 'Waiting for the live Antigravity session.'}
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold ${
+                        agReady
+                          ? 'bg-success-tint text-success-text'
+                          : 'bg-surface border border-hairline text-fg-muted'
+                      }`}
+                    >
+                      {agReady ? 'Connected' : !agInstalled ? 'Not installed' : 'Waiting'}
+                    </span>
+                  </li>
+                </ol>
+
+                {/* Troubleshooting box after 60 s timeout */}
+                {!agReady && waitTimedOut && (
+                  <div className="rounded-2xl border border-hairline bg-warning-tint px-4 py-3.5 text-sm text-fg space-y-2">
+                    <div className="font-semibold text-warning-text">Try this:</div>
+                    <ol className="list-decimal pl-5 space-y-1 text-xs text-fg">
+                      <li>Make sure Antigravity is open and you are signed in.</li>
+                      <li>Click Connect Nimbus, then restart Antigravity once.</li>
+                      <li>Click Check again below.</li>
+                    </ol>
+                    {agError && (
+                      <div className="text-xs text-fg-muted break-words">Details: {agError}</div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={checkAgain}
+                      className="mt-1 inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-3.5 py-1.5 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 stroke-[1.75]" /> Check again
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-4 pt-6">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => goTo(0)}
+                    className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-medium text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4 stroke-[1.75]" /> Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void skipAndClose()}
+                    className="rounded-full px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                  >
+                    Skip for now
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  {!agReady && (
+                    <span className="text-xs text-fg-muted">
+                      You can connect later in Settings
+                    </span>
+                  )}
+                  <button
+                    ref={primaryBtnRef}
+                    type="button"
+                    onClick={() => goTo(2)}
+                    className="inline-flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-on-accent hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 transition cursor-pointer"
+                  >
+                    <span>Continue</span>
+                    <ArrowRight className="h-4 w-4 stroke-[1.75]" />
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* STEP 2: Permissions / System check */}
+          {step === 2 && (
+            <>
+              <div className="space-y-5">
+                <div className="space-y-1">
+                  <h2 className="text-2xl font-semibold tracking-tight text-fg">
+                    {isMac ? 'Permissions' : 'System check'}
+                  </h2>
+                  <p className="text-sm text-fg-muted">
+                    {isMac
+                      ? 'Grant macOS permissions so Nimbus can see your screen and help with open apps.'
+                      : 'Finish setting up Nimbus on Windows and run a quick check.'}
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  {isMac ? (
+                    <>
+                      {/* macOS Accessibility */}
+                      <div className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                              permissions?.accessibility
+                                ? 'bg-success-tint text-success-text'
+                                : 'bg-surface border border-hairline text-fg-muted'
+                            }`}
+                          >
+                            {permissions?.accessibility ? (
+                              <Check className="h-4 w-4 stroke-[2.25]" />
+                            ) : (
+                              <ShieldCheck className="h-4 w-4 stroke-[1.75]" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-fg">Accessibility</div>
+                            <div className="text-xs text-fg-muted">
+                              {permissions?.accessibility
+                                ? 'Granted'
+                                : 'Lets Nimbus interact with windows when you ask.'}
+                            </div>
+                          </div>
+                        </div>
+                        {permissions?.accessibility ? (
+                          <span className="rounded-full bg-success-tint px-3 py-1 text-xs font-semibold text-success-text">
+                            Granted
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void onOpenPrivacy('accessibility')}
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                          >
+                            Grant
+                          </button>
+                        )}
+                      </div>
+
+                      {/* macOS Screen Recording */}
+                      <div className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                              permissions?.screenRecording
+                                ? 'bg-success-tint text-success-text'
+                                : 'bg-surface border border-hairline text-fg-muted'
+                            }`}
+                          >
+                            {permissions?.screenRecording ? (
+                              <Check className="h-4 w-4 stroke-[2.25]" />
+                            ) : (
+                              <Monitor className="h-4 w-4 stroke-[1.75]" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-fg">Screen Recording</div>
+                            <div className="text-xs text-fg-muted">
+                              {permissions?.screenRecording
+                                ? 'Granted'
+                                : 'Lets Nimbus see what is on your screen when requested.'}
+                            </div>
+                          </div>
+                        </div>
+                        {permissions?.screenRecording ? (
+                          <span className="rounded-full bg-success-tint px-3 py-1 text-xs font-semibold text-success-text">
+                            Granted
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void onOpenPrivacy('screen')}
+                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                          >
+                            Grant
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={checkPermissionsAgain}
+                          className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5 stroke-[1.75]" /> Check again
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    /* Windows: Start Menu & Desktop shortcut */
+                    <div className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                            install?.appInstalled
+                              ? 'bg-success-tint text-success-text'
+                              : 'bg-surface border border-hairline text-fg-muted'
+                          }`}
+                        >
+                          {install?.appInstalled ? (
+                            <Check className="h-4 w-4 stroke-[2.25]" />
+                          ) : (
+                            <Monitor className="h-4 w-4 stroke-[1.75]" />
+                          )}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-fg">
+                            Add Nimbus to Start Menu &amp; Desktop
+                          </div>
+                          <div className="text-xs text-fg-muted">
+                            {install?.appInstalled
+                              ? 'Shortcuts are installed.'
+                              : 'Creates shortcuts so Nimbus is easy to launch anytime.'}
+                          </div>
+                        </div>
+                      </div>
+                      {install?.appInstalled ? (
+                        <span className="rounded-full bg-success-tint px-3 py-1 text-xs font-semibold text-success-text">
+                          Added
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={installingApp}
+                          onClick={() => void handleInstallApp()}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer disabled:opacity-60"
+                        >
+                          {installingApp ? 'Adding…' : 'Add'}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Start Nimbus when I sign in (Mac & Windows) */}
+                  <div className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-fg">
+                        Start Nimbus when I sign in
+                      </div>
+                      <div className="text-xs text-fg-muted">
+                        Keeps the floating cloud ready in the background after restart.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={loginItemEnabled}
+                      aria-label="Start Nimbus when I sign in"
+                      disabled={togglingLogin}
+                      onClick={() => void handleToggleLogin()}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:opacity-60 ${
+                        loginItemEnabled
+                          ? 'border-accent bg-accent'
+                          : 'border-hairline bg-surface'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                          loginItemEnabled
+                            ? 'translate-x-5 bg-on-accent'
+                            : 'translate-x-1 bg-fg-muted'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Run a quick test (Mac & Windows) */}
+                  <div className="rounded-2xl border border-hairline bg-raised px-4 py-3.5 space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface border border-hairline text-fg-muted">
+                          <Terminal className="h-4 w-4 stroke-[1.75]" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-sm font-semibold text-fg">Quick system test</div>
+                          <div className="text-xs text-fg-muted">
+                            Verifies that Nimbus can read basic system info locally.
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={testingLive}
+                        onClick={() => void handleLiveTest()}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer disabled:opacity-60"
+                      >
+                        <Play className="h-3.5 w-3.5 stroke-[1.75]" />
+                        {testingLive ? 'Testing…' : 'Run a quick test'}
+                      </button>
+                    </div>
+
+                    {liveTestResult && (
+                      <div
+                        className={`rounded-xl border border-hairline px-3 py-2 text-xs font-mono whitespace-pre-wrap break-words max-h-24 overflow-y-auto ${
+                          liveTestResult.ok
+                            ? 'bg-surface text-fg'
+                            : 'bg-danger-tint text-danger-text'
+                        }`}
+                      >
+                        {liveTestResult.text}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 pt-6">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => goTo(1)}
+                    className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-medium text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4 stroke-[1.75]" /> Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void skipAndClose()}
+                    className="rounded-full px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                  >
+                    Skip for now
+                  </button>
+                </div>
+
+                <button
+                  ref={primaryBtnRef}
+                  type="button"
+                  onClick={() => goTo(3)}
+                  className="inline-flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-on-accent hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 transition cursor-pointer"
+                >
+                  <span>Continue</span>
+                  <ArrowRight className="h-4 w-4 stroke-[1.75]" />
+                </button>
+              </div>
+            </>
+          )}
+
+          {/* STEP 3: Pick a bot */}
+          {step === 3 && (
+            <>
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="space-y-1">
+                    <h2 className="text-2xl font-semibold tracking-tight text-fg">Pick a bot</h2>
+                    <p className="text-sm text-fg-muted">
+                      Add a specialist bot with its own tools and memory, or start with default Nimbus.
+                    </p>
+                  </div>
+                  {BOT_TEMPLATES.length > 6 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAllBots((v) => !v);
+                        setBotQuery('');
+                      }}
+                      className="shrink-0 rounded-full border border-hairline bg-raised px-3.5 py-1.5 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                    >
+                      {showAllBots ? 'Show fewer' : `Show all (${BOT_TEMPLATES.length})`}
+                    </button>
+                  )}
+                </div>
+
+                {showAllBots && (
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-muted stroke-[1.75]" />
+                    <input
+                      type="text"
+                      value={botQuery}
+                      onChange={(e) => setBotQuery(e.target.value)}
+                      placeholder="Search bots by name or app…"
+                      aria-label="Search bots"
+                      className="w-full rounded-full border border-hairline bg-input py-2 pl-10 pr-4 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
+                    />
+                  </div>
+                )}
+
+                <div className="grid max-h-[300px] grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2">
+                  {visibleBots.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      aria-pressed={pickedBotId === t.id}
+                      disabled={addingBotId !== null}
+                      onClick={() => handleSelectTemplate(t.id)}
+                      className={`flex items-start gap-3 rounded-2xl border p-3.5 text-left transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 cursor-pointer ${
+                        pickedBotId === t.id
+                          ? 'border-accent bg-accent-tint'
+                          : 'border-hairline bg-raised'
+                      }`}
+                    >
+                      <span
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+                        style={{ backgroundColor: tint(t.accent, 0.16) }}
+                      >
+                        <CloudMascotAvatar size={34} accent={t.accent} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-fg truncate">
+                          {addingBotId === t.id
+                            ? `Adding ${t.name}…`
+                            : addedBots[t.id]
+                              ? `${t.name} (added)`
+                              : t.name}
+                        </div>
+                        <div className="text-xs text-fg-muted line-clamp-2">{t.tagline}</div>
+                      </div>
+                    </button>
+                  ))}
+                  {visibleBots.length === 0 && (
+                    <div className="col-span-full rounded-2xl border border-hairline bg-raised px-4 py-6 text-center text-sm text-fg-muted">
+                      No bots match “{botQuery}”.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 pt-6">
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => goTo(2)}
+                    className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-medium text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4 stroke-[1.75]" /> Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void skipAndClose()}
+                    className="rounded-full px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                  >
+                    Skip for now
+                  </button>
+                </div>
+
+                {pickedBotId ? (
+                  <button
+                    ref={primaryBtnRef}
+                    type="button"
+                    disabled={addingBotId !== null}
+                    onClick={() => void handleContinueFromBots()}
+                    className="inline-flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-on-accent hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 transition cursor-pointer disabled:opacity-60"
+                  >
+                    <span>
+                      {addedBots[pickedBotId]
+                        ? 'Continue'
+                        : `Add ${pickedTemplate?.name ?? 'bot'} & continue`}
+                    </span>
+                    <ArrowRight className="h-4 w-4 stroke-[1.75]" />
+                  </button>
+                ) : (
+                  <button
+                    ref={primaryBtnRef}
+                    type="button"
+                    disabled={addingBotId !== null}
+                    onClick={() => void handleContinueFromBots()}
+                    className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                  >
+                    <span>Keep default Nimbus</span>
+                    <ArrowRight className="h-4 w-4 stroke-[1.75]" />
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+
+          {/* STEP 4: Meet the floating cloud */}
+          {step === 4 && (
+            <>
+              <div className="space-y-5">
+                <div className="space-y-1">
+                  <h2 className="text-2xl font-semibold tracking-tight text-fg">
+                    Meet the floating cloud
+                  </h2>
+                  <p className="text-sm text-fg-muted">
+                    Nimbus stays within reach on your desktop whenever you need a quick hand.
+                  </p>
+                </div>
+
+                {/* Shortcut keycaps card */}
+                <div className="rounded-2xl border border-hairline bg-raised p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                        Global shortcut
+                      </div>
+                      <div className="flex items-center gap-1.5 pt-1">
+                        {shortcutKeys.map((k, i) => (
+                          <React.Fragment key={`${k}-${i}`}>
+                            {i > 0 && <span className="text-xs text-fg-faint">+</span>}
+                            <kbd className="inline-flex min-w-[36px] items-center justify-center rounded-xl border border-hairline bg-surface px-3 py-1.5 text-sm font-semibold text-fg shadow-xs">
+                              {k}
+                            </kbd>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    </div>
+
+                    {!editingShortcut && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShortcutDraft(currentAccelerator);
+                          setShortcutError(null);
+                          setEditingShortcut(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5 stroke-[1.75]" />
+                        Change shortcut
+                      </button>
+                    )}
+                  </div>
+
+                  {editingShortcut && (
+                    <div className="space-y-2 border-t border-hairline pt-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={shortcutDraft}
+                          onChange={(e) => setShortcutDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              void handleSaveShortcut();
+                            } else if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setEditingShortcut(false);
+                            }
+                          }}
+                          placeholder={isMac ? 'CommandOrControl+I' : 'Ctrl+I'}
+                          aria-label="Global shortcut accelerator"
+                          autoFocus
+                          className="flex-1 min-w-[180px] rounded-full border border-hairline bg-input px-4 py-2 text-sm text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingShortcut}
+                          onClick={() => void handleSaveShortcut()}
+                          className="rounded-full bg-accent px-4 py-2 text-xs font-semibold text-on-accent hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer disabled:opacity-60"
+                        >
+                          {savingShortcut ? 'Saving…' : 'Save'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingShortcut(false)}
+                          className="rounded-full px-3 py-2 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                      {shortcutError && (
+                        <div className="text-xs text-danger-text">{shortcutError}</div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Three tips */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-3.5 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-tint text-accent-text">
+                      <Keyboard className="h-4 w-4 stroke-[1.75]" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-fg">
+                        Press the shortcut to summon it anywhere
+                      </div>
+                      <div className="text-xs text-fg-muted">
+                        Opens the quick chat pop-up right above whatever app you are using.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3.5 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-success-tint text-success-text">
+                      <Move className="h-4 w-4 stroke-[1.75]" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-fg">
+                        Drag the cloud anywhere — it stays on screen
+                      </div>
+                      <div className="text-xs text-fg-muted">
+                        Park it in any corner; the pop-up flips automatically to fit.
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3.5 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-warning-tint text-warning-text">
+                      <FileUp className="h-4 w-4 stroke-[1.75]" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-sm font-medium text-fg">Drop files on it</div>
+                      <div className="text-xs text-fg-muted">
+                        Drag PDFs, images, or notes straight onto the cloud to ask about them.
+                      </div>
                     </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void onRefreshAntigravity()}
-                  title="Refresh connection"
-                  aria-label="Refresh connection"
-                  className="rounded-full p-1.5 text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
-                >
-                  <RefreshCw className="h-4 w-4 stroke-[1.75]" />
-                </button>
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                {!agReady && (
+              <div className="flex items-center justify-between gap-4 pt-6">
+                <div className="flex items-center gap-3">
                   <button
                     type="button"
-                    disabled={launching}
-                    onClick={() => void handleLaunch()}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover transition cursor-pointer"
+                    onClick={() => goTo(3)}
+                    className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-medium text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
                   >
-                    <ExternalLink className="h-4 w-4 stroke-[1.75]" />
-                    {launching ? 'Opening…' : 'Open Antigravity'}
+                    <ArrowLeft className="h-4 w-4 stroke-[1.75]" /> Back
                   </button>
-                )}
-                <button
-                  type="button"
-                  disabled={connecting}
-                  onClick={() => void handleConnect()}
-                  className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-on-accent hover:opacity-90 transition cursor-pointer"
-                >
-                  <Sparkles className="h-4 w-4 stroke-[1.75]" />
-                  {connecting ? 'Connecting…' : agReady ? 'Re-sync Connection' : 'Connect Nimbus'}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between pt-1">
-              <button
-                type="button"
-                onClick={() => void skipAndClose()}
-                className="rounded-full px-3 py-1.5 text-xs font-medium text-fg-muted hover:text-fg transition cursor-pointer"
-              >
-                Skip for now
-              </button>
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-5 py-2 text-xs font-semibold text-on-accent hover:opacity-90 transition cursor-pointer"
-              >
-                <span>Next: Pick a bot</span>
-                <ArrowRight className="h-4 w-4 stroke-[1.75]" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 1: Pick a bot */}
-        {step === 1 && (
-          <div className="px-6 pt-2 pb-6 space-y-4 animate-nimbus-msg-in">
-            <div className="text-center space-y-1">
-              <h2 className="text-xl font-semibold tracking-tight text-fg">Pick a bot</h2>
-              <p className="text-sm text-fg-muted">
-                Start with Nimbus as-is, or add a specialist bot with its own tools and memory.
-              </p>
-            </div>
-
-            <div className="grid max-h-[42vh] grid-cols-1 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-2">
-              {BOT_TEMPLATES.slice(0, 6).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  disabled={addingBotId !== null}
-                  onClick={() => void handlePickTemplate(t.id)}
-                  className="flex items-start gap-2.5 rounded-2xl border border-hairline bg-raised p-3 text-left transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 cursor-pointer"
-                >
-                  <span
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
-                    style={{ backgroundColor: tint(t.accent, 0.16) }}
+                  <button
+                    type="button"
+                    onClick={() => void skipAndClose()}
+                    className="rounded-full px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
                   >
-                    <CloudMascotAvatar size={34} accent={t.accent} />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-fg truncate">
-                      {addingBotId === t.id ? `Adding ${t.name}…` : t.name}
-                    </div>
-                    <div className="text-xs text-fg-muted line-clamp-2">{t.tagline}</div>
-                  </div>
-                </button>
-              ))}
-            </div>
+                    Skip for now
+                  </button>
+                </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <button
-                type="button"
-                onClick={() => setStep(0)}
-                className="inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
-              >
-                <ArrowLeft className="h-4 w-4 stroke-[1.75]" /> Back
-              </button>
-              <button
-                type="button"
-                onClick={() => setStep(2)}
-                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-5 py-2 text-xs font-semibold text-on-accent hover:opacity-90 transition cursor-pointer"
-              >
-                <span>Keep default Nimbus</span>
-                <ArrowRight className="h-4 w-4 stroke-[1.75]" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 2: Try a starter prompt + Setup checklist */}
-        {step === 2 && (
-          <div className="px-6 pt-2 pb-6 space-y-4 animate-nimbus-msg-in">
-            <div className="text-center space-y-1">
-              <h2 className="text-xl font-semibold tracking-tight text-fg">Try your first request</h2>
-              <p className="text-sm text-fg-muted">
-                Click any prompt below to run it right away, or jump straight into chat.
-              </p>
-            </div>
-
-            <div className="space-y-2">
-              {STARTER_PROMPTS.map((item) => (
                 <button
-                  key={item.title}
+                  ref={primaryBtnRef}
                   type="button"
-                  onClick={() => void handleRunStarter(item.prompt)}
-                  className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-raised px-4 py-3 text-left transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  onClick={() => goTo(5)}
+                  className="inline-flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-on-accent hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 transition cursor-pointer"
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-fg">{item.title}</div>
-                    <div className="text-xs text-fg-muted truncate">{item.desc}</div>
-                  </div>
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-tint text-accent-text">
-                    <Play className="h-4 w-4 stroke-[1.75]" />
-                  </span>
+                  <span>Continue</span>
+                  <ArrowRight className="h-4 w-4 stroke-[1.75]" />
                 </button>
-              ))}
-            </div>
-
-            {/* Live Setup Checklist */}
-            <div className="rounded-2xl border border-hairline bg-raised px-4 py-3 space-y-1.5">
-              <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Setup Checklist</div>
-              <div className="flex flex-wrap gap-x-4 gap-y-1">
-                {checklist.map((c) => (
-                  <div key={c.label} className="inline-flex items-center gap-1.5 text-xs">
-                    <span className={`flex h-4 w-4 items-center justify-center rounded-full ${c.done ? 'bg-success-tint text-success-text' : 'border border-hairline bg-surface'}`}>
-                      {c.done && <Check className="h-3 w-3 stroke-[2.5]" />}
-                    </span>
-                    <span className={c.done ? 'text-fg-muted' : 'text-fg'}>{c.label}</span>
-                  </div>
-                ))}
               </div>
-            </div>
+            </>
+          )}
 
-            <div className="flex items-center justify-between pt-1">
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="inline-flex items-center gap-1 rounded-full px-3.5 py-2 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
-              >
-                <ArrowLeft className="h-4 w-4 stroke-[1.75]" /> Back
-              </button>
-              <button
-                type="button"
-                onClick={() => void skipAndClose()}
-                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-5 py-2 text-xs font-semibold text-on-accent hover:opacity-90 transition cursor-pointer"
-              >
-                <span>Open Studio</span>
-                <ArrowRight className="h-4 w-4 stroke-[1.75]" />
-              </button>
-            </div>
-          </div>
-        )}
+          {/* STEP 5: All set */}
+          {step === 5 && (
+            <>
+              <div className="space-y-5">
+                <div className="flex flex-col items-center text-center space-y-2">
+                  <CloudMascotAvatar mood="success" size={88} interactive />
+                  <h2 className="text-2xl font-semibold tracking-tight text-fg">
+                    You’re all set
+                  </h2>
+                  <p className="text-sm text-fg-muted">
+                    Try a starter prompt right away, or open Studio to begin.
+                  </p>
+                </div>
+
+                {/* Live Setup Checklist with links back to open steps */}
+                <div className="rounded-2xl border border-hairline bg-raised px-4 py-3.5 space-y-2.5">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
+                    Setup checklist
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {checklist.map((c) => (
+                      <div
+                        key={c.label}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-hairline bg-surface px-3 py-2"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full ${
+                              c.done
+                                ? 'bg-success-tint text-success-text'
+                                : 'border border-hairline bg-raised'
+                            }`}
+                          >
+                            {c.done && <Check className="h-3 w-3 stroke-[2.5]" />}
+                          </span>
+                          <span
+                            className={`text-xs truncate ${
+                              c.done ? 'text-fg-muted' : 'font-medium text-fg'
+                            }`}
+                          >
+                            {c.label}
+                          </span>
+                        </div>
+                        {!c.done && (
+                          <button
+                            type="button"
+                            onClick={() => goTo(c.targetStep)}
+                            className="shrink-0 text-xs font-semibold text-accent-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded cursor-pointer"
+                          >
+                            {c.actionLabel}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Starter prompts */}
+                <div className="space-y-2">
+                  {STARTER_PROMPTS.map((item) => (
+                    <button
+                      key={item.title}
+                      type="button"
+                      onClick={() => void handleRunStarter(item.prompt)}
+                      className="flex w-full items-center justify-between gap-3 rounded-2xl border border-hairline bg-raised px-4 py-3 text-left transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-fg">{item.title}</div>
+                        <div className="text-xs text-fg-muted truncate">{item.desc}</div>
+                      </div>
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-tint text-accent-text">
+                        <Play className="h-4 w-4 stroke-[1.75]" />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 pt-6">
+                <button
+                  type="button"
+                  onClick={() => goTo(4)}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-sm font-medium text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                >
+                  <ArrowLeft className="h-4 w-4 stroke-[1.75]" /> Back
+                </button>
+                <button
+                  ref={primaryBtnRef}
+                  type="button"
+                  onClick={() => void skipAndClose()}
+                  className="inline-flex items-center gap-2 rounded-full bg-accent px-6 py-2.5 text-sm font-semibold text-on-accent hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 transition cursor-pointer"
+                >
+                  <span>Open Studio</span>
+                  <ArrowRight className="h-4 w-4 stroke-[1.75]" />
+                </button>
+              </div>
+            </>
+          )}
+        </div>
       </div>
     </dialog>
   );

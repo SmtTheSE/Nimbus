@@ -306,6 +306,10 @@ dialog.nimbus-dialog {
   margin: auto;
 }
 
+dialog.nimbus-dialog.nimbus-dialog-wizard {
+  max-width: 720px;
+}
+
 dialog.nimbus-dialog[open] {
   animation: nimbus-hud-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -687,6 +691,37 @@ dialog.nimbus-dialog::backdrop {
   animation: nimbus-msg-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Setup wizard step transitions: 12px horizontal slide + fade over 200ms */
+@keyframes nimbus-wizard-forward {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes nimbus-wizard-back {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-nimbus-wizard-forward {
+  animation: nimbus-wizard-forward 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-nimbus-wizard-back {
+  animation: nimbus-wizard-back 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .animate-nimbus-hud-in {
   animation: nimbus-hud-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -725,6 +760,8 @@ dialog.nimbus-dialog::backdrop {
   }
   .nimbus-hover-progress,
   .animate-nimbus-msg-in,
+  .animate-nimbus-wizard-forward,
+  .animate-nimbus-wizard-back,
   .animate-nimbus-hud-in,
   .animate-nimbus-hud-out,
   .nimbus-brand-running,
