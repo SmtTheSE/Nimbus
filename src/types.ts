@@ -581,11 +581,9 @@ export interface NimbusBridge {
   startDictation: () => Promise<{ started: boolean; hint?: string }>;
   setMascotIgnoreMouse: (ignore: boolean) => void;
   moveMascotBy: (dx: number, dy: number) => void;
-  /** Main process follows the cursor until mascotDragEnd; resolves whether the cloud moved and its new corner anchor. */
+  /** Main process follows the cursor until mascotDragEnd; resolves whether the cloud moved. */
   mascotDragStart?: () => void;
-  mascotDragEnd?: () => Promise<boolean | { moved: boolean; anchor?: { h: 'left' | 'right'; v: 'top' | 'bottom' } }>;
-  mascotCommitExpand?: () => Promise<boolean>;
-  onMascotAnchor?: (cb: (anchor: { h: 'left' | 'right'; v: 'top' | 'bottom' }) => void) => () => void;
+  mascotDragEnd?: () => Promise<boolean | { moved: boolean }>;
   /** Tell the main process where the cloud sits inside its window, so moves keep the cloud itself on screen. */
   setMascotCloudRect?: (rect: { x: number; y: number; width: number; height: number }) => void;
   openExternal: (url: string) => Promise<void>;
