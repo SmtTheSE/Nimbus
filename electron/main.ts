@@ -595,6 +595,11 @@ function registerIpc(): void {
     if (Notification.isSupported()) new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200) }).show();
   });
 
+  // Hand-offs between bots: the record of each, and the on/off and depth settings
+  ipcMain.handle('nimbus:handoffs:list', () => orchestrator.handoffs.list());
+  ipcMain.handle('nimbus:handoffs:getSettings', () => orchestrator.handoffs.settings());
+  ipcMain.handle('nimbus:handoffs:setSettings', (_e: IpcMainInvokeEvent, patch: unknown) => orchestrator.handoffs.setSettings(patch));
+
   // Memory: the "about me" file every bot reads, and each bot's own file. Bots write them too (os_fs_write).
   const memoryTarget = (projectId: unknown): MemoryTarget => {
     if (projectId === undefined || projectId === null) return { kind: 'about-me' };
@@ -943,6 +948,7 @@ app.whenReady().then(async () => {
 
   // Boot local HTTP+SSE Gateway & 24/7 Routine Scheduler
   gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
+  orchestrator.handoffs.reconcile(); // hand-offs cut off when the last host stopped
   routines.start();
   initiative.start();
 

@@ -36,6 +36,7 @@ const store = new NimbusStore();
 await store.load();
 const mcpHub = new McpHub(store);
 const orchestrator = new NimbusOrchestrator(store, mcpHub);
+orchestrator.handoffs.reconcile(); // hand-offs cut off when the last host stopped
 const ask = antigravityAsk(orchestrator.agBot, () => store.getState().projects);
 const routines = new RoutineScheduler(store, orchestrator, {
   mail: defaultMailSource(ask),

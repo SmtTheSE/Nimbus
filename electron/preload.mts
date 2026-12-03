@@ -45,6 +45,10 @@ contextBridge.exposeInMainWorld('nimbus', {
   captureSkill: (threadId: string, hint?: string) => ipcRenderer.invoke('nimbus:skills:capture', { threadId, hint }),
   promoteSkill: (payload: Payload) => ipcRenderer.invoke('nimbus:skills:promote', payload),
 
+  // Hand-offs between bots
+  listHandoffs: () => ipcRenderer.invoke('nimbus:handoffs:list'),
+  getHandoffSettings: () => ipcRenderer.invoke('nimbus:handoffs:getSettings'),
+  setHandoffSettings: (patch: Payload) => ipcRenderer.invoke('nimbus:handoffs:setSettings', patch),
   // Memory: omit projectId for the shared "about me" memory
   getMemory: (projectId?: string) => ipcRenderer.invoke('nimbus:memory:get', projectId ?? null),
   setMemory: (text: string, projectId?: string) => ipcRenderer.invoke('nimbus:memory:set', { projectId: projectId ?? null, text }),
