@@ -1,4 +1,5 @@
 import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
+import { readBack, planReadBacks, execRunner, antigravityBinDir, type ReadBackDeps } from './read-back.ts';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -131,6 +132,8 @@ export interface AntigravityBotOptions {
   timings?: Partial<BotTimings>;
   launchApp?: () => Promise<boolean>;
   skillsDir?: string;
+  /** Runs the read-back lookups for sends and events (tests inject a fake). */
+  readBackRunner?: ReadBackDeps['run'];
 }
 
 export interface ConnectionSnapshot {
@@ -325,6 +328,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   getSettings: () => BotSettings;
   timings: BotTimings;
   launchApp: () => Promise<boolean>;
+  readBackRunner: ReadBackDeps['run'];
   client: AntigravityLsClient | null;
   state: BotState;
   log: BotLogger;
@@ -337,8 +341,9 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private _connecting: Promise<AntigravityLsClient> | null;
   private _exhausted: { at: number; models: string[] } = { at: 0, models: [] };
 
-  constructor({ dataDir, getSettings = () => ({}), timings = {}, launchApp = launchAntigravityApp, skillsDir }: AntigravityBotOptions) {
+  constructor({ dataDir, getSettings = () => ({}), timings = {}, launchApp = launchAntigravityApp, skillsDir, readBackRunner = execRunner }: AntigravityBotOptions) {
     super();
+    this.readBackRunner = readBackRunner;
     this.skills = new SkillStore(skillsDir);
     this.dataDir = dataDir;
     this.getSettings = getSettings;
@@ -693,8 +698,19 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
 
       sess.checklist = result.checklist;
       // A reply that claims a write the disk doesn't back up gets a plain warning
-      // Sends and calendar changes must be confirmed by the tool's own answer
-      const spoken = flagUnconfirmedSends(flagUnverifiedWrites(stripChecklist(result.reply), result.toolCalls), result.toolCalls, result.toolResults);
+      // Sends and calendar changes are looked up where they should now be (Gmail, Calendar, Messages, Mail)
+      const readBackProblems = await readBack(planReadBacks(result.toolCalls, result.toolResults), {
+        run: this.readBackRunner,
+        binDir: antigravityBinDir(),
+        sinceMs: started,
+      });
+      if (readBackProblems.length) this.log.warn('read-back failed', { threadKey, problems: readBackProblems });
+      const spoken = flagUnconfirmedSends(
+        flagUnverifiedWrites(stripChecklist(result.reply), result.toolCalls),
+        result.toolCalls,
+        result.toolResults,
+        readBackProblems,
+      );
       const base = {
         conversationId: convId,
         reused,

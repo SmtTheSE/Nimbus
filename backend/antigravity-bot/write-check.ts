@@ -76,11 +76,11 @@ export function flagUnverifiedWrites(reply: string, calls: WriteCall[], home?: s
 
 // ---- sends and calendar events ------------------------------------------------------------------
 //
-// Antigravity's Workspace tools make the event or send the mail, so Nimbus cannot read the result
-// back from disk. What it can check is the tool's own answer: a calendar create or a mail send that
-// worked reports an id (event id, message id, link). Messages sent through AppleScript report
-// nothing on success, so a clean exit is their confirmation. A reply that says something was sent
-// or scheduled in a turn that ran no tools at all is flagged too.
+// First the tool's own answer: a calendar create or a mail send that worked reports an id (event id,
+// message id, link); an error or a missing id is flagged here. Then read-back.ts looks each one up
+// where it should now be (Calendar, Gmail, Messages history, Mail's Sent mailbox) and passes what it
+// could not find in as `readBackProblems`. A reply that says something was sent or scheduled in a
+// turn that ran no tools at all is flagged too.
 
 export interface WriteResult {
   step: number;
@@ -142,9 +142,9 @@ export function findUnconfirmedSends(reply: string, calls: CallWithStep[], resul
 }
 
 /** Appends a plain warning when a send or calendar change is not confirmed. */
-export function flagUnconfirmedSends(reply: string, calls: CallWithStep[], results: WriteResult[]): string {
+export function flagUnconfirmedSends(reply: string, calls: CallWithStep[], results: WriteResult[], readBackProblems: string[] = []): string {
   if (!reply) return reply;
-  const problems = findUnconfirmedSends(reply, calls, results);
+  const problems = [...findUnconfirmedSends(reply, calls, results), ...readBackProblems];
   if (!problems.length) return reply;
   const lines = problems.slice(0, 5).map((p) => `- ${p}`).join('\n');
   return `${reply}\n\n⚠️ Not confirmed:\n${lines}\nCheck it before you count on it.`;

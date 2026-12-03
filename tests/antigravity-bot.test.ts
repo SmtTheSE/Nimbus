@@ -140,6 +140,18 @@ const SCENARIOS: Record<string, Scenario> = {
   ],
   // The model says it sent mail without running anything
   claimsend: [{ planner: { content: "Done. I've sent the email to Bob." } }, { idle: true }],
+  // The send reports an id, but reading it back finds nothing
+  ghostsend: [
+    {
+      planner: {
+        content: '',
+        tools: [{ name: 'run_command', args: { CommandLine: 'gmail mutate send --to bob@example.com --subject "Re: lunch" --body "Friday works" --json' } }],
+      },
+    },
+    { tool: { content: '{"id":"18c2f0a1b2c3d4e5","labelIds":["SENT"]}' } },
+    { planner: { content: "I've sent the email to Bob." } },
+    { idle: true },
+  ],
   readonly: [
     { command: 'gmail search "is:unread" --max 5', allowed: [{ planner: { content: 'You have 2 unread emails.' } }, { idle: true }] },
   ],
@@ -239,11 +251,19 @@ beforeEach(async () => {
   fake.options.hook = (payload) => runHook(payload, hookDataDir);
 });
 
+/** What the read-back lookups (gmail / gcalendar get, Messages, Mail) answer in these tests. */
+let readBackAnswer = (): { code: number; stdout: string; stderr: string } => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
+const readBackCalls: string[][] = [];
+
 function makeBot(extra: Record<string, unknown> = {}): AntigravityBotClass {
   return new AntigravityBot({
     dataDir,
     timings: TIMINGS,
     launchApp: async () => false,
+    readBackRunner: async (file, args) => {
+      readBackCalls.push([file, ...args]);
+      return readBackAnswer();
+    },
     getSettings: () => ({ antigravityLsAddress: fake.address, antigravityCsrfToken: fake.csrfToken, model: 'flash', ...extra }),
   });
 }
@@ -632,6 +652,21 @@ test('a reply that says it sent mail when nothing ran is marked not confirmed', 
   const sent = await turn(bot, 'cs2', 'yes');
   assert.ok(real.approval);
   assert.doesNotMatch(sent.text, /Not confirmed/, 'a send that actually ran is not accused of being made up');
+});
+
+test('a send whose id cannot be found afterwards is marked not confirmed', async () => {
+  const bot = makeBot();
+  const before = readBackCalls.length;
+  readBackAnswer = () => ({ code: 1, stdout: '', stderr: 'googleapi: Error 404: Requested entity was not found.' });
+  try {
+    const res = await turn(bot, 'gs1', 'tell bob friday works #scenario:ghostsend');
+    assert.deepEqual(readBackCalls.slice(before).map((c) => c.slice(1)), [['readonly', 'get', '18c2f0a1b2c3d4e5', '--json']]);
+    assert.match(res.text, /I've sent the email to Bob\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail/);
+  } finally {
+    readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
+  }
+  const res = await turn(bot, 'gs2', 'tell bob friday works #scenario:ghostsend');
+  assert.doesNotMatch(res.text, /Not confirmed/, 'the same send that reads back fine is not flagged');
 });
 
 // ---- skills: the bot writes down a workflow it learned, in the conversation that has the corrections ----
