@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowUp, Check, ChevronDown, Mic, Paperclip, Plus, Square, X } from 'lucide-react';
+import { DictateButton } from './DictateButton';
 import type { FileAttachment, ModelOption } from '../types';
 
 interface Props {
@@ -115,7 +116,8 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
         <button type="button" onClick={() => fileRef.current?.click()} aria-label="Attach file" title="Attach files" className={`${iconButton} bg-subtle text-fg`}><Plus aria-hidden className="h-4 w-4" /></button>
         <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
       </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="relative flex shrink-0 items-center gap-1">
+        <DictateButton inputRef={inputRef} className={`${iconButton} text-fg-muted hover:text-fg`} />
         <button type="button" onClick={onToggleVoice} title={voice ? 'Voice reply ON' : 'Voice reply OFF'} aria-label={voice ? 'Voice reply on' : 'Voice reply off'} aria-pressed={voice} className={`${iconButton} ${voice ? 'bg-accent-tint text-accent-text' : 'text-fg-muted hover:text-fg'}`}><Mic aria-hidden className="h-4 w-4 stroke-[1.75]" /></button>
         {running ? <button type="button" onClick={onStop} aria-label="Stop" title="Stop reply" className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full nimbus-brand-running text-on-accent shadow-xs transition hover:opacity-90 active:scale-95 ${focus}`}><Square aria-hidden className="h-3.5 w-3.5 fill-current" /></button> : <button type="submit" disabled={modelBusy || (!value.trim() && !files.length)} aria-label="Send" title="Send message" className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 ${focus}`}><ArrowUp aria-hidden className="h-4 w-4 stroke-[1.75]" /></button>}
       </div>

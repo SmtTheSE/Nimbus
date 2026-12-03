@@ -570,6 +570,8 @@ export interface NimbusBridge {
   toggleMascot: (visible?: boolean) => Promise<boolean>;
   openStudio: () => Promise<boolean>;
   pathForFile: (file: File) => string;
+  /** Starts OS dictation (macOS) or returns the key to press. */
+  startDictation: () => Promise<{ started: boolean; hint?: string }>;
   setMascotIgnoreMouse: (ignore: boolean) => void;
   moveMascotBy: (dx: number, dy: number) => void;
   /** Main process follows the cursor until mascotDragEnd; resolves true if the cloud actually moved. */

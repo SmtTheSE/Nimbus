@@ -28,6 +28,7 @@ import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { parseSchedule } from '../shared/schedule.ts';
+import { dictationPlan } from '../shared/dictation.ts';
 import { cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
 import { antigravityAsk } from '../backend/ask.ts';
 import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
@@ -637,6 +638,15 @@ function registerIpc(): void {
   initiative.on('offers', (made: { title: string }[]) => {
     broadcast('nimbus:state:updated', store.getState());
     if (Notification.isSupported()) new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200) }).show();
+  });
+
+  // Dictation: the OS's own (macOS starts it for the focused field; Windows has no such call, so the page shows Win+H)
+  ipcMain.handle('nimbus:dictation:start', (e: IpcMainInvokeEvent) => {
+    const plan = dictationPlan(process.platform);
+    if (plan.kind === 'hint') return { started: false, hint: plan.text };
+    BrowserWindow.fromWebContents(e.sender)?.focus();
+    Menu.sendActionToFirstResponder('startDictation:');
+    return { started: true };
   });
 
   // Google Workspace coverage: the free local check, or (opt-in, one fast-model turn) through Antigravity
