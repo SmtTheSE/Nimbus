@@ -93,9 +93,9 @@ export function BotLibraryModal({
       onKeyDown={handleKeyDown}
       onClick={handleBackdropClick}
       className="nimbus-dialog"
-      style={{ maxWidth: 760 }}
+      style={{ maxWidth: tab === 'mascot' ? 860 : 760 }}
     >
-      <div className="p-5">
+      <div className="max-h-[88vh] overflow-y-auto p-5">
         <div className="mb-4 flex items-start justify-between gap-4">
           <div className="space-y-1">
             <h2 className="text-[15px] font-semibold text-fg">
@@ -241,7 +241,7 @@ export function BotLibraryModal({
             id={`${baseId}-panel-mascot`}
             role="tabpanel"
             aria-labelledby={`${baseId}-tab-mascot`}
-            className="max-h-[62vh] overflow-y-auto py-1"
+            className="pt-1"
           >
             {renderMascot()}
           </div>

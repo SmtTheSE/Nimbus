@@ -34,7 +34,7 @@ import type {
 } from '../types';
 import type { Schedule } from '../../shared/schedule.ts';
 import { useTheme, type ThemePreference } from '../theme';
-import { useDensity, type DensityMode } from '../layoutPrefs';
+import { useDensity, useTitleBarMode, type DensityMode } from '../layoutPrefs';
 import { PermissionsPanel } from './PermissionsPanel';
 import { ApprovalGateToggle } from './ApprovalGateToggle';
 import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
@@ -157,6 +157,7 @@ export const SettingsPage: React.FC<Props> = ({
 
   const { theme, setTheme } = useTheme();
   const { density, setDensity } = useDensity();
+  const { titleBar, setTitleBar } = useTitleBarMode();
 
   useEffect(() => {
     if (!open) return;
@@ -768,6 +769,25 @@ export const SettingsPage: React.FC<Props> = ({
                         </button>
                       );
                     })}
+                  </div>
+                </section>
+
+                {/* titleBar:separate */}
+                <section className="space-y-2">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Window</div>
+                  <div className="rounded-2xl border border-hairline bg-raised p-4">
+                    <label className="flex items-center justify-between gap-3 cursor-pointer">
+                      <div>
+                        <div className="text-xs font-semibold text-fg">Separate title bar</div>
+                        <div className="text-xs text-fg-muted">Show a dedicated strip across the top for window controls.</div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={titleBar === 'separate'}
+                        onChange={(e) => setTitleBar(e.target.checked ? 'separate' : 'merged')}
+                        className="accent-accent h-4 w-4 cursor-pointer shrink-0"
+                      />
+                    </label>
                   </div>
                 </section>
 

@@ -15,7 +15,9 @@ import {
   saveHistoryOpen,
   saveLastThreadForBot,
   useDensity,
+  useTitleBarMode,
 } from '../layoutPrefs';
+import { TitleStrip } from './TitleStrip';
 import { SettingsPage, type SettingsSection } from './SettingsPage';
 import { BotAvatar } from './BotAvatar';
 import { botStatus } from '../lib/botStatus';
@@ -200,6 +202,8 @@ export const StudioApp: React.FC = () => {
   /** Threads with a turn running now, across every bot (drives each bot's status). */
   const runningThreads = useRunningThreads();
   useDensity();
+  const { titleBar } = useTitleBarMode();
+  const separateTitleBar = titleBar === 'separate';
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('account');
@@ -638,7 +642,7 @@ export const StudioApp: React.FC = () => {
 
   return (
     <div
-      className="h-full flex bg-canvas text-fg overflow-hidden"
+      className="h-full flex flex-col bg-canvas text-fg overflow-hidden"
       onDragEnter={(e) => {
         if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
@@ -663,8 +667,25 @@ export const StudioApp: React.FC = () => {
         attachFiles(e.dataTransfer.files);
       }}
     >
+      {/* titleBar:separate */}
+      {separateTitleBar && (
+        <TitleStrip
+          botId={activeBot.id}
+          botName={activeBot.name}
+          botAccent={accent}
+          chatTitle={activeThread && activeThread.messages.length > 0 ? threadTitle(activeThread, metadata[activeThread.id]) : undefined}
+          platform={platform}
+          onOpenMascot={() => setMascotPopoverBotId((cur) => (cur === activeBot.id ? null : activeBot.id))}
+          onOpenBots={() => {
+            setBotsInitialTab('library');
+            setLibraryOpen(true);
+          }}
+        />
+      )}
+
+      <div className={`flex flex-1 min-h-0 overflow-hidden ${separateTitleBar ? 'border-t-[0.8px] border-hairline' : ''}`}>
       {/* SLIM LEFT ICON RAIL */}
-      <aside className={`w-[62px] shrink-0 border-r-[0.8px] border-hairline bg-rail flex flex-col items-center pb-3 select-none ${isMac ? 'pt-11' : 'pt-3'}`}>
+      <aside className={`w-[62px] shrink-0 border-r-[0.8px] border-hairline bg-rail flex flex-col items-center pb-3 select-none ${isMac && !separateTitleBar ? 'pt-11' : 'pt-3'}`}>
         {/* Top chat actions: Search, Chat history toggle, New chat */}
         <div role="group" aria-label="Chat actions" className="flex flex-col items-center gap-1">
           <button
@@ -824,7 +845,8 @@ export const StudioApp: React.FC = () => {
       {/* CHAT CANVAS */}
       <main className="flex-1 flex flex-col min-w-0 relative bg-canvas">
         {/* Header bot label and Setup */}
-        <div className={`h-12 shrink-0 relative flex items-center justify-between gap-2 pl-4 ${isMac || drawerTab ? 'pr-4' : 'pr-36'} app-drag`}>
+        {/* titleBar:separate */}
+        <div className={`h-12 shrink-0 relative flex items-center justify-between gap-2 pl-4 ${separateTitleBar || isMac || drawerTab ? 'pr-4' : 'pr-36'} ${separateTitleBar ? '' : 'app-drag'}`}>
           <div className="min-w-0 inline-flex items-center gap-2 px-1 text-fg select-none">
             <BotAvatar accent={accent} status={activeStatus.status} size={20} />
             <span className="truncate text-sm font-medium text-fg">{activeBot.name}</span>
@@ -1203,6 +1225,7 @@ export const StudioApp: React.FC = () => {
           onTabChange={setDrawerTab}
           onClose={() => setDrawerTab(null)}
           platform={platform}
+          separateTitleBar={separateTitleBar}
           width={drawerWidth}
           onWidthChange={setDrawerWidth}
           agents={agents}
@@ -1253,6 +1276,7 @@ export const StudioApp: React.FC = () => {
         />
         </div>
       )}
+      </div>
 
       <CommandPalette
         open={paletteOpen}
@@ -1343,13 +1367,11 @@ export const StudioApp: React.FC = () => {
           setTimeout(() => composerRef.current?.focus(), 60);
         }}
         renderMascot={() => (
-          <div className="flex justify-center">
-            <MascotCustomizer
-              botId={activeBot.id}
-              bots={state.projects.map((p) => ({ id: p.id, name: p.name }))}
-              className="shadow-none"
-            />
-          </div>
+          <MascotCustomizer
+            botId={activeBot.id}
+            bots={state.projects.map((p) => ({ id: p.id, name: p.name }))}
+            layout="wide"
+          />
         )}
         renderManage={(openLibrary) => (
           <div>

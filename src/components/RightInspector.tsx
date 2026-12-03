@@ -70,6 +70,8 @@ interface Props {
   /** Resizable drawer width (300–560px). */
   width?: number;
   onWidthChange?: (width: number) => void;
+  /** titleBar:separate — when true, the inspector sits below TitleStrip and needs no window-button clearance. */
+  separateTitleBar?: boolean;
 }
 
 export const RightInspector: React.FC<Props> = ({
@@ -102,6 +104,7 @@ export const RightInspector: React.FC<Props> = ({
   platform,
   width = 372,
   onWidthChange,
+  separateTitleBar = false,
 }) => {
   const isMac = (platform || window.nimbus?.platform || '') === 'darwin';
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -238,28 +241,44 @@ export const RightInspector: React.FC<Props> = ({
             className="hidden min-[900px]:block absolute left-0 inset-y-0 z-20 w-1.5 cursor-col-resize hover:bg-accent/40 active:bg-accent/60 transition-colors"
           />
         )}
-      {/* Title strip: the same height as the window buttons. On Windows/Linux the right padding is the buttons'
-          real width (Window Controls Overlay env vars), never less than 150px, so nothing slides under them. */}
-      <div
-        style={{
-          height: 'env(titlebar-area-height, 44px)',
-          paddingRight: isMac
-            ? undefined
-            : 'max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px))',
-        }}
-        className={`relative z-10 shrink-0 flex items-center justify-between gap-2 bg-surface pl-4 app-drag ${isMac ? 'pr-3' : ''}`}
-      >
-        <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
-        <button
-          type="button"
-          onClick={onClose}
-          title="Close drawer"
-          aria-label="Close drawer"
-          className="app-no-drag shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+      {/* titleBar:separate */}
+      {separateTitleBar ? (
+        <div className="relative z-10 shrink-0 flex h-10 items-center justify-between gap-2 bg-surface px-4">
+          <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Close drawer"
+            aria-label="Close drawer"
+            className="shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      ) : (
+        /* Title strip: the same height as the window buttons. On Windows/Linux the right padding is the buttons'
+           real width (Window Controls Overlay env vars), never less than 150px, so nothing slides under them. */
+        <div
+          style={{
+            height: 'env(titlebar-area-height, 44px)',
+            paddingRight: isMac
+              ? undefined
+              : 'max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px))',
+          }}
+          className={`relative z-10 shrink-0 flex items-center justify-between gap-2 bg-surface pl-4 app-drag ${isMac ? 'pr-3' : ''}`}
         >
-          <X className="w-3.5 h-3.5" />
-        </button>
-      </div>
+          <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Close drawer"
+            aria-label="Close drawer"
+            className="app-no-drag shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Tabs get their own full-width row under the title strip. */}
       <div className="relative z-10 shrink-0 border-b border-hairline bg-surface px-2 pb-2">

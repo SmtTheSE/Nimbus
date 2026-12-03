@@ -1,4 +1,4 @@
-import React, { useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { MascotMood } from '../types';
 import { luminance, shade, type MascotLook } from '../mascot/looks';
 import { FACE_ORIGIN, SHAPES_BY_ID } from '../mascot/shapes';
@@ -19,6 +19,8 @@ interface Props {
   bare?: boolean;
   /** Floating mood decorations (thought puffs, sparkles, "?" badge). Defaults to true. */
   decorations?: boolean;
+  /** External hover state (floating cloud): instant eye lock, quick blink on enter, softer shadow. */
+  hovered?: boolean;
 }
 
 interface MoodPalette {
@@ -61,12 +63,29 @@ export const CloudMascotAvatar: React.FC<Props> = ({
   look,
   bare = false,
   decorations = true,
+  hovered = false,
 }) => {
   const uid = useId().replace(/:/g, '');
   const svgRef = useRef<SVGSVGElement>(null);
   const [gaze, setGaze] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [squishKey, setSquishKey] = useState(0);
   const [petted, setPetted] = useState(false);
+  const [quickBlink, setQuickBlink] = useState(false);
+  const petTimerRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (petTimerRef.current !== null) window.clearTimeout(petTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!hovered) {
+      setQuickBlink(false);
+      return;
+    }
+    setQuickBlink(true);
+    const t = window.setTimeout(() => setQuickBlink(false), 120);
+    return () => window.clearTimeout(t);
+  }, [hovered]);
 
   const basePalette = MOOD_PALETTES[mood] || MOOD_PALETTES.idle;
   const sparkColor = accent && (mood === 'idle' || mood === 'listening') ? accent : basePalette.spark;
@@ -127,7 +146,11 @@ export const CloudMascotAvatar: React.FC<Props> = ({
     setSquishKey((k) => k + 1);
     setPetted(true);
     onPet?.();
-    window.setTimeout(() => setPetted(false), 1100);
+    if (petTimerRef.current !== null) window.clearTimeout(petTimerRef.current);
+    petTimerRef.current = window.setTimeout(() => {
+      setPetted(false);
+      petTimerRef.current = null;
+    }, 1100);
   };
 
   return (
@@ -229,7 +252,7 @@ export const CloudMascotAvatar: React.FC<Props> = ({
         />
       )}
 
-      {/* Ground shadow ellipse that breathes opposite the float */}
+      {/* Ground shadow ellipse that breathes opposite the float (softens & widens on hover) */}
       {!compact && (
         <ellipse
           cx="60"
@@ -237,7 +260,17 @@ export const CloudMascotAvatar: React.FC<Props> = ({
           rx="27"
           ry="4.8"
           fill="var(--mascot-shadow)"
-          className="animate-nimbus-shadow"
+          className={hovered ? undefined : 'animate-nimbus-shadow'}
+          style={
+            hovered
+              ? {
+                  transformOrigin: '60px 104px',
+                  transform: 'scaleX(1.1)',
+                  opacity: 0.15,
+                  transition: 'transform 150ms ease-out, opacity 150ms ease-out',
+                }
+              : undefined
+          }
         />
       )}
 
@@ -382,9 +415,16 @@ export const CloudMascotAvatar: React.FC<Props> = ({
             </g>
           ) : (
             /* Glossy kawaii oval eyes with dual catchlights + gaze tracking */
-            <g className={isThinking ? undefined : 'animate-nimbus-blink'}>
+            <g
+              className={isThinking || hovered ? undefined : 'animate-nimbus-blink'}
+              style={
+                quickBlink
+                  ? { transformOrigin: '60px 63px', transform: 'scaleY(0.1)', transition: 'transform 60ms ease-in-out' }
+                  : undefined
+              }
+            >
               {/* Left eye */}
-              <g style={{ transform: `translate(${eyeX}px, ${eyeY}px)`, transition: 'transform 160ms ease-out' }}>
+              <g style={{ transform: `translate(${eyeX}px, ${eyeY}px)`, transition: hovered ? 'none' : 'transform 160ms ease-out' }}>
                 <ellipse cx="46" cy="62" rx="5.5" ry={effectiveMood === 'listening' ? 6.5 : 6.1} fill={`url(#iris-${uid})`} />
                 {isOrchestrating ? (
                   /* Twinkling 4-point star catchlight when orchestrating */
@@ -402,7 +442,7 @@ export const CloudMascotAvatar: React.FC<Props> = ({
               </g>
 
               {/* Right eye */}
-              <g style={{ transform: `translate(${eyeX}px, ${eyeY}px)`, transition: 'transform 160ms ease-out' }}>
+              <g style={{ transform: `translate(${eyeX}px, ${eyeY}px)`, transition: hovered ? 'none' : 'transform 160ms ease-out' }}>
                 <ellipse cx="74" cy="62" rx="5.5" ry={effectiveMood === 'listening' ? 6.5 : 6.1} fill={`url(#iris-${uid})`} />
                 {isOrchestrating ? (
                   <path

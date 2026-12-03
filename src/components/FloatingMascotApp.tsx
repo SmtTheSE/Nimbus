@@ -16,9 +16,113 @@ import { BotAvatar } from './BotAvatar';
 import { botStatus } from '../lib/botStatus';
 import { useRunningThreads } from '../lib/useRunningThreads';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
-import { LiveThinkingStatus, ThinkingDots } from './OrchestrationCard';
+import { LiveThinkingStatus, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
 import { useFollowSavedTheme } from '../theme';
 import { useMascotLook } from '../mascot/looks';
+
+type PlacementSide = 'above' | 'below' | 'left' | 'right';
+type AnchorH = 'left' | 'right';
+type AnchorV = 'top' | 'bottom';
+
+interface MascotAnchor {
+  h: AnchorH;
+  v: AnchorV;
+}
+
+interface HudPlacement {
+  side: PlacementSide;
+  left: number;
+  top: number;
+  tagBelow: boolean;
+}
+
+const HOVER_COUNT_KEY = 'nimbus.mascot.hoverCount';
+const ANCHOR_STORAGE_KEY = 'nimbus.mascot.anchor';
+const EDGE_MARGIN = 12;
+const WINDOW_PAD = 12;
+
+function loadSavedAnchor(): MascotAnchor {
+  try {
+    const raw = localStorage.getItem(ANCHOR_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if ((parsed?.h === 'left' || parsed?.h === 'right') && (parsed?.v === 'top' || parsed?.v === 'bottom')) {
+        return { h: parsed.h, v: parsed.v };
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { h: 'right', v: 'bottom' };
+}
+
+function saveAnchor(anchor: MascotAnchor): void {
+  try {
+    localStorage.setItem(ANCHOR_STORAGE_KEY, JSON.stringify(anchor));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function bumpHoverCount(): number {
+  try {
+    const next = (Number(localStorage.getItem(HOVER_COUNT_KEY)) || 0) + 1;
+    localStorage.setItem(HOVER_COUNT_KEY, String(next));
+    return next;
+  } catch {
+    return 1;
+  }
+}
+
+function readHoverCount(): number {
+  try {
+    return Number(localStorage.getItem(HOVER_COUNT_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** Pick the best corner inside the 420x520 window so the pop-up always has on-screen room. */
+function pickAnchorForScreen(cloudRect: DOMRect | null, popW: number, popH: number): MascotAnchor {
+  const winW = window.innerWidth || 420;
+  const winH = window.innerHeight || 520;
+  const scr = window.screen as Screen & { availLeft?: number; availTop?: number };
+  const availLeft = typeof scr.availLeft === 'number' ? scr.availLeft : 0;
+  const availTop = typeof scr.availTop === 'number' ? scr.availTop : 0;
+  const sx = window.screenX || 0;
+  const sy = window.screenY || 0;
+
+  const cLeft = cloudRect ? cloudRect.left : winW - WINDOW_PAD - 92;
+  const cTop = cloudRect ? cloudRect.top : winH - WINDOW_PAD - 92;
+
+  const spaceLeft = sx + cLeft - availLeft;
+  const spaceAbove = sy + cTop - availTop;
+
+  const h: AnchorH = spaceLeft < popW + 24 ? 'left' : 'right';
+  const v: AnchorV = spaceAbove < popH + 24 ? 'top' : 'bottom';
+  return { h, v };
+}
+
+/** Compute final pop-up coordinates inside the window for the active corner anchor. */
+function computePlacement(anchor: MascotAnchor, cloudRect: DOMRect | null, popW: number, popH: number): HudPlacement {
+  const winW = window.innerWidth || 420;
+  const winH = window.innerHeight || 520;
+  const cH = cloudRect ? cloudRect.height : 92;
+
+  const side: PlacementSide = anchor.v === 'top' ? 'below' : 'above';
+  let left = anchor.h === 'left' ? WINDOW_PAD : winW - WINDOW_PAD - popW;
+  let top = anchor.v === 'top' ? WINDOW_PAD + cH + 10 : winH - WINDOW_PAD - cH - 10 - popH;
+
+  left = Math.max(EDGE_MARGIN, Math.min(winW - popW - EDGE_MARGIN, left));
+  top = Math.max(EDGE_MARGIN, Math.min(winH - popH - EDGE_MARGIN, top));
+
+  return {
+    side,
+    left: Math.round(left),
+    top: Math.round(top),
+    tagBelow: anchor.v === 'top',
+  };
+}
 
 export const FloatingMascotApp: React.FC = () => {
   useFollowSavedTheme();
@@ -41,16 +145,116 @@ export const FloatingMascotApp: React.FC = () => {
   const [lastPrompt, setLastPrompt] = useState('');
   const [replyText, setReplyText] = useState('');
   const [whisperText, setWhisperText] = useState('');
-  const [dragTilt, setDragTilt] = useState(0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [cloudHovered, setCloudHovered] = useState(false);
+  const [hoverTagVisible, setHoverTagVisible] = useState(false);
+  const [hoverCount, setHoverCount] = useState(() => readHoverCount());
+  const [anchor, setAnchor] = useState<MascotAnchor>(() => loadSavedAnchor());
+  const anchorRef = useRef<MascotAnchor>(anchor);
+  anchorRef.current = anchor;
+  const hudOpenRef = useRef(hudOpen);
+  hudOpenRef.current = hudOpen;
+  const interactiveRef = useRef<boolean | null>(null);
+  const ignoreLeaveUntilRef = useRef<number>(0);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const hitRafRef = useRef<number | null>(null);
+  const [placement, setPlacement] = useState<HudPlacement>(() => computePlacement(anchor, null, 380, 340));
 
-  const dragRef = useRef<{ active: boolean; lastX: number; lastY: number; moved: boolean }>({
+  const dragRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    latestX: number;
+    latestY: number;
+    sentX: number;
+    sentY: number;
+    prevFrameX: number;
+    tilt: number;
+    moved: boolean;
+    rafId: number | null;
+  }>({
     active: false,
-    lastX: 0,
-    lastY: 0,
+    startX: 0,
+    startY: 0,
+    latestX: 0,
+    latestY: 0,
+    sentX: 0,
+    sentY: 0,
+    prevFrameX: 0,
+    tilt: 0,
     moved: false,
+    rafId: null,
   });
   const whisperTimerRef = useRef<number | null>(null);
+  const hoverTagTimerRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const cloudRef = useRef<HTMLDivElement>(null);
+  const cloudMotionRef = useRef<HTMLDivElement>(null);
+  const hudRef = useRef<HTMLDivElement>(null);
+
+  const setInteractive = (next: boolean) => {
+    if (!next && (dragRef.current.active || Date.now() < ignoreLeaveUntilRef.current)) return;
+    if (interactiveRef.current === next) return;
+    interactiveRef.current = next;
+    window.nimbus?.setMascotIgnoreMouse(!next);
+  };
+
+  const hitTestPoint = (x: number, y: number) => {
+    const el = document.elementFromPoint(x, y);
+    const overHit = Boolean(el?.closest('[data-mascot-hit]'));
+    setInteractive(overHit);
+  };
+
+  const moveWindowBy = (dx: number, dy: number) => {
+    ignoreLeaveUntilRef.current = Date.now() + 150;
+    window.nimbus?.moveMascotBy(dx, dy);
+  };
+
+  const recalcPlacement = (nextAnchor: MascotAnchor = anchorRef.current) => {
+    const rect = cloudRef.current?.getBoundingClientRect() || null;
+    const popW = hudRef.current?.offsetWidth || 380;
+    const popH = hudRef.current?.offsetHeight || 340;
+    setPlacement(computePlacement(nextAnchor, rect, popW, popH));
+  };
+
+  /**
+   * Re-pick the cloud's corner inside the 420x520 window based on screen work area,
+   * and immediately shift the invisible window by (-dx, -dy) in rAF so the cloud
+   * stays completely still on screen.
+   */
+  const syncAnchorToScreen = () => {
+    const rect = cloudRef.current?.getBoundingClientRect() || null;
+    const popW = hudRef.current?.offsetWidth || 380;
+    const popH = hudRef.current?.offsetHeight || 340;
+    const cur = anchorRef.current;
+    const next = pickAnchorForScreen(rect, popW, popH);
+
+    if (next.h !== cur.h || next.v !== cur.v) {
+      const winW = window.innerWidth || 420;
+      const winH = window.innerHeight || 520;
+      const cW = rect ? rect.width : 92;
+      const cH = rect ? rect.height : 92;
+
+      const oldX = cur.h === 'left' ? WINDOW_PAD : winW - WINDOW_PAD - cW;
+      const newX = next.h === 'left' ? WINDOW_PAD : winW - WINDOW_PAD - cW;
+      const oldY = cur.v === 'top' ? WINDOW_PAD : winH - WINDOW_PAD - cH;
+      const newY = next.v === 'top' ? WINDOW_PAD : winH - WINDOW_PAD - cH;
+
+      const dx = Math.round(newX - oldX);
+      const dy = Math.round(newY - oldY);
+
+      anchorRef.current = next;
+      setAnchor(next);
+      saveAnchor(next);
+      setPlacement(computePlacement(next, rect, popW, popH));
+      ignoreLeaveUntilRef.current = Date.now() + 150;
+      requestAnimationFrame(() => {
+        moveWindowBy(-dx, -dy);
+      });
+    } else {
+      setPlacement(computePlacement(cur, rect, popW, popH));
+    }
+  };
 
   const flashWhisper = (text: string, durationMs = 5500) => {
     if (whisperTimerRef.current) window.clearTimeout(whisperTimerRef.current);
@@ -103,26 +307,87 @@ export const FloatingMascotApp: React.FC = () => {
       }),
       api.onApprovalRequest(() => {
         setHudOpen(true);
-        api.setMascotIgnoreMouse(false);
+        setInteractive(true);
       }),
       api.onMascotCommandToggle(({ open }) => {
-        setHudOpen((prev) => {
-          const next = typeof open === 'boolean' ? open : !prev;
-          api.setMascotIgnoreMouse(!next);
-          if (next) setTimeout(() => inputRef.current?.focus(), 60);
-          return next;
-        });
+        const next = typeof open === 'boolean' ? open : !hudOpenRef.current;
+        setHudOpen(next);
+        if (next) {
+          setInteractive(true);
+          window.setTimeout(() => inputRef.current?.focus(), 60);
+        } else if (lastPointerRef.current) {
+          const pt = lastPointerRef.current;
+          requestAnimationFrame(() => hitTestPoint(pt.x, pt.y));
+        }
       }),
     ];
 
     return () => {
       if (whisperTimerRef.current) window.clearTimeout(whisperTimerRef.current);
+      if (hoverTagTimerRef.current) window.clearTimeout(hoverTagTimerRef.current);
+      if (dragRef.current.rafId !== null) cancelAnimationFrame(dragRef.current.rafId);
       unsubs.forEach((u) => u());
     };
   }, []);
 
-  const setInteractive = (interactive: boolean) => {
-    window.nimbus?.setMascotIgnoreMouse(!interactive);
+  // E3: single rAF-throttled document mousemove hit-test (works even while click-through is enabled)
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      lastPointerRef.current = { x: e.clientX, y: e.clientY };
+      if (hitRafRef.current !== null) return;
+      hitRafRef.current = requestAnimationFrame(() => {
+        hitRafRef.current = null;
+        if (lastPointerRef.current) {
+          hitTestPoint(lastPointerRef.current.x, lastPointerRef.current.y);
+        }
+      });
+    };
+    document.addEventListener('mousemove', onMove);
+    return () => {
+      document.removeEventListener('mousemove', onMove);
+      if (hitRafRef.current !== null) {
+        cancelAnimationFrame(hitRafRef.current);
+        hitRafRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const onResize = () => syncAnchorToScreen();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    if (hudOpen || approvals.length > 0) {
+      syncAnchorToScreen();
+      requestAnimationFrame(() => recalcPlacement());
+    } else if (lastPointerRef.current) {
+      const pt = lastPointerRef.current;
+      requestAnimationFrame(() => hitTestPoint(pt.x, pt.y));
+    }
+  }, [hudOpen, approvals.length, replyText]);
+
+  const onCloudEnter = () => {
+    setCloudHovered(true);
+    recalcPlacement();
+    if (hoverTagTimerRef.current) window.clearTimeout(hoverTagTimerRef.current);
+    hoverTagTimerRef.current = window.setTimeout(() => {
+      if (!dragRef.current.active) {
+        setHoverCount(bumpHoverCount());
+        setHoverTagVisible(true);
+      }
+    }, 250);
+  };
+
+  const onCloudLeave = () => {
+    if (dragRef.current.active || Date.now() < ignoreLeaveUntilRef.current) return;
+    setCloudHovered(false);
+    setHoverTagVisible(false);
+    if (hoverTagTimerRef.current) {
+      window.clearTimeout(hoverTagTimerRef.current);
+      hoverTagTimerRef.current = null;
+    }
   };
 
   const runQuick = async (text: string) => {
@@ -141,37 +406,124 @@ export const FloatingMascotApp: React.FC = () => {
     }
   };
 
+  /** Main-process drag (smooth, no per-move IPC) when the bridge supports it; else the per-frame moveBy fallback. */
+  const nativeDrag = typeof window.nimbus?.mascotDragStart === 'function';
+
+  const stopDragLoop = () => {
+    if (dragRef.current.rafId !== null) {
+      cancelAnimationFrame(dragRef.current.rafId);
+      dragRef.current.rafId = null;
+    }
+  };
+
+  const runDragFrame = () => {
+    const d = dragRef.current;
+    if (!d.active) {
+      d.rafId = null;
+      return;
+    }
+    if (d.moved && nativeDrag) {
+      // The main process moves the window; the page only animates the lean.
+      const vx = d.latestX - d.prevFrameX;
+      const rawTilt = Math.max(-8, Math.min(8, vx * 0.45));
+      d.tilt = d.tilt * 0.65 + rawTilt * 0.35;
+      cloudMotionRef.current?.style.setProperty('--cloud-tilt', `${d.tilt.toFixed(2)}deg`);
+    } else if (d.moved) {
+      const targetX = Math.round(d.latestX - d.startX);
+      const targetY = Math.round(d.latestY - d.startY);
+      const stepX = targetX - d.sentX;
+      const stepY = targetY - d.sentY;
+      if (stepX !== 0 || stepY !== 0) {
+        moveWindowBy(stepX, stepY);
+        d.sentX += stepX;
+        d.sentY += stepY;
+      }
+      const vx = d.latestX - d.prevFrameX;
+      const rawTilt = Math.max(-8, Math.min(8, vx * 0.45));
+      d.tilt = d.tilt * 0.65 + rawTilt * 0.35;
+      cloudMotionRef.current?.style.setProperty('--cloud-tilt', `${d.tilt.toFixed(2)}deg`);
+    }
+    d.prevFrameX = d.latestX;
+    d.rafId = requestAnimationFrame(runDragFrame);
+  };
+
   const onPointerDownCloud = (e: React.PointerEvent) => {
-    dragRef.current = { active: true, lastX: e.screenX, lastY: e.screenY, moved: false };
+    stopDragLoop();
+    dragRef.current = {
+      active: true,
+      startX: e.screenX,
+      startY: e.screenY,
+      latestX: e.screenX,
+      latestY: e.screenY,
+      sentX: 0,
+      sentY: 0,
+      prevFrameX: e.screenX,
+      tilt: 0,
+      moved: false,
+      rafId: null,
+    };
+    cloudMotionRef.current?.style.setProperty('--cloud-tilt', '0deg');
+    setIsDragging(true);
+    setHoverTagVisible(false);
+    if (hoverTagTimerRef.current) {
+      window.clearTimeout(hoverTagTimerRef.current);
+      hoverTagTimerRef.current = null;
+    }
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    if (nativeDrag) window.nimbus?.mascotDragStart?.();
+    dragRef.current.rafId = requestAnimationFrame(runDragFrame);
   };
 
   const onPointerMoveCloud = (e: React.PointerEvent) => {
-    if (!dragRef.current.active) return;
-    const dx = e.screenX - dragRef.current.lastX;
-    const dy = e.screenY - dragRef.current.lastY;
-    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragRef.current.moved = true;
-    dragRef.current.lastX = e.screenX;
-    dragRef.current.lastY = e.screenY;
-    if (dx !== 0) {
-      setDragTilt(Math.max(-11, Math.min(11, dx * 0.75)));
+    const d = dragRef.current;
+    if (!d.active) return;
+    d.latestX = e.screenX;
+    d.latestY = e.screenY;
+    if (!d.moved && Math.hypot(e.screenX - d.startX, e.screenY - d.startY) > 3) {
+      d.moved = true;
     }
-    if (dx !== 0 || dy !== 0) window.nimbus?.moveMascotBy(dx, dy);
   };
 
-  const onPointerUpCloud = () => {
-    const wasMoved = dragRef.current.moved;
-    dragRef.current.active = false;
-    setDragTilt(0);
-    if (!wasMoved) {
-      setHudOpen((v) => {
-        const next = !v;
-        setInteractive(next);
-        if (next) setTimeout(() => inputRef.current?.focus(), 60);
-        return next;
-      });
+  const finishDrag = async (allowClick: boolean) => {
+    const d = dragRef.current;
+    if (!d.active) return;
+    stopDragLoop();
+    let wasMoved = d.moved;
+    if (nativeDrag) {
+      d.active = false;
+      ignoreLeaveUntilRef.current = Date.now() + 150;
+      const movedByMain = await window.nimbus?.mascotDragEnd?.().catch(() => false);
+      wasMoved = wasMoved || Boolean(movedByMain);
+    } else if (wasMoved) {
+      const targetX = Math.round(d.latestX - d.startX);
+      const targetY = Math.round(d.latestY - d.startY);
+      const stepX = targetX - d.sentX;
+      const stepY = targetY - d.sentY;
+      if (stepX !== 0 || stepY !== 0) {
+        moveWindowBy(stepX, stepY);
+        d.sentX += stepX;
+        d.sentY += stepY;
+      }
+    }
+    d.active = false;
+    d.tilt = 0;
+    cloudMotionRef.current?.style.setProperty('--cloud-tilt', '0deg');
+    setIsDragging(false);
+
+    if (wasMoved) {
+      syncAnchorToScreen();
+    } else if (allowClick) {
+      syncAnchorToScreen();
+      const next = !hudOpenRef.current;
+      setHudOpen(next);
+      if (next) {
+        window.setTimeout(() => inputRef.current?.focus(), 60);
+      }
     }
   };
+
+  const onPointerUpCloud = () => { void finishDrag(true); };
+  const onPointerCancelCloud = () => { void finishDrag(false); };
 
   const effectiveMood: MascotMood =
     !busy && command.trim().length > 0 && mascotState.mood === 'idle' ? 'listening' : mascotState.mood;
@@ -183,18 +535,37 @@ export const FloatingMascotApp: React.FC = () => {
   const botName = mascotLook?.name || activeBot?.name || 'Nimbus';
 
   const isWorkingMood = busy || mascotState.mood === 'thinking' || mascotState.mood === 'orchestrating';
-  const showWhisper = !hudOpen && approvals.length === 0 && (isWorkingMood || Boolean(whisperText));
+  const showWhisper = !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
+  const statusWord = approvals.length > 0 ? 'waiting' : isWorkingMood ? 'working' : 'idle';
+  const runningStep = [...(liveTrace?.steps || [])].reverse().find((s) => s.status === 'running');
+  const currentStepLabel = runningStep
+    ? humanizeToolAction(runningStep.toolName, true)
+    : mascotState.statusText && !/^ready/i.test(mascotState.statusText)
+      ? mascotState.statusText
+      : '';
+  const checklistItems = liveTrace?.checklist || [];
+  const determinateRatio =
+    checklistItems.length > 0
+      ? checklistItems.filter((i) => i.status === 'completed').length / checklistItems.length
+      : null;
+
+  const hudOrigin = `${anchor.v === 'top' ? 'top' : 'bottom'} ${anchor.h}`;
+  const containerAlign = `${anchor.h === 'left' ? 'items-start' : 'items-end'} ${anchor.v === 'top' ? 'justify-start' : 'justify-end'}`;
 
   return (
-    <div className="h-screen w-screen flex flex-col items-end justify-end p-3 pointer-events-none">
-      {/* Studio-Matched Floating Spotlight HUD */}
+    <div className={`relative h-screen w-screen flex flex-col ${containerAlign} p-3 pointer-events-none`}>
+      {/* Studio-Matched Floating Spotlight HUD (edge-clamped via E1) */}
       {(hudOpen || approvals.length > 0) && (
         <div
-          onMouseEnter={() => setInteractive(true)}
-          onMouseLeave={() => {
-            if (!hudOpen && approvals.length === 0) setInteractive(false);
+          ref={hudRef}
+          data-mascot-hit
+          style={{
+            position: 'fixed',
+            left: placement.left,
+            top: placement.top,
+            transformOrigin: hudOrigin,
           }}
-          className="animate-nimbus-hud-in pointer-events-auto mb-2 w-[380px] rounded-[26px] border border-hairline bg-canvas/95 backdrop-blur-2xl shadow-2xl overflow-hidden text-fg"
+          className="animate-nimbus-hud-in pointer-events-auto z-30 w-[380px] max-w-[calc(100vw-24px)] rounded-[26px] border border-hairline bg-canvas/95 backdrop-blur-2xl shadow-2xl overflow-hidden text-fg"
         >
           {/* Header with mini live Cloud Mascot */}
           <div className="flex items-center justify-between px-4 py-2.5 border-b border-hairline bg-surface">
@@ -225,7 +596,6 @@ export const FloatingMascotApp: React.FC = () => {
                 aria-label="Close popup"
                 onClick={() => {
                   setHudOpen(false);
-                  setInteractive(false);
                 }}
                 className="p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
               >
@@ -398,16 +768,15 @@ export const FloatingMascotApp: React.FC = () => {
       {showWhisper && (
         <button
           type="button"
-          onMouseEnter={() => setInteractive(true)}
-          onMouseLeave={() => {
-            if (!hudOpen && approvals.length === 0) setInteractive(false);
-          }}
+          data-mascot-hit
           onClick={() => {
+            syncAnchorToScreen();
             setHudOpen(true);
-            setInteractive(true);
-            setTimeout(() => inputRef.current?.focus(), 60);
+            window.setTimeout(() => inputRef.current?.focus(), 60);
           }}
-          className="animate-nimbus-hud-in pointer-events-auto mb-1.5 mr-2 max-w-[260px] rounded-2xl rounded-br-md border border-hairline bg-surface backdrop-blur-xl px-3.5 py-2 text-left shadow-lg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+          className={`animate-nimbus-hud-in pointer-events-auto max-w-[260px] rounded-2xl border border-hairline bg-surface backdrop-blur-xl px-3.5 py-2 text-left shadow-lg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer ${
+            anchor.v === 'top' ? 'order-last mt-1.5' : 'mb-1.5'
+          } ${anchor.h === 'left' ? 'ml-2 rounded-tl-md' : 'mr-2 rounded-br-md'}`}
         >
           {isWorkingMood ? (
             <div className="flex items-center gap-2">
@@ -424,23 +793,91 @@ export const FloatingMascotApp: React.FC = () => {
         </button>
       )}
 
-      {/* Draggable Cute Floating Cloud Mascot */}
+      {/* Draggable Cute Floating Cloud Mascot (hover area = cloud shape, E2 effects 1, 2, 5, 6, 7) */}
       <div
-        onMouseEnter={() => setInteractive(true)}
-        onMouseLeave={() => {
-          if (!hudOpen && approvals.length === 0) setInteractive(false);
-        }}
+        ref={cloudRef}
+        data-mascot-hit
+        onMouseEnter={onCloudEnter}
+        onMouseLeave={onCloudLeave}
         onPointerDown={onPointerDownCloud}
         onPointerMove={onPointerMoveCloud}
         onPointerUp={onPointerUpCloud}
-        className="pointer-events-auto group relative flex flex-col items-center cursor-grab active:cursor-grabbing"
-        title="Click to talk to Nimbus • Drag anywhere on screen"
+        onPointerCancel={onPointerCancelCloud}
+        onLostPointerCapture={() => { if (!nativeDrag) void finishDrag(false); }}
+        className={`pointer-events-auto relative flex flex-col items-center ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
       >
+        {/* E2 #5: Name and status hover tag (250ms delay, flips with anchor corner, pointer-events-none) */}
+        {hoverTagVisible && !hudOpen && approvals.length === 0 && !isDragging && (
+          <div
+            role="status"
+            className={`animate-nimbus-hud-in pointer-events-none absolute z-20 whitespace-nowrap rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-left shadow-md ${
+              anchor.h === 'left' ? 'left-0' : 'right-0'
+            } ${
+              placement.tagBelow ? 'top-full mt-2' : 'bottom-full mb-2'
+            }`}
+          >
+            <div className="text-[12px] font-medium leading-snug text-fg">
+              {botName} · <span className="text-fg-muted capitalize">{statusWord}</span>
+            </div>
+            {isWorkingMood && currentStepLabel ? (
+              <div className="max-w-[220px] truncate text-[11px] leading-snug text-fg-muted">
+                {currentStepLabel.slice(0, 40)}
+              </div>
+            ) : !isWorkingMood && hoverCount <= 5 ? (
+              <div className="text-[11px] leading-snug text-fg-muted">Click to chat · Drag to move</div>
+            ) : null}
+          </div>
+        )}
+
+        {/* E2 #1 + E4: Hover lift, held scale + smoothed tilt via CSS var, gentle settle on release */}
         <div
-          className="relative transition-transform duration-200 ease-out group-hover:scale-[1.04]"
-          style={{ transform: `rotate(${dragTilt}deg)` }}
+          ref={cloudMotionRef}
+          data-hovered={cloudHovered && !isDragging ? 'true' : undefined}
+          data-dragging={isDragging ? 'true' : undefined}
+          className="nimbus-cloud-lift relative"
         >
-          <CloudMascotAvatar mood={effectiveMood} size={92} interactive look={mascotLook} />
+          {/* E2 #7: Thin 1.5px hover progress ring while working */}
+          {cloudHovered && isWorkingMood && (
+            <svg
+              aria-hidden
+              viewBox="0 0 100 100"
+              className={`pointer-events-none absolute -inset-1 h-[calc(100%+8px)] w-[calc(100%+8px)] opacity-60 ${
+                determinateRatio === null ? 'nimbus-hover-progress' : '-rotate-90'
+              }`}
+            >
+              <defs>
+                <linearGradient id="nimbus-hover-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="var(--accent)" />
+                  <stop offset="35%" stopColor="var(--success)" />
+                  <stop offset="70%" stopColor="var(--warning)" />
+                  <stop offset="100%" stopColor="var(--danger)" />
+                </linearGradient>
+              </defs>
+              <circle
+                cx="50"
+                cy="50"
+                r="47"
+                fill="none"
+                stroke="url(#nimbus-hover-ring-grad)"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeDasharray={
+                  determinateRatio !== null
+                    ? `${Math.max(12, Math.round(295 * determinateRatio))} 295`
+                    : '110 185'
+                }
+              />
+            </svg>
+          )}
+
+          <CloudMascotAvatar
+            mood={effectiveMood}
+            size={92}
+            interactive
+            hovered={cloudHovered || isDragging}
+            look={mascotLook}
+            className={isDragging ? '!cursor-grabbing' : '!cursor-grab'}
+          />
           {approvals.length > 0 && (
             <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-warning text-[10px] font-bold text-on-warning shadow ring-2 ring-surface">
               {approvals.length}

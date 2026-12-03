@@ -695,10 +695,35 @@ dialog.nimbus-dialog::backdrop {
   animation: nimbus-hud-out 150ms cubic-bezier(0.4, 0, 1, 1) both;
 }
 
+.nimbus-cloud-lift {
+  transition: transform 220ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.nimbus-cloud-lift[data-hovered="true"] {
+  transform: translateY(-3px) scale(1.04);
+  transition: transform 150ms ease-out;
+}
+
+.nimbus-cloud-lift[data-dragging="true"] {
+  transform: scale(1.03) rotate(var(--cloud-tilt, 0deg));
+  transition: transform 120ms ease-out;
+}
+
+.nimbus-hover-progress {
+  animation: nimbus-spin 2.4s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   body.mode-studio {
     transition: none;
   }
+  .nimbus-cloud-lift,
+  .nimbus-cloud-lift[data-hovered="true"],
+  .nimbus-cloud-lift[data-dragging="true"] {
+    transition: none;
+    transform: none !important;
+  }
+  .nimbus-hover-progress,
   .animate-nimbus-msg-in,
   .animate-nimbus-hud-in,
   .animate-nimbus-hud-out,

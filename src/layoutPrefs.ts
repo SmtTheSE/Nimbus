@@ -7,9 +7,12 @@ const KEYS = {
   drawerWidth: 'nimbus.layout.drawerWidth',
   lastThreadByBot: 'nimbus.layout.lastThreadByBot',
   density: 'nimbus.density',
+  titleBar: 'nimbus.layout.titleBar',
 } as const;
 
 export type DensityMode = 'comfortable' | 'compact';
+export type TitleBarMode = 'separate' | 'merged';
+const TITLEBAR_EVENT = 'nimbus-titlebar-change';
 
 export const MIN_DRAWER_WIDTH = 300;
 export const MAX_DRAWER_WIDTH = 560;
@@ -127,4 +130,42 @@ export function useDensity() {
   };
 
   return { density, setDensity };
+}
+
+export function loadTitleBarMode(): TitleBarMode {
+  try {
+    return localStorage.getItem(KEYS.titleBar) === 'merged' ? 'merged' : 'separate';
+  } catch {
+    return 'separate';
+  }
+}
+
+export function saveTitleBarMode(mode: TitleBarMode): void {
+  try {
+    localStorage.setItem(KEYS.titleBar, mode);
+    window.dispatchEvent(new Event(TITLEBAR_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function useTitleBarMode() {
+  const [titleBar, setTitleBarState] = useState<TitleBarMode>(() => loadTitleBarMode());
+
+  useEffect(() => {
+    const sync = () => setTitleBarState(loadTitleBarMode());
+    window.addEventListener(TITLEBAR_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(TITLEBAR_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const setTitleBar = (next: TitleBarMode) => {
+    setTitleBarState(next);
+    saveTitleBarMode(next);
+  };
+
+  return { titleBar, setTitleBar };
 }
