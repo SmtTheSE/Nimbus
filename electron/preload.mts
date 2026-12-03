@@ -100,6 +100,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
   mascotDragStart: () => ipcRenderer.send('nimbus:mascot:dragStart'),
   mascotDragEnd: (): Promise<boolean> => ipcRenderer.invoke('nimbus:mascot:dragEnd'),
+  setMascotCloudRect: (rect: { x: number; y: number; width: number; height: number }) =>
+    ipcRenderer.send('nimbus:mascot:cloudRect', rect),
   openExternal: (url: string) => ipcRenderer.invoke('nimbus:openExternal', url),
   setTitleBarTheme: (theme: 'light' | 'dark') => ipcRenderer.send('nimbus:titleBar:theme', theme),
 

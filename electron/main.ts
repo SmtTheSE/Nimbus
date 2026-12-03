@@ -304,8 +304,37 @@ function loadAppUrl(win: BrowserWindow, mode: WindowMode): void {
 /** Fixed size of the transparent mascot window. Moves use setBounds with this size, because on Windows with
  *  display scaling setPosition() on a frameless transparent window grows it by a pixel or two on every call. */
 const MASCOT_WIN_SIZE = { width: 420, height: 520 } as const;
+/** Where the cloud sits inside the transparent window (window coords). The renderer reports it, because the
+ *  cloud moves between corners for pop-up edge detection. Default: bottom-right, 92x92, 18px inset. */
+let mascotCloudRect = { x: MASCOT_WIN_SIZE.width - 110, y: MASCOT_WIN_SIZE.height - 110, width: 92, height: 92 };
+const MASCOT_EDGE_MARGIN = 8;
+
+/** Keep the cloud itself (not the whole transparent window) fully inside the work area of the display it is on. */
+function clampMascotPos(x: number, y: number): { x: number; y: number } {
+  const r = mascotCloudRect;
+  const centre = { x: Math.round(x + r.x + r.width / 2), y: Math.round(y + r.y + r.height / 2) };
+  const wa = screen.getDisplayNearestPoint(centre).workArea;
+  const minX = wa.x + MASCOT_EDGE_MARGIN - r.x;
+  const maxX = wa.x + wa.width - MASCOT_EDGE_MARGIN - r.x - r.width;
+  const minY = wa.y + MASCOT_EDGE_MARGIN - r.y;
+  const maxY = wa.y + wa.height - MASCOT_EDGE_MARGIN - r.y - r.height;
+  return {
+    x: Math.round(Math.min(Math.max(x, minX), Math.max(minX, maxX))),
+    y: Math.round(Math.min(Math.max(y, minY), Math.max(minY, maxY))),
+  };
+}
+
 function placeMascotWindow(win: BrowserWindow, x: number, y: number): void {
-  try { win.setBounds({ x, y, width: MASCOT_WIN_SIZE.width, height: MASCOT_WIN_SIZE.height }); } catch { /* skip */ }
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  const p = clampMascotPos(x, y);
+  try { win.setBounds({ x: p.x, y: p.y, width: MASCOT_WIN_SIZE.width, height: MASCOT_WIN_SIZE.height }); } catch { /* skip */ }
+}
+
+/** Re-apply the clamp at the window's current position (after a display change or a new cloud rect). */
+function reclampMascotWindow(): void {
+  if (!mascotWindow || mascotWindow.isDestroyed()) return;
+  const [x, y] = mascotWindow.getPosition();
+  placeMascotWindow(mascotWindow, x, y);
 }
 
 /** Studio window background and Windows/Linux caption-button colours for a theme (matches src/index.css). */
@@ -926,14 +955,36 @@ function registerIpc(): void {
         const x = Math.round(startWin[0] + dx);
         const y = Math.round(startWin[1] + dy);
         if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return;
+        const target = clampMascotPos(x, y);
         const [cx, cy] = mascotWindow.getPosition();
-        if (cx === x && cy === y) return;
-        placeMascotWindow(mascotWindow, x, y);
+        if (cx === target.x && cy === target.y) return;
+        placeMascotWindow(mascotWindow, target.x, target.y);
       }, 16),
     };
     mascotDrag = drag;
   });
   ipcMain.handle('nimbus:mascot:dragEnd', () => stopMascotDrag());
+
+  // The renderer reports where the cloud sits inside its window, so the on-screen clamp protects the cloud itself.
+  ipcMain.on('nimbus:mascot:cloudRect', (e: IpcMainEvent, rect: { x?: unknown; y?: unknown; width?: unknown; height?: unknown } | undefined) => {
+    if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents) return;
+    const n = (v: unknown) => Number(v);
+    const w = n(rect?.width), h = n(rect?.height), x = n(rect?.x), y = n(rect?.y);
+    if (![w, h, x, y].every(Number.isFinite) || w < 8 || h < 8) return;
+    const cw = Math.min(w, MASCOT_WIN_SIZE.width), ch = Math.min(h, MASCOT_WIN_SIZE.height);
+    mascotCloudRect = {
+      x: Math.round(Math.min(Math.max(x, 0), MASCOT_WIN_SIZE.width - cw)),
+      y: Math.round(Math.min(Math.max(y, 0), MASCOT_WIN_SIZE.height - ch)),
+      width: Math.round(cw),
+      height: Math.round(ch),
+    };
+    if (!mascotDrag) reclampMascotWindow();
+  });
+
+  // Monitor unplugged, added, or rescaled: bring the cloud back onto a visible work area.
+  for (const ev of ['display-removed', 'display-added', 'display-metrics-changed'] as const) {
+    screen.on(ev as 'display-added', () => setTimeout(reclampMascotWindow, 100));
+  }
 
   ipcMain.on('nimbus:mascot:moveBy', (_e: IpcMainEvent, payload: { dx?: unknown; dy?: unknown } | undefined) => {
     // A bad drag step (NaN, missing, or a jump across monitors) must be skipped, never crash the main process.
