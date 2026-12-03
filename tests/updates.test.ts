@@ -1,0 +1,128 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { checkForUpdate, compareVersions, downloadInstaller, installerName, parseRelease, parseSums, parseVersion, DOWNLOAD_PREFIX } from '../backend/updates.ts';
+
+const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+
+test('versions compare numerically and pre-releases are never offered', () => {
+  assert.deepEqual(parseVersion('v1.10.2'), [1, 10, 2]);
+  assert.equal(parseVersion('1.2.3-beta.1'), null);
+  assert.equal(parseVersion('latest'), null);
+  assert.ok(compareVersions('1.10.0', '1.9.9') > 0, '1.10 is newer than 1.9');
+  assert.equal(compareVersions('v2.0.0', '2.0.0'), 0);
+  assert.ok(Number.isNaN(compareVersions('x', '1.0.0')));
+});
+
+test('release JSON from the network is validated: drafts, pre-releases, foreign URLs and odd names are dropped', () => {
+  const asset = (name: string, url: string) => ({ name, browser_download_url: url, size: 10 });
+  const ok = parseRelease({
+    tag_name: 'v1.2.0',
+    html_url: 'https://github.com/SmtTheSE/Nimbus/releases/tag/v1.2.0',
+    assets: [
+      asset('Nimbus-win-x64.exe', `${DOWNLOAD_PREFIX}v1.2.0/Nimbus-win-x64.exe`),
+      asset('evil.exe', 'https://evil.example/evil.exe'),
+      asset('../../etc/passwd', `${DOWNLOAD_PREFIX}v1.2.0/x`),
+      { name: 5 },
+    ],
+  });
+  assert.deepEqual(ok?.assets.map((a) => a.name), ['Nimbus-win-x64.exe']);
+  assert.equal(ok?.version, '1.2.0');
+  assert.equal(parseRelease({ tag_name: 'v1.2.0', prerelease: true }), null);
+  assert.equal(parseRelease({ tag_name: 'v1.2.0', draft: true }), null);
+  assert.equal(parseRelease({ tag_name: 'nightly' }), null);
+  assert.equal(parseRelease('nope'), null);
+  assert.match(parseRelease({ tag_name: 'v1.0.1', html_url: 'https://evil.example/' })!.page, /^https:\/\/github\.com\/SmtTheSE\/Nimbus\//);
+});
+
+test('installers are named like electron-builder names them', () => {
+  assert.equal(installerName('darwin', 'arm64'), 'Nimbus-mac-arm64.dmg');
+  assert.equal(installerName('darwin', 'x64'), 'Nimbus-mac-x64.dmg');
+  assert.equal(installerName('win32', 'x64'), 'Nimbus-win-x64.exe');
+  assert.equal(installerName('win32', 'arm64'), null);
+  assert.equal(installerName('linux', 'x64'), null);
+});
+
+test('checksum lines are parsed from sha256sum output', () => {
+  const h = 'a'.repeat(64);
+  const m = parseSums(`${h}  Nimbus-win-x64.exe\n${h.toUpperCase()} *Nimbus-mac-x64.dmg\nnot a line\n`);
+  assert.equal(m.get('Nimbus-win-x64.exe'), h);
+  assert.equal(m.get('Nimbus-mac-x64.dmg'), h, 'a binary-mode star and upper case are accepted');
+  assert.equal(m.size, 2);
+});
+
+/** A local stand-in for GitHub: the API, the installer and SHA256SUMS.txt. */
+async function fakeGithub(opts: { installer: Buffer; sumFor?: Buffer; sums?: boolean | 'unlisted'; version?: string; size?: number }) {
+  const name = 'Nimbus-win-x64.exe';
+  const server = http.createServer((req, res) => {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    if (req.url === '/api') {
+      const assets = [{ name, browser_download_url: `${base}/dl/${name}`, size: opts.size ?? opts.installer.length }];
+      if (opts.sums !== false) assets.push({ name: 'SHA256SUMS.txt', browser_download_url: `${base}/dl/SHA256SUMS.txt`, size: 100 });
+      res.end(JSON.stringify({ tag_name: `v${opts.version ?? '1.1.0'}`, html_url: 'https://github.com/SmtTheSE/Nimbus/releases/tag/x', assets }));
+    } else if (req.url === `/dl/${name}`) {
+      res.end(opts.installer);
+    } else if (req.url === '/dl/SHA256SUMS.txt') {
+      res.end(opts.sums === 'unlisted' ? `${'0'.repeat(64)}  other.dmg\n` : `${sha(opts.sumFor ?? opts.installer)}  ${name}\n`);
+    } else {
+      res.statusCode = 404;
+      res.end();
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { env: { api: `${base}/api`, prefix: `${base}/dl/`, platform: 'win32' as const, arch: 'x64' }, close: () => server.close() };
+}
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-upd-'));
+
+test('an update is offered only when the release is newer and has this platform\'s installer and checksums', async () => {
+  const gh = await fakeGithub({ installer: Buffer.from('x') });
+  try {
+    assert.equal((await checkForUpdate('1.0.0', gh.env)).state, 'available');
+    const newer = await checkForUpdate('1.0.0', gh.env);
+    assert.equal(newer.state === 'available' && newer.file, 'Nimbus-win-x64.exe');
+    assert.equal((await checkForUpdate('1.1.0', gh.env)).state, 'current');
+    assert.equal((await checkForUpdate('2.0.0', gh.env)).state, 'current');
+    const mac = await checkForUpdate('1.0.0', { ...gh.env, platform: 'darwin' as const, arch: 'arm64' });
+    assert.equal(mac.state === 'available' && mac.file, null, 'a release without our installer still tells you, but offers no download');
+    const down = await checkForUpdate('1.0.0', { ...gh.env, api: gh.env.api.replace('/api', '/missing') });
+    assert.equal(down.state, 'error');
+  } finally {
+    gh.close();
+  }
+});
+
+test('the installer is kept only when its SHA-256 matches the published checksum', async () => {
+  const good = Buffer.from('a real installer '.repeat(1000));
+  const gh = await fakeGithub({ installer: good });
+  try {
+    const dir = tmp();
+    const done = await downloadInstaller(dir, gh.env);
+    assert.equal(done.version, '1.1.0');
+    assert.deepEqual(fs.readFileSync(done.file), good);
+    assert.deepEqual(fs.readdirSync(dir), ['Nimbus-win-x64.exe'], 'no partial file left');
+  } finally {
+    gh.close();
+  }
+
+  const refuse = async (opts: Parameters<typeof fakeGithub>[0], pattern: RegExp) => {
+    const g = await fakeGithub(opts);
+    try {
+      const dir = tmp();
+      await assert.rejects(downloadInstaller(dir, g.env), pattern);
+      assert.deepEqual(fs.readdirSync(dir), [], 'nothing is left on disk');
+    } finally {
+      g.close();
+    }
+  };
+  await refuse({ installer: good, sumFor: Buffer.from('something else') }, /does not match its published checksum/);
+  await refuse({ installer: good, sums: false }, /no SHA256SUMS\.txt/);
+  await refuse({ installer: good, sums: 'unlisted' }, /does not list Nimbus-win-x64\.exe/);
+  await refuse({ installer: good, size: good.length + 5 }, /incomplete/);
+  await refuse({ installer: good, size: good.length - 5 }, /larger than the release says/);
+});

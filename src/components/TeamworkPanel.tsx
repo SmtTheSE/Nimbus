@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useState } from 'react';
 import type { HandoffSettings, Offer } from '../types';
 import { WorkspaceCard } from './WorkspaceCard';
+import { UpdateCard } from './UpdateCard';
 
 // First-pass UI for Phase 4 (shared memory, hand-offs) and the Phase 3 Initiative offers. TK to restyle.
 
@@ -197,6 +198,7 @@ export function TeamworkPanel({ projectId, botName }: { projectId?: string; botN
         <HandoffSettingsRow />
       </div>
       <WorkspaceCard projectId={projectId} />
+      <UpdateCard />
     </div>
   );
 }

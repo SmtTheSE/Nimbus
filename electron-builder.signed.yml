@@ -1,0 +1,9 @@
+# Signed build: macOS Developer ID + notarization, Windows Authenticode. Only used by
+# .github/workflows/release.yml when the signing secrets exist; the certificate comes from the
+# CSC_LINK / CSC_KEY_PASSWORD (macOS) and WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD (Windows) environment
+# variables and notarization from APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID.
+extends: ./electron-builder.base.yml
+mac:
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  notarize: true

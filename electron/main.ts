@@ -28,6 +28,7 @@ import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { parseSchedule } from '../shared/schedule.ts';
+import { checkForUpdate, downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
 import { dictationPlan } from '../shared/dictation.ts';
 import { cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
 import { antigravityAsk } from '../backend/ask.ts';
@@ -639,6 +640,27 @@ function registerIpc(): void {
     broadcast('nimbus:state:updated', store.getState());
     if (Notification.isSupported()) new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200) }).show();
   });
+
+  // Updates from GitHub Releases: a daily check, and a download that is opened only after its checksum matches.
+  // Unsigned builds update by opening the verified installer; the OS installer replaces the app.
+  let updateStatus: UpdateStatus | null = null;
+  const runUpdateCheck = async (notify: boolean) => {
+    const before = updateStatus;
+    updateStatus = await checkForUpdate(app.getVersion());
+    if (notify && updateStatus.state === 'available' && !(before?.state === 'available' && before.latest === updateStatus.latest) && Notification.isSupported()) {
+      new Notification({ title: 'Nimbus update available', body: `Version ${updateStatus.latest} is ready to download.` }).show();
+    }
+    return updateStatus;
+  };
+  ipcMain.handle('nimbus:update:check', () => runUpdateCheck(false));
+  ipcMain.handle('nimbus:update:install', async () => {
+    const { file, version } = await downloadInstaller(path.join(getDataDir(), 'updates'));
+    const err = await shell.openPath(file);
+    if (err) throw new Error(`The update ${version} was downloaded and checked, but could not be opened: ${err}`);
+    return { version, file };
+  });
+  setTimeout(() => void runUpdateCheck(true), 30_000).unref();
+  setInterval(() => void runUpdateCheck(true), 24 * 60 * 60 * 1000).unref();
 
   // Dictation: the OS's own (macOS starts it for the focused field; Windows has no such call, so the page shows Win+H)
   ipcMain.handle('nimbus:dictation:start', (e: IpcMainInvokeEvent) => {

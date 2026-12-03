@@ -97,6 +97,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   // Floating Cloud Mascot & Window Management
   toggleMascot: (visible?: boolean) => ipcRenderer.invoke('nimbus:window:toggleMascot', visible),
   openStudio: () => ipcRenderer.invoke('nimbus:window:openStudio'),
+  checkForUpdate: () => ipcRenderer.invoke('nimbus:update:check'),
+  installUpdate: () => ipcRenderer.invoke('nimbus:update:install'),
   startDictation: () => ipcRenderer.invoke('nimbus:dictation:start'),
   /** The real path of a dropped or picked file (File.path was removed in Electron 32). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),

@@ -240,6 +240,10 @@ export interface HandoffSettings {
   enabled: boolean;
   maxDepth: number;
 }
+export type UpdateStatus =
+  | { state: 'current'; version: string; checkedAt: string }
+  | { state: 'available'; version: string; latest: string; page: string; file: string | null; checkedAt: string }
+  | { state: 'error'; version: string; error: string; checkedAt: string };
 export interface WorkspaceService {
   id: 'gmail' | 'gcalendar' | 'gdrive' | 'gdocs' | 'gsheets';
   label: string;
@@ -569,6 +573,9 @@ export interface NimbusBridge {
   setLaunchAtLogin: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;
   toggleMascot: (visible?: boolean) => Promise<boolean>;
   openStudio: () => Promise<boolean>;
+  checkForUpdate: () => Promise<UpdateStatus>;
+  /** Downloads the installer, checks its SHA-256 against the release, then opens it. */
+  installUpdate: () => Promise<{ version: string; file: string }>;
   pathForFile: (file: File) => string;
   /** Starts OS dictation (macOS) or returns the key to press. */
   startDictation: () => Promise<{ started: boolean; hint?: string }>;
