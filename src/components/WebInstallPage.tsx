@@ -5,7 +5,7 @@ import { CloudMascotAvatar } from './CloudMascotAvatar';
 
 /**
  * Public landing page (GitHub Pages, or the app opened without the Electron bridge).
- * Structure: hero, live app mockup, teammate row, intro banner, capability bento, use cases,
+ * Structure: hero, live app mockup, bot cast row, hello banner, capability bento, use cases,
  * ready-made bots, security, plan strip, closing CTA, footer.
  */
 
@@ -193,27 +193,27 @@ const USE_CASES = [
   {
     bot: BOTS[0],
     tag: 'Email',
-    title: 'Inbox zero before your first coffee.',
+    title: 'A calm inbox by 8:30.',
     body: 'Inbox Bot reads overnight mail, archives the noise, drafts replies in your voice and sends you a two-line brief at 8:30.',
-    before: 'Forty minutes of triage every morning.',
-    after: 'A two-line brief, replies ready to send.',
+    before: 'Forty minutes of sorting mail.',
+    after: 'Two lines to read, replies ready.',
     rows: [['Newsletter digest', 'Archived'], ['Invoice from Helios', 'Filed'], ['Maya: design review', 'Reply drafted']],
     note: 'Three replies are drafted. Two can go out as is; one needs your numbers.',
   },
   {
     bot: BOTS[1],
     tag: 'Documents',
-    title: 'From messy notes to a finished document.',
+    title: 'Notes in, brief out.',
     body: 'Docs Bot turns notes, sheets and email threads into briefs, reports and client-ready PDFs, formatted the way you like.',
-    before: 'An afternoon of copy, paste and formatting.',
-    after: 'A finished draft in minutes.',
+    before: 'Copy, paste, reformat, repeat.',
+    after: 'A clean draft to review.',
     rows: [['Launch notes.gdoc', 'Read'], ['q4-pricing.xlsx', 'Read'], ['Launch brief.gdoc', 'Written']],
     note: 'Brief is ready. Two dates in your notes disagreed; I flagged them.',
   },
   {
     bot: BOTS[2],
     tag: 'Files',
-    title: 'A desktop that tidies itself.',
+    title: 'Files that file themselves.',
     body: 'Files Bot sorts downloads, renames scans, and moves old files to the Trash, never deleting anything for good without asking.',
     before: 'A Downloads folder nobody opens.',
     after: 'Everything filed, nothing lost.',
@@ -313,8 +313,8 @@ export const WebInstallPage: React.FC = () => {
           <div className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-[1.4fr_1fr] lg:gap-16">
             <div>
               <h1 className="text-[46px] font-medium leading-[1.02] tracking-[-0.035em] sm:text-[68px]">
-                AI bots that get
-                <br className="hidden sm:block" /> your work done.
+                Your Google AI plan,
+                <br className="hidden sm:block" /> now with a bot that acts.
               </h1>
               <div className="mt-8 flex flex-wrap items-center gap-2.5">
                 <a href={primaryHref} className="inline-flex items-center gap-2 rounded-full bg-[#0a0a0a] px-5 py-2.5 text-[15px] font-medium text-white transition hover:bg-zinc-800">
@@ -343,8 +343,9 @@ export const WebInstallPage: React.FC = () => {
               </div>
             </div>
             <p className="text-[19px] leading-[1.55] text-zinc-500 lg:pt-3">
-              <span className="text-[#0a0a0a]">Bots run on the Google AI plan you already have,</span> know your files
-              and apps, take initiative, and come back with finished work. No API keys, no extra bill.
+              <span className="text-[#0a0a0a]">Nimbus turns your Antigravity sign-in into desktop bots.</span> They answer
+              mail, write documents, tidy files and drive your apps, and ask you before anything important goes out. No API
+              keys, no extra bill.
             </p>
           </div>
 
@@ -428,7 +429,7 @@ export const WebInstallPage: React.FC = () => {
                   ))}
                   {bot.approval && (
                     <div className="max-w-[340px] animate-nimbus-msg-in rounded-2xl border border-black/[0.08] bg-white p-4 shadow-[0_10px_30px_rgba(15,23,42,0.08)]">
-                      <div className="text-[12px] text-zinc-400">Needs your OK</div>
+                      <div className="text-[12px] text-zinc-400">Waiting for your yes</div>
                       <div className="mt-1 text-[14.5px] font-medium">{bot.approval.title}</div>
                       <div className="text-[13px] text-zinc-500">{bot.approval.detail}</div>
                       {approved ? (
@@ -442,7 +443,7 @@ export const WebInstallPage: React.FC = () => {
                             {bot.approval.action}
                           </button>
                           <button type="button" onClick={() => setApproved('review')} className="cursor-pointer rounded-full border border-black/[0.1] px-3.5 py-1.5 text-[13px] font-medium">
-                            Review first
+                            Edit draft
                           </button>
                         </div>
                       )}
@@ -475,15 +476,15 @@ export const WebInstallPage: React.FC = () => {
             <span className="absolute -top-px left-0 h-px w-3 bg-[#0a0a0a]" />
             <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.4fr_1fr] lg:gap-16">
               <h2 className="text-[38px] font-medium leading-[1.06] tracking-[-0.03em] sm:text-[52px]">
-                Work with bots
-                <br className="hidden sm:block" /> like teammates.
+                One bot per job.
+                <br className="hidden sm:block" /> As many as you need.
               </h2>
               <div className="space-y-4 text-[17px] leading-[1.6] text-zinc-500">
                 <p>
-                  <span className="text-[#0a0a0a]">Bots live on your desktop, one shortcut away.</span> Press {shortcut} in any app to ask a
-                  question, hand over a job, or drop in a file.
+                  <span className="text-[#0a0a0a]">Call one up with {shortcut} from any app.</span> Ask something, hand over a chore, or
+                  drop a file on it, then get back to what you were doing.
                 </p>
-                <p>They take the job from start to finish, remember every thread, and check in only when your OK is needed.</p>
+                <p>Each bot keeps its own thread and memory, finishes the whole chore, and only pings you for a yes or with the result.</p>
               </div>
             </div>
             <div className="mt-14 flex flex-wrap items-end gap-5 sm:gap-8">
@@ -502,29 +503,31 @@ export const WebInstallPage: React.FC = () => {
             <div className="landing-drift">
               <CloudMascotAvatar mood="speaking" size={210} interactive />
             </div>
-            <h2 className="mt-2 flex flex-wrap items-center justify-center gap-3 text-[40px] font-medium tracking-[-0.03em] sm:text-[60px]">
-              Introducing Nimbus Bot
-              <span className="rounded-full bg-white/60 px-3 py-0.5 text-[22px] font-medium text-zinc-600 sm:text-[30px]">v1.0</span>
-            </h2>
-            <p className="mt-3 max-w-[520px] text-[16px] text-zinc-600">Free and open source for macOS and Windows. Powered by your Antigravity sign-in.</p>
+            <h2 className="mt-2 text-[40px] font-medium tracking-[-0.03em] sm:text-[60px]">Say hi to Nimbus.</h2>
+            <p className="mt-3 max-w-[540px] text-[16px] text-zinc-600">
+              A small cloud that does your chores. Version 1.0 is out now for macOS and Windows, free and open source.
+            </p>
+            <a href="#download" className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-[14px] font-medium shadow-sm transition hover:bg-zinc-50">
+              <Download className="h-4 w-4" /> Get version 1.0
+            </a>
           </div>
         </section>
 
         {/* WHAT A BOT CAN DO */}
         <section className="mx-auto max-w-[1240px] px-5 pt-28 sm:px-6">
           <SectionHead
-            eyebrow="What a bot can do"
-            title="Everything you'd want in an assistant."
-            body="Give each bot its own job and add another when the work grows. They run in parallel, hand off to each other, and keep going while your computer is on."
+            eyebrow="Features"
+            title="More than a chat window."
+            body="A chatbot tells you the steps. A Nimbus bot takes them: in your apps, on your files and in your Google account, while your computer is on."
           />
           <div className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-2">
-            <Card title="Bots take initiative and get work done" body="Bots notice what is coming up and offer to take it on.">
+            <Card title="Spots work before you ask" body="Due dates, unanswered threads, renewals: it raises them and offers to handle them.">
               <Panel className="p-4">
                 <div className="flex items-start gap-2.5">
                   <BotFace bot={BOTS[0]} size={28} />
                   <div className="text-[13.5px] leading-snug">
                     <span className="font-medium">Inbox Bot</span> <span className="text-zinc-400">8:02 AM</span>
-                    <p className="mt-0.5 text-zinc-700">Three invoices are due this week. I matched them to your receipts and drafted the payment reminders.</p>
+                    <p className="mt-0.5 text-zinc-700">Three invoices fall due this week. Want me to match them to receipts and draft reminders?</p>
                   </div>
                 </div>
               </Panel>
@@ -540,11 +543,11 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card title="Every bot uses your computer" body="Bots open your apps, files and websites just like you would, even the ones without an API.">
+            <Card title="Clicks, types and exports for you" body="It works the apps on your screen, including the ones with no API at all.">
               <Panel className="p-4">
                 <div className="flex items-center justify-between text-[13px]">
                   <span className="font-medium">Computer</span>
-                  <Tag tone="amber">You're in control</Tag>
+                  <Tag tone="amber">You can take over</Tag>
                 </div>
                 <div className="mt-1 text-[13.5px] text-zinc-600">Exporting the pricing sheet as a one-page PDF.</div>
                 <div className="mt-3 overflow-hidden rounded-xl border border-black/[0.06]">
@@ -567,7 +570,7 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card title="Show a bot once, it runs on its own" body="Turn any request into a routine: each morning, each week, or whenever a file lands.">
+            <Card title="Routines on a schedule" body="Any request can repeat: every morning, every Friday, or when a file shows up.">
               <Panel className="p-4">
                 <div className="flex items-center justify-between text-[13px]">
                   <span className="flex items-center gap-2 font-medium">
@@ -583,7 +586,7 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card title="Works across your Google apps" body="Gmail, Docs, Sheets, Calendar and Drive work from day one, through your Antigravity sign-in.">
+            <Card title="Fluent in Google Workspace" body="Gmail, Docs, Sheets, Calendar and Drive, through the account you already signed in with.">
               <Panel className="divide-y divide-black/[0.05] text-[13.5px]">
                 {[
                   ['Gmail', '3 replies drafted', 'green'],
@@ -600,7 +603,7 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card title="Bots work together" body="Bots hand jobs to each other, and you see every step in the thread.">
+            <Card title="Bots pass work along" body="One bot can hand a piece to another, and every handoff shows up in your thread.">
               <Panel className="space-y-3 p-4 text-[13.5px]">
                 <div className="flex items-start gap-2.5">
                   <BotFace bot={BOTS[2]} size={26} />
@@ -616,7 +619,7 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card title="Bots get smarter over time" body="They remember your preferences from every thread and use them next time.">
+            <Card title="Remembers how you like it" body="Mention a preference once and it sticks, across every thread.">
               <div className="mr-7 flex h-[180px] flex-col justify-between rounded-t-2xl bg-gradient-to-b from-violet-100 to-violet-50 p-4">
                 <div className="self-end rounded-2xl bg-white px-3.5 py-2 text-[13.5px] shadow-sm">FYI, Alex only reads PDFs.</div>
                 <div className="flex items-center gap-2 text-[13px] text-zinc-500">
@@ -630,7 +633,7 @@ export const WebInstallPage: React.FC = () => {
 
         {/* USE CASES */}
         <section className="mx-auto max-w-[1240px] px-5 pt-28 sm:px-6">
-          <SectionHead eyebrow="In your day" title="Hand off the work that piles up." body="Start where your time goes. A few jobs people give their bots first." />
+          <SectionHead eyebrow="Real requests" title="Say it once. It gets done." body="The chores people hand their bots in the first week." />
           <div className="mt-12 space-y-5">
             {USE_CASES.map((u) => (
               <div key={u.tag} className="grid grid-cols-1 gap-8 overflow-hidden rounded-[28px] bg-[#efeee9] p-7 lg:grid-cols-2 lg:p-9">
@@ -645,7 +648,7 @@ export const WebInstallPage: React.FC = () => {
                   </div>
                   <div className="grid grid-cols-2 gap-6 text-[14px]">
                     <div>
-                      <div className="text-[12px] text-zinc-400">Before</div>
+                      <div className="text-[12px] text-zinc-400">Without Nimbus</div>
                       <div className="mt-1 text-zinc-500">{u.before}</div>
                     </div>
                     <div>
@@ -674,9 +677,9 @@ export const WebInstallPage: React.FC = () => {
         {/* READY-MADE BOTS */}
         <section id="bots" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
           <SectionHead
-            eyebrow="Bots"
-            title="Start with a bot that knows the job."
-            body="Skip the blank chat. Pick a bot, tell it what good looks like, and let it work."
+            eyebrow="Bot library"
+            title="Pick a bot, give it a job."
+            body="Each one already knows its routine. Tell it how you like things done and it takes it from there."
             right={
               <a href="#download" className="inline-flex items-center gap-2 text-[14px] font-medium">
                 <span className="flex -space-x-1.5">
@@ -684,7 +687,7 @@ export const WebInstallPage: React.FC = () => {
                     <BotFace key={b.id} bot={b} size={24} className="ring-2 ring-[#f8f8f6]" />
                   ))}
                 </span>
-                Get the bots
+                Included in the app
               </a>
             }
           />
@@ -699,24 +702,24 @@ export const WebInstallPage: React.FC = () => {
                 <div className="mt-3 space-y-2.5 text-[13px] leading-snug">
                   <div className="rounded-2xl bg-zinc-100 px-3 py-2">Drafted a reply to Northwind: &ldquo;Thanks, the renewal works for us at the same seat count.&rdquo;</div>
                   <div className="flex gap-1.5">
-                    <span className="rounded-full bg-[#0a0a0a] px-3 py-1 text-[12px] text-white">Send email</span>
-                    <span className="rounded-full border border-zinc-200 px-3 py-1 text-[12px]">Discard</span>
+                    <span className="rounded-full bg-[#0a0a0a] px-3 py-1 text-[12px] text-white">Send</span>
+                    <span className="rounded-full border border-zinc-200 px-3 py-1 text-[12px]">Edit</span>
                   </div>
                   <div className="ml-auto w-fit max-w-[85%] rounded-2xl bg-[#0a0a0a] px-3 py-2 text-white">send it, then do the same for the other two</div>
                   <div className="w-fit rounded-2xl bg-zinc-100 px-3 py-2">Sent. Working on the other two.</div>
                 </div>
                 <div className="mt-4 rounded-full border border-zinc-200 px-3 py-2 text-[12.5px] text-zinc-400">Message Inbox Bot</div>
               </div>
-              <p className="mt-4 text-center text-[13px] text-zinc-500">Floating bot · {shortcut} from any app</p>
+              <p className="mt-4 text-center text-[13px] text-zinc-500">The floating bot, {shortcut} from any app</p>
             </div>
           </div>
         </section>
 
         {/* SECURITY */}
         <section id="security" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
-          <SectionHead eyebrow="Security" title="Your computer, your rules." body="Nimbus runs on your machine. You choose what each bot may touch, and the rest stays off limits." />
+          <SectionHead eyebrow="Privacy and control" title="Your computer, your rules." body="Nimbus runs on your machine. You decide what each bot may touch; the rest stays out of reach." />
           <div className="mt-12 grid grid-cols-1 gap-5 md:grid-cols-3">
-            <Card title="Runs on your computer" body="Bots work locally through your signed-in Antigravity app. There is no Nimbus server for your files to pass through.">
+            <Card title="Local by design" body="Bots work locally through your signed-in Antigravity app. There is no Nimbus server for your files to pass through.">
               <Panel>
                 <RowList label="This computer" rows={[['Inbox Bot', 'working'], ['Files Bot', 'idle'], ['Docs Bot', 'working']]} />
               </Panel>
@@ -724,12 +727,12 @@ export const WebInstallPage: React.FC = () => {
                 <Lock className="h-3 w-3" /> Local only · open source
               </div>
             </Card>
-            <Card title="Secrets stay locked" body="Passwords, keys, keychains, browser profiles and .env files are always off limits, whatever a bot is asked.">
+            <Card title="Secrets are off limits" body="Passwords, keys, keychains, browser profiles and .env files are always off limits, whatever a bot is asked.">
               <Panel>
                 <RowList label="Always blocked" mono rows={[['~/.ssh', 'locked'], ['Keychain', 'locked'], ['Browser profiles', 'locked'], ['.env files', 'locked']]} />
               </Panel>
             </Card>
-            <Card title="Approval before it acts" body="Set files, shell, mail, messages and screen control to Always, Ask or Never. Every decision is logged.">
+            <Card title="You approve what matters" body="Set files, shell, mail, messages and screen control to Always, Ask or Never. Every decision is logged.">
               <Panel className="text-[13px]">
                 <div className="px-3.5 pt-3 text-[11.5px] text-zinc-400">Permissions</div>
                 {[
@@ -751,7 +754,7 @@ export const WebInstallPage: React.FC = () => {
                   <span className="inline-flex items-center gap-1 rounded-md bg-[#0a0a0a] px-2 py-0.5 text-white">
                     <Check className="h-3 w-3" /> Approve
                   </span>
-                  <span className="rounded-md border border-zinc-200 px-2 py-0.5 text-zinc-500">Discard</span>
+                  <span className="rounded-md border border-zinc-200 px-2 py-0.5 text-zinc-500">Not now</span>
                 </div>
               </div>
             </Card>
@@ -774,8 +777,8 @@ export const WebInstallPage: React.FC = () => {
           <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-start">
             <div className="max-w-[620px]">
               <h2 className="text-[38px] font-medium leading-[1.06] tracking-[-0.03em] sm:text-[52px]">
-                Get your first bot
-                <br className="hidden sm:block" /> working today.
+                Your bot is ready
+                <br className="hidden sm:block" /> when you are.
               </h2>
               <p className="mt-4 text-[16px] leading-[1.6] text-zinc-500">
                 Install Nimbus, open it once to connect to Antigravity, and press {shortcut}. That is the whole setup.
