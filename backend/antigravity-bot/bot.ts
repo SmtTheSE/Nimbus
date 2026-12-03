@@ -338,6 +338,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   log: BotLogger;
   private _loaded: Promise<void> | null;
   private _saveTimer: NodeJS.Timeout | undefined;
+  private _writing: Promise<void> = Promise.resolve();
   private _chains: Map<string, Promise<unknown>>;
   private _active: Set<string>;
   private _inboxTimer: NodeJS.Timeout | null;
@@ -402,8 +403,19 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     this._saveTimer = setTimeout(() => this.flush().catch((err: Error) => this.log.warn('save failed', { error: err.message })), 250);
   }
 
-  async flush(): Promise<void> {
+  /**
+   * Writes the state now. Writes run one at a time: they share one temp file, so two at once would
+   * rename it out from under each other. Each write snapshots the state when it starts, so the last
+   * one to finish holds the latest state.
+   */
+  flush(): Promise<void> {
     clearTimeout(this._saveTimer);
+    const write = this._writing.then(() => this._writeState());
+    this._writing = write.catch(() => {}); // a failed write must not block the next one
+    return write;
+  }
+
+  private async _writeState(): Promise<void> {
     await fs.mkdir(this.dataDir, { recursive: true });
     const tmp = `${this.stateFile}.${process.pid}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(this.state, null, 2) + '\n', 'utf8');

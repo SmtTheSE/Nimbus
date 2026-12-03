@@ -474,6 +474,16 @@ test('bot state survives a restart (sessions and delivered steps are persisted)'
   assert.equal(second.reused, true);
 });
 
+test('saves that overlap all land, and the file holds the latest state', async () => {
+  const bot = makeBot();
+  await turn(bot, 't15b', 'hello #scenario:reply');
+  // A turn's own save and the debounced one can overlap; neither may fail or leave an old state behind
+  await Promise.all(Array.from({ length: 8 }, () => bot.flush()));
+  const again = makeBot();
+  const second = await turn(again, 't15b', 'again #scenario:recover');
+  assert.equal(second.reused, true);
+});
+
 // ---- approval gate: outward-facing actions wait for the user, enforced by Antigravity itself ----
 
 test('the real hook gates the bot\'s own conversations and leaves every other conversation alone', async () => {
