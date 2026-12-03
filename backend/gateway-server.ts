@@ -11,6 +11,8 @@ import type { NimbusStore } from './store.ts';
 
 /** File in the data dir holding the gateway token (mode 0600), for Apple Shortcuts, Raycast and curl. */
 export const GATEWAY_TOKEN_FILE = 'gateway-token';
+/** Holds the port the gateway listens on, so the Nimbus Hub bridge can find it. */
+export const GATEWAY_PORT_FILE = 'gateway-port';
 const TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 const MAX_BODY_BYTES = 1024 * 1024;
 const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -185,6 +187,11 @@ export class NimbusGatewayServer {
         resolve();
       });
     });
+    try {
+      fs.writeFileSync(path.join(path.dirname(this.tokenFile), GATEWAY_PORT_FILE), `${this.port}\n`);
+    } catch (err) {
+      console.warn('[gateway] could not write the port file:', (err as Error).message);
+    }
 
     return this.getInfo();
   }
@@ -308,6 +315,25 @@ export class NimbusGatewayServer {
         this.sseClients.add(res);
         req.on('close', () => this.sseClients.delete(res));
         return;
+      }
+
+      // Nimbus Hub bridge: MCP servers added in Nimbus, for bots the Antigravity engine runs
+      if (req.method === 'GET' && p === '/api/mcp/tools') {
+        return this._sendJson(res, 200, { tools: this.mcpHub.bridgeTools() });
+      }
+      if (req.method === 'POST' && p === '/api/mcp/call') {
+        const body = await this._readJson(req);
+        const name = String(body.name || '');
+        const tool = this.mcpHub.bridgeTools().find((t) => t.name === name);
+        if (!tool) return this._sendJson(res, 404, { ok: false, error: `No Nimbus tool named "${name}". It may have been removed or disconnected.` });
+        const args = body.args && typeof body.args === 'object' && !Array.isArray(body.args) ? (body.args as Record<string, unknown>) : {};
+        const out = await this.mcpHub.callTool(tool.serverId, tool.toolName, args, { agentName: 'Antigravity bot' });
+        return this._sendJson(res, 200, {
+          ok: true,
+          denied: out.denied,
+          isError: Boolean(out.isError || out.denied),
+          content: Array.isArray(out.raw?.content) ? out.raw.content : [{ type: 'text', text: out.text }],
+        });
       }
 
       if (req.method === 'GET' && p === '/api/bots') {

@@ -21,6 +21,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { AntigravityMcpList } from './AntigravityMcpList';
+import { McpServerSignIn } from './McpServerSignIn';
 import type {
   AntigravityStatus,
   InstallStatus,
@@ -620,7 +621,8 @@ export const SettingsPage: React.FC<Props> = ({
                           />
                         </div>
                       </div>
-                      {srv.error && <div className="font-mono text-xs text-danger-text break-all">{srv.error}</div>}
+                      {srv.error && <div className={`text-xs break-all ${srv.needsSignIn ? 'text-fg-muted' : 'font-mono text-danger-text'}`}>{srv.error}</div>}
+                      <McpServerSignIn server={srv} />
                     </div>
                   ))}
                 </div>

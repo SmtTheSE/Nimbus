@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Check, Plug } from 'lucide-react';
+import { buildMcpServerDraft } from '../../shared/mcp-server-draft.ts';
 import type { AntigravityStatus, ModelOption, NimbusSettings, ProviderId, SafetyMode } from '../types';
 
 const FOCUSABLE_SELECTOR =
@@ -439,6 +440,19 @@ export const AddMcpModal: React.FC<{
   const [command, setCommand] = useState('');
   const [argsText, setArgsText] = useState('');
   const [url, setUrl] = useState('');
+  const [token, setToken] = useState('');
+  const [envText, setEnvText] = useState('');
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const reset = () => {
+    setName('');
+    setCommand('');
+    setArgsText('');
+    setUrl('');
+    setToken('');
+    setEnvText('');
+    setProblem(null);
+  };
 
   return (
     <dialog
@@ -497,22 +511,47 @@ export const AddMcpModal: React.FC<{
               <input
                 value={argsText}
                 onChange={(e) => setArgsText(e.target.value)}
-                placeholder="Space-separated CLI args"
+                placeholder='e.g. -y @modelcontextprotocol/server-github  (quote args with spaces)'
+                className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-2 font-mono text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-fg-muted mb-1">Environment variables (optional)</label>
+              <textarea
+                value={envText}
+                onChange={(e) => setEnvText(e.target.value)}
+                rows={2}
+                placeholder={'One per line, e.g.\nGITHUB_PERSONAL_ACCESS_TOKEN=ghp_...'}
                 className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-2 font-mono text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
               />
             </div>
           </div>
         ) : (
-          <div>
-            <label className="block text-[11px] text-fg-muted mb-1">HTTP Endpoint URL</label>
-            <input
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://example.com/mcp"
-              className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-2 font-mono text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-            />
+          <div className="space-y-2.5">
+            <div>
+              <label className="block text-[11px] text-fg-muted mb-1">HTTP Endpoint URL</label>
+              <input
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                placeholder="https://example.com/mcp"
+                className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-2 font-mono text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-fg-muted mb-1">Token (optional)</label>
+              <input
+                type="password"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                autoComplete="off"
+                placeholder="Leave empty to sign in with your browser after adding"
+                className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-2 font-mono text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+              />
+            </div>
           </div>
         )}
+        <p className="text-[11px] text-fg-muted">Bots can use this server as soon as it connects. Nothing to set up in Antigravity.</p>
+        {problem && <p className="text-[11px] text-danger-text" role="alert">{problem}</p>}
 
         <div className="flex justify-end gap-2 border-t border-hairline pt-3.5">
           <button type="button" onClick={onClose} className="rounded-full px-4 py-1.5 text-xs text-fg-muted hover:text-fg">
@@ -521,16 +560,13 @@ export const AddMcpModal: React.FC<{
           <button
             type="button"
             onClick={async () => {
-              if (!name.trim()) return;
-              await onAdd({
-                name: name.trim(),
-                transport,
-                command: transport === 'stdio' ? command.trim() : '',
-                args: transport === 'stdio' ? argsText.trim().split(/\s+/).filter(Boolean) : [],
-                url: transport === 'http' ? url.trim() : '',
-                enabled: true,
-              });
-              setName('');
+              const draft = buildMcpServerDraft({ name, transport, command, argsText, url, token, envText });
+              if (!draft.ok) {
+                setProblem(draft.error);
+                return;
+              }
+              await onAdd({ ...draft.config });
+              reset();
               onClose();
             }}
             className="rounded-full bg-accent hover:opacity-90 px-5 py-1.5 text-xs font-semibold text-on-accent"

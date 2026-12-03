@@ -14,7 +14,9 @@ import { nodeRuntime, projectRoot } from '../shared/paths.ts';
 import { classifyMcpCall, decide, loadPolicy, audit } from '../mcp-server/permissions.mjs';
 import { getDataDir } from './store.ts';
 import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from './store.ts';
-import { antigravityHubSpecs } from './antigravity-mcp.ts';
+import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
+import { McpCredentialVault, NimbusOAuthProvider, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
+import type { SignInResult } from './mcp-auth.ts';
 
 export type ToolRisk = 'safe' | 'guarded';
 type ToolAnnotations = Tool['annotations'];
@@ -34,11 +36,37 @@ export type HubTool = Tool & {
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'error';
 
+/** A hub tool as the Nimbus Hub bridge offers it to the bot engine. */
+export interface BridgeTool {
+  /** Engine-safe name: letters, digits, _ and -, at most 64 characters, unique. */
+  name: string;
+  serverId: string;
+  serverName: string;
+  toolName: string;
+  description: string;
+  inputSchema: Tool['inputSchema'];
+  annotations?: Tool['annotations'];
+}
+
+/**
+ * The bridged name for one tool. Gemini-family engines accept ^[A-Za-z0-9_-]{1,64}$, so anything else
+ * becomes "_", and a long name keeps its start plus a short hash so two tools never collide.
+ */
+export function bridgeToolName(serverId: string, toolName: string): string {
+  const raw = `${serverId}__${toolName}`;
+  const safe = raw.replace(/[^A-Za-z0-9_-]/g, '_');
+  if (safe.length <= 64 && safe === raw) return safe;
+  const hash = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 8);
+  return safe.length <= 55 ? `${safe}_${hash}` : `${safe.slice(0, 55)}_${hash}`;
+}
+
 export interface McpConnection {
   client: Client | null;
   transport: Transport | null;
   status: ConnectionStatus;
   error?: string;
+  /** The server answered 401: a sign-in or token would fix it. */
+  needsSignIn?: boolean;
   tools: HubTool[];
 }
 
@@ -64,6 +92,10 @@ export interface McpServerSnapshot extends McpServerConfig {
   error: string | null;
   toolCount: number;
   tools: HubTool[];
+  /** The server refused for lack of a sign-in. */
+  needsSignIn: boolean;
+  /** What Nimbus sends: a pasted token, a browser sign-in, or nothing. */
+  signIn: 'token' | 'oauth' | null;
 }
 
 export interface AntigravityExportSnippet {
@@ -121,10 +153,13 @@ export class McpHub extends EventEmitter {
   connections: Map<string, McpConnection>;
   pendingApprovals: Map<string, PendingApproval>;
   sessionAllowSet: Set<string>;
+  /** Sign-ins for HTTP servers, kept by Nimbus. */
+  vault: McpCredentialVault;
 
-  constructor(store: NimbusStore) {
+  constructor(store: NimbusStore, vault?: McpCredentialVault) {
     super();
     this.store = store;
+    this.vault = vault || new McpCredentialVault(store.dataDir || getDataDir());
     this.connections = new Map();
     this.pendingApprovals = new Map();
     this.sessionAllowSet = new Set();
@@ -171,10 +206,24 @@ export class McpHub extends EventEmitter {
 
       let transport: Transport;
       if (serverConfig.transport === 'http') {
+        const plan = this.httpCredentials(serverConfig.url || '', serverConfig.headers, serverConfig.name);
+        if (plan.blocked) {
+          this.connections.set(serverConfig.id, {
+            client: null,
+            transport: null,
+            status: 'error',
+            error: plan.blocked,
+            needsSignIn: true,
+            tools: [],
+          });
+          this.emit('status', this.getSnapshot());
+          return { ok: false, error: plan.blocked };
+        }
         transport = new StreamableHTTPClientTransport(new URL(serverConfig.url!), {
           requestInit: {
-            headers: serverConfig.headers || {},
+            headers: plan.headers,
           },
+          ...(plan.authProvider ? { authProvider: plan.authProvider } : {}),
         });
       } else {
         const resolvedArgs = (serverConfig.args || []).map((a) =>
@@ -186,6 +235,7 @@ export class McpHub extends EventEmitter {
         transport = new StdioClientTransport({
           command: cmd,
           args: resolvedArgs,
+          cwd: serverConfig.cwd || undefined,
           env: { ...process.env, ...(serverConfig.builtin ? runtime.env : {}), ...(serverConfig.env || {}) } as Record<string, string>,
           stderr: 'pipe',
         });
@@ -210,16 +260,73 @@ export class McpHub extends EventEmitter {
       this.emit('status', this.getSnapshot());
       return { ok: true, toolCount: enrichedTools.length };
     } catch (err) {
+      const message = (err as Error | undefined)?.message || String(err);
+      const needsSignIn = serverConfig.transport === 'http' && (err instanceof SignInNeededError || (err as Error)?.name === 'UnauthorizedError' || isUnauthorizedMessage(message));
+      const error = needsSignIn && err instanceof SignInNeededError ? message : explainMcpConnectError(message, serverConfig.name);
       this.connections.set(serverConfig.id, {
         client: null,
         transport: null,
         status: 'error',
-        error: (err as Error | undefined)?.message || String(err),
+        error,
+        needsSignIn,
         tools: [],
       });
       this.emit('status', this.getSnapshot());
-      return { ok: false, error: (err as Error | undefined)?.message || String(err) };
+      return { ok: false, error };
     }
+  }
+
+  /**
+   * What to send to one HTTP server. A header the server config already has wins; then a token the
+   * person pasted in Nimbus; then Nimbus's browser sign-in (refreshed by the SDK); then the
+   * SUPABASE_ACCESS_TOKEN / POSTMAN_API_KEY fallbacks.
+   */
+  httpCredentials(url: string, headers: Record<string, string> | undefined, serverName?: string): {
+    headers: Record<string, string>;
+    authProvider?: NimbusOAuthProvider;
+    blocked: string | null;
+  } {
+    const base = { ...(headers || {}) };
+    if (hasAuthHeader(base)) return { headers: base, blocked: null };
+    this.vault.reload();
+    const saved = this.vault.get(url);
+    if (saved?.bearer) return { headers: { ...base, Authorization: bearerHeader(saved.bearer) }, blocked: null };
+    if (saved?.tokens?.access_token) {
+      return { headers: base, authProvider: new NimbusOAuthProvider(this.vault, url, { serverName }), blocked: null };
+    }
+    return httpAuthForConnect(url, base);
+  }
+
+  /** Browser sign-in for one HTTP server, then reconnect it. */
+  async signInServer(serverId: string, openBrowser: (url: URL) => void | Promise<void>): Promise<SignInResult> {
+    const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
+    if (!server) return { ok: false, error: 'That server is not in Nimbus.' };
+    if (server.transport !== 'http' || !server.url) return { ok: false, error: 'Only HTTP servers sign in. Add keys for a local server as environment variables.' };
+    const res = await signInWithBrowser(this.vault, server.url, openBrowser, { serverName: server.name });
+    if (!res.ok) return res;
+    if (server.enabled) {
+      const connected = await this.connectServer(server);
+      if (!connected.ok) return { ok: false, error: connected.error || 'Signed in, but the server still refused.' };
+    }
+    return { ok: true };
+  }
+
+  /** Save (or clear, with '') a pasted token for one HTTP server, then reconnect it. */
+  async setServerToken(serverId: string, token: string): Promise<ConnectResult> {
+    const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
+    if (!server) return { ok: false, error: 'That server is not in Nimbus.' };
+    if (server.transport !== 'http' || !server.url) return { ok: false, error: 'Only HTTP servers take a token.' };
+    this.vault.setBearer(server.url, token);
+    if (!server.enabled) return { ok: true };
+    return this.connectServer(server);
+  }
+
+  /** Forget the pasted token and browser sign-in for one server. */
+  async signOutServer(serverId: string): Promise<void> {
+    const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
+    if (!server?.url) return;
+    this.vault.forget(server.url);
+    if (server.enabled) await this.connectServer(server);
   }
 
   async disconnectServer(serverId: string): Promise<void> {
@@ -253,6 +360,32 @@ export class McpHub extends EventEmitter {
     return list;
   }
 
+  /**
+   * Tools the Nimbus Hub bridge hands to Antigravity-run bots: every connected server added in Nimbus.
+   * Left out: the built-in OS server (registered with the engine on its own), and servers that came from
+   * Antigravity, which the engine already runs, unless Nimbus holds their sign-in.
+   */
+  bridgeTools(): BridgeTool[] {
+    const servers = new Map((this.store.getState().mcpServers || []).map((s) => [s.id, s]));
+    const out: BridgeTool[] = [];
+    for (const tool of this.getAllTools()) {
+      const server = servers.get(tool.serverId);
+      if (!server || server.builtin) continue;
+      const fromAntigravity = server.id.startsWith('agy-') || /imported from antigravity/i.test(server.description || '');
+      if (fromAntigravity && !(server.transport === 'http' && server.url && this.vault.kind(server.url))) continue;
+      out.push({
+        name: bridgeToolName(tool.serverId, tool.name),
+        serverId: tool.serverId,
+        serverName: tool.serverName,
+        toolName: tool.name,
+        description: `[${tool.serverName}] ${tool.description || tool.name}`.slice(0, 1024),
+        inputSchema: tool.inputSchema,
+        ...(tool.annotations ? { annotations: tool.annotations } : {}),
+      });
+    }
+    return out;
+  }
+
   getSnapshot(): McpHubSnapshot {
     const servers = this.store.getState().mcpServers || [];
     return {
@@ -264,6 +397,8 @@ export class McpHub extends EventEmitter {
           error: conn?.error || null,
           toolCount: conn?.tools?.length || 0,
           tools: conn?.tools || [],
+          needsSignIn: Boolean(conn?.needsSignIn),
+          signIn: s.transport === 'http' && s.url ? this.vault.kind(s.url) : null,
         };
       }),
       totalTools: this.getAllTools().length,
@@ -401,6 +536,7 @@ export class McpHub extends EventEmitter {
         url: spec.url,
         headers: spec.headers,
         env: spec.env,
+        cwd: spec.cwd,
         enabled: true,
         builtin: false,
         description: spec.description,
@@ -436,7 +572,7 @@ export class McpHub extends EventEmitter {
         const map = json.mcpServers || json.servers || {};
         const imported: McpServerConfig[] = [];
         for (const [name, cfg] of Object.entries(map)) {
-          if (name === 'nimbus-os-control') continue;
+          if (NIMBUS_OWN_MCP_NAMES.has(name)) continue;
           const isHttp = Boolean(cfg.url || cfg.serverUrl);
           const rec = this.store.upsertMcpServer({
             id: `ext_${name.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}`,

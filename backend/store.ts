@@ -58,6 +58,8 @@ export interface McpServerConfig {
   url?: string;
   headers?: Record<string, string>;
   env: Record<string, string>;
+  /** Working directory for a stdio server. Empty inherits the app directory. */
+  cwd?: string;
   description: string;
 }
 
@@ -618,6 +620,7 @@ export class NimbusStore {
       url: serverConfig.url || '',
       headers: serverConfig.headers || {},
       env: serverConfig.env || {},
+      cwd: serverConfig.cwd || '',
       description: serverConfig.description || '',
     };
     const idx = this.state.mcpServers.findIndex((s) => s.id === id);

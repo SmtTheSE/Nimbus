@@ -23,7 +23,7 @@ import { NimbusStore } from '../backend/store.ts';
 import { McpHub } from '../backend/mcp-hub.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
-import { detectAntigravityProStatus, discoverAntigravityCustomizations, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
+import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
 import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
 import { addBotFromTemplate } from '../backend/bot-library.ts';
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
@@ -1012,7 +1012,10 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:mcp:snapshot', () => mcpHub.getSnapshot());
 
   ipcMain.handle('nimbus:mcp:add', async (_e: IpcMainInvokeEvent, config: any) => {
-    const rec = store.upsertMcpServer(config);
+    // A pasted token goes with Nimbus's sign-ins (mcp-auth.json, 0600), never into the server config.
+    const { token, ...serverConfig } = config || {};
+    const rec = store.upsertMcpServer(serverConfig);
+    if (typeof token === 'string' && token.trim() && rec.transport === 'http' && rec.url) mcpHub.vault.setBearer(rec.url, token);
     if (rec.enabled) await mcpHub.connectServer(rec);
     broadcast('nimbus:state:updated', store.getState());
     return mcpHub.getSnapshot();
@@ -1039,6 +1042,22 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:mcp:reconnect', async (_e: IpcMainInvokeEvent, serverId: string) => {
     const server = store.getState().mcpServers.find((s: { id: string }) => s.id === serverId);
     if (server && server.enabled) await mcpHub.connectServer(server);
+    return mcpHub.getSnapshot();
+  });
+
+  // Sign-ins for HTTP servers, done in Nimbus: a browser sign-in or a pasted token.
+  ipcMain.handle('nimbus:mcp:signIn', async (_e: IpcMainInvokeEvent, serverId: string) => {
+    const res = await mcpHub.signInServer(String(serverId), (url) => shell.openExternal(url.toString()));
+    return { ...res, snapshot: mcpHub.getSnapshot() };
+  });
+
+  ipcMain.handle('nimbus:mcp:setToken', async (_e: IpcMainInvokeEvent, { serverId, token }: { serverId: string; token: string }) => {
+    const res = await mcpHub.setServerToken(String(serverId), typeof token === 'string' ? token : '');
+    return { ...res, snapshot: mcpHub.getSnapshot() };
+  });
+
+  ipcMain.handle('nimbus:mcp:signOut', async (_e: IpcMainInvokeEvent, serverId: string) => {
+    await mcpHub.signOutServer(String(serverId));
     return mcpHub.getSnapshot();
   });
 
@@ -1294,6 +1313,11 @@ app.whenReady().then(async () => {
       orchestrator.agBot.checkInbox().catch(() => {});
     }, 5000);
   });
+
+  // Bots run by Antigravity reach the servers added in Nimbus through the Nimbus Hub bridge.
+  ensureNimbusHubInAntigravity(mcpHub.getBuiltinMcpPath())
+    .then((r) => { if (r.changed) console.log('[mcpHub] Nimbus Hub registered in', r.configPath); })
+    .catch((err) => console.warn('[mcpHub] could not register Nimbus Hub:', (err as Error).message));
 
   // Boot built-in OS MCP, saved servers, then every Antigravity MCP that is enabled on this machine.
   mcpHub.connectAllEnabled()

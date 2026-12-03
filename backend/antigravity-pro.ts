@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { nodeRuntime } from '../shared/paths.ts';
-import { discoverAntigravityMcpOptions, pluginIsEnabled, type AntigravityMcpOption } from './antigravity-mcp.ts';
+import { NIMBUS_HUB_MCP_NAME, discoverAntigravityMcpOptions, pluginIsEnabled, type AntigravityMcpOption } from './antigravity-mcp.ts';
 
 import { discoverLanguageServer } from './antigravity-bot/ls-client.ts';
 
@@ -30,8 +30,15 @@ interface PluginMeta {
 }
 
 /** `~/.gemini/antigravity/mcp_config.json` (owned by Antigravity; only `mcpServers` is read/written here). */
+export interface AntigravityMcpEntry {
+  command?: string;
+  args?: string[];
+  url?: string;
+  env?: Record<string, string>;
+}
+
 interface AntigravityMcpConfig {
-  mcpServers?: Record<string, { command?: string; args?: string[]; url?: string } | null>;
+  mcpServers?: Record<string, AntigravityMcpEntry | null>;
   [key: string]: unknown;
 }
 
@@ -227,6 +234,50 @@ export async function registerNimbusMcpInAntigravity(builtinMcpPath: string): Pr
     args: [builtinMcpPath],
     ...(Object.keys(runtime.env).length ? { env: runtime.env } : {}),
   };
+  json.mcpServers[NIMBUS_HUB_MCP_NAME] = nimbusHubEntry(builtinMcpPath);
   await fs.writeFile(configPath, JSON.stringify(json, null, 2) + '\n', 'utf8');
   return { ok: true, configPath, mcpServers: Object.keys(json.mcpServers) };
+}
+
+/** The Antigravity config entry that starts the Nimbus Hub bridge (it sits next to the OS server). */
+export function nimbusHubEntry(builtinMcpPath: string, runtime = nodeRuntime()): AntigravityMcpEntry {
+  return {
+    command: runtime.command,
+    args: [path.join(path.dirname(builtinMcpPath), 'nimbus-hub-mcp.mjs')],
+    ...(Object.keys(runtime.env).length ? { env: runtime.env } : {}),
+  };
+}
+
+/**
+ * Make sure Antigravity starts the Nimbus Hub bridge, so bots get the MCP servers added in Nimbus with no
+ * setup in Antigravity. Writes only when Antigravity is installed (its ~/.gemini folder exists) and the
+ * entry is missing or stale. Other servers in the file are kept as they are.
+ */
+export async function ensureNimbusHubInAntigravity(
+  builtinMcpPath: string,
+  { configPath = getAntigravityMcpConfigPath(), runtime = nodeRuntime() }: { configPath?: string; runtime?: { command: string; env: Record<string, string> } } = {},
+): Promise<{ changed: boolean; configPath: string; skipped?: string }> {
+  const geminiDir = path.dirname(path.dirname(configPath));
+  try {
+    await fs.access(geminiDir);
+  } catch {
+    return { changed: false, configPath, skipped: 'Antigravity is not installed.' };
+  }
+  let json: AntigravityMcpConfig = {};
+  let raw = '';
+  try {
+    raw = await fs.readFile(configPath, 'utf8');
+    json = JSON.parse(raw) as AntigravityMcpConfig;
+  } catch (err) {
+    // A file that is there but not JSON belongs to the person; leave it alone.
+    if (raw.trim()) return { changed: false, configPath, skipped: `Could not read ${configPath}: ${(err as Error).message}` };
+    json = {};
+  }
+  if (!json.mcpServers || typeof json.mcpServers !== 'object') json.mcpServers = {};
+  const wanted = nimbusHubEntry(builtinMcpPath, runtime);
+  if (JSON.stringify(json.mcpServers[NIMBUS_HUB_MCP_NAME]) === JSON.stringify(wanted)) return { changed: false, configPath };
+  json.mcpServers[NIMBUS_HUB_MCP_NAME] = wanted;
+  await fs.mkdir(path.dirname(configPath), { recursive: true });
+  await fs.writeFile(configPath, JSON.stringify(json, null, 2) + '\n', 'utf8');
+  return { changed: true, configPath };
 }

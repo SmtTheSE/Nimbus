@@ -28,6 +28,7 @@ export const AntigravityMcpList: React.FC<Props> = ({ options, busyId, dense = f
             option.category,
             option.transport,
             option.installed ? '' : 'not installed',
+            option.needsSignIn ? 'needs a sign-in' : '',
             option.manageable ? '' : 'use Sync OS MCP',
           ].filter(Boolean).join(' · ');
           return (

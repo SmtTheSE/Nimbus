@@ -7,10 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   agyHubId,
+  agyNodeCandidates,
   allowedPluginArchiveUrl,
   antigravityHubSpecs,
   discoverAntigravityMcpOptions,
+  explainMcpConnectError,
   extractPluginArchive,
+  httpAuthForConnect,
   mcpOptionId,
   pluginIsEnabled,
   setAntigravityMcpConnected,
@@ -268,6 +271,110 @@ test('extract writes a flat plugin and hoists a single nested directory', async 
     await extractPluginArchive(nestedZip, nestedDest);
     assert.equal(JSON.parse(await fs.readFile(path.join(nestedDest, 'plugin.json'), 'utf8')).name, 'figma');
     await assert.rejects(fs.access(path.join(nestedDest, 'Wrapper')));
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('agy-node candidates start at the installed Antigravity Helper', () => {
+  const home = '/Users/me';
+  const mac = agyNodeCandidates('darwin', home, {});
+  assert.equal(mac[0], '/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper');
+  assert.equal(mac[2], '/Users/me/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper.app/Contents/MacOS/Antigravity Helper');
+  const win = agyNodeCandidates('win32', 'C:\\Users\\me', { LOCALAPPDATA: 'C:\\Users\\me\\AppData\\Local' });
+  assert.equal(win[0], path.join('C:\\Users\\me\\AppData\\Local', 'Programs', 'Antigravity', 'Antigravity.exe'));
+});
+
+test('a plugin stdio server launches in the plugin directory with PLUGIN_DATA', async () => {
+  const { root, roots } = await fixture();
+  try {
+    await writePlugin(roots, 'scientific-literature', { displayName: 'Scientific Literature' }, {
+      citations_viewer_mcp: { command: 'node', args: ['sidecars/citations_viewer/dist/mcp_entry.cjs'] },
+      dataset_viewer: { command: 'node', args: ['not-a-file.cjs', 'mcp-server'] },
+    });
+    const plugin = path.join(roots.configDir, 'plugins', 'scientific-literature');
+    const entry = path.join(plugin, 'sidecars', 'citations_viewer', 'dist', 'mcp_entry.cjs');
+    await fs.mkdir(path.dirname(entry), { recursive: true });
+    await fs.writeFile(entry, 'process.stdin.resume();\n');
+    const specs = await antigravityHubSpecs(roots);
+    const cite = specs.find((spec) => spec.id === agyHubId('scientific-literature', 'citations_viewer_mcp'));
+    const dataDir = path.join(root, 'plugin_data', 'scientific-literature');
+    assert.equal(cite?.cwd, plugin);
+    assert.equal(cite?.command, 'node');
+    assert.equal(cite?.args[0], entry);
+    assert.equal(cite?.env.PLUGIN_ROOT, plugin);
+    assert.equal(cite?.env.PLUGIN_DATA, dataDir);
+    assert.equal(await fs.stat(dataDir).then((stat) => stat.isDirectory()), true);
+    const dataset = specs.find((spec) => spec.id === agyHubId('scientific-literature', 'dataset_viewer'));
+    assert.deepEqual(dataset?.args, ['not-a-file.cjs', 'mcp-server']);
+    assert.equal(dataset?.cwd, plugin);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('agy-node becomes the Antigravity Helper and keeps ELECTRON_RUN_AS_NODE', async () => {
+  const { root, roots } = await fixture();
+  try {
+    const helper = path.join(root, 'Antigravity Helper');
+    await fs.writeFile(helper, '');
+    await writePlugin(roots, 'structural-biology', { displayName: 'Structural Biology' }, {
+      structure_viewer_mcp: { command: 'agy-node', args: ['sidecars/biomolecular_structure_viewer/dist/mcp_entry.cjs'], env: { AGENT_PLUGIN: 'agy' } },
+    });
+    const plugin = path.join(roots.configDir, 'plugins', 'structural-biology');
+    const entry = path.join(plugin, 'sidecars', 'biomolecular_structure_viewer', 'dist', 'mcp_entry.cjs');
+    await fs.mkdir(path.dirname(entry), { recursive: true });
+    await fs.writeFile(entry, '');
+    const specs = await antigravityHubSpecs({ ...roots, agyNodePath: helper });
+    const spec = specs[0];
+    assert.equal(spec?.command, helper);
+    assert.equal(spec?.args[0], entry);
+    assert.equal(spec?.cwd, plugin);
+    assert.equal(spec?.env.ELECTRON_RUN_AS_NODE, '1');
+    assert.equal(spec?.env.AGENT_PLUGIN, 'agy');
+    assert.equal(spec?.env.PLUGIN_ROOT, plugin);
+    const fallback = await antigravityHubSpecs({ ...roots, agyNodePath: null });
+    assert.equal(fallback[0]?.command, 'node');
+    assert.equal(fallback[0]?.env.ELECTRON_RUN_AS_NODE, undefined);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('supabase and postman without a saved token ask for a sign-in and do not invent one', () => {
+  const supabase = httpAuthForConnect('https://mcp.supabase.com/mcp', { 'X-Source-Name': 'antigravity-plugin' }, {});
+  assert.equal(supabase.blocked?.includes('personal access token'), true);
+  assert.equal(supabase.headers.Authorization, undefined);
+  assert.equal(supabase.headers['X-Source-Name'], 'antigravity-plugin');
+  const withToken = httpAuthForConnect('https://mcp.supabase.com/mcp', { 'X-Source-Name': 'antigravity-plugin' }, { SUPABASE_ACCESS_TOKEN: 'test-token' });
+  assert.equal(withToken.blocked, null);
+  assert.equal(withToken.headers.Authorization, 'Bearer test-token');
+  const saved = httpAuthForConnect('https://mcp.supabase.com/mcp', { Authorization: 'Bearer saved' }, {});
+  assert.equal(saved.blocked, null);
+  assert.equal(saved.headers.Authorization, 'Bearer saved');
+  const postman = httpAuthForConnect('https://mcp.postman.com/mcp', { 'X-Source': 'postman-antigravity-plugin' }, {});
+  assert.equal(postman.blocked?.includes('API key'), true);
+  assert.equal(postman.headers.Authorization, undefined);
+  const publicServer = httpAuthForConnect('https://example.test/mcp', {}, {});
+  assert.equal(publicServer.blocked, null);
+  assert.equal(explainMcpConnectError('Streamable HTTP error: {"message":"No access token provided"}'), supabase.blocked);
+  assert.equal(explainMcpConnectError('Invalid Request: API key required'), postman.blocked);
+  assert.equal(explainMcpConnectError('spawn agy-node ENOENT'), 'spawn agy-node ENOENT');
+});
+
+test('an enabled supabase plugin with no token is marked needs a sign-in', async () => {
+  const { root, roots } = await fixture();
+  try {
+    await writePlugin(roots, 'supabase', { displayName: 'Supabase', category: 'Databases' }, {
+      mcp: { serverUrl: 'https://mcp.supabase.com/mcp', headers: { 'X-Source-Name': 'antigravity-plugin' } },
+    });
+    const options = await discoverAntigravityMcpOptions(roots);
+    assert.equal(options[0]?.needsSignIn, true);
+    assert.equal(options[0]?.connected, true);
+    const spec = (await antigravityHubSpecs(roots))[0];
+    assert.equal(spec?.headers.Authorization, undefined);
+    assert.equal(spec?.headers['X-Source-Name'], 'antigravity-plugin');
+    assert.equal(spec?.cwd, '');
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

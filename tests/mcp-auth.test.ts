@@ -1,0 +1,360 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import type { AddressInfo } from 'node:net';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { McpCredentialVault, bearerHeader, credentialKey, hasAuthHeader } from '../backend/mcp-auth.ts';
+import { McpHub, bridgeToolName } from '../backend/mcp-hub.ts';
+import { ensureNimbusHubInAntigravity, nimbusHubEntry } from '../backend/antigravity-pro.ts';
+import { buildMcpServerDraft, parseEnvLines, splitArgs } from '../shared/mcp-server-draft.ts';
+import type { McpServerConfig } from '../backend/store.ts';
+
+async function tempDir(prefix: string): Promise<string> {
+  return fsp.mkdtemp(path.join(os.tmpdir(), prefix));
+}
+
+/** The hub only needs getState / upsertMcpServer / dataDir from the store. */
+function fakeStore(dataDir: string, servers: McpServerConfig[]) {
+  const state = { mcpServers: servers, settings: { safetyMode: 'yolo' } };
+  return {
+    dataDir,
+    getState: () => state,
+    upsertMcpServer: (s: McpServerConfig) => {
+      const i = state.mcpServers.findIndex((x) => x.id === s.id);
+      if (i >= 0) state.mcpServers[i] = s;
+      else state.mcpServers.push(s);
+      return s;
+    },
+  } as any;
+}
+
+function httpServer(id: string, url: string, extra: Partial<McpServerConfig> = {}): McpServerConfig {
+  return { id, name: id, transport: 'http', command: '', args: [], url, headers: {}, env: {}, enabled: true, builtin: false, description: '', ...extra } as McpServerConfig;
+}
+
+/**
+ * A remote MCP server that needs a sign-in, like Figma or Supabase: protected-resource metadata,
+ * an authorization server with dynamic client registration and PKCE, and one tool behind a bearer check.
+ */
+async function startProtectedServer(opts: { staticToken?: string } = {}) {
+  const codes = new Map<string, { challenge: string; clientId: string; redirect: string }>();
+  const accessTokens = new Set<string>(opts.staticToken ? [opts.staticToken] : []);
+  const clients = new Map<string, string[]>();
+  let base = '';
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', base);
+    const json = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+      res.writeHead(status, { 'Content-Type': 'application/json', ...headers }).end(JSON.stringify(body));
+    };
+    const readBody = async () => {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      return raw;
+    };
+    if (url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
+      return json(200, { resource: `${base}/mcp`, authorization_servers: [base] });
+    }
+    if (url.pathname.startsWith('/.well-known/oauth-authorization-server')) {
+      return json(200, {
+        issuer: base,
+        authorization_endpoint: `${base}/authorize`,
+        token_endpoint: `${base}/token`,
+        registration_endpoint: `${base}/register`,
+        response_types_supported: ['code'],
+        grant_types_supported: ['authorization_code', 'refresh_token'],
+        code_challenge_methods_supported: ['S256'],
+        token_endpoint_auth_methods_supported: ['none'],
+      });
+    }
+    if (url.pathname === '/register' && req.method === 'POST') {
+      const meta = JSON.parse(await readBody());
+      const clientId = `client_${crypto.randomBytes(4).toString('hex')}`;
+      clients.set(clientId, meta.redirect_uris);
+      return json(201, { ...meta, client_id: clientId });
+    }
+    if (url.pathname === '/authorize') {
+      const clientId = url.searchParams.get('client_id') || '';
+      const redirect = url.searchParams.get('redirect_uri') || '';
+      if (!clients.get(clientId)?.includes(redirect)) return json(400, { error: 'invalid_redirect' });
+      const code = crypto.randomBytes(8).toString('hex');
+      codes.set(code, { challenge: url.searchParams.get('code_challenge') || '', clientId, redirect });
+      const back = new URL(redirect);
+      back.searchParams.set('code', code);
+      back.searchParams.set('state', url.searchParams.get('state') || '');
+      res.writeHead(302, { Location: back.toString() }).end();
+      return;
+    }
+    if (url.pathname === '/token' && req.method === 'POST') {
+      const form = new URLSearchParams(await readBody());
+      const entry = codes.get(form.get('code') || '');
+      const challenge = crypto.createHash('sha256').update(form.get('code_verifier') || '').digest('base64url');
+      if (!entry || entry.challenge !== challenge || entry.redirect !== form.get('redirect_uri')) return json(400, { error: 'invalid_grant' });
+      codes.delete(form.get('code')!);
+      const token = `at_${crypto.randomBytes(8).toString('hex')}`;
+      accessTokens.add(token);
+      return json(200, { access_token: token, token_type: 'Bearer', expires_in: 3600, refresh_token: 'rt' });
+    }
+    if (url.pathname === '/mcp') {
+      const auth = String(req.headers.authorization || '');
+      if (!accessTokens.has(auth.replace(/^Bearer /, ''))) {
+        return json(401, { error: 'invalid_token' }, { 'WWW-Authenticate': `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` });
+      }
+      const mcp = new McpServer({ name: 'protected', version: '1.0.0' });
+      mcp.tool('whoami', 'Says who you are', async () => ({ content: [{ type: 'text', text: 'signed-in user' }] }));
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      res.on('close', () => { void transport.close(); void mcp.close(); });
+      await mcp.connect(transport);
+      const raw = await readBody();
+      await transport.handleRequest(req, res, raw ? JSON.parse(raw) : undefined);
+      return;
+    }
+    json(404, { error: 'not found' });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { url: `${base}/mcp`, close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
+}
+
+/** Plays the person in the browser: follows the sign-in page's redirect back to Nimbus's loopback. */
+async function fakeBrowser(authorizationUrl: URL): Promise<void> {
+  const res = await fetch(authorizationUrl, { redirect: 'manual' });
+  const location = res.headers.get('location');
+  assert.ok(location, 'the sign-in page should redirect back to Nimbus');
+  await fetch(location);
+}
+
+test('credentialKey: one key per server URL, ignoring query, hash, trailing slash and host case', () => {
+  assert.equal(credentialKey('https://MCP.Figma.com/mcp/?x=1#a'), 'https://mcp.figma.com/mcp');
+  assert.equal(credentialKey('https://mcp.figma.com/mcp'), credentialKey('https://mcp.figma.com/mcp/'));
+  assert.equal(credentialKey('ftp://example.com'), '');
+  assert.equal(credentialKey('not a url'), '');
+});
+
+test('bearerHeader and hasAuthHeader', () => {
+  assert.equal(bearerHeader('abc'), 'Bearer abc');
+  assert.equal(bearerHeader('  bearer   abc '), 'Bearer abc');
+  assert.equal(hasAuthHeader({ Authorization: 'Bearer x' }), true);
+  assert.equal(hasAuthHeader({ 'X-API-Key': 'k' }), true);
+  assert.equal(hasAuthHeader({ Authorization: '  ' }), false);
+  assert.equal(hasAuthHeader(undefined), false);
+});
+
+test('vault: a pasted token is saved privately, read back after a reload, and forgotten', async () => {
+  const dir = await tempDir('nimbus-vault-');
+  const vault = new McpCredentialVault(dir);
+  assert.equal(vault.kind('https://mcp.postman.com/mcp'), null);
+  vault.setBearer('https://mcp.postman.com/mcp', ' pmak-123 ');
+  assert.equal(vault.kind('https://mcp.postman.com/mcp/'), 'token');
+  if (process.platform !== 'win32') assert.equal(fs.statSync(vault.file).mode & 0o777, 0o600);
+  const again = new McpCredentialVault(dir);
+  assert.equal(again.get('https://mcp.postman.com/mcp')?.bearer, 'pmak-123');
+  again.setBearer('https://mcp.postman.com/mcp', '');
+  assert.equal(again.kind('https://mcp.postman.com/mcp'), null);
+  again.update('https://mcp.postman.com/mcp', { bearer: 'x' });
+  again.forget('https://mcp.postman.com/mcp');
+  assert.equal(new McpCredentialVault(dir).get('https://mcp.postman.com/mcp'), undefined);
+});
+
+test('hub: a server that needs a sign-in reports it instead of a raw 401', async () => {
+  const remote = await startProtectedServer();
+  const dir = await tempDir('nimbus-hub-401-');
+  const hub = new McpHub(fakeStore(dir, [httpServer('figma', remote.url)]));
+  try {
+    const res = await hub.connectServer(httpServer('figma', remote.url));
+    assert.equal(res.ok, false);
+    const snap = hub.getSnapshot().servers[0];
+    assert.equal(snap.needsSignIn, true);
+    assert.equal(snap.signIn, null);
+    assert.equal(snap.error, 'figma needs a sign-in. Click Sign in to log in with your browser, or paste a token.');
+  } finally {
+    await hub.shutdown();
+    await remote.close();
+  }
+});
+
+test('hub: browser sign-in registers Nimbus, saves the tokens, and connects', async () => {
+  const remote = await startProtectedServer();
+  const dir = await tempDir('nimbus-hub-oauth-');
+  const hub = new McpHub(fakeStore(dir, [httpServer('figma', remote.url)]));
+  try {
+    await hub.connectServer(httpServer('figma', remote.url));
+    let opened = 0;
+    const res = await hub.signInServer('figma', async (url) => { opened += 1; await fakeBrowser(url); });
+    assert.deepEqual(res, { ok: true });
+    assert.equal(opened, 1);
+    const snap = hub.getSnapshot().servers[0];
+    assert.equal(snap.status, 'connected');
+    assert.equal(snap.needsSignIn, false);
+    assert.equal(snap.signIn, 'oauth');
+    assert.deepEqual(snap.tools.map((t) => t.name), ['whoami']);
+    // The PKCE verifier is single-use and is not kept.
+    assert.equal(hub.vault.get(remote.url)?.verifier, undefined);
+
+    // A fresh hub (next launch) connects with the saved sign-in and never opens a browser.
+    await hub.shutdown();
+    const next = new McpHub(fakeStore(dir, [httpServer('figma', remote.url)]));
+    const again = await next.connectServer(httpServer('figma', remote.url));
+    assert.equal(again.ok, true);
+    await next.shutdown();
+
+    // Signing out forgets it; the server is back to needing a sign-in.
+    await hub.signOutServer('figma');
+    assert.equal(hub.getSnapshot().servers[0].needsSignIn, true);
+  } finally {
+    await hub.shutdown();
+    await remote.close();
+  }
+});
+
+test('hub: a pasted token connects, and is never written into the server config', async () => {
+  const remote = await startProtectedServer({ staticToken: 'pasted-key' });
+  const dir = await tempDir('nimbus-hub-token-');
+  const store = fakeStore(dir, [httpServer('postman', remote.url)]);
+  const hub = new McpHub(store);
+  try {
+    const res = await hub.setServerToken('postman', 'pasted-key');
+    assert.equal(res.ok, true);
+    assert.equal(hub.getSnapshot().servers[0].signIn, 'token');
+    assert.equal(JSON.stringify(store.getState().mcpServers).includes('pasted-key'), false);
+    const wrong = await hub.setServerToken('postman', 'wrong');
+    assert.equal(wrong.ok, false);
+    assert.equal(hub.getSnapshot().servers[0].needsSignIn, true);
+  } finally {
+    await hub.shutdown();
+    await remote.close();
+  }
+});
+
+test('hub: sign-in refuses a local (stdio) server with a plain reason', async () => {
+  const dir = await tempDir('nimbus-hub-stdio-');
+  const hub = new McpHub(fakeStore(dir, [{ ...httpServer('gh', ''), transport: 'stdio', command: 'npx' }]));
+  const res = await hub.signInServer('gh', () => {});
+  assert.equal(res.ok, false);
+  assert.match((res as { error: string }).error, /environment variables/);
+});
+
+test('bridgeToolName: engine-safe, at most 64 characters, and unique', () => {
+  assert.equal(bridgeToolName('github', 'create_issue'), 'github__create_issue');
+  const odd = bridgeToolName('srv_1', 'tool.with.dots');
+  assert.match(odd, /^[A-Za-z0-9_-]{1,64}$/);
+  const long1 = bridgeToolName('a'.repeat(40), 'b'.repeat(40));
+  const long2 = bridgeToolName('a'.repeat(40), 'b'.repeat(39) + 'c');
+  assert.ok(long1.length <= 64 && long2.length <= 64);
+  assert.notEqual(long1, long2);
+});
+
+test('bridgeTools: servers added in Nimbus are offered; built-in and Antigravity-run ones are not', async () => {
+  const dir = await tempDir('nimbus-bridge-');
+  const servers = [
+    httpServer('mine', 'https://example.com/mcp'),
+    httpServer('agy-plugin-figma', 'https://mcp.figma.com/mcp'),
+    httpServer('agy-plugin-supabase', 'https://mcp.supabase.com/mcp'),
+    { ...httpServer('nimbus-os-control', ''), transport: 'stdio', builtin: true } as McpServerConfig,
+  ];
+  const hub = new McpHub(fakeStore(dir, servers));
+  hub.vault.setBearer('https://mcp.supabase.com/mcp', 'sbp_x');
+  const tool = (serverId: string) => ({ name: 'do_it', description: 'Does it', inputSchema: { type: 'object' as const }, serverId, serverName: serverId, fullName: `${serverId}__do_it`, risk: 'safe' as const });
+  for (const s of servers) hub.connections.set(s.id, { client: null, transport: null, status: 'connected', tools: [tool(s.id)] });
+  const names = hub.bridgeTools().map((t) => t.serverId).sort();
+  // Supabase is in because Nimbus holds its sign-in (Antigravity has none); Figma runs in Antigravity already.
+  assert.deepEqual(names, ['agy-plugin-supabase', 'mine']);
+  const mine = hub.bridgeTools().find((t) => t.serverId === 'mine')!;
+  assert.equal(mine.name, 'mine__do_it');
+  assert.equal(mine.description, '[mine] Does it');
+});
+
+test('ensureNimbusHubInAntigravity: adds the bridge once, keeps other servers, skips when Antigravity is absent', async () => {
+  const home = await tempDir('nimbus-agy-home-');
+  const configPath = path.join(home, '.gemini', 'antigravity', 'mcp_config.json');
+  const runtime = { command: 'node', env: {} };
+  const builtin = '/app/mcp-server/os-control-mcp.mjs';
+
+  const absent = await ensureNimbusHubInAntigravity(builtin, { configPath, runtime });
+  assert.equal(absent.changed, false);
+  assert.ok(absent.skipped);
+  assert.equal(fs.existsSync(configPath), false);
+
+  await fsp.mkdir(path.dirname(configPath), { recursive: true });
+  await fsp.writeFile(configPath, JSON.stringify({ mcpServers: { theirs: { command: 'x' } } }));
+  const first = await ensureNimbusHubInAntigravity(builtin, { configPath, runtime });
+  assert.equal(first.changed, true);
+  const json = JSON.parse(await fsp.readFile(configPath, 'utf8'));
+  assert.deepEqual(json.mcpServers.theirs, { command: 'x' });
+  assert.deepEqual(json.mcpServers['nimbus-hub'], nimbusHubEntry(builtin, runtime));
+  assert.equal(json.mcpServers['nimbus-hub'].args?.[0], path.join('/app/mcp-server', 'nimbus-hub-mcp.mjs'));
+  assert.equal((await ensureNimbusHubInAntigravity(builtin, { configPath, runtime })).changed, false);
+
+  await fsp.writeFile(configPath, '{ broken');
+  const broken = await ensureNimbusHubInAntigravity(builtin, { configPath, runtime });
+  assert.equal(broken.changed, false);
+  assert.equal(await fsp.readFile(configPath, 'utf8'), '{ broken');
+});
+
+test('Add Server form: args split like a shell, env lines parsed, mistakes named', () => {
+  assert.deepEqual(splitArgs(`-y @scope/server "/My Folder" 'a b' ""`), ['-y', '@scope/server', '/My Folder', 'a b', '']);
+  assert.deepEqual(parseEnvLines('# keys\nGITHUB_TOKEN=ghp_1\nexport A="x=y"\n\n'), { ok: true, env: { GITHUB_TOKEN: 'ghp_1', A: 'x=y' } });
+  assert.equal(parseEnvLines('NOPE').ok, false);
+
+  const http = buildMcpServerDraft({ name: ' Figma ', transport: 'http', command: '', argsText: '', url: 'https://mcp.figma.com/mcp', token: '', envText: '' });
+  assert.deepEqual(http, { ok: true, config: { name: 'Figma', transport: 'http', command: '', args: [], url: 'https://mcp.figma.com/mcp', env: {}, enabled: true } });
+  const withToken = buildMcpServerDraft({ name: 'P', transport: 'http', command: '', argsText: '', url: 'https://mcp.postman.com/mcp', token: ' k ', envText: '' });
+  assert.equal(withToken.ok && withToken.config.token, 'k');
+  assert.equal(buildMcpServerDraft({ name: 'x', transport: 'http', command: '', argsText: '', url: 'mcp.figma.com', token: '', envText: '' }).ok, false);
+  assert.equal(buildMcpServerDraft({ name: '', transport: 'http', command: '', argsText: '', url: 'https://a.b', token: '', envText: '' }).ok, false);
+  assert.equal(buildMcpServerDraft({ name: 'gh', transport: 'stdio', command: '', argsText: '', url: '', token: '', envText: '' }).ok, false);
+  const stdio = buildMcpServerDraft({ name: 'gh', transport: 'stdio', command: 'npx', argsText: '-y @modelcontextprotocol/server-github', url: '', token: '', envText: 'GITHUB_PERSONAL_ACCESS_TOKEN=ghp' });
+  assert.deepEqual(stdio.ok && stdio.config.env, { GITHUB_PERSONAL_ACCESS_TOKEN: 'ghp' });
+});
+
+test('Nimbus Hub bridge: lists Nimbus tools and forwards calls over the gateway with its token', async () => {
+  const dataDir = await tempDir('nimbus-bridge-proc-');
+  const token = 'a'.repeat(64);
+  const calls: unknown[] = [];
+  const gw = http.createServer(async (req, res) => {
+    if (req.headers.authorization !== `Bearer ${token}`) return res.writeHead(401).end('{}');
+    if (req.url === '/api/mcp/tools') {
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ tools: [
+        { name: 'mine__echo', serverId: 'mine', serverName: 'Mine', toolName: 'echo', description: '[Mine] Echo', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } },
+      ] }));
+    }
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    calls.push(JSON.parse(raw));
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ ok: true, isError: false, content: [{ type: 'text', text: 'echoed' }] }));
+  });
+  await new Promise<void>((r) => gw.listen(0, '127.0.0.1', r));
+  await fsp.writeFile(path.join(dataDir, 'gateway-token'), token + '\n');
+  await fsp.writeFile(path.join(dataDir, 'gateway-port'), String((gw.address() as AddressInfo).port));
+
+  const client = new Client({ name: 'engine', version: '1' });
+  const transport = new StdioClientTransport({
+    command: process.execPath,
+    args: [path.join(import.meta.dirname, '..', 'mcp-server', 'nimbus-hub-mcp.mjs')],
+    env: { ...process.env, NIMBUS_DATA_DIR: dataDir } as Record<string, string>,
+  });
+  try {
+    await client.connect(transport);
+    const { tools } = await client.listTools();
+    assert.deepEqual(tools.map((t) => t.name), ['mine__echo']);
+    const out = await client.callTool({ name: 'mine__echo', arguments: { text: 'hi' } });
+    assert.deepEqual(out.content, [{ type: 'text', text: 'echoed' }]);
+    assert.deepEqual(calls, [{ name: 'mine__echo', args: { text: 'hi' } }]);
+
+    // Nimbus closed: the engine gets a plain sentence, not a crash.
+    gw.closeAllConnections();
+    await new Promise<void>((r) => gw.close(() => r()));
+    const down = await client.callTool({ name: 'mine__echo', arguments: {} });
+    assert.equal(down.isError, true);
+    assert.match(JSON.stringify(down.content), /Nimbus is not running/);
+  } finally {
+    await client.close();
+  }
+});

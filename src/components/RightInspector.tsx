@@ -15,6 +15,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { AntigravityMcpList } from './AntigravityMcpList';
+import { McpServerSignIn } from './McpServerSignIn';
 import type {
   AgentProfile,
   AntigravityStatus,
@@ -504,7 +505,8 @@ export const RightInspector: React.FC<Props> = ({
                       {srv.status} · {srv.toolCount} tools
                     </span>
                   </div>
-                  {srv.error && <div className="text-[11px] text-danger-text font-mono break-all">{srv.error}</div>}
+                  {srv.error && <div className={`text-[11px] break-all ${srv.needsSignIn ? 'text-fg-muted' : 'text-danger-text font-mono'}`}>{srv.error}</div>}
+                  <McpServerSignIn server={srv} dense />
                 </div>
               ))
               )}

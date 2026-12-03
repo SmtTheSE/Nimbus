@@ -317,6 +317,10 @@ export interface McpServerStatus {
   error?: string | null;
   toolCount: number;
   tools: McpToolInfo[];
+  /** The server refused for lack of a sign-in. */
+  needsSignIn?: boolean;
+  /** What Nimbus sends: a pasted token, a browser sign-in, or nothing. */
+  signIn?: 'token' | 'oauth' | null;
 }
 
 export interface PendingApproval {
@@ -357,6 +361,8 @@ export interface AntigravityMcpOption {
   connected: boolean;
   installed: boolean;
   manageable: boolean;
+  /** The plugin is on, and this HTTP server still has no saved sign-in. */
+  needsSignIn?: boolean;
 }
 
 export interface AntigravityStatus {
@@ -566,6 +572,9 @@ export interface NimbusBridge {
   removeMcpServer: (serverId: string) => Promise<McpSnapshot>;
   toggleMcpServer: (serverId: string, enabled: boolean) => Promise<McpSnapshot>;
   reconnectMcpServer: (serverId: string) => Promise<McpSnapshot>;
+  signInMcpServer: (serverId: string) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
+  setMcpServerToken: (serverId: string, token: string) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
+  signOutMcpServer: (serverId: string) => Promise<McpSnapshot>;
   callMcpTool: (
     serverId: string,
     toolName: string,

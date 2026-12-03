@@ -68,6 +68,9 @@ contextBridge.exposeInMainWorld('nimbus', {
   removeMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:remove', serverId),
   toggleMcpServer: (serverId: string, enabled: boolean) => ipcRenderer.invoke('nimbus:mcp:toggle', { serverId, enabled }),
   reconnectMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:reconnect', serverId),
+  signInMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:signIn', serverId),
+  setMcpServerToken: (serverId: string, token: string) => ipcRenderer.invoke('nimbus:mcp:setToken', { serverId, token }),
+  signOutMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:signOut', serverId),
   callMcpTool: (serverId: string, toolName: string, args?: Record<string, unknown>) =>
     ipcRenderer.invoke('nimbus:mcp:callTool', { serverId, toolName, args }),
   importMcpConfig: (source: Payload) => ipcRenderer.invoke('nimbus:mcp:import', source),
