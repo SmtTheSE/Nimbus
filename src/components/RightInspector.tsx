@@ -26,6 +26,7 @@ import type {
   Routine,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { useMascotLook } from '../mascot/looks';
 import { RoutineCard } from './RoutineCard';
 import { SchedulePicker } from './SchedulePicker';
 import type { Schedule } from '../../shared/schedule.ts';
@@ -107,6 +108,7 @@ export const RightInspector: React.FC<Props> = ({
   separateTitleBar = false,
 }) => {
   const isMac = (platform || window.nimbus?.platform || '') === 'darwin';
+  const projectLook = useMascotLook(project?.id);
   const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -724,7 +726,7 @@ export const RightInspector: React.FC<Props> = ({
             {/* Live Mascot + Gateway Server Status */}
             <div className="rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5">
               <div className="flex items-center gap-3">
-                <CloudMascotAvatar mood={mascotState.mood} size={56} className="shrink-0" />
+                <CloudMascotAvatar mood={mascotState.mood} size={56} look={projectLook} accent={project?.accent} className="shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="text-xs font-semibold text-fg">Nimbus Bot Gateway</div>
                   <div className="text-[11px] text-fg-muted truncate mt-0.5">{mascotState.statusText}</div>

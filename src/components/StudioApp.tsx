@@ -1061,6 +1061,8 @@ export const StudioApp: React.FC = () => {
                       statusText={mascotState.statusText}
                       mood={mascotState.mood}
                       startedAt={runStartedAt}
+                      look={activeLook}
+                      accent={accent}
                     />
                   )}
                   {liveStreamText && (

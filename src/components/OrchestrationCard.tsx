@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, Sparkles, Square } from 'lucide-react';
 import type { ChecklistItem, ChecklistStatus, MascotMood, OrchestrationTrace, TraceStep } from '../types';
+import type { MascotLook } from '../mascot/looks';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 
 const STATUS_LABEL: Record<ChecklistStatus, string> = {
@@ -110,7 +111,9 @@ export const LiveThinkingStatus: React.FC<{
   mood?: MascotMood;
   startedAt?: number;
   compact?: boolean;
-}> = ({ trace, statusText, mood = 'thinking', startedAt, compact = false }) => {
+  look?: MascotLook;
+  accent?: string;
+}> = ({ trace, statusText, mood = 'thinking', startedAt, compact = false, look, accent }) => {
   const [elapsedSec, setElapsedSec] = useState(0);
 
   useEffect(() => {
@@ -144,7 +147,14 @@ export const LiveThinkingStatus: React.FC<{
   return (
     <div className="inline-flex items-center gap-2 min-w-0">
       {!compact && (
-        <CloudMascotAvatar mood={mood === 'idle' ? 'thinking' : mood} size={26} className="shrink-0 -my-1 -ml-0.5" />
+        <CloudMascotAvatar
+          mood={mood === 'idle' ? 'thinking' : mood}
+          size={26}
+          look={look}
+          accent={accent}
+          bare
+          className="shrink-0 -my-1 -ml-0.5"
+        />
       )}
       <span className="nimbus-shimmer-text text-[13.5px] font-medium truncate leading-snug">{label}</span>
       <ThinkingDots className="shrink-0" />
