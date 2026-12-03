@@ -138,11 +138,32 @@ body,
   -moz-osx-font-smoothing: grayscale;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body.mode-studio {
   background: var(--bg-outer);
   color: var(--fg);
   font-size: 15px;
   overflow: hidden;
+}
+
+body.mode-web {
+  background: #fbfbf9;
+  color: #0e0e10;
+  overflow-x: hidden;
+  overflow-y: auto;
+  height: auto;
+  min-height: 100%;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "cv11", "ss01", "ss03";
+  letter-spacing: -0.006em;
+}
+
+body.mode-web #root {
+  height: auto;
+  min-height: 100%;
 }
 
 body.mode-mascot {
@@ -188,17 +209,21 @@ dialog.nimbus-dialog {
   background: var(--bg-surface);
   color: var(--fg);
   border: 0.8px solid var(--border-hairline);
-  border-radius: 20px;
+  border-radius: 26px;
   padding: 0;
   max-width: 540px;
   width: calc(100vw - 32px);
-  box-shadow: 0 24px 80px rgba(9, 9, 11, 0.18), 0 2px 12px rgba(9, 9, 11, 0.06);
+  box-shadow: 0 28px 90px rgba(9, 9, 11, 0.18), 0 4px 16px rgba(9, 9, 11, 0.06);
   margin: auto;
 }
 
+dialog.nimbus-dialog[open] {
+  animation: nimbus-hud-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 dialog.nimbus-dialog::backdrop {
-  background: rgba(9, 9, 11, 0.28);
-  backdrop-filter: blur(8px);
+  background: rgba(9, 9, 11, 0.24);
+  backdrop-filter: blur(10px);
 }
 
 :root[data-theme="dark"] dialog.nimbus-dialog::backdrop {
@@ -251,13 +276,39 @@ dialog.nimbus-dialog::backdrop {
   }
 }
 
-/* Cloud Mascot animations */
+/* ============================================================
+   Nimbus Cute Cloud Mascot & GrokBot-Inspired Micro-Animations
+   ============================================================ */
+
 @keyframes nimbus-float {
   0%, 100% {
-    transform: translateY(0px);
+    transform: translateY(0px) rotate(0deg);
   }
   50% {
-    transform: translateY(-4px);
+    transform: translateY(-4.5px) rotate(0.7deg);
+  }
+}
+
+@keyframes nimbus-float-busy {
+  0%, 100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  45% {
+    transform: translateY(-5px) scale(0.985, 1.02);
+  }
+  80% {
+    transform: translateY(-1px) scale(1.015, 0.99);
+  }
+}
+
+@keyframes nimbus-shadow-breathe {
+  0%, 100% {
+    transform: scaleX(1);
+    opacity: 0.22;
+  }
+  50% {
+    transform: scaleX(0.84);
+    opacity: 0.13;
   }
 }
 
@@ -268,40 +319,275 @@ dialog.nimbus-dialog::backdrop {
 }
 
 @keyframes nimbus-blink {
-  0%, 93%, 100% {
+  0%, 44%, 48%, 92%, 100% {
     transform: scaleY(1);
   }
-  96.5% {
-    transform: scaleY(0.14);
+  46%, 95.5% {
+    transform: scaleY(0.1);
   }
 }
 
 @keyframes nimbus-ping {
   0% {
-    transform: scale(0.94);
-    opacity: 0.7;
+    transform: scale(0.92);
+    opacity: 0.6;
   }
   100% {
-    transform: scale(1.22);
+    transform: scale(1.24);
     opacity: 0;
   }
 }
 
+@keyframes nimbus-squish {
+  0% {
+    transform: scale(1, 1);
+  }
+  24% {
+    transform: scale(1.11, 0.89);
+  }
+  52% {
+    transform: scale(0.94, 1.07);
+  }
+  76% {
+    transform: scale(1.03, 0.98);
+  }
+  100% {
+    transform: scale(1, 1);
+  }
+}
+
+@keyframes nimbus-thought-puff {
+  0%, 100% {
+    transform: translateY(0px) scale(0.92);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateY(-4px) scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes nimbus-sparkle-twinkle {
+  0%, 100% {
+    transform: scale(0.65) rotate(0deg);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.12) rotate(18deg);
+    opacity: 1;
+  }
+}
+
+@keyframes nimbus-wave-left {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-16deg);
+  }
+}
+
+@keyframes nimbus-wave-right {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(16deg);
+  }
+}
+
+@keyframes nimbus-talk {
+  0%, 100% {
+    transform: scaleY(0.82);
+  }
+  50% {
+    transform: scaleY(1.22);
+  }
+}
+
+@keyframes nimbus-aura-breathe {
+  0%, 100% {
+    transform: scale(0.96);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.62;
+  }
+}
+
+/* GrokBot-inspired text shimmer for Thinking / active tool status */
+@keyframes nimbus-shimmer {
+  0% {
+    background-position: 200% 50%;
+  }
+  100% {
+    background-position: -200% 50%;
+  }
+}
+
+@keyframes nimbus-dot-wave {
+  0%, 80%, 100% {
+    transform: translateY(0px) scale(0.85);
+    opacity: 0.42;
+  }
+  40% {
+    transform: translateY(-3px) scale(1.15);
+    opacity: 1;
+  }
+}
+
+@keyframes nimbus-msg-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+}
+
+@keyframes nimbus-hud-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0px) scale(1);
+  }
+}
+
+@keyframes nimbus-caret-pulse {
+  0%, 100% {
+    opacity: 0.85;
+  }
+  50% {
+    opacity: 0.18;
+  }
+}
+
 .animate-nimbus-float {
-  animation: nimbus-float 3.8s ease-in-out infinite;
+  animation: nimbus-float 3.9s ease-in-out infinite;
+  transform-origin: 60px 66px;
+}
+
+.animate-nimbus-float-busy {
+  animation: nimbus-float-busy 2.2s ease-in-out infinite;
+  transform-origin: 60px 66px;
+}
+
+.animate-nimbus-shadow {
+  animation: nimbus-shadow-breathe 3.9s ease-in-out infinite;
+  transform-origin: 60px 104px;
 }
 
 .animate-nimbus-spin {
-  animation: nimbus-spin 3.4s linear infinite;
-  transform-origin: center;
+  animation: nimbus-spin 5.5s linear infinite;
+  transform-origin: 60px 62px;
 }
 
 .animate-nimbus-blink {
-  animation: nimbus-blink 4.6s ease-in-out infinite;
-  transform-origin: center;
+  animation: nimbus-blink 5.2s ease-in-out infinite;
+  transform-origin: 60px 63px;
 }
 
 .animate-nimbus-ping {
-  animation: nimbus-ping 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+  animation: nimbus-ping 1.8s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+  transform-origin: 60px 62px;
+}
+
+.animate-nimbus-squish {
+  animation: nimbus-squish 440ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: 60px 68px;
+}
+
+.animate-nimbus-puff {
+  animation: nimbus-thought-puff 1.9s ease-in-out infinite;
+  transform-box: fill-box;
   transform-origin: center;
+}
+
+.animate-nimbus-sparkle {
+  animation: nimbus-sparkle-twinkle 1.6s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.animate-nimbus-wave-left {
+  animation: nimbus-wave-left 1.3s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: right center;
+}
+
+.animate-nimbus-wave-right {
+  animation: nimbus-wave-right 1.3s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: left center;
+}
+
+.animate-nimbus-talk {
+  animation: nimbus-talk 0.45s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.animate-nimbus-aura {
+  animation: nimbus-aura-breathe 2.6s ease-in-out infinite;
+  transform-origin: 60px 64px;
+}
+
+.nimbus-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--fg-muted) 0%,
+    var(--fg-muted) 32%,
+    var(--fg) 50%,
+    var(--fg-muted) 68%,
+    var(--fg-muted) 100%
+  );
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: nimbus-shimmer 2.1s linear infinite;
+}
+
+.animate-nimbus-dot {
+  animation: nimbus-dot-wave 1.15s ease-in-out infinite;
+}
+
+.animate-nimbus-msg-in {
+  animation: nimbus-msg-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-nimbus-hud-in {
+  animation: nimbus-hud-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-nimbus-caret {
+  animation: nimbus-caret-pulse 1s ease-in-out infinite;
+}
+
+/* Landing page: floating "work done" cards around the hero mascot, and the soft colour field behind it. */
+@keyframes landing-drift {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+.landing-drift {
+  animation: landing-drift 6s ease-in-out infinite;
+}
+@keyframes landing-glow {
+  0%, 100% { transform: scale(1); opacity: 0.85; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+.landing-glow {
+  animation: landing-glow 8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing-drift,
+  .landing-glow {
+    animation: none;
+  }
 }

@@ -12,6 +12,7 @@ import {
   Notification,
   powerMonitor,
   powerSaveBlocker,
+  nativeTheme,
 } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import path from 'node:path';
@@ -21,6 +22,7 @@ import { McpHub } from '../backend/mcp-hub.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
 import { detectAntigravityProStatus, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
+import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
@@ -31,6 +33,7 @@ import { getDataDir } from '../backend/store.ts';
 import type { SettingsPatch } from '../backend/store.ts';
 import { createCloudTrayPngBuffer } from './tray-icon.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
+import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy } from '../mcp-server/permissions.mjs';
 
 type WindowMode = 'studio' | 'mascot';
 type SafetyMode = 'smart' | 'auto' | 'strict';
@@ -106,6 +109,29 @@ function formatAccelLabel(accel: string): string {
       .replace(/Control\+/gi, '⌃');
   }
   return accel.replace(/CommandOrControl/gi, 'Ctrl');
+}
+
+/** How the approval hook is installed: this Node (or Electron as Node) running the compiled hook script. */
+function approvalHookOptions() {
+  return {
+    nodePath: process.execPath,
+    env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : ({} as Record<string, string>),
+    script: compiledScript('approval-hook'),
+    dataDir: getDataDir(),
+  };
+}
+
+/** Device permissions as Studio shows them: categories, current modes, and recent decisions. */
+function permissionsView() {
+  const policy = loadPolicy(getDataDir());
+  return {
+    categories: CATEGORIES,
+    modes: policy.modes,
+    defaults: DEFAULT_MODES,
+    source: policy.source,
+    error: policy.error,
+    recent: readAudit(getDataDir(), 40),
+  };
 }
 
 function getPermissionsStatus(): PermissionsStatus {
@@ -260,6 +286,12 @@ function loadAppUrl(win: BrowserWindow, mode: WindowMode): void {
   }
 }
 
+/** Studio window background and Windows/Linux caption-button colours for a theme (matches src/index.css). */
+function studioChrome(dark: boolean) {
+  const bg = dark ? '#1e1d1d' : '#ffffff';
+  return { bg, overlay: { color: bg, symbolColor: dark ? '#e6e5e3' : '#1e1d1d', height: 44 } };
+}
+
 function createStudioWindow(): BrowserWindow {
   if (studioWindow && !studioWindow.isDestroyed()) {
     studioWindow.show();
@@ -268,24 +300,20 @@ function createStudioWindow(): BrowserWindow {
   }
 
   const isMac = process.platform === 'darwin';
+  // First paint follows the OS; the renderer corrects it via nimbus:titleBar:theme if the user forced a theme.
+  const chrome = studioChrome(nativeTheme.shouldUseDarkColors);
   studioWindow = new BrowserWindow({
     width: 1420,
     height: 900,
     minWidth: 1020,
     minHeight: 660,
     title: 'Nimbus',
-    backgroundColor: '#ffffff',
+    backgroundColor: chrome.bg,
     show: false,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     ...(isMac
       ? { trafficLightPosition: { x: 14, y: 16 } }
-      : {
-          titleBarOverlay: {
-            color: '#ffffff',
-            symbolColor: '#18181b',
-            height: 44,
-          },
-        }),
+      : { titleBarOverlay: chrome.overlay }),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
@@ -558,16 +586,25 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:approvalGate:status', async () => ({ ...(await approvalHookStatus()), rules: await orchestrator.getAntigravityApprovalRules() }));
   ipcMain.handle('nimbus:approvalGate:set', async (_e: IpcMainInvokeEvent, enabled: unknown) => {
     try {
-      const res = await setApprovalHook(Boolean(enabled), {
-        nodePath: process.execPath,
-        env: process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {},
-        script: compiledScript('approval-hook'),
-        dataDir: getDataDir(),
-      });
+      const res = await setApprovalHook(Boolean(enabled), approvalHookOptions());
       store.updateSettings({ approvalGate: res.installed } satisfies HostFlags as SettingsPatch);
       return { ...res, rules: await orchestrator.getAntigravityApprovalRules() };
     } catch (err) {
       return { installed: false, error: (err as Error).message };
+    }
+  });
+
+  // Device permissions (Files, Shell, Mail, Messages, Computer use). Changed only from Studio, never over HTTP.
+  ipcMain.handle('nimbus:devicePermissions:get', async () => permissionsView());
+  ipcMain.handle('nimbus:devicePermissions:set', async (_e: IpcMainInvokeEvent, modes: unknown) => {
+    try {
+      const current = loadPolicy(getDataDir());
+      // A corrupt file is replaced only by a full, valid set of modes
+      const base = current.source === 'locked' ? DEFAULT_MODES : current.modes;
+      savePolicy(getDataDir(), { ...base, ...(modes && typeof modes === 'object' ? (modes as Record<string, unknown>) : {}) });
+      return permissionsView();
+    } catch (err) {
+      return { ...permissionsView(), error: (err as Error).message };
     }
   });
 
@@ -589,6 +626,8 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:install:status', () => getInstallStatus());
   ipcMain.handle('nimbus:install:run', () => installNativeApp());
   ipcMain.handle('nimbus:permissions:status', () => getPermissionsStatus());
+  // The local gateway's token, for Studio to show or copy (Shortcuts and curl read the 0600 token file instead)
+  ipcMain.handle('nimbus:gateway:token', () => ({ token: gateway.getToken(), tokenFile: gateway.tokenFile }));
   ipcMain.handle('nimbus:permissions:open', (_e: IpcMainInvokeEvent, pane: string) => {
     if (process.platform === 'darwin') {
       const url =
@@ -641,6 +680,11 @@ function registerIpc(): void {
     const res = await registerNimbusMcpInAntigravity(mcpHub.getBuiltinMcpPath());
     const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath());
     return { ...res, status };
+  });
+
+  ipcMain.handle('nimbus:antigravity:launch', async () => {
+    const launched = await launchAntigravityApp();
+    return { ok: launched };
   });
 
   ipcMain.handle('nimbus:settings:update', (_e: IpcMainInvokeEvent, patch: any) => {
@@ -747,6 +791,19 @@ function registerIpc(): void {
     return true;
   });
 
+  // Studio caption buttons (Windows/Linux overlay) and window background follow the in-app theme.
+  ipcMain.on('nimbus:titleBar:theme', (e: IpcMainEvent, theme: unknown) => {
+    if (process.platform === 'darwin') return;
+    if (!studioWindow || studioWindow.isDestroyed() || e.sender !== studioWindow.webContents) return;
+    const c = studioChrome(theme === 'dark');
+    studioWindow.setBackgroundColor(c.bg);
+    try {
+      studioWindow.setTitleBarOverlay(c.overlay);
+    } catch {
+      /* overlay not enabled on this platform */
+    }
+  });
+
   ipcMain.on('nimbus:mascot:ignoreMouse', (_e: IpcMainEvent, ignore: unknown) => {
     if (mascotWindow && !mascotWindow.isDestroyed()) {
       mascotWindow.setIgnoreMouseEvents(Boolean(ignore), { forward: true });
@@ -807,6 +864,11 @@ app.whenReady().then(async () => {
   createSystemTray();
 
   registerGlobalShortcuts();
+
+  // A gate installed by an older Nimbus only watched shell commands: upgrade it so permissions cover every tool
+  approvalHookStatus()
+    .then((st) => (st.installed && st.outdated ? setApprovalHook(true, approvalHookOptions()) : null))
+    .catch((err) => console.warn('[nimbus] approval hook upgrade skipped:', (err as Error).message));
 
   // One host runs routines and the bot inbox: take over from the background runner if it is active
   runnerLock = await takeOverLock(getDataDir(), 'app');

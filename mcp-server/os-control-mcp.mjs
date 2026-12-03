@@ -11,6 +11,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
 
 const execFileAsync = promisify(execFile);
 const IS_MAC = process.platform === 'darwin';
@@ -68,6 +69,31 @@ const server = new McpServer({
   name: 'nimbus-os-control',
   version: '1.0.0',
 });
+
+/**
+ * Device permissions, checked at the moment each tool runs (whichever client called it). Asking the
+ * user is the client's job (Antigravity, Nimbus Studio); this layer enforces what must never happen:
+ * a Never setting and the locked credential / control files, with the path resolved right before use.
+ */
+const DATA_DIR = defaultDataDir();
+function permissionRefusal(toolName, args) {
+  const actions = classifyMcpCall('nimbus-os-control', toolName, args || {}, { dataDir: DATA_DIR });
+  if (!actions.length) return null;
+  const policy = loadPolicy(DATA_DIR);
+  const v = decide(actions, policy.modes);
+  if (v.decision !== 'deny') return null;
+  audit(DATA_DIR, { source: 'mcp-server', tool: toolName, decision: v.decision, code: v.code, key: v.key, target: v.target });
+  const note = policy.error ? ` (Nimbus permissions are locked because ${policy.error}.)` : '';
+  return { content: [{ type: 'text', text: `Permission denied: ${v.agentReason}${note}` }], isError: true };
+}
+
+// Every tool registered below goes through the check: the handler is always the last argument
+const registerTool = server.tool.bind(server);
+server.tool = (name, ...rest) => {
+  const handler = rest.pop();
+  if (typeof handler !== 'function') throw new Error(`tool ${name} has no handler`);
+  return registerTool(name, ...rest, async (args, extra) => permissionRefusal(name, args) ?? handler(args, extra));
+};
 
 let cachedOsVersion = null;
 const STATIC_CPU_MODEL = os.cpus()?.[0]?.model || 'Unknown CPU';

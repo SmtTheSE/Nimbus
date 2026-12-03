@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { nodeRuntime } from '../shared/paths.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -208,10 +209,12 @@ export async function writeRuntimeMcpConfig(
       };
     } else {
       const resolvedArgs = (s.args || []).map((a) => (a === '__BUILTIN_OS_MCP__' ? builtinMcpPath : a));
+      const runtime = nodeRuntime();
+      const env = { ...(s.builtin ? runtime.env : {}), ...(s.env || {}) };
       mcpServers[s.id] = {
-        command: s.builtin ? 'node' : s.command || 'node',
+        command: s.builtin ? runtime.command : s.command || 'node',
         args: resolvedArgs,
-        ...(s.env && Object.keys(s.env).length ? { env: s.env } : {}),
+        ...(Object.keys(env).length ? { env } : {}),
       };
     }
   }

@@ -59,16 +59,20 @@ contextBridge.exposeInMainWorld('nimbus', {
   // Antigravity Pro Account Integration
   getAntigravityStatus: () => ipcRenderer.invoke('nimbus:antigravity:status'),
   registerInAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:registerMcp'),
+  launchAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:launch'),
   getAntigravityBotStatus: () => ipcRenderer.invoke('nimbus:antigravity:bot:status'),
   resetAntigravityThread: (threadId: string) => ipcRenderer.invoke('nimbus:antigravity:bot:resetThread', threadId),
   getApprovalRules: () => ipcRenderer.invoke('nimbus:antigravity:approvalRules:get'),
   setApprovalRules: (rules: Payload) => ipcRenderer.invoke('nimbus:antigravity:approvalRules:set', rules),
+  getDevicePermissions: () => ipcRenderer.invoke('nimbus:devicePermissions:get'),
+  setDevicePermissions: (modes: Payload) => ipcRenderer.invoke('nimbus:devicePermissions:set', modes),
 
   // App Installer, Permissions, Launch-at-Login & Hotkeys (Cmd+I / Ctrl+I)
   getInstallStatus: () => ipcRenderer.invoke('nimbus:install:status'),
   installNativeApp: () => ipcRenderer.invoke('nimbus:install:run'),
   getPermissionsStatus: () => ipcRenderer.invoke('nimbus:permissions:status'),
   openPrivacyPane: (pane: string) => ipcRenderer.invoke('nimbus:permissions:open', pane),
+  getGatewayToken: () => ipcRenderer.invoke('nimbus:gateway:token'),
   updateHotkeys: (payload: Payload) => ipcRenderer.invoke('nimbus:hotkeys:update', payload),
   setLaunchAtLogin: (enabled: boolean) => ipcRenderer.invoke('nimbus:loginItem:set', enabled),
 
@@ -78,6 +82,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),
   moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
   openExternal: (url: string) => ipcRenderer.invoke('nimbus:openExternal', url),
+  setTitleBarTheme: (theme: 'light' | 'dark') => ipcRenderer.send('nimbus:titleBar:theme', theme),
 
   // Live Event Streams
   onStateUpdate: (cb: (payload: Payload) => void) => subscribe('nimbus:state:updated', cb),

@@ -1,137 +1,472 @@
-import React, { useId } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import type { MascotMood } from '../types';
 
 interface Props {
   mood?: MascotMood;
   size?: number;
   className?: string;
+  /** Enables playful cursor eye-tracking and click squish/blush reaction. */
+  interactive?: boolean;
+  /** Optional accent tint (e.g. active bot color) for subtle aura and sparkles. */
+  accent?: string;
+  /** Optional click callback when interactive. */
+  onPet?: () => void;
 }
 
-const MOOD_COLORS: Record<MascotMood, { ring: string; cheek: string; spark: string }> = {
-  idle: { ring: '#09090b', cheek: '#f472b6', spark: '#0ea5e9' },
-  listening: { ring: '#0ea5e9', cheek: '#fb7185', spark: '#0284c7' },
-  thinking: { ring: '#18181b', cheek: '#f472b6', spark: '#6366f1' },
-  orchestrating: { ring: '#0ea5e9', cheek: '#10b981', spark: '#0ea5e9' },
-  approval: { ring: '#d97706', cheek: '#fb923c', spark: '#f59e0b' },
-  speaking: { ring: '#059669', cheek: '#f472b6', spark: '#10b981' },
-  success: { ring: '#059669', cheek: '#f472b6', spark: '#10b981' },
-  error: { ring: '#e11d48', cheek: '#fda4af', spark: '#f43f5e' },
+interface MoodPalette {
+  auraFrom: string;
+  auraTo: string;
+  cheek: string;
+  spark: string;
+  rim: string;
+}
+
+const MOOD_PALETTES: Record<MascotMood, MoodPalette> = {
+  idle: { auraFrom: '#e0f2fe', auraTo: '#f5f3ff', cheek: '#fb7185', spark: '#38bdf8', rim: '#cbd5e1' },
+  listening: { auraFrom: '#bae6fd', auraTo: '#e0f2fe', cheek: '#fb7185', spark: '#0ea5e9', rim: '#93c5fd' },
+  thinking: { auraFrom: '#e0e7ff', auraTo: '#fce7f3', cheek: '#f472b6', spark: '#818cf8', rim: '#c7d2fe' },
+  orchestrating: { auraFrom: '#cffafe', auraTo: '#d1fae5', cheek: '#fb7185', spark: '#10b981', rim: '#99f6e4' },
+  approval: { auraFrom: '#fef3c7', auraTo: '#ffedd5', cheek: '#fb923c', spark: '#f59e0b', rim: '#fcd34d' },
+  speaking: { auraFrom: '#d1fae5', auraTo: '#e0f2fe', cheek: '#fb7185', spark: '#10b981', rim: '#a7f3d0' },
+  success: { auraFrom: '#d1fae5', auraTo: '#fef9c3', cheek: '#fb7185', spark: '#10b981', rim: '#86efac' },
+  error: { auraFrom: '#ffe4e6', auraTo: '#ffedd5', cheek: '#fda4af', spark: '#f43f5e', rim: '#fda4af' },
 };
 
 /**
- * Expressive puffy Nimbus Cloud Mascot — crisp soft sky-alabaster volume & defined rim
- * so it looks great on BOTH pure white Studio UI and any macOS/Windows wallpaper.
+ * Plush, ultra-cute Nimbus Cloud Mascot with:
+ * - Soft sculpted 3D marshmallow volume, top highlight sheen, and breathing shadow
+ * - Big glossy kawaii eyes with dual specular catchlights & smooth cursor tracking
+ * - Distinct expressive moods (idle, listening, thinking with floating thought puffs,
+ *   orchestrating with twinkling star eyes, approval, speaking, success, gentle error)
+ * - Tiny reactive cloud paws + playful squish & heart-blush when petted/clicked
  */
-export const CloudMascotAvatar: React.FC<Props> = ({ mood = 'idle', size = 82, className = '' }) => {
+export const CloudMascotAvatar: React.FC<Props> = ({
+  mood = 'idle',
+  size = 82,
+  className = '',
+  interactive = false,
+  accent,
+  onPet,
+}) => {
   const uid = useId().replace(/:/g, '');
-  const palette = MOOD_COLORS[mood] || MOOD_COLORS.idle;
-  const isBusy = mood === 'thinking' || mood === 'orchestrating';
-  const isAlert = mood === 'approval' || mood === 'error';
-  const isHappy = mood === 'success' || mood === 'speaking';
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [gaze, setGaze] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [squishKey, setSquishKey] = useState(0);
+  const [petted, setPetted] = useState(false);
+
+  const basePalette = MOOD_PALETTES[mood] || MOOD_PALETTES.idle;
+  const sparkColor = accent && (mood === 'idle' || mood === 'listening') ? accent : basePalette.spark;
+  const compact = size <= 44;
+
+  const effectiveMood: MascotMood = petted ? 'success' : mood;
+  const isThinking = effectiveMood === 'thinking';
+  const isOrchestrating = effectiveMood === 'orchestrating';
+  const isBusy = isThinking || isOrchestrating;
+  const isAlert = effectiveMood === 'approval' || effectiveMood === 'error';
+  const isHappy = effectiveMood === 'success' || effectiveMood === 'speaking';
+
+  // Compute eye offset: thinking looks thoughtfully up-right; listening looks gently up; otherwise follows cursor
+  const eyeX = isThinking ? 2.4 : interactive ? gaze.x : 0;
+  const eyeY = isThinking ? -2.2 : effectiveMood === 'listening' ? -1.1 : interactive ? gaze.y : 0;
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!interactive || !svgRef.current) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const dx = (e.clientX - cx) / (rect.width / 2);
+    const dy = (e.clientY - cy) / (rect.height / 2);
+    const clamp = (v: number, max: number) => Math.max(-max, Math.min(max, v));
+    setGaze({ x: clamp(dx * 2.6, 2.6), y: clamp(dy * 2.1, 2.1) });
+  };
+
+  const handlePointerLeave = () => {
+    if (interactive) setGaze({ x: 0, y: 0 });
+  };
+
+  const handleClick = () => {
+    if (!interactive) return;
+    setSquishKey((k) => k + 1);
+    setPetted(true);
+    onPet?.();
+    window.setTimeout(() => setPetted(false), 1100);
+  };
 
   return (
     <svg
+      ref={svgRef}
       width={size}
       height={size}
       viewBox="0 0 120 120"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
-      className={`select-none ${className}`}
-      aria-label={`Nimbus cloud mascot (${mood})`}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+      onClick={handleClick}
+      className={`select-none overflow-visible ${interactive ? 'cursor-pointer' : ''} ${className}`}
+      aria-label={`Nimbus cloud mascot (${effectiveMood})`}
     >
       <defs>
-        <linearGradient id={`cloud-${uid}`} x1="26" y1="24" x2="94" y2="90" gradientUnits="userSpaceOnUse">
+        {/* Soft plush cloud body gradient */}
+        <radialGradient id={`body-${uid}`} cx="44%" cy="32%" r="68%" fx="40%" fy="26%">
           <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="60%" stopColor="#f4f8fc" />
-          <stop offset="100%" stopColor="#dde8f4" />
+          <stop offset="58%" stopColor="#f8fbff" />
+          <stop offset="88%" stopColor="#e9f2fc" />
+          <stop offset="100%" stopColor="#dbe8f7" />
+        </radialGradient>
+
+        {/* Warm ambient halo behind cloud */}
+        <radialGradient id={`aura-${uid}`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor={basePalette.auraFrom} stopOpacity="0.95" />
+          <stop offset="55%" stopColor={basePalette.auraTo} stopOpacity="0.45" />
+          <stop offset="100%" stopColor={basePalette.auraTo} stopOpacity="0" />
+        </radialGradient>
+
+        {/* Soft glossy cheek blush gradient */}
+        <radialGradient id={`cheek-${uid}`} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor={basePalette.cheek} stopOpacity="0.62" />
+          <stop offset="70%" stopColor={basePalette.cheek} stopOpacity="0.28" />
+          <stop offset="100%" stopColor={basePalette.cheek} stopOpacity="0" />
+        </radialGradient>
+
+        {/* Subtle lower iris gleam */}
+        <linearGradient id={`iris-${uid}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#18181b" />
+          <stop offset="72%" stopColor="#1e293b" />
+          <stop offset="100%" stopColor="#334155" />
         </linearGradient>
-        <filter id={`shadow-${uid}`} x="-24%" y="-24%" width="148%" height="148%">
-          <feDropShadow dx="0" dy="7" stdDeviation="6.5" floodColor="#0f172a" floodOpacity="0.16" />
+
+        {/* Soft plush drop shadow */}
+        <filter id={`shadow-${uid}`} x="-26%" y="-24%" width="152%" height="156%">
+          <feDropShadow dx="0" dy="6" stdDeviation="5.5" floodColor="#1e293b" floodOpacity="0.13" />
         </filter>
       </defs>
 
-      {/* Active ring when busy/alert */}
-      {(isBusy || isAlert) && (
+      {/* Soft ambient mood aura */}
+      {!compact && (
         <circle
           cx="60"
-          cy="62"
-          r="46"
-          stroke={palette.ring}
-          strokeWidth="1.75"
-          strokeDasharray={isBusy ? '12 10' : undefined}
-          strokeLinecap="round"
-          className={isAlert ? 'animate-nimbus-ping' : 'animate-nimbus-spin'}
-          opacity="0.65"
+          cy="64"
+          r={isBusy || isAlert || petted ? 49 : 43}
+          fill={`url(#aura-${uid})`}
+          className={isBusy || isAlert ? 'animate-nimbus-aura' : ''}
+          opacity={isBusy || isAlert || petted ? 0.92 : 0.55}
         />
       )}
 
-      {/* Orbiting satellites while orchestrating */}
-      {isBusy && (
-        <g className="animate-nimbus-spin">
-          <circle cx="60" cy="14" r="3.4" fill="#09090b" />
-          <circle cx="106" cy="64" r="2.8" fill="#0ea5e9" />
-          <circle cx="18" cy="76" r="2.8" fill="#10b981" />
+      {/* Gentle alert pulse ring (approval / error) */}
+      {!compact && isAlert && (
+        <circle
+          cx="60"
+          cy="64"
+          r="44"
+          stroke={sparkColor}
+          strokeWidth="1.8"
+          className="animate-nimbus-ping"
+          opacity="0.55"
+        />
+      )}
+
+      {/* Ground shadow ellipse that breathes opposite the float */}
+      {!compact && (
+        <ellipse
+          cx="60"
+          cy="104"
+          rx="27"
+          ry="4.8"
+          fill="#64748b"
+          className="animate-nimbus-shadow"
+        />
+      )}
+
+      {/* Squish wrapper (re-triggers cleanly on click/pet) */}
+      <g key={squishKey} className={squishKey > 0 ? 'animate-nimbus-squish' : undefined}>
+        {/* Floating Cloud Character */}
+        <g
+          className={isBusy ? 'animate-nimbus-float-busy' : 'animate-nimbus-float'}
+          filter={compact ? undefined : `url(#shadow-${uid})`}
+        >
+          {/* Cute little plush arm nubs tucked at lower sides */}
+          {!compact && (
+            <>
+              <ellipse
+                cx="22"
+                cy={isThinking ? '69' : '73'}
+                rx="6.2"
+                ry="4.6"
+                transform={isThinking ? 'rotate(-24 22 69)' : 'rotate(-16 22 73)'}
+                fill={`url(#body-${uid})`}
+                stroke={basePalette.rim}
+                strokeWidth="1.25"
+                className={isHappy ? 'animate-nimbus-wave-left' : undefined}
+              />
+              <ellipse
+                cx="98"
+                cy={isThinking ? '69' : '73'}
+                rx="6.2"
+                ry="4.6"
+                transform={isThinking ? 'rotate(24 98 69)' : 'rotate(16 98 73)'}
+                fill={`url(#body-${uid})`}
+                stroke={basePalette.rim}
+                strokeWidth="1.25"
+                className={isHappy ? 'animate-nimbus-wave-right' : undefined}
+              />
+            </>
+          )}
+
+          {/* Sculpted chubby marshmallow cloud silhouette */}
+          <path
+            d="M34 90H86C98.2 90 107 81.2 107 69.8C107 59.6 99.6 51.4 89.6 49.8C87.8 35.4 75.8 25 61 25C49.6 25 39.8 31.4 35.1 40.9C32.7 39.9 30 39.4 27.2 39.8C18.5 41 12.5 49 13.3 58C13.6 61.5 14.9 64.7 16.9 67.3C14.7 70.1 13.8 73.7 14.5 77.6C16.1 85.1 23.8 90 34 90Z"
+            fill={`url(#body-${uid})`}
+            stroke={basePalette.rim}
+            strokeWidth={compact ? '2.2' : '1.45'}
+            strokeLinejoin="round"
+          />
+
+          {/* Soft glossy top-left cloud highlight crescent */}
+          <path
+            d="M44 37.5C48.5 32.5 55.5 30 62.5 30.8"
+            stroke="#ffffff"
+            strokeWidth="3.6"
+            strokeLinecap="round"
+            opacity="0.92"
+          />
+          <circle cx="38.5" cy="43.5" r="2.1" fill="#ffffff" opacity="0.85" />
+
+          {/* Tiny cute hair-curl / cloud puff tuft on crown */}
+          <path
+            d="M58.5 25.5C58 20.5 62.8 18 65.8 20.8C67.5 22.3 66.8 25.4 64.2 26.1"
+            stroke={basePalette.rim}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            fill="#ffffff"
+          />
+
+          {/* Soft rosy cheeks (boosted when petted or happy) */}
+          <ellipse
+            cx="36.5"
+            cy="71"
+            rx={petted || isHappy ? '8.5' : '7.2'}
+            ry={petted || isHappy ? '4.8' : '4.2'}
+            fill={`url(#cheek-${uid})`}
+          />
+          <ellipse
+            cx="83.5"
+            cy="71"
+            rx={petted || isHappy ? '8.5' : '7.2'}
+            ry={petted || isHappy ? '4.8' : '4.2'}
+            fill={`url(#cheek-${uid})`}
+          />
+          {!compact && (
+            <>
+              <circle cx="34.5" cy="70.2" r="0.9" fill="#ffffff" opacity="0.7" />
+              <circle cx="85.5" cy="70.2" r="0.9" fill="#ffffff" opacity="0.7" />
+            </>
+          )}
+
+          {/* EXPRESSIVE EYES */}
+          {isHappy ? (
+            /* Super joyful curved crescent eyes ^ ^ */
+            <g stroke="#18181b" strokeWidth="3.3" strokeLinecap="round" fill="none">
+              <path d="M40.5 63.5C42.6 58.2 49.4 58.2 51.5 63.5" />
+              <path d="M68.5 63.5C70.6 58.2 77.4 58.2 79.5 63.5" />
+            </g>
+          ) : effectiveMood === 'error' ? (
+            /* Cute apologetic > < eyes + tiny sweat drop */
+            <g>
+              <g stroke="#18181b" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" fill="none">
+                <path d="M41.5 58.5L49 62.5L41.5 66.5" />
+                <path d="M78.5 58.5L71 62.5L78.5 66.5" />
+              </g>
+              {!compact && (
+                <path
+                  d="M90.5 47C90.5 47 94 51.2 94 53.5C94 55.4 92.4 57 90.5 57C88.6 57 87 55.4 87 53.5C87 51.2 90.5 47 90.5 47Z"
+                  fill="#7dd3fc"
+                  stroke="#38bdf8"
+                  strokeWidth="1"
+                />
+              )}
+            </g>
+          ) : (
+            /* Glossy kawaii oval eyes with dual catchlights + gaze tracking */
+            <g className={isThinking ? undefined : 'animate-nimbus-blink'}>
+              {/* Left eye */}
+              <g style={{ transform: `translate(${eyeX}px, ${eyeY}px)`, transition: 'transform 160ms ease-out' }}>
+                <ellipse cx="46" cy="62" rx="5.5" ry={effectiveMood === 'listening' ? 6.5 : 6.1} fill={`url(#iris-${uid})`} />
+                {isOrchestrating ? (
+                  /* Twinkling 4-point star catchlight when orchestrating */
+                  <path
+                    d="M46 57.6L47.1 60.5L50 61.6L47.1 62.7L46 65.6L44.9 62.7L42 61.6L44.9 60.5Z"
+                    fill="#ffffff"
+                    className="animate-nimbus-sparkle"
+                  />
+                ) : (
+                  <>
+                    <circle cx="44.1" cy="59.6" r="2.2" fill="#ffffff" />
+                    <circle cx="48.1" cy="64.6" r="1" fill="#ffffff" opacity="0.88" />
+                  </>
+                )}
+              </g>
+
+              {/* Right eye */}
+              <g style={{ transform: `translate(${eyeX}px, ${eyeY}px)`, transition: 'transform 160ms ease-out' }}>
+                <ellipse cx="74" cy="62" rx="5.5" ry={effectiveMood === 'listening' ? 6.5 : 6.1} fill={`url(#iris-${uid})`} />
+                {isOrchestrating ? (
+                  <path
+                    d="M74 57.6L75.1 60.5L78 61.6L75.1 62.7L74 65.6L72.9 62.7L70 61.6L72.9 60.5Z"
+                    fill="#ffffff"
+                    className="animate-nimbus-sparkle"
+                    style={{ animationDelay: '0.25s' }}
+                  />
+                ) : (
+                  <>
+                    <circle cx="72.1" cy="59.6" r="2.2" fill="#ffffff" />
+                    <circle cx="76.1" cy="64.6" r="1" fill="#ffffff" opacity="0.88" />
+                  </>
+                )}
+              </g>
+
+              {/* Subtle curious tilted eyebrow accent while thinking */}
+              {isThinking && !compact && (
+                <g stroke="#64748b" strokeWidth="1.9" strokeLinecap="round" opacity="0.72">
+                  <path d="M41.5 52.5C44 50.8 47.5 50.8 49.5 52" />
+                  <path d="M70.5 51.2C73 49.8 76.5 50.2 78.5 52" />
+                </g>
+              )}
+            </g>
+          )}
+
+          {/* EXPRESSIVE MOUTH */}
+          {effectiveMood === 'approval' ? (
+            <ellipse cx="60" cy="72.5" rx="3.4" ry="4" fill="#18181b" />
+          ) : effectiveMood === 'error' ? (
+            <path
+              d="M54.5 74C56.2 71.8 58.2 71.8 60 73.5C61.8 71.8 63.8 71.8 65.5 74"
+              stroke="#18181b"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : isThinking ? (
+            /* Tiny cute thoughtful side-curl mouth */
+            <path
+              d="M56.5 72.2C58.8 71 61.6 71.2 63.5 72.8"
+              stroke="#18181b"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+          ) : effectiveMood === 'speaking' ? (
+            /* Animated little happy talking mouth */
+            <ellipse
+              cx="60"
+              cy="72.5"
+              rx="4.6"
+              ry="3.6"
+              fill="#18181b"
+              className="animate-nimbus-talk"
+            />
+          ) : effectiveMood === 'success' ? (
+            /* Big joyful open smile with warm rosy tongue hint */
+            <g>
+              <path
+                d="M52.5 70.2C54.5 76.6 65.5 76.6 67.5 70.2Z"
+                fill="#18181b"
+                stroke="#18181b"
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+              />
+              <path d="M56.5 73.6C58.6 72.2 61.4 72.2 63.5 73.6C62 75 58 75 56.5 73.6Z" fill="#fb7185" />
+            </g>
+          ) : (
+            /* Adorable soft cat-cloud smile :3 */
+            <path
+              d="M53.5 70.5C55.2 73.6 58.2 73.6 60 71.4C61.8 73.6 64.8 73.6 66.5 70.5"
+              stroke="#18181b"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
         </g>
-      )}
 
-      {/* Floating Puffy Cloud Character */}
-      <g className="animate-nimbus-float" filter={`url(#shadow-${uid})`}>
-        <path
-          d="M34 86H87C97.4934 86 106 77.9411 106 68C106 58.8 98.8 51.2 89.6 50.1C87.4 36.4 75.5 26 61.2 26C48.6 26 37.9 34 34 45.2C23.8 46.2 16 54.6 16 65C16 76.598 24.0589 86 34 86Z"
-          fill={`url(#cloud-${uid})`}
-          stroke="#cbd5e1"
-          strokeWidth="1.6"
-        />
+        {/* FLOATING MOOD DECORATIONS (outside main drop shadow so they stay airy) */}
 
-        {/* Subtle spark bolt */}
-        <path
-          d="M62 16L58 24H63.5L60.5 31"
-          stroke={palette.spark}
-          strokeWidth="2.3"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-
-        {/* Soft cheeks */}
-        <ellipse cx="38" cy="68" rx="5.2" ry="3.1" fill={palette.cheek} opacity="0.34" />
-        <ellipse cx="82" cy="68" rx="5.2" ry="3.1" fill={palette.cheek} opacity="0.34" />
-
-        {/* Expressive Eyes */}
-        {isHappy ? (
-          <g stroke="#09090b" strokeWidth="3.2" strokeLinecap="round">
-            <path d="M42 61C44 57 49 57 51 61" />
-            <path d="M69 61C71 57 76 57 78 61" />
-          </g>
-        ) : mood === 'orchestrating' ? (
+        {/* 3 Cute Rising Thought Puffs when thinking */}
+        {isThinking && !compact && (
           <g>
-            <rect x="40" y="55" width="13" height="8" rx="4" fill="#09090b" />
-            <rect x="67" y="55" width="13" height="8" rx="4" fill="#09090b" />
-            <rect x="43" y="57.5" width="7" height="3" rx="1.5" fill="#38bdf8" />
-            <rect x="70" y="57.5" width="7" height="3" rx="1.5" fill="#34d399" />
-          </g>
-        ) : (
-          <g className="animate-nimbus-blink">
-            <circle cx="47" cy="59" r="5.2" fill="#09090b" />
-            <circle cx="73" cy="59" r="5.2" fill="#09090b" />
-            <circle cx="48.8" cy="57.2" r="1.9" fill="#ffffff" />
-            <circle cx="74.8" cy="57.2" r="1.9" fill="#ffffff" />
+            <circle
+              cx="88"
+              cy="32"
+              r="3.2"
+              fill="#ffffff"
+              stroke="#c7d2fe"
+              strokeWidth="1.3"
+              className="animate-nimbus-puff"
+              style={{ animationDelay: '0s' }}
+            />
+            <circle
+              cx="96"
+              cy="22"
+              r="4.7"
+              fill="#ffffff"
+              stroke="#c7d2fe"
+              strokeWidth="1.3"
+              className="animate-nimbus-puff"
+              style={{ animationDelay: '0.28s' }}
+            />
+            <g className="animate-nimbus-puff" style={{ animationDelay: '0.56s' }}>
+              <path
+                d="M99 16H109C111.4 16 113 14.3 113 12.2C113 10.2 111.4 8.7 109.4 8.5C108.9 6.2 106.8 4.5 104.3 4.5C101.8 4.5 99.8 6.1 99.2 8.4C97.1 8.7 95.5 10.4 95.5 12.4C95.5 14.5 97 16 99 16Z"
+                fill="#ffffff"
+                stroke="#a5b4fc"
+                strokeWidth="1.25"
+              />
+            </g>
           </g>
         )}
 
-        {/* Expressive Mouth */}
-        {mood === 'approval' ? (
-          <circle cx="60" cy="70.5" r="3.4" fill="#09090b" />
-        ) : mood === 'error' ? (
-          <path d="M54 73C56.5 69.5 63.5 69.5 66 73" stroke="#09090b" strokeWidth="2.8" strokeLinecap="round" />
-        ) : mood === 'thinking' ? (
-          <path d="M55 70.5H65" stroke="#09090b" strokeWidth="2.8" strokeLinecap="round" />
-        ) : (
-          <path
-            d="M53.5 68.5C55.5 73 64.5 73 66.5 68.5"
-            stroke="#09090b"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
+        {/* Twinkling pastel sparkles while orchestrating or celebrating */}
+        {(isOrchestrating || effectiveMood === 'success' || petted) && !compact && (
+          <g>
+            <path
+              d="M20 26L21.6 30.4L26 32L21.6 33.6L20 38L18.4 33.6L14 32L18.4 30.4Z"
+              fill={sparkColor}
+              className="animate-nimbus-sparkle"
+              style={{ animationDelay: '0s' }}
+            />
+            <path
+              d="M99 22L100.3 25.5L103.8 26.8L100.3 28.1L99 31.6L97.7 28.1L94.2 26.8L97.7 25.5Z"
+              fill="#f472b6"
+              className="animate-nimbus-sparkle"
+              style={{ animationDelay: '0.35s' }}
+            />
+            <circle
+              cx="104"
+              cy="43"
+              r="2.4"
+              fill="#38bdf8"
+              className="animate-nimbus-sparkle"
+              style={{ animationDelay: '0.65s' }}
+            />
+          </g>
+        )}
+
+        {/* Cute floating "?" badge when awaiting approval */}
+        {effectiveMood === 'approval' && !compact && (
+          <g className="animate-nimbus-puff">
+            <circle cx="96" cy="24" r="9.5" fill="#fef3c7" stroke="#f59e0b" strokeWidth="1.4" />
+            <text
+              x="96"
+              y="28.2"
+              textAnchor="middle"
+              fill="#b45309"
+              fontSize="12"
+              fontWeight="700"
+              fontFamily="-apple-system, BlinkMacSystemFont, sans-serif"
+            >
+              ?
+            </text>
+          </g>
         )}
       </g>
     </svg>

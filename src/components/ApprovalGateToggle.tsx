@@ -38,7 +38,7 @@ export function ApprovalGateToggle() {
         <span>
           <span className="font-semibold">Ask before sending, sharing or publishing</span>
           <span className="block text-[10.5px] text-fg-muted">
-            Email, calendar invites, Drive sharing, git push, publishing and bulk deletes wait for your OK. Only the bot's conversations; your own Antigravity work is unaffected.
+            Applies your device permissions to every tool the bot uses in Antigravity, and holds calendar invites, Drive sharing, git push, publishing and bulk deletes for your OK. Only the bot's conversations; your own Antigravity work is unaffected.
           </span>
           {!status.installed && <span className="block text-[10.5px] font-medium text-warning-text">Off: the bot can do these on its own.</span>}
           {status.error && <span className="block text-[10.5px] text-danger-text">{status.error}</span>}

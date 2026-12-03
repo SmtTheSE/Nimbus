@@ -3,14 +3,28 @@ import ReactDOM from 'react-dom/client';
 import './index.css';
 import { StudioApp } from './components/StudioApp';
 import { FloatingMascotApp } from './components/FloatingMascotApp';
+import { WebInstallPage } from './components/WebInstallPage';
 
 const params = new URLSearchParams(window.location.search);
-const mode = params.get('mode') === 'mascot' ? 'mascot' : 'studio';
+const forcedWeb = params.get('mode') === 'web';
+const hasElectronBridge = typeof window !== 'undefined' && Boolean(window.nimbus);
 
-document.body.classList.add(mode === 'mascot' ? 'mode-mascot' : 'mode-studio');
+const mode = !hasElectronBridge || forcedWeb
+  ? 'web'
+  : params.get('mode') === 'mascot'
+    ? 'mascot'
+    : 'studio';
+
+document.body.classList.add(`mode-${mode}`);
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {mode === 'mascot' ? <FloatingMascotApp /> : <StudioApp />}
+    {mode === 'web' ? (
+      <WebInstallPage />
+    ) : mode === 'mascot' ? (
+      <FloatingMascotApp />
+    ) : (
+      <StudioApp />
+    )}
   </React.StrictMode>
 );

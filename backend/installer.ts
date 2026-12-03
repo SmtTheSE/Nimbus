@@ -4,7 +4,7 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createCloudTrayPngBuffer } from '../electron/tray-icon.ts';
-import { projectRoot } from '../shared/paths.ts';
+import { isPackagedApp, projectRoot } from '../shared/paths.ts';
 
 const execFileAsync = promisify(execFile);
 const APP_ROOT = projectRoot();
@@ -69,7 +69,8 @@ export async function getInstallStatus(): Promise<InstallStatus> {
   return {
     ...targets,
     appRoot: APP_ROOT,
-    appInstalled,
+    // A downloaded build is already installed by its own installer (dmg / setup.exe).
+    appInstalled: appInstalled || isPackagedApp(),
     cliInstalled,
   };
 }
@@ -80,6 +81,9 @@ export async function getInstallStatus(): Promise<InstallStatus> {
  */
 export async function installNativeApp(): Promise<InstallResult> {
   const targets = getInstallTargets();
+  if (isPackagedApp()) {
+    return { ok: true, ...(await getInstallStatus()), message: 'Nimbus is already installed.' };
+  }
   const electronBin =
     process.platform === 'win32'
       ? path.join(APP_ROOT, 'node_modules', '.bin', 'electron.cmd')

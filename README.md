@@ -4,6 +4,20 @@
 
 Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API key needed!) plus optional Grok (xAI), Claude, OpenAI, or local Ollama models — combining a Claude-Projects-style workspace-free IDE, a 5-agent Quality Control orchestrator, an **Everything-MCP Hub**, and an always-on-top **Floating Cloud Mascot** on both **macOS and Windows**.
 
+## Download
+
+| Platform | Installer |
+| --- | --- |
+| macOS, Apple Silicon | [Nimbus-mac-arm64.dmg](https://github.com/SmtTheSE/Nimbus/releases/latest/download/Nimbus-mac-arm64.dmg) |
+| macOS, Intel | [Nimbus-mac-x64.dmg](https://github.com/SmtTheSE/Nimbus/releases/latest/download/Nimbus-mac-x64.dmg) |
+| Windows 10 / 11, 64-bit | [Nimbus-win-x64.exe](https://github.com/SmtTheSE/Nimbus/releases/latest/download/Nimbus-win-x64.exe) |
+
+All files and SHA-256 checksums are on the [latest release](https://github.com/SmtTheSE/Nimbus/releases/latest). You need the Antigravity app signed in with your Google account; no API key and no terminal.
+
+These builds are not yet notarized or code-signed, so the first launch asks once. On macOS, right-click Nimbus in Applications and choose **Open** (or use System Settings > Privacy & Security > **Open Anyway**). On Windows, choose **More info**, then **Run anyway** in SmartScreen.
+
+To build the installers yourself: `npm ci && npm run dist` (macOS builds the dmg and zip, Windows builds the setup exe, into `release/`). Pushing a `v*` tag builds both on CI and attaches them to a GitHub Release ([release.yml](.github/workflows/release.yml)).
+
 ---
 
 ## Vision: Antigravity Bot
@@ -43,7 +57,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | TypeScript backend: bot, orchestrator, services, Electron main process, scripts and tests are all strict TypeScript |
 | Done | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
 | Done | Background runner: `nimbus-runner` keeps routines and the inbox going when Nimbus is quit (opt-in macOS login agent, one host at a time via a lock); catches up after sleep |
-| Next | Per-category device permissions (files, shell, mail, messages, computer use) with ask / always / never and clear refusal reasons |
+| Done | Device permissions: Files, Shell, Mail, Messages and Computer use, each split into look / act and set to Always, Ask or Never; enforced by the Antigravity hook (every tool), the OS MCP server at run time and the Nimbus hub; credential stores and Nimbus's own settings are locked; every refusal says what was blocked, why, and where to change it |
 | Next | Verify writes in code, not just in the prompt: check that files, events and messages really exist afterwards |
 | Next | Messaging channels (Mail, Messages): read freely, send only with explicit opt-in |
 | Next | Computer use (click / type / screenshot) through an on-demand helper, with password managers and other sensitive apps blocked |
@@ -125,6 +139,29 @@ npm run dev
 - **Long jobs**: a live checklist of the parts of the job, with one line showing the part in progress. Tool calls stay off the screen. A one-step job has no list.
 - **Model routing** (`backend/antigravity-bot/model-router.ts`): see below.
 
+#### Device permissions
+
+Studio's inspector has a **What the bot may do on this computer** panel. Each permission is **Always**, **Ask** (wait for your OK in the chat) or **Never** (blocked, and the bot is told why and not to work around it).
+
+| Category | Look | Act | Defaults |
+|---|---|---|---|
+| Files | Read | Create, change or delete | Always / Always |
+| Shell | | Run commands | Always |
+| Mail | Read | Send or change | Always / Ask |
+| Messages | Read | Send | Ask / Ask |
+| Computer use | See screen and clipboard | Control mouse, keyboard and windows | Ask / Ask |
+
+- **Locked, whatever the settings:** SSH, cloud and package-registry keys, keychains, browser profiles and saved passwords, `.env` and key files. The bot can also never change Nimbus's own permission files, its hook in Antigravity or its launch agents. Paths are resolved through symlinks, and a path counts as locked if either its written form or its real target is locked.
+- **Order:** locked, then Never, then your "never allow" rules, then your "always allow" rules (from Always allow on an approval card), then your "ask first" rules, then Ask, then commands whose code can't be read ahead of time (`eval`, `sh -c`, `curl | sh`, `base64 -d | sh`), which always ask, then the built-in ask-first list (git push, publishing, calendar invites, Drive sharing, bulk deletes). An always-allow rule only applies when it covers every command in the line, and it can never beat Never or a locked path.
+- **Where it is enforced:**
+  - The Antigravity hook checks every tool the bot calls, including Antigravity's own file editing and MCP calls.
+  - Nimbus's OS MCP server checks again at the moment a tool runs, for any client.
+  - The Nimbus hub checks tool calls made by Nimbus's own orchestrator.
+  - Matching command lines decides when to ask; it is not a sandbox.
+- **Fail-closed:** if `permissions.json` can't be read, everything is Never and every refusal says why. Settings change only in Studio, never over the local HTTP gateway.
+- **Audit log:** decisions go to `logs/permissions.jsonl` in Nimbus's data folder (owner-only). It records what was decided and why, never file contents or message text. Studio shows the latest ones.
+- **macOS:** it also has to allow Antigravity itself (System Settings > Privacy & Security: Full Disk Access for Mail and Messages, Accessibility and Screen Recording for computer use). Nimbus settings can only narrow what macOS allows.
+
 #### Model routing
 
 Each turn is sent to the Gemini model that fits it. The router is deterministic and every decision comes with a reason, shown under the reply (for example "Gemini 4 Neon High (Deep · reasoning)").
@@ -151,6 +188,27 @@ npm run agbot -- --status                                     # connection, plan
 npm run agbot -- --mode max "plan my week"                    # routing mode: auto | fast | max (or -m <model id> to pin)
 npm run test:bot                                              # scenario tests against a fake Antigravity (no tokens)
 ```
+
+#### Local HTTP gateway (Apple Shortcuts, Raycast, curl)
+
+While Nimbus (or `nimbus-runner`) is running, it serves a small HTTP + SSE API on `http://127.0.0.1:47821` (or another free port if that one is taken; Studio's Agents tab shows the address). It listens on loopback only, but every local program and every web page in your browser can still reach loopback, so the gateway checks each request:
+
+- **Token:** every route except `GET /api/health` needs the gateway token, sent as `Authorization: Bearer <token>` or `X-Nimbus-Token: <token>`. Without it the answer is `401`.
+- **Where the token is:** `gateway-token` in Nimbus's data folder, readable only by you (mode 0600). macOS: `~/Library/Application Support/NimbusOrchestrator/gateway-token`; Windows: `%APPDATA%\NimbusOrchestrator\gateway-token`; Linux: `~/.config/nimbus-orchestrator/gateway-token` (or `$NIMBUS_DATA_DIR/gateway-token`). Studio's **Copy Gateway Token** button copies it for a Shortcut. It stays the same across restarts; to rotate it, delete the file and restart Nimbus.
+- **Host and Origin:** the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>` (this blocks DNS rebinding), and a browser `Origin`, when sent, must be the gateway's own. Otherwise the answer is `403`. The gateway sends no CORS headers, so other sites can't read its responses.
+- **JSON only:** request bodies must be `Content-Type: application/json`, which a web page can't send to another origin without a preflight the gateway never approves. Otherwise the answer is `415`.
+- Permissions and approval rules can't be changed over the gateway at all, even with the token: only in Studio.
+
+```bash
+TOKEN="$(cat ~/Library/Application\ Support/NimbusOrchestrator/gateway-token)"
+curl -s http://127.0.0.1:47821/api/health                                      # open: {"ok":true,"service":"nimbus-gateway"}
+curl -s -X POST http://127.0.0.1:47821/api/run \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"prompt":"system status"}'                                               # run a prompt (optional botId, threadId)
+curl -s -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:47821/api/events  # live SSE stream
+```
+
+Other routes (all need the token): `GET /api/bots`, `/api/routines`, `/api/skills`, `/api/antigravity/status`, `/api/antigravity/approval-rules`; `POST /api/routines/<id>/run`, `/api/antigravity/reset` (`{"threadId":"..."}`). In an Apple Shortcut, use **Get Contents of URL** with method POST, a JSON request body, and an `X-Nimbus-Token` header.
 
 ### 3. Use `nimbus-os-control` Standalone with Any MCP Client
 Add this to `~/.gemini/antigravity/mcp_config.json` or Claude Desktop's `claude_desktop_config.json`:

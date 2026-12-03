@@ -467,7 +467,7 @@ test('"always" allows it from then on, in every new conversation, without asking
   assert.ok(rules.allow.includes('command(gmail mutate send)'));
   const perms = bot.permissions();
   assert.ok(!perms.ask.includes('command(gmail mutate send)'));
-  assert.ok(perms.ask.includes('command(gmail mutate forward)'), 'other risky actions still ask');
+  assert.ok(perms.ask.includes('command(git push)'), 'other risky actions still ask');
 
   const again = await turn(bot, 'a3b', 'reply to bob again #scenario:sendmail');
   assert.equal(again.approval, null);

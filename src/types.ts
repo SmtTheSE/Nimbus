@@ -131,6 +131,38 @@ export interface AntigravityApproval {
   expiresAt: string;
 }
 
+/** Device permission modes: Always, Ask first, or Never. */
+export type DevicePermissionMode = 'always' | 'ask' | 'never';
+
+export interface DevicePermissionCategory {
+  id: string;
+  label: string;
+  note?: string;
+  actions: { id: string; label: string; verb: string }[];
+}
+
+/** One recorded permission decision (no file contents or message text). */
+export interface DevicePermissionAuditEntry {
+  at: string;
+  source: string;
+  tool?: string;
+  decision: 'allow' | 'ask' | 'deny' | string;
+  code: string;
+  key?: string;
+  target?: string;
+}
+
+export interface DevicePermissions {
+  categories: DevicePermissionCategory[];
+  /** 'files.read' -> 'always', ... */
+  modes: Record<string, DevicePermissionMode>;
+  defaults: Record<string, DevicePermissionMode>;
+  /** 'locked' = the permissions file could not be read, so everything is Never. */
+  source: 'default' | 'file' | 'locked';
+  error: string | null;
+  recent: DevicePermissionAuditEntry[];
+}
+
 export interface AntigravityApprovalRules {
   allow: string[];
   ask: string[];
@@ -335,6 +367,8 @@ export interface RoutineRun {
 
 export interface ApprovalGateStatus {
   installed: boolean;
+  /** Installed by an older Nimbus; reinstalled automatically on next launch. */
+  outdated?: boolean;
   file?: string;
   error?: string;
   rules?: AntigravityApprovalRules;
@@ -362,6 +396,8 @@ export interface GatewayInfo {
   port: number | null;
   baseUrl: string | null;
   sseClients: number;
+  /** File holding the gateway token (mode 0600); every route but /api/health needs the token. */
+  tokenFile: string;
 }
 
 export interface NimbusState {
@@ -424,6 +460,8 @@ export interface NimbusBridge {
   testRoutine: (id: string) => Promise<any>;
   getBackgroundRunner: () => Promise<BackgroundRunnerStatus>;
   getApprovalGate: () => Promise<ApprovalGateStatus>;
+  getDevicePermissions: () => Promise<DevicePermissions>;
+  setDevicePermissions: (modes: Partial<Record<string, DevicePermissionMode>>) => Promise<DevicePermissions>;
   setApprovalGate: (enabled: boolean) => Promise<ApprovalGateStatus>;
   setBackgroundRunner: (enabled: boolean) => Promise<BackgroundRunnerStatus>;
   listSkills: () => Promise<BotSkill[]>;
@@ -445,6 +483,7 @@ export interface NimbusBridge {
   resolveApproval: (approvalId: string, decision: 'allow' | 'allow_session' | 'deny') => Promise<boolean>;
   getAntigravityStatus: () => Promise<AntigravityStatus>;
   registerInAntigravity: () => Promise<{ ok: boolean; configPath: string; status: AntigravityStatus }>;
+  launchAntigravity: () => Promise<{ ok: boolean }>;
   getApprovalRules: () => Promise<AntigravityApprovalRules>;
   setApprovalRules: (rules: Partial<Pick<AntigravityApprovalRules, 'allow' | 'ask' | 'deny'>>) => Promise<AntigravityApprovalRules>;
   getAntigravityBotStatus: () => Promise<AntigravityBotStatus>;
@@ -452,6 +491,7 @@ export interface NimbusBridge {
   getInstallStatus: () => Promise<InstallStatus>;
   installNativeApp: () => Promise<InstallStatus & { ok: boolean }>;
   getPermissionsStatus: () => Promise<PermissionsStatus>;
+  getGatewayToken: () => Promise<{ token: string; tokenFile: string }>;
   openPrivacyPane: (pane: 'accessibility' | 'screen') => Promise<boolean>;
   updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string }) => Promise<HotkeyStatus>;
   setLaunchAtLogin: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;
@@ -460,6 +500,8 @@ export interface NimbusBridge {
   setMascotIgnoreMouse: (ignore: boolean) => void;
   moveMascotBy: (dx: number, dy: number) => void;
   openExternal: (url: string) => Promise<void>;
+  /** Recolours the Windows caption buttons to match the Studio theme (optional until main/preload support it). */
+  setTitleBarTheme?: (theme: 'light' | 'dark') => void;
   onStateUpdate: (cb: (state: NimbusState) => void) => () => void;
   onMcpStatus: (cb: (snap: McpSnapshot) => void) => () => void;
   onOrchestratorEvent: (cb: (ev: any) => void) => () => void;

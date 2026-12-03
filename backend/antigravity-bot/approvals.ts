@@ -12,7 +12,13 @@
  * command sandbox — verified live — so they cannot be the enforcement.)
  *
  * Rule syntax is Antigravity's: `command(<binary and subcommand prefix>)`.
+ *
+ * What is allowed is decided by the shared device-permission engine (mcp-server/permissions.mjs):
+ * category settings (Files, Shell, Mail, Messages, Computer use: Always / Ask / Never), locked
+ * credential and control files, and the user's own allow / ask / deny rules on top.
  */
+import { classifyCommand, classifyMcpCall, classifyToolCall, decide, unsafeToRemember, DEFAULT_MODES } from '../../mcp-server/permissions.mjs';
+import type { PermissionAction, PermissionDecision, PermissionModes } from '../../mcp-server/permissions.mjs';
 
 /** Rule lists the user keeps: `command(...)` / `mcp(server/tool)` patterns. */
 export interface ApprovalRules {
@@ -59,7 +65,8 @@ export interface DecisionFromText {
 /** What Antigravity's PreToolUse hook sends on stdin (only the fields Nimbus reads). */
 export interface HookPayload {
   conversationId?: string;
-  toolCall?: { args?: { CommandLine?: string; commandLine?: string } };
+  cwd?: string;
+  toolCall?: { name?: string; args?: Record<string, unknown> & { CommandLine?: string; commandLine?: string } };
 }
 
 /** The slice of the bot's state file the hook reads. */
@@ -70,14 +77,16 @@ export interface HookState {
 
 export type HookResult = Record<string, never> | { decision: 'deny' | 'force_ask'; reason: string };
 
+/** A decided tool call: the engine's verdict plus what the call would touch. */
+export interface CallVerdict extends PermissionDecision {
+  actions: PermissionAction[];
+  /** "Always allow" must not be offered (the call runs hidden code or touches a locked file). */
+  noRemember: boolean;
+}
+
 /** Actions that leave the machine or cannot be undone. The user can "Always allow" any of them. */
 export const DEFAULT_ASK: string[] = [
-  // Gmail: anything that sends mail as the user
-  'command(gmail mutate send)',
-  'command(gmail mutate send-draft)',
-  'command(gmail mutate send-with-attachment)',
-  'command(gmail mutate reply)',
-  'command(gmail mutate forward)',
+  // (Sending mail is the Mail > Send permission, not a rule.)
   // Calendar: invites and changes other people see
   'command(gcalendar mutate create)',
   'command(gcalendar mutate quick-add)',
@@ -102,22 +111,6 @@ export const DEFAULT_ASK: string[] = [
   'command(rm -r)',
 ];
 
-/**
- * Antigravity itself holds MCP tool calls that no grant covers. These read-only Nimbus OS tools are
- * answered "allow" by rule so the bot can look things up without a card each time. The user can
- * switch any of them back to "ask". Screenshots, clipboard and browser tabs are deliberately not here.
- */
-export const DEFAULT_ALLOW: string[] = [
-  'mcp(nimbus-os-control/os_system_info)',
-  'mcp(nimbus-os-control/os_list_apps)',
-  'mcp(nimbus-os-control/os_list_windows)',
-  'mcp(nimbus-os-control/os_fs_list)',
-  'mcp(nimbus-os-control/os_fs_read)',
-  'mcp(nimbus-os-control/os_fs_search)',
-  'mcp(nimbus-os-control/os_search_files)',
-  'mcp(nimbus-os-control/os_reveal_file)',
-  'mcp(nimbus-os-control/os_notify)',
-];
 
 export const DECISIONS: ApprovalDecision[] = ['once', 'always', 'deny'];
 
@@ -126,13 +119,12 @@ export const APPROVAL_TTL_MS = 30 * 60 * 1000;
 
 const unique = (xs: string[]): string[] => [...new Set(xs.filter(Boolean))];
 
-/** Effective rules: built-in ask-first list plus the user's own. "Always allow" wins over ask. */
+/** Effective rules: built-in ask-first list plus the user's own. "Always allow" wins over a built-in ask. */
 export function buildPermissionsConfig(rules: ApprovalRules = {}): PermissionsConfig {
   const userAllow = unique(rules.allow || []);
   const userAsk = unique(rules.ask || []);
   const deny = unique(rules.deny || []);
-  // The user's own lists win over the built-in ones
-  const allow = unique([...userAllow, ...DEFAULT_ALLOW]).filter((p) => !deny.includes(p) && !(userAsk.includes(p) && !userAllow.includes(p)));
+  const allow = userAllow.filter((p) => !deny.includes(p));
   const ask = unique([...DEFAULT_ASK, ...userAsk]).filter((p) => !userAllow.includes(p) && !deny.includes(p));
   return { allow, ask, deny };
 }
@@ -146,17 +138,53 @@ export function mcpMatches(target: unknown, pattern: unknown): boolean {
   return (ws === '*' || ws === s) && (wt === '*' || wt === t);
 }
 
-/**
- * What to do with a step Antigravity is holding: 'allow' or 'deny' by the user's rules, or 'ask' the
- * user. Anything no rule covers is asked: the bot never approves on its own judgment.
- */
-export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'target'>, rules: ApprovalRules = {}): ApprovalVerdict {
+/** A tool call in the two shapes rules know about: a shell command line or an MCP server/tool. */
+export interface RuleTarget {
+  kind: 'command' | 'mcp' | 'other';
+  target: string;
+}
+
+/** Which of the user's rules (and the built-in ask-first list) match a call. */
+export function matchRules(call: RuleTarget, rules: ApprovalRules = {}): { rule: 'allow' | 'ask' | 'deny' | null; ruleName?: string; builtinAsk: string | null } {
+  if (call.kind === 'other' || !call.target) return { rule: null, builtinAsk: null };
   const eff = buildPermissionsConfig(rules);
-  const match = (p: string): boolean => (approval.action === 'mcp' ? mcpMatches(approval.target, p) : approval.action === 'command' && commandMatches(approval.target, p));
-  if (eff.deny.some(match)) return 'deny';
-  if (eff.ask.some(match)) return 'ask';
-  if (eff.allow.some(match)) return 'allow';
-  return 'ask';
+  const userAsk = unique(rules.ask || []);
+  const any = (list: string[]): string | undefined =>
+    list.find((p) => (call.kind === 'mcp' ? mcpMatches(call.target, p) : commandMatches(call.target, p)));
+  const denied = any(eff.deny);
+  if (denied) return { rule: 'deny', ruleName: describeRule(denied), builtinAsk: null };
+  // An allow rule must cover every command in the line: `git push` does not allow `git push && rm -rf ~`
+  const allowed = call.kind === 'mcp' ? any(eff.allow) : commandCovered(call.target, eff.allow);
+  if (allowed) return { rule: 'allow', ruleName: describeRule(allowed), builtinAsk: null };
+  const asked = any(userAsk.filter((p) => !eff.allow.includes(p)));
+  if (asked) return { rule: 'ask', ruleName: describeRule(asked), builtinAsk: null };
+  const builtin = any(eff.ask);
+  return { rule: null, builtinAsk: builtin ? describeRule(builtin) : null };
+}
+
+const describeRule = (p: string): string => p.replace(/^(command|mcp)\((.+)\)$/, '$2');
+
+/** Decides one call with the category settings and the user's rules. */
+export function evaluateCall(actions: PermissionAction[], call: RuleTarget, rules: ApprovalRules = {}, modes: PermissionModes = DEFAULT_MODES): CallVerdict {
+  const verdict = decide(actions, modes, matchRules(call, rules));
+  return { ...verdict, actions, noRemember: unsafeToRemember(actions) };
+}
+
+/**
+ * What to do with a step Antigravity is holding: 'allow' or 'deny' by settings and rules, or 'ask'
+ * the user. The bot never approves on its own judgment.
+ */
+export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'target'>, rules: ApprovalRules = {}, modes: PermissionModes = DEFAULT_MODES): CallVerdict {
+  const call: RuleTarget = { kind: approval.action === 'mcp' ? 'mcp' : approval.action === 'command' ? 'command' : 'other', target: approval.target };
+  let actions: PermissionAction[] = [];
+  if (call.kind === 'mcp') {
+    const [server, tool = ''] = approval.target.split('/');
+    actions = classifyMcpCall(server, tool, {});
+  } else if (call.kind === 'command') actions = classifyCommand(approval.target);
+  const v = evaluateCall(actions, call, rules, modes);
+  // Antigravity held this step for a reason: with nothing that says "allow", the user decides
+  if (v.decision === 'allow' && !actions.length && v.code !== 'rule:allow') return { ...v, decision: 'ask', code: 'unclassified', reason: 'Nimbus has no setting for this action, so it asks.', agentReason: 'Nimbus has no setting for this action, so it asks.' };
+  return v;
 }
 
 /** Finds a step Antigravity is holding for a permission decision, from GetCascadeTrajectorySteps. */
@@ -199,6 +227,8 @@ function commandOf(step: any): string {
 
 /** The pattern "Always allow" saves: Antigravity's suggestion, else the binary + subcommands. */
 export function patternFor(approval: Pick<PendingApproval, 'action' | 'target' | 'suggestedPattern'>): string {
+  // Never offer "always" for a command that runs hidden code or touches a locked file
+  if (approval.action === 'command' && unsafeToRemember(classifyCommand(approval.target))) return '';
   if (approval.suggestedPattern) return approval.suggestedPattern;
   if (approval.action === 'mcp' && approval.target) return `mcp(${approval.target})`;
   if (approval.action === 'command' && approval.target) {
@@ -251,6 +281,19 @@ function words(segment: string): string[] {
   return ws;
 }
 
+/** True when every simple command in `line` is matched by one of the allow patterns. Returns the first pattern used. */
+export function commandCovered(line: unknown, patterns: string[]): string | undefined {
+  const segs = commandSegments(line);
+  if (!segs.length) return undefined;
+  let first: string | undefined;
+  for (const seg of segs) {
+    const p = patterns.find((x) => commandMatches(seg, x));
+    if (!p) return undefined;
+    first ??= p;
+  }
+  return first;
+}
+
 /** True when any simple command in `line` starts with the pattern's words: command(gmail mutate send). */
 export function commandMatches(line: unknown, pattern: unknown): boolean {
   const m = /^command\((.+)\)$/.exec(String(pattern).trim());
@@ -264,21 +307,35 @@ export function commandMatches(line: unknown, pattern: unknown): boolean {
   });
 }
 
+/** True when `conversationId` is one of the bot's own conversations (only those are gated). */
+export function ownsConversation(state: HookState, conversationId: string | undefined): boolean {
+  return !!conversationId && Object.values(state.sessions || {}).some((s) => s.conversationId === conversationId);
+}
+
+/** Decides a tool call as Antigravity's PreToolUse hook sees it (any tool, not just run_command). */
+export function hookVerdict(payload: HookPayload, state: HookState, modes: PermissionModes = DEFAULT_MODES, ctx: { dataDir?: string; home?: string } = {}): CallVerdict | null {
+  const name = String(payload.toolCall?.name || 'run_command');
+  const args = (payload.toolCall?.args || {}) as Record<string, unknown>;
+  const actions = classifyToolCall(name, args, { ...ctx, cwd: payload.cwd });
+  if (!actions.length) return null;
+  const line = String(args.CommandLine || args.commandLine || '');
+  const lower = name.toLowerCase();
+  const call: RuleTarget = line
+    ? { kind: 'command', target: line }
+    : lower === 'mcp_tool' || lower === 'call_mcp_tool'
+      ? { kind: 'mcp', target: `${String(args.ServerName || args.serverName || '')}/${String(args.ToolName || args.toolName || '')}` }
+      : { kind: 'other', target: '' };
+  return evaluateCall(actions, call, state.approvalRules || {}, modes);
+}
+
 /**
  * What the PreToolUse hook answers. `state` is the bot's state file ({sessions, approvalRules}).
- * Only conversations the bot owns are gated; anything else gets {} (no opinion).
+ * Only conversations the bot owns are gated; anything else gets {} (no opinion). Allowed calls also
+ * get {}: Antigravity's own settings still apply on top.
  */
-export function hookDecision(payload: HookPayload = {}, state: HookState = {}): HookResult {
-  const convId = payload.conversationId;
-  const owned = Object.values(state.sessions || {}).some((s) => s.conversationId === convId);
-  if (!owned) return {};
-  const line = payload.toolCall?.args?.CommandLine || payload.toolCall?.args?.commandLine || '';
-  if (!line) return {};
-  const rules = buildPermissionsConfig(state.approvalRules || {});
-  const hit = (list: string[]): string | undefined => list.find((p) => commandMatches(line, p));
-  const denied = hit(rules.deny);
-  if (denied) return { decision: 'deny', reason: `You set Nimbus to never allow ${denied}.` };
-  const ask = hit(rules.ask);
-  if (ask) return { decision: 'force_ask', reason: `Nimbus asks before ${ask.replace(/^command\((.+)\)$/, '$1')}.` };
-  return {};
+export function hookDecision(payload: HookPayload = {}, state: HookState = {}, modes: PermissionModes = DEFAULT_MODES, ctx: { dataDir?: string; home?: string } = {}): HookResult {
+  if (!ownsConversation(state, payload.conversationId)) return {};
+  const v = hookVerdict(payload, state, modes, ctx);
+  if (!v || v.decision === 'allow') return {};
+  return v.decision === 'deny' ? { decision: 'deny', reason: v.agentReason } : { decision: 'force_ask', reason: v.reason };
 }

@@ -10,7 +10,9 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 // @ts-ignore -- mcp-server/ stays plain JS without declarations; typed locally below.
 import { classifyToolRisk as classifyToolRiskJs, requiresApproval as requiresApprovalJs } from '../mcp-server/tool-risk.mjs';
-import { projectRoot } from '../shared/paths.ts';
+import { nodeRuntime, projectRoot } from '../shared/paths.ts';
+import { classifyMcpCall, decide, loadPolicy, audit } from '../mcp-server/permissions.mjs';
+import { getDataDir } from './store.ts';
 import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from './store.ts';
 
 export type ToolRisk = 'safe' | 'guarded';
@@ -177,14 +179,13 @@ export class McpHub extends EventEmitter {
         const resolvedArgs = (serverConfig.args || []).map((a) =>
           a === '__BUILTIN_OS_MCP__' ? BUILTIN_OS_MCP_PATH : a
         );
-        const cmd =
-          serverConfig.builtin && (!serverConfig.command || serverConfig.command.includes('Electron'))
-            ? 'node'
-            : serverConfig.command || 'node';
+        // The built-in server always runs on Nimbus's own runtime, whatever command an older state file saved.
+        const runtime = nodeRuntime();
+        const cmd = serverConfig.builtin ? runtime.command : serverConfig.command || 'node';
         transport = new StdioClientTransport({
           command: cmd,
           args: resolvedArgs,
-          env: { ...process.env, ...(serverConfig.env || {}) } as Record<string, string>,
+          env: { ...process.env, ...(serverConfig.builtin ? runtime.env : {}), ...(serverConfig.env || {}) } as Record<string, string>,
           stderr: 'pipe',
         });
       }
@@ -280,10 +281,21 @@ export class McpHub extends EventEmitter {
     const safetyMode = this.store.getState().settings.safetyMode || 'smart';
     const toolKey = `${serverId}:${toolName}`;
 
+    // Device permissions first: Never and locked files stop the call; Ask always shows the approval card
+    const dataDir = getDataDir();
+    const actions = classifyMcpCall(serverId, toolName, args || {}, { dataDir });
+    const verdict = actions.length ? decide(actions, loadPolicy(dataDir).modes) : null;
+    if (verdict && verdict.decision !== 'allow') {
+      audit(dataDir, { source: 'hub', tool: toolKey, decision: verdict.decision, code: verdict.code, key: verdict.key, target: verdict.target });
+    }
+    if (verdict?.decision === 'deny') {
+      return { denied: true, isError: true, durationMs: 0, text: verdict.agentReason, parsed: null, raw: null };
+    }
+
     const needsApproval =
       !context.skipApproval &&
       !this.sessionAllowSet.has(toolKey) &&
-      requiresApproval(safetyMode, toolName, toolMeta?.annotations);
+      (verdict?.decision === 'ask' || requiresApproval(safetyMode, toolName, toolMeta?.annotations));
 
     if (needsApproval) {
       const decision = await this._requestApproval({

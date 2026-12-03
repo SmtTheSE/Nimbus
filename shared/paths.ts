@@ -20,3 +20,17 @@ export function projectRoot(): string {
 export function compiledScript(name: string): string {
   return path.join(projectRoot(), 'dist-node', 'scripts', `${name}.js`);
 }
+
+/** True inside an installed build (the downloaded app), which ships no Electron dev install and no Node. */
+export function isPackagedApp(): boolean {
+  return !!process.versions.electron && !fs.existsSync(path.join(projectRoot(), 'node_modules', 'electron'));
+}
+
+/**
+ * How to run one of Nimbus's Node scripts (the OS tools server) as a separate process. An installed
+ * build runs its own Electron binary as Node, since users need not have Node; a source checkout uses
+ * the `node` on PATH, as before.
+ */
+export function nodeRuntime(): { command: string; env: Record<string, string> } {
+  return isPackagedApp() ? { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } } : { command: 'node', env: {} };
+}
