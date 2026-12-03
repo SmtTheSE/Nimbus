@@ -175,6 +175,27 @@ npm run agbot -- --mode max "plan my week"                    # routing mode: au
 npm run test:bot                                              # scenario tests against a fake Antigravity (no tokens)
 ```
 
+#### Local HTTP gateway (Apple Shortcuts, Raycast, curl)
+
+While Nimbus (or `nimbus-runner`) is running, it serves a small HTTP + SSE API on `http://127.0.0.1:47821` (or another free port if that one is taken; Studio's Agents tab shows the address). It listens on loopback only, but every local program and every web page in your browser can still reach loopback, so the gateway checks each request:
+
+- **Token:** every route except `GET /api/health` needs the gateway token, sent as `Authorization: Bearer <token>` or `X-Nimbus-Token: <token>`. Without it the answer is `401`.
+- **Where the token is:** `gateway-token` in Nimbus's data folder, readable only by you (mode 0600). macOS: `~/Library/Application Support/NimbusOrchestrator/gateway-token`; Windows: `%APPDATA%\NimbusOrchestrator\gateway-token`; Linux: `~/.config/nimbus-orchestrator/gateway-token` (or `$NIMBUS_DATA_DIR/gateway-token`). Studio's **Copy Gateway Token** button copies it for a Shortcut. It stays the same across restarts; to rotate it, delete the file and restart Nimbus.
+- **Host and Origin:** the `Host` header must be `127.0.0.1:<port>` or `localhost:<port>` (this blocks DNS rebinding), and a browser `Origin`, when sent, must be the gateway's own. Otherwise the answer is `403`. The gateway sends no CORS headers, so other sites can't read its responses.
+- **JSON only:** request bodies must be `Content-Type: application/json`, which a web page can't send to another origin without a preflight the gateway never approves. Otherwise the answer is `415`.
+- Permissions and approval rules can't be changed over the gateway at all, even with the token: only in Studio.
+
+```bash
+TOKEN="$(cat ~/Library/Application\ Support/NimbusOrchestrator/gateway-token)"
+curl -s http://127.0.0.1:47821/api/health                                      # open: {"ok":true,"service":"nimbus-gateway"}
+curl -s -X POST http://127.0.0.1:47821/api/run \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"prompt":"system status"}'                                               # run a prompt (optional botId, threadId)
+curl -s -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:47821/api/events  # live SSE stream
+```
+
+Other routes (all need the token): `GET /api/bots`, `/api/routines`, `/api/skills`, `/api/antigravity/status`, `/api/antigravity/approval-rules`; `POST /api/routines/<id>/run`, `/api/antigravity/reset` (`{"threadId":"..."}`). In an Apple Shortcut, use **Get Contents of URL** with method POST, a JSON request body, and an `X-Nimbus-Token` header.
+
 ### 3. Use `nimbus-os-control` Standalone with Any MCP Client
 Add this to `~/.gemini/antigravity/mcp_config.json` or Claude Desktop's `claude_desktop_config.json`:
 

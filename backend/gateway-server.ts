@@ -1,10 +1,28 @@
 import http from 'node:http';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { EventEmitter } from 'node:events';
 import type { McpApprovalRequest, McpHub, McpHubSnapshot } from './mcp-hub.ts';
 import type { RoutineScheduler } from './routines.ts';
+import { getDataDir } from './store.ts';
 import type { NimbusStore } from './store.ts';
+
+/** File in the data dir holding the gateway token (mode 0600), for Apple Shortcuts, Raycast and curl. */
+export const GATEWAY_TOKEN_FILE = 'gateway-token';
+const TOKEN_PATTERN = /^[a-f0-9]{64}$/;
+const MAX_BODY_BYTES = 1024 * 1024;
+const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+/** An error that carries the HTTP status the gateway answers with. */
+class GatewayHttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
 
 /** What a gateway run returns (the orchestrator's run result, as far as the gateway reads it). */
 export interface GatewayRunResult {
@@ -30,6 +48,8 @@ export interface GatewayServerOptions {
   orchestrator: GatewayOrchestrator;
   routines: RoutineScheduler;
   preferredPort?: number;
+  /** Where the token file lives (default: the Nimbus data dir). */
+  dataDir?: string;
 }
 
 export interface GatewayInfo {
@@ -38,6 +58,8 @@ export interface GatewayInfo {
   port: number | null;
   baseUrl: string | null;
   sseClients: number;
+  /** Path of the token file clients read; the token itself is never part of this info. */
+  tokenFile: string;
 }
 
 /** JSON body of a gateway request (client-supplied, so every field is unchecked). */
@@ -51,8 +73,12 @@ interface GatewayRequestBody {
 
 /**
  * Local Gateway Server (HTTP Control Plane + SSE Event Stream).
- * Binds strictly to 127.0.0.1 so only local clients (Studio, Floating Mascot, Apple Shortcuts,
- * Raycast, terminal curl, or Antigravity) can call it.
+ * Binds strictly to 127.0.0.1 so only local clients (Apple Shortcuts, Raycast, terminal curl, or
+ * Antigravity) can call it. Binding to loopback is not enough on its own: any local process, and any
+ * web page through the browser (simple cross-origin requests, DNS rebinding), can reach it. So every
+ * route except /api/health needs the token from `<dataDir>/gateway-token` (mode 0600, readable only
+ * by this user), the Host header must name this server, a browser Origin must be this server's own,
+ * and JSON bodies must be sent as application/json (which a page cannot do without a CORS preflight).
  */
 export class NimbusGatewayServer {
   store: NimbusStore;
@@ -63,9 +89,10 @@ export class NimbusGatewayServer {
   port: number | null;
   server: http.Server | null;
   sseClients: Set<http.ServerResponse>;
-  token: string;
+  tokenFile: string;
+  _token: string | null;
 
-  constructor({ store, mcpHub, orchestrator, routines, preferredPort = 47821 }: GatewayServerOptions) {
+  constructor({ store, mcpHub, orchestrator, routines, preferredPort = 47821, dataDir = getDataDir() }: GatewayServerOptions) {
     this.store = store;
     this.mcpHub = mcpHub;
     this.orchestrator = orchestrator;
@@ -74,7 +101,35 @@ export class NimbusGatewayServer {
     this.port = null;
     this.server = null;
     this.sseClients = new Set<http.ServerResponse>();
-    this.token = crypto.randomBytes(12).toString('hex');
+    this.tokenFile = path.join(dataDir, GATEWAY_TOKEN_FILE);
+    this._token = null;
+  }
+
+  /**
+   * The gateway token: read from the token file, or created there (mode 0600) on first use. It stays the
+   * same across restarts and between the app and the background runner, so a Shortcut keeps working;
+   * delete the file and restart Nimbus to rotate it.
+   */
+  getToken(): string {
+    if (this._token) return this._token;
+    try {
+      const existing = fs.readFileSync(this.tokenFile, 'utf8').trim();
+      if (TOKEN_PATTERN.test(existing)) {
+        if (process.platform !== 'win32' && (fs.statSync(this.tokenFile).mode & 0o077) !== 0) fs.chmodSync(this.tokenFile, 0o600);
+        this._token = existing;
+        return existing;
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+    }
+    const token = crypto.randomBytes(32).toString('hex');
+    fs.mkdirSync(path.dirname(this.tokenFile), { recursive: true });
+    // Write to a private temp file, then rename, so the token is never readable by others even briefly
+    const tmp = `${this.tokenFile}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, `${token}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, this.tokenFile);
+    this._token = token;
+    return token;
   }
 
   getInfo(): GatewayInfo {
@@ -84,6 +139,7 @@ export class NimbusGatewayServer {
       port: this.port,
       baseUrl: this.port ? `http://127.0.0.1:${this.port}` : null,
       sseClients: this.sseClients.size,
+      tokenFile: this.tokenFile,
     };
   }
 
@@ -100,6 +156,7 @@ export class NimbusGatewayServer {
 
   async start(): Promise<GatewayInfo> {
     if (this.server) return this.getInfo();
+    this.getToken(); // fail before listening if the token file cannot be written
 
     this.orchestrator.on('orchestrator:event', (ev) => this._broadcastSse('orchestrator', ev));
     this.orchestrator.on('mascot:state', (ms) => this._broadcastSse('mascot', ms));
@@ -148,19 +205,79 @@ export class NimbusGatewayServer {
     }
   }
 
-  async _readJson(req: http.IncomingMessage): Promise<GatewayRequestBody> {
-    const chunks: Buffer[] = [];
-    for await (const chunk of req) chunks.push(chunk);
-    const raw = Buffer.concat(chunks).toString('utf8').trim();
-    return raw ? (JSON.parse(raw) as GatewayRequestBody) : {};
+  _isJson(req: http.IncomingMessage): boolean {
+    const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    return type === 'application/json';
   }
 
-  _sendJson(res: http.ServerResponse, status: number, data: unknown): void {
-    res.writeHead(status, {
-      'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': 'http://127.0.0.1',
-    });
+  _hasBody(req: http.IncomingMessage): boolean {
+    return Boolean(req.headers['transfer-encoding']) || Number(req.headers['content-length'] || 0) > 0;
+  }
+
+  async _readJson(req: http.IncomingMessage): Promise<GatewayRequestBody> {
+    if (!this._isJson(req)) throw new GatewayHttpError(415, 'Content-Type must be application/json');
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of req) {
+      size += (chunk as Buffer).length;
+      if (size > MAX_BODY_BYTES) throw new GatewayHttpError(413, 'Request body is too large');
+      chunks.push(chunk);
+    }
+    const raw = Buffer.concat(chunks).toString('utf8').trim();
+    if (!raw) return {};
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      throw new GatewayHttpError(400, 'Body is not valid JSON');
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new GatewayHttpError(400, 'Body must be a JSON object');
+    return body as GatewayRequestBody;
+  }
+
+  _sendJson(res: http.ServerResponse, status: number, data: unknown, headers: http.OutgoingHttpHeaders = {}): void {
+    // No Access-Control-Allow-Origin: other origins must never read gateway responses
+    res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers });
     res.end(JSON.stringify(data, null, 2));
+  }
+
+  /** Host names this server answers to; anything else is a DNS-rebinding attempt or a misdirected request. */
+  _allowedHosts(): Set<string> {
+    const port = this.port ?? this.preferredPort;
+    return new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
+  }
+
+  /** The token from `Authorization: Bearer <token>` or `X-Nimbus-Token: <token>`, compared in constant time. */
+  _hasValidToken(req: http.IncomingMessage): boolean {
+    const auth = String(req.headers.authorization || '');
+    const bearer = /^Bearer\s+(\S+)\s*$/i.exec(auth)?.[1];
+    const header = req.headers['x-nimbus-token'];
+    const given = bearer || (typeof header === 'string' ? header.trim() : '');
+    if (!given) return false;
+    const expected = Buffer.from(this.getToken());
+    const actual = Buffer.from(given);
+    return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
+  }
+
+  /** Host, Origin, token and Content-Type checks; returns a refusal [status, message] or null to go on. */
+  _guard(req: http.IncomingMessage, pathname: string): [number, string] | null {
+    const host = String(req.headers.host || '').toLowerCase();
+    if (!this._allowedHosts().has(host)) return [403, 'Host not allowed'];
+
+    const origin = req.headers.origin;
+    if (origin !== undefined) {
+      const allowedOrigins = new Set([...this._allowedHosts()].map((h) => `http://${h}`));
+      if (!allowedOrigins.has(String(origin).toLowerCase())) return [403, 'Origin not allowed'];
+    }
+
+    if (req.method === 'GET' && pathname === '/api/health') return null;
+
+    if (!this._hasValidToken(req)) return [401, 'Missing or invalid gateway token'];
+
+    if (STATE_CHANGING_METHODS.has(req.method || '') && this._hasBody(req) && !this._isJson(req)) {
+      return [415, 'Content-Type must be application/json'];
+    }
+    return null;
   }
 
   async _handle(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -168,18 +285,16 @@ export class NimbusGatewayServer {
     const p = url.pathname;
 
     try {
+      const refusal = this._guard(req, p);
+      if (refusal) {
+        const [status, error] = refusal;
+        req.resume(); // drain an unread body so the connection can close cleanly
+        return this._sendJson(res, status, { ok: false, error }, status === 401 ? { 'WWW-Authenticate': 'Bearer realm="nimbus-gateway"' } : {});
+      }
+
+      // Open to any local caller, so it says only that the gateway is up
       if (req.method === 'GET' && p === '/api/health') {
-        const snap = this.mcpHub.getSnapshot();
-        return this._sendJson(res, 200, {
-          ok: true,
-          service: 'nimbus-gateway',
-          platform: process.platform,
-          gateway: this.getInfo(),
-          bots: this.store.getState().projects.length,
-          routines: this.routines.list().length,
-          mcpTools: snap.totalTools,
-          mascot: this.orchestrator.getMascotState(),
-        });
+        return this._sendJson(res, 200, { ok: true, service: 'nimbus-gateway' });
       }
 
       // Real-time Server-Sent Events stream
@@ -216,8 +331,8 @@ export class NimbusGatewayServer {
         return this._sendJson(res, 200, await this.orchestrator.getAntigravityApprovalRules());
       }
 
-      // Rules and device permissions are changed only in Nimbus Studio (IPC), never over HTTP: this
-      // gateway is reachable by any local process and, through the browser, by web pages.
+      // Rules and device permissions are changed only in Nimbus Studio (IPC), never over HTTP: a token
+      // in a file is weaker than Studio's own window, and a stolen token must not loosen permissions.
 
       if (req.method === 'GET' && p === '/api/skills') {
         return this._sendJson(res, 200, { skills: await this.orchestrator.agBot.skills.list() });
@@ -259,6 +374,7 @@ export class NimbusGatewayServer {
 
       return this._sendJson(res, 404, { ok: false, error: 'Not found' });
     } catch (err) {
+      if (err instanceof GatewayHttpError) return this._sendJson(res, err.status, { ok: false, error: err.message });
       return this._sendJson(res, 500, { ok: false, error: (err as Error | undefined)?.message || String(err) });
     }
   }
