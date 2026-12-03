@@ -63,6 +63,7 @@ import type {
   Project,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
 import { LiveThinkingStatus, OrchestrationCard } from './OrchestrationCard';
 import { HandoffChip } from './HandoffChip';
@@ -338,6 +339,8 @@ export const StudioApp: React.FC = () => {
   }, []);
 
   const activeBot = state?.projects.find((p) => p.id === state.activeProjectId) || state?.projects[0];
+  // The empty-chat home and header show the active bot's customized mascot, same as the rail and floating cloud.
+  const activeLook = useMascotLook(activeBot?.id);
   const botThreads = (state?.threads || []).filter((t) => t.projectId === activeBot?.id);
   const activeThread = botThreads.find((t) => t.id === state?.activeThreadId) || botThreads[0];
 
@@ -848,7 +851,7 @@ export const StudioApp: React.FC = () => {
         {/* titleBar:separate */}
         <div className={`h-12 shrink-0 relative flex items-center justify-between gap-2 pl-4 ${separateTitleBar || isMac || drawerTab ? 'pr-4' : 'pr-36'} ${separateTitleBar ? '' : 'app-drag'}`}>
           <div className="min-w-0 inline-flex items-center gap-2 px-1 text-fg select-none">
-            <BotAvatar accent={accent} status={activeStatus.status} size={20} />
+            <BotAvatar botId={activeBot.id} accent={accent} status={activeStatus.status} size={20} />
             <span className="truncate text-sm font-medium text-fg">{activeBot.name}</span>
             <span
               className={`shrink-0 text-xs ${
@@ -1117,6 +1120,7 @@ export const StudioApp: React.FC = () => {
                       size={108}
                       interactive
                       accent={accent}
+                      look={activeLook}
                       onPet={() => {
                         const msg = petGreetings[petIndex % petGreetings.length];
                         setPetIndex((i) => i + 1);

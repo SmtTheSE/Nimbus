@@ -621,7 +621,7 @@ export const FloatingMascotApp: React.FC = () => {
                       active ? 'bg-accent text-on-accent' : 'bg-subtle text-fg hover:bg-hover'
                     }`}
                   >
-                    <BotAvatar accent={bot.accent} status={st.status} size={22} active={active} />
+                    <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={22} active={active} />
                     {bot.name}
                   </button>
                 );
