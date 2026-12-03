@@ -202,8 +202,11 @@ export function botTemplate(id: string): BotTemplate | undefined {
   return BOT_TEMPLATES.find((t) => t.id === id);
 }
 
-/** True when an integration belongs to a template's job (by id, name or category). */
+/**
+ * True when an integration belongs to a template's job: a keyword equals a whole word of its id,
+ * name or category ("os" matches nimbus-os-control, not postgres or Repositories).
+ */
 export function integrationWanted(t: Pick<BotTemplate, 'integrations'>, item: { id: string; name?: string; category?: string }): boolean {
-  const hay = `${item.id} ${item.name || ''} ${item.category || ''}`.toLowerCase();
-  return t.integrations.some((k) => hay.includes(k.toLowerCase()));
+  const words = new Set(`${item.id} ${item.name || ''} ${item.category || ''}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+  return t.integrations.some((k) => words.has(k.toLowerCase()));
 }

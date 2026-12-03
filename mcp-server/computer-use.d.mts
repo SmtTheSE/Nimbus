@@ -20,3 +20,7 @@ export interface PointerAction {
 }
 export function macPointerScript(a: PointerAction): string;
 export function winPointerScript(a: PointerAction): string;
+
+export const SENSITIVE_WINDOW: string;
+export function frontAppNameSync(platform?: NodeJS.Platform, run?: (file: string, args: string[], opts: object) => string | Buffer): string;
+export function clearDriving(dataDir: string): void;

@@ -9,7 +9,7 @@
  * the bot.
  */
 import { BrowserWindow, globalShortcut, screen } from 'electron';
-import { readDriving, setTakeover } from '../mcp-server/computer-use.mjs';
+import { clearDriving, readDriving, readTakeover, setTakeover } from '../mcp-server/computer-use.mjs';
 
 /** Tried in order; the first one the OS lets us register is shown in the overlay. */
 const TAKEOVER_KEYS = ['CommandOrControl+Shift+.', 'Control+Alt+Space'];
@@ -110,6 +110,7 @@ export function startDrivingOverlay(opts: DrivingOverlayOptions): () => void {
 
   const takeOver = (): void => {
     setTakeover(opts.dataDir, true);
+    clearDriving(opts.dataDir); // the last mark is up to 4 s fresh: drop it so the overlay does not come back
     opts.cancelRun();
     hide();
     opts.notify('You have the controls', 'Nimbus stopped driving. Send it a message when you want it to carry on.');
@@ -142,7 +143,8 @@ export function startDrivingOverlay(opts: DrivingOverlayOptions): () => void {
   };
 
   const tick = (): void => {
-    const d = readDriving(opts.dataDir);
+    // While the user has the controls, nothing the bot does can show the overlay or re-arm the key
+    const d = readTakeover(opts.dataDir).active ? null : readDriving(opts.dataDir);
     if (!d) {
       if (shown) hide();
       return;

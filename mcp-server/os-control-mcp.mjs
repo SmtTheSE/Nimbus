@@ -14,7 +14,7 @@ import os from 'node:os';
 import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
 import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
 import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
-import { controlRefusal, markDriving, macPointerScript, winPointerScript } from './computer-use.mjs';
+import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW } from './computer-use.mjs';
 
 const execFileAsync = promisify(execFile);
 const IS_MAC = process.platform === 'darwin';
@@ -79,8 +79,7 @@ const server = new McpServer({
  * a Never setting and the locked credential / control files, with the path resolved right before use.
  */
 const DATA_DIR = defaultDataDir();
-function permissionRefusal(toolName, args) {
-  const actions = classifyMcpCall('nimbus-os-control', toolName, args || {}, { dataDir: DATA_DIR });
+function permissionRefusal(toolName, args, actions) {
   if (!actions.length) return null;
   const policy = loadPolicy(DATA_DIR);
   const v = decide(actions, policy.modes);
@@ -109,10 +108,13 @@ async function frontAppName() {
 }
 
 /** Tools that drive the computer: gated by take-over and sensitive apps, and shown as "driving". */
-const CONTROL_TOOLS = new Set(['os_pointer', 'os_ui_type', 'os_window_manage']);
-
-async function controlGuard(name, args) {
-  if (!CONTROL_TOOLS.has(name)) return null;
+/**
+ * Take-over and password-app checks for anything that clicks, types or moves windows: the control
+ * tools, and any other tool whose call is classified computer.control (an automation script that
+ * sends keystrokes, osascript through os_shell_exec).
+ */
+async function controlGuard(name, args, actions) {
+  if (!actions.some((a) => a.key === 'computer.control')) return null;
   const app = await frontAppName();
   const reason = controlRefusal(DATA_DIR, app);
   if (reason) {
@@ -132,7 +134,10 @@ const registerTool = server.tool.bind(server);
 server.tool = (name, ...rest) => {
   const handler = rest.pop();
   if (typeof handler !== 'function') throw new Error(`tool ${name} has no handler`);
-  return registerTool(name, ...rest, async (args, extra) => permissionRefusal(name, args) ?? (await controlGuard(name, args)) ?? handler(args, extra));
+  return registerTool(name, ...rest, async (args, extra) => {
+    const actions = classifyMcpCall('nimbus-os-control', name, args || {}, { dataDir: DATA_DIR });
+    return permissionRefusal(name, args, actions) ?? (await controlGuard(name, args, actions)) ?? handler(args, extra);
+  });
 };
 
 let cachedOsVersion = null;
@@ -1174,6 +1179,12 @@ server.tool(
       return errText(new Error(`Pointer control is not supported on ${process.platform}`));
     } catch (e) {
       const msg = String(e?.message || e);
+      const sensitive = msg.indexOf(SENSITIVE_WINDOW);
+      if (sensitive >= 0) {
+        const app = msg.slice(sensitive + SENSITIVE_WINDOW.length).split(/[\r\n"]/)[0].trim();
+        audit(DATA_DIR, { source: 'mcp-server', tool: 'os_pointer', decision: 'deny', code: 'computer-use', key: 'computer.control', target: app });
+        return { content: [{ type: 'text', text: `Not done: ${controlRefusal(DATA_DIR, app) || `${app} holds passwords, so Nimbus never clicks in it.`}` }], isError: true };
+      }
       if (/not allowed|assistive|accessibility|1002|-25211/i.test(msg)) {
         return errText(new Error('macOS blocked the click: give Nimbus Accessibility access in System Settings > Privacy & Security > Accessibility.'));
       }

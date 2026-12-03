@@ -18,7 +18,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { execFile } from 'node:child_process';
 import { shellWords } from '../../mcp-server/permissions.mjs';
-import { sendKindOf, type CallWithStep, type WriteResult } from './write-check.ts';
+import { pairResults, sendKindOf, type CallWithStep, type WriteResult } from './write-check.ts';
 
 /** How the original call ran the CLI: the same program and account are used to read it back. */
 export interface CliOrigin {
@@ -74,18 +74,54 @@ export function idFromOutput(output: string): string | null {
   return text ? text[1] : null;
 }
 
-/** Unescapes an AppleScript string literal body. */
-const asUnescape = (s: string) => s.replace(/\\(["\\])/g, '$1');
+/** Unescapes an AppleScript string literal body (\" \\ \n \t \r). */
+const AS_ESCAPES: Record<string, string> = { n: '\n', t: '\t', r: '\r', '"': '"', '\\': '\\' };
+const asUnescape = (s: string) => s.replace(/\\(["\\ntr])/g, (_, c: string) => AS_ESCAPES[c]);
 
 const ENV_ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s;
+// Only Antigravity's own account settings are carried over: never PATH, NODE_OPTIONS, DYLD_* and the like
+const PASSED_ENV = /^AGY_[A-Z0-9_]+$/;
 const NO_VIA: CliOrigin = { exe: null, env: {} };
+
+/** Splits a command line on ; && || | and newlines that are outside quotes. */
+function segments(line: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let q: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) {
+      if (ch === '\\' && q === '"' && i + 1 < line.length) {
+        cur += ch + line[++i];
+        continue;
+      }
+      if (ch === q) q = null;
+      cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      q = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === ';' || ch === '\n' || ch === '|' || (ch === '&' && line[i + 1] === '&')) {
+      out.push(cur);
+      cur = '';
+      if ((ch === '|' || ch === '&') && line[i + 1] === ch) i++;
+      continue;
+    }
+    cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
 
 /**
  * The CLI call that holds `tool` (gmail / gcalendar), skipping `cd x &&` and the like: its words
  * from the program on, and how it was run.
  */
 function cliCall(line: string, tool: string): { words: string[]; via: CliOrigin } | null {
-  for (const seg of line.split(/&&|\|\||;|\|/)) {
+  for (const seg of segments(line)) {
     const w = shellWords(seg.trim(), { windows: false });
     if (!w) continue;
     const i = w.findIndex((x) => path.basename(x) === tool || path.basename(x) === `${tool}.exe`);
@@ -93,7 +129,7 @@ function cliCall(line: string, tool: string): { words: string[]; via: CliOrigin 
     const env: Record<string, string> = {};
     for (const x of w.slice(0, i)) {
       const m = ENV_ASSIGN.exec(x);
-      if (m) env[m[1]] = m[2];
+      if (m && PASSED_ENV.test(m[1])) env[m[1]] = m[2];
     }
     return { words: w.slice(i), via: { exe: w[i].includes('/') ? w[i] : null, env } };
   }
@@ -107,14 +143,9 @@ function cliCall(line: string, tool: string): { words: string[]; via: CliOrigin 
  */
 export function planReadBacks(calls: CallWithStep[], results: WriteResult[]): ReadBack[] {
   const plans: ReadBack[] = [];
-  const used = new Set<number>();
-  const sorted = [...results].sort((a, b) => a.step - b.step);
-  for (const c of [...calls].sort((a, b) => a.step - b.step)) {
-    const idx = sorted.findIndex((r, i) => !used.has(i) && r.step > c.step);
-    if (idx >= 0) used.add(idx);
+  for (const { call: c, result: r } of pairResults(calls, results)) {
     const s = sendKindOf(c);
     if (!s) continue;
-    const r = idx >= 0 ? sorted[idx] : null;
     if (!r || r.status !== 'done' || r.error) continue;
     const line = str(c.args.CommandLine) || str(c.args.commandLine) || '';
     const tool = `${str(c.args.ToolName) || str(c.args.toolName) || ''} ${c.name}`.toLowerCase();
@@ -224,10 +255,22 @@ const norm = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
 const NOT_FOUND = /\b(not found|404|no such|does not exist|notfound)\b/i;
 const short = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 140);
 
-/** The program the original call ran when it still exists, else Antigravity's launcher, else the bare name. */
-function cliPath(via: CliOrigin, binDir: string, tool: string, home: string): string {
+/**
+ * The program to read back with. Nimbus runs it in its own process (which may have Full Disk
+ * Access), so it only ever runs Antigravity's own CLI: the program the bot named is used only when
+ * it really is that tool inside Antigravity's folders (~/.gemini), else Antigravity's launcher.
+ */
+export function cliPath(via: CliOrigin, binDir: string, tool: string, home: string): string {
   const own = via.exe && (via.exe.startsWith('~/') ? path.join(home, via.exe.slice(2)) : via.exe);
-  if (own && path.isAbsolute(own) && fs.existsSync(own)) return own;
+  if (own && path.isAbsolute(own) && fs.existsSync(own)) {
+    try {
+      const real = fs.realpathSync(own);
+      const root = fs.realpathSync(path.join(home, '.gemini'));
+      if (path.basename(real).replace(/\.exe$/i, '') === tool && real.startsWith(root + path.sep)) return real;
+    } catch {
+      /* fall back to the launcher */
+    }
+  }
   const p = path.join(binDir, tool);
   return fs.existsSync(p) ? p : tool;
 }
@@ -287,7 +330,7 @@ async function readMessages(p: Extract<ReadBack, { type: 'messages' }>, deps: Re
   const needle = p.text.trim().slice(0, 200);
   const q =
     `SELECT error FROM message WHERE is_from_me = 1 AND date > ${since} AND ` +
-    `(text = ${sqlText(needle)} OR instr(text, ${sqlText(needle)}) > 0 OR instr(attributedBody, CAST(${sqlText(needle)} AS BLOB)) > 0) ` +
+    `(instr(text, ${sqlText(needle)}) > 0 OR instr(attributedBody, CAST(${sqlText(needle)} AS BLOB)) > 0) ` +
     'ORDER BY ROWID DESC LIMIT 1;';
   for (let attempt = 0; attempt < 3; attempt++) {
     const r = await deps.run('sqlite3', ['-readonly', db, q], 10000);

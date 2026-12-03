@@ -46,8 +46,9 @@ process.stdin.on('end', async () => {
 
   try {
     const { hookVerdict } = await import('../backend/antigravity-bot/approvals.ts');
+    const { frontAppNameSync } = await import('../mcp-server/computer-use.mjs');
     const policy = loadPolicy(dataDir);
-    const v = hookVerdict(payload, state, policy.modes, { dataDir });
+    const v = hookVerdict(payload, state, policy.modes, { dataDir, frontApp: () => frontAppNameSync() });
     if (!v) return respond({});
     if (v.decision !== 'allow' || (v.key && AUDIT_ALLOWED.test(v.key)) || v.code === 'rule:allow') {
       audit(dataDir, { source: 'hook', conversationId: payload.conversationId, tool: payload.toolCall?.name, decision: v.decision, code: v.code, key: v.key, target: v.target });

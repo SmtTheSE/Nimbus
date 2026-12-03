@@ -17,9 +17,11 @@
  * category settings (Files, Shell, Mail, Messages, Computer use: Always / Ask / Never), locked
  * credential and control files, and the user's own allow / ask / deny rules on top.
  */
-import { classifyCommand, classifyMcpCall, classifyToolCall, decide, unsafeToRemember, DEFAULT_MODES } from '../../mcp-server/permissions.mjs';
+import { classifyCommand, classifyMcpCall, classifyToolCall, decide, shellWords, unsafeToRemember, DEFAULT_MODES } from '../../mcp-server/permissions.mjs';
 import type { PermissionAction, PermissionDecision, PermissionModes } from '../../mcp-server/permissions.mjs';
 import { planShellDelete, trashCommand } from '../../mcp-server/safe-delete.mjs';
+import { controlRefusal, markDriving } from '../../mcp-server/computer-use.mjs';
+import { EDITED_DRAFT_PREFIX } from '../../shared/approval-text.ts';
 
 /** Rule lists the user keeps: `command(...)` / `mcp(server/tool)` patterns. */
 export interface ApprovalRules {
@@ -265,8 +267,7 @@ export function formatApproval(lead: string, approval: Pick<PendingApproval, 'ac
 
 // ---- edit before send -------------------------------------------------------------------------
 
-/** Prefix the approval card sends when the user rewrote the draft. */
-export const EDITED_DRAFT_PREFIX = 'Edited draft:';
+export { EDITED_DRAFT_PREFIX };
 
 /** The quoted strings in a command line, unescaped (double and single quotes). */
 function quotedStrings(line: string): string[] {
@@ -289,22 +290,63 @@ function jsonTexts(target: string): string[] {
   }
 }
 
+/** Fields that hold the words a person writes, most likely first. */
+const TEXT_FIELDS = ['body', 'text', 'message', 'content', 'description', 'summary', 'subject'];
+
+/** The value of the first text field the action names: `--body "..."` on a command line, or a JSON key. */
+function textField(target: string): string | null {
+  const start = target.indexOf('{');
+  if (start >= 0) {
+    try {
+      const args = JSON.parse(target.slice(start)) as Record<string, unknown>;
+      for (const k of TEXT_FIELDS) if (typeof args[k] === 'string' && args[k]) return args[k] as string;
+    } catch {
+      /* not JSON: try flags */
+    }
+  }
+  const words = shellWords(target, { windows: false });
+  if (!words) return null;
+  for (const k of TEXT_FIELDS) {
+    for (let i = 0; i < words.length; i++) {
+      if (words[i] === `--${k}` && i + 1 < words.length) return words[i + 1];
+      if (words[i].startsWith(`--${k}=`)) return words[i].slice(k.length + 3);
+    }
+  }
+  return null;
+}
+
 /**
- * The part of a held action a person would want to rewrite: the longest piece of prose in it
- * (an email body, a message, a post), else the whole action. Short values (addresses, flags) never qualify.
+ * The part of a held action a person would want to rewrite: its body / text / message field when it
+ * names one, else the longest piece of prose in it, else the whole action. Short values (addresses,
+ * flags, calendar names) never win over a named text field.
  */
 export function draftOf(target: string = ''): string {
+  const named = textField(target);
+  if (named && named.trim()) return named;
   const prose = [...quotedStrings(target), ...jsonTexts(target)].filter((t) => t.trim().length >= 8 && /\s/.test(t.trim()));
   if (!prose.length) return target;
   return prose.reduce((a, b) => (b.length > a.length ? b : a));
 }
 
-const norm = (t: string): string => t.replace(/\\(.)/g, '$1').replace(/["'`]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+/** Compares text the way a person reads it: escapes decoded (\n is a line break), quotes and spacing aside. */
+const norm = (t: string): string =>
+  t
+    .replace(/\\[ntr]/g, ' ')
+    .replace(/\\(.)/g, '$1')
+    .replace(/["'`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
 
-/** True when `target` carries the user's edited text (quotes, escapes and spacing aside). */
+/**
+ * True when the re-issued action carries exactly the user's edited text: one of its text values
+ * equals the edit. Text added around it (a signature, a PS) makes it not match.
+ */
 export function draftMatches(target: string, draft: string): boolean {
   const want = norm(draft);
-  return want.length > 0 && norm(target).includes(want);
+  if (!want) return false;
+  const candidates = [draftOf(target), ...quotedStrings(target), ...jsonTexts(target)];
+  return candidates.some((c) => norm(c) === want);
 }
 
 /** True when the "edit" changed nothing, so it is a plain yes. */
@@ -384,6 +426,9 @@ export function ownsConversation(state: HookState, conversationId: string | unde
   return !!conversationId && Object.values(state.sessions || {}).some((s) => s.conversationId === conversationId);
 }
 
+/** Shell redirections (`< file`, `2>&1`, `>> log`), removed to see what the program alone does. */
+const REDIRECT = /\d*(?:<<?|>>?|&>)&?\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?/g;
+
 /**
  * Why a call falls outside a bot's scope, or null when the job covers it.
  *
@@ -404,7 +449,10 @@ export function outsideScope(actions: PermissionAction[], scope: readonly string
     const specific = classifyCommand(seg).filter((a) => a.key !== 'shell.run');
     const out = specific.find((a) => !keys.has(a.key));
     if (out) return { key: out.key, target: out.target };
-    if (!specific.length && !keys.has('shell.run') && !patterns.some((p) => commandMatches(seg, p))) return { key: 'shell.run', target: seg.slice(0, 200) };
+    // The program itself must be one Nimbus can name, or match a pattern: a redirect (`nc host < file`)
+    // makes the line read a file, but says nothing about what the program does with it
+    const program = classifyCommand(seg.replace(REDIRECT, ' ')).filter((a) => a.key !== 'shell.run');
+    if (!program.length && !keys.has('shell.run') && !patterns.some((p) => commandMatches(seg, p))) return { key: 'shell.run', target: seg.slice(0, 200) };
   }
   return null;
 }
@@ -429,16 +477,15 @@ export function scopeOf(state: HookState, conversationId: string | undefined): {
   return { scope: s?.scope || null, botName: s?.botName };
 }
 
-/** Decides a tool call as Antigravity's PreToolUse hook sees it (any tool, not just run_command). */
 /**
  * Deletes in Antigravity's own shell never remove files for good. A plain `rm` / `Remove-Item` is
  * refused, and the refusal hands the model the exact command that moves the same files to the
  * Trash; deletes that can only be permanent (shred, find -delete, patterns, chains) are refused
  * with the reason. A delete the settings already refuse stays refused as it was.
  */
-export function trashInstead(v: CallVerdict, line: string, opts: { platform?: string; cwd?: string; home?: string } = {}): CallVerdict {
+export function trashInstead(v: CallVerdict, line: string, opts: { platform?: string; cwd?: string | null; home?: string } = {}): CallVerdict {
   if (!line || v.decision === 'deny') return v;
-  const plan = planShellDelete(line, opts as { platform?: NodeJS.Platform; cwd?: string; home?: string });
+  const plan = planShellDelete(line, opts as { platform?: NodeJS.Platform; cwd?: string | null; home?: string });
   if (plan.kind === 'none') return v;
   if (plan.kind === 'refuse') {
     return { ...v, decision: 'deny', code: 'trash', reason: `Not run: ${plan.reason}`, agentReason: `Not run: ${plan.reason}` };
@@ -448,7 +495,33 @@ export function trashInstead(v: CallVerdict, line: string, opts: { platform?: st
   return { ...v, decision: 'deny', code: 'trash', reason: 'A delete was turned into a move to the Trash.', agentReason };
 }
 
-export function hookVerdict(payload: HookPayload, state: HookState, modes: PermissionModes = DEFAULT_MODES, ctx: { dataDir?: string; home?: string; platform?: string } = {}): CallVerdict | null {
+/**
+ * Clicking, typing or moving windows from Antigravity's own tools (osascript keystrokes, automation
+ * scripts) gets the same checks as Nimbus's control tools: refused while the user has taken over or
+ * a password app is in front, and it shows the "Nimbus is driving" overlay when it runs.
+ */
+export function controlVerdict(v: CallVerdict, actions: PermissionAction[], ctx: { dataDir?: string; frontApp?: () => string } = {}): CallVerdict {
+  if (v.decision === 'deny' || !ctx.dataDir || !actions.some((a) => a.key === 'computer.control')) return v;
+  const app = ctx.frontApp ? ctx.frontApp() : '';
+  const reason = controlRefusal(ctx.dataDir, app);
+  if (reason) return { ...v, decision: 'deny', code: 'computer-use', key: 'computer.control', reason: `Not run: ${reason}`, agentReason: `Not run: ${reason}` };
+  if (v.decision === 'allow') {
+    try {
+      markDriving(ctx.dataDir, { action: 'ui_type', app });
+    } catch {
+      /* the overlay is a courtesy; never block on it */
+    }
+  }
+  return v;
+}
+
+/** Decides a tool call as Antigravity's PreToolUse hook sees it (any tool, not just run_command). */
+export function hookVerdict(
+  payload: HookPayload,
+  state: HookState,
+  modes: PermissionModes = DEFAULT_MODES,
+  ctx: { dataDir?: string; home?: string; platform?: string; frontApp?: () => string } = {},
+): CallVerdict | null {
   const name = String(payload.toolCall?.name || 'run_command');
   const args = (payload.toolCall?.args || {}) as Record<string, unknown>;
   const actions = classifyToolCall(name, args, { ...ctx, cwd: payload.cwd });
@@ -462,7 +535,9 @@ export function hookVerdict(payload: HookPayload, state: HookState, modes: Permi
       : { kind: 'other', target: '' };
   const { scope, botName } = scopeOf(state, payload.conversationId);
   const v = applyScope(evaluateCall(actions, call, state.approvalRules || {}, modes), scope, botName, line);
-  return trashInstead(v, line, { platform: ctx.platform, cwd: payload.cwd, home: ctx.home });
+  // The folder the command runs in: run_command's own Cwd first, then the workspace; null when neither is known
+  const cwd = String(args.Cwd || args.cwd || payload.cwd || '') || null;
+  return controlVerdict(trashInstead(v, line, { platform: ctx.platform, cwd, home: ctx.home }), actions, ctx);
 }
 
 /**

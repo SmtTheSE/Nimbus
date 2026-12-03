@@ -19,6 +19,26 @@ const PATH_KEYS = ['TargetFile', 'filePath', 'path', 'file_path'];
 const CONTENT_KEYS = ['CodeContent', 'content', 'file_text'];
 const CLAIM = /\b(created|saved|wrote|written|updated|exported|generated|added|renamed|moved|edited)\b/i;
 const PATH_TOKEN = /(?:~[\\/]|\/|[A-Za-z]:\\)[^\s"'`<>|*?()\[\]{}]*[^\s"'`<>|*?()\[\]{}.,;:!]/g;
+// Words right before a path that mean it is gone or a source, not something written
+const NOT_WRITTEN = /\b(deleted|removed|trashed|from|emptied|cleared)\s+(?:\S+\s+){0,2}$/i;
+
+/**
+ * Paths a sentence names as written: a real path token (starts the word, ~/ or /letter, not a URL,
+ * a fraction or a date), not one named as deleted or as a source.
+ */
+export function claimedPaths(sentence: string): string[] {
+  const out: string[] = [];
+  for (const m of sentence.matchAll(PATH_TOKEN)) {
+    const raw = m[0];
+    const at = m.index ?? 0;
+    const before = sentence.slice(0, at);
+    if (at > 0 && !/[\s"'`(]$/.test(before)) continue; // inside a word, a URL (https://) or a number (3/4)
+    if (!/^(~[\\/]|\/[A-Za-z._]|[A-Za-z]:\\)/.test(raw)) continue; // /4, /05/2026 are not paths
+    if (NOT_WRITTEN.test(before)) continue;
+    out.push(raw);
+  }
+  return out;
+}
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 const pick = (args: Record<string, unknown>, keys: string[]): string | null => {
@@ -55,7 +75,7 @@ export function findUnverifiedWrites(reply: string, calls: WriteCall[], home = o
   }
   for (const sentence of reply.split(/(?<=[.!?\n])\s+/)) {
     if (!CLAIM.test(sentence)) continue;
-    for (const raw of sentence.match(PATH_TOKEN) ?? []) {
+    for (const raw of claimedPaths(sentence)) {
       const p = resolveHome(raw, home);
       if (!path.isAbsolute(p) || checked.has(p)) continue;
       checked.add(p);
@@ -94,6 +114,22 @@ export interface CallWithStep extends WriteCall {
 
 type SendKind = 'event' | 'mail' | 'message';
 
+/**
+ * Pairs each tool call with its own result: every call takes the first unused result after its
+ * step, so a read's output never stands in for a send's.
+ */
+export function pairResults<C extends CallWithStep>(calls: C[], results: WriteResult[]): Array<{ call: C; result: WriteResult | null }> {
+  const used = new Set<number>();
+  const sorted = [...results].sort((a, b) => a.step - b.step);
+  return [...calls]
+    .sort((a, b) => a.step - b.step)
+    .map((call) => {
+      const idx = sorted.findIndex((r, i) => !used.has(i) && r.step > call.step);
+      if (idx >= 0) used.add(idx);
+      return { call, result: idx >= 0 ? sorted[idx] : null };
+    });
+}
+
 /** What an outward action is, from its command line or MCP tool name; null for anything else. */
 export function sendKindOf(call: WriteCall): { kind: SendKind; what: string } | null {
   const line = str(call.args.CommandLine) || str(call.args.commandLine) || '';
@@ -116,17 +152,11 @@ const SEND_CLAIM = /\bI(?:'ve| have)?\s+(?:just\s+|already\s+)?(?:sent|emailed|r
 /** Problems with this turn's sends and calendar changes. Empty means nothing to flag. */
 export function findUnconfirmedSends(reply: string, calls: CallWithStep[], results: WriteResult[]): string[] {
   const problems: string[] = [];
-  const used = new Set<number>();
-  const sorted = [...results].sort((a, b) => a.step - b.step);
   let outward = 0;
-  for (const c of [...calls].sort((a, b) => a.step - b.step)) {
+  for (const { call: c, result: r } of pairResults(calls, results)) {
     const s = sendKindOf(c);
-    // Every tool call consumes the next result after it, so results stay paired with their calls
-    const idx = sorted.findIndex((r, i) => !used.has(i) && r.step > c.step);
-    if (idx >= 0) used.add(idx);
     if (!s) continue;
     outward++;
-    const r = idx >= 0 ? sorted[idx] : null;
     if (!r || r.status === 'running') continue; // still going: the inbox delivers the outcome later
     const text = `${r.output}\n${r.error || ''}`;
     if (r.status === 'error' || r.error) problems.push(`${s.what} did not go through: ${(r.error || r.output).trim().slice(0, 160) || 'the tool reported an error'}`);

@@ -14,19 +14,38 @@ const UNIX_DELETE = new Set(['rm', 'rmdir', 'unlink']);
 const WIN_DELETE = new Set(['remove-item', 'ri', 'del', 'erase', 'rd', 'rmdir', 'rm']);
 const PERMANENT_ONLY = new Set(['shred', 'srm']);
 const GLOB = /[*?[\]{}]/;
+// Programs that run another command given as their arguments
+const WRAPPERS = new Set(['sudo', 'doas', 'env', 'command', 'exec', 'nohup', 'time', 'nice', 'timeout', 'caffeinate', 'stdbuf', 'ionice', 'xargs', 'watch', 'start-process', 'invoke-expression', 'iex']);
+// Shells that run a command string (`bash -c "rm x"`, `cmd /c rd x`, `powershell -c "Remove-Item x"`)
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'cmd', 'powershell', 'pwsh']);
+// A delete program named anywhere: bare, by path (/bin/rm), quoted ("rm") or escaped (\rm)
+const MENTIONS = /(^|[\s;&|(`"'\\/])(rm|rmdir|unlink|shred|srm|del|erase|rd|remove-item|ri)(?=["']?(\s|$|[;&|)]))/;
+/** The program a word names: no path, no quotes or escaping backslash, no .exe, lower case. */
+const programOf = (w) => path.basename(String(w || '').replace(/\\/g, '/')).replace(/^\\+/, '').toLowerCase().replace(/\.exe$/, '');
 
 const refuse = (reason) => ({ kind: 'refuse', reason });
+const psString = (s) => `'${String(s).replace(/'/g, "''")}'`;
+
+/** PowerShell that sends files and folders to the Windows Recycle Bin. */
+function recycleBinScript(paths, isDir) {
+  const calls = paths.map(
+    (p) => `[Microsoft.VisualBasic.FileIO.FileSystem]::${isDir(p) ? 'DeleteDirectory' : 'DeleteFile'}(${psString(p)},'OnlyErrorDialogs','SendToRecycleBin')`,
+  );
+  return `Add-Type -AssemblyName Microsoft.VisualBasic; ${calls.join('; ')}`;
+}
 
 /**
  * Decides what to do with a shell command line.
  * Returns { kind: 'none' } (not a delete), { kind: 'trash', paths } or { kind: 'refuse', reason }.
+ * `cwd: null` means the folder the command runs in is unknown: relative targets are then refused
+ * rather than guessed, so the Trash command never names a different file.
  */
 export function planShellDelete(command, { platform = process.platform, cwd = os.homedir(), home = os.homedir() } = {}) {
   const text = String(command ?? '').trim();
   if (!text) return { kind: 'none' };
   const windows = platform === 'win32';
   const lower = text.toLowerCase();
-  const mentions = /(^|[\s;&|(`])(rm|rmdir|unlink|shred|srm|del|erase|rd|remove-item|ri)(\s|$)/.test(lower) || /find\b.*-delete\b/.test(lower);
+  const mentions = MENTIONS.test(lower) || /find\b.*-delete\b/.test(lower);
   if (!mentions) return { kind: 'none' };
 
   // Anything that is more than one simple command could hide a delete: ask for them one at a time
@@ -40,14 +59,19 @@ export function planShellDelete(command, { platform = process.platform, cwd = os
   if (!words) return refuse('The command has unbalanced quotes, so it cannot be checked.');
   let i = 0;
   while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
-  const bin = path.basename(words[i] || '').toLowerCase().replace(/\.exe$/, '');
+  const bin = programOf(words[i]);
   if (!bin) return { kind: 'none' };
   if (PERMANENT_ONLY.has(bin)) return refuse(`${bin} destroys files for good. Use a normal delete so the files go to the Trash.`);
+  const isDeleteProgram = (b) => UNIX_DELETE.has(b) || PERMANENT_ONLY.has(b) || (windows && WIN_DELETE.has(b));
   const isDelete = windows ? WIN_DELETE.has(bin) : UNIX_DELETE.has(bin);
   if (!isDelete) {
     // A wrapper such as sudo/env/command in front of rm still counts as a delete
-    if (['sudo', 'doas', 'env', 'command', 'exec', 'nohup', 'time'].includes(bin) && words.slice(i + 1).some((w) => UNIX_DELETE.has(path.basename(w)))) {
+    if (WRAPPERS.has(bin) && words.slice(i + 1).some((w) => isDeleteProgram(programOf(w)))) {
       return refuse('Run deletes directly, without sudo or other wrappers, so the files can go to the Trash.');
+    }
+    // So does a shell given a command string that deletes
+    if (SHELLS.has(bin) && words.slice(i + 1).some((w) => MENTIONS.test(w.toLowerCase()))) {
+      return refuse(`Run deletes directly, not inside ${bin}, so the files can go to the Trash.`);
     }
     return { kind: 'none' };
   }
@@ -68,7 +92,11 @@ export function planShellDelete(command, { platform = process.platform, cwd = os
   for (const t of targets) {
     if (GLOB.test(t)) return refuse(`"${t}" is a pattern. Name the exact files to delete so they can go to the Trash.`);
   }
-  const resolved = targets.map((t) => expandPath(t, { cwd, home }));
+  if (cwd === null) {
+    const relative = targets.find((t) => !/^(~|\$HOME|\$env:USERPROFILE|%USERPROFILE%)([\\/]|$)/i.test(t) && !path.isAbsolute(t) && !/^[A-Za-z]:[\\/]/.test(t));
+    if (relative) return refuse(`"${relative}" is relative and the folder it runs in is unknown. Use the full path so the right file goes to the Trash.`);
+  }
+  const resolved = targets.map((t) => expandPath(t, { cwd: cwd ?? home, home }));
   for (const p of resolved) {
     const root = path.parse(p).root;
     if (p === root || p === home || path.dirname(p) === root) return refuse(`${p} is too broad to delete, even to the Trash.`);
@@ -92,11 +120,8 @@ function uniqueName(dir, base) {
 export function moveToTrash(target, { platform = process.platform, home = os.homedir(), trashDir, runner = execFileSync } = {}) {
   const st = fs.lstatSync(target); // throws ENOENT when missing
   if (platform === 'win32' && !trashDir) {
-    const lit = target.replace(/'/g, "''");
-    const call = st.isDirectory() && !st.isSymbolicLink()
-      ? `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('${lit}','OnlyErrorDialogs','SendToRecycleBin')`
-      : `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('${lit}','OnlyErrorDialogs','SendToRecycleBin')`;
-    runner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `Add-Type -AssemblyName Microsoft.VisualBasic; ${call}`], { stdio: 'pipe' });
+    const script = recycleBinScript([target], () => st.isDirectory() && !st.isSymbolicLink());
+    runner('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: 'pipe' });
     return { from: target, to: 'Recycle Bin' };
   }
   const dir = trashDir ?? (platform === 'darwin' ? path.join(home, '.Trash') : path.join(home, '.local', 'share', 'Trash', 'files'));
@@ -133,7 +158,6 @@ export function runTrashPlan(plan, opts = {}) {
 
 const shQuote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const asString = (s) => `"${String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
-const psString = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 /**
  * The command that moves `paths` to the Trash on `platform`, for a bot whose own shell would have
@@ -146,12 +170,7 @@ export function trashCommand(paths, { platform = process.platform, isDir = (p) =
     return `osascript -e ${shQuote(`tell application "Finder" to delete {${list}}`)}`;
   }
   if (platform === 'win32') {
-    const calls = paths.map((p) =>
-      isDir(p)
-        ? `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory(${psString(p)},'OnlyErrorDialogs','SendToRecycleBin')`
-        : `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile(${psString(p)},'OnlyErrorDialogs','SendToRecycleBin')`
-    );
-    return `Add-Type -AssemblyName Microsoft.VisualBasic; ${calls.join('; ')}`;
+    return recycleBinScript(paths, isDir);
   }
   return `gio trash ${paths.map(shQuote).join(' ')}`;
 }

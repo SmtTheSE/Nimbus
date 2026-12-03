@@ -3,7 +3,7 @@ export type DeletePlan =
   | { kind: 'none' }
   | { kind: 'trash'; paths: string[] }
   | { kind: 'refuse'; reason: string };
-export function planShellDelete(command: string, opts?: { platform?: NodeJS.Platform; cwd?: string; home?: string }): DeletePlan;
+export function planShellDelete(command: string, opts?: { platform?: NodeJS.Platform; cwd?: string | null; home?: string }): DeletePlan;
 export function moveToTrash(
   target: string,
   opts?: { platform?: NodeJS.Platform; home?: string; trashDir?: string; runner?: (...args: unknown[]) => unknown },

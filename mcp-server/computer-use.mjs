@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 export const TAKEOVER_FILE = 'takeover.json';
 export const DRIVING_FILE = 'driving.json';
@@ -76,6 +77,15 @@ export function markDriving(dataDir, { action, app = '' } = {}, now = Date.now()
   writeJson(path.join(dataDir, DRIVING_FILE), { at: now, action: String(action || ''), app: String(app || '') });
 }
 
+/** Forgets the driving mark, so the overlay goes away at once (used on take-over). */
+export function clearDriving(dataDir) {
+  try {
+    fs.rmSync(path.join(dataDir, DRIVING_FILE), { force: true });
+  } catch {
+    /* nothing to clear */
+  }
+}
+
 /** The last driving mark when it is still fresh, else null. */
 export function readDriving(dataDir, now = Date.now()) {
   const v = readJson(path.join(dataDir, DRIVING_FILE));
@@ -98,16 +108,39 @@ export function controlRefusal(dataDir, frontApp) {
   return null;
 }
 
+/** The app that would receive clicks and keys right now ('' when it cannot be told). Synchronous, for the approval hook. */
+export function frontAppNameSync(platform = process.platform, run = execFileSync) {
+  try {
+    if (platform === 'darwin') {
+      return String(run('osascript', ['-e', 'tell application "System Events" to get name of first application process whose frontmost is true'], { timeout: 3000, encoding: 'utf8' })).trim();
+    }
+    if (platform === 'win32') {
+      const ps = `Add-Type -Namespace Nimbus -Name Fg -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(System.IntPtr h, out int p);'; $p = 0; [Nimbus.Fg]::GetWindowThreadProcessId([Nimbus.Fg]::GetForegroundWindow(), [ref]$p) | Out-Null; (Get-Process -Id $p).ProcessName`;
+      return String(run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { timeout: 6000, encoding: 'utf8', windowsHide: true })).trim();
+    }
+  } catch {
+    /* unknown front app: the take-over check still applies */
+  }
+  return '';
+}
+
 const num = (v, name) => {
   const n = Number(v);
   if (!Number.isFinite(n) || Math.abs(n) > 100000) throw new Error(`${name} must be a number on the screen.`);
   return Math.round(n * 100) / 100;
 };
 
+/** Marks the error a pointer script throws when the window under the pointer belongs to a password app. */
+export const SENSITIVE_WINDOW = 'NIMBUS_SENSITIVE_WINDOW:';
+
 /**
  * JXA source for one pointer action on macOS (run with `osascript -l JavaScript`).
  * action: move | click | double_click | right_click | drag | scroll
- * space: 'screenshot' (pixels, divided by the display scale) or 'points'.
+ * space: 'screenshot' (pixels, divided by the primary display's scale, since os_screenshot captures
+ * the primary display) or 'points'.
+ * Before any event is posted, the script looks up the app that owns the window under each point
+ * it will touch and throws SENSITIVE_WINDOW + the app name if it is a password app: the click lands
+ * on whatever window is there, which need not be the front app.
  */
 export function macPointerScript({ action, x, y, toX, toY, dx = 0, dy = 0, space = 'screenshot' }) {
   const a = String(action);
@@ -119,8 +152,24 @@ export function macPointerScript({ action, x, y, toX, toY, dx = 0, dy = 0, space
   const DX = a === 'scroll' ? Math.trunc(num(dx, 'dx')) : 0;
   const DY = a === 'scroll' ? Math.trunc(num(dy, 'dy')) : 0;
   return `ObjC.import('CoreGraphics'); ObjC.import('AppKit');
-const scale = ${space === 'points' ? '1' : '$.NSScreen.mainScreen.backingScaleFactor || 1'};
+const scale = ${space === 'points' ? '1' : '$.NSScreen.screens.objectAtIndex(0).backingScaleFactor || 1'};
 const pt = (x, y) => $.CGPointMake(x / scale, y / scale);
+const SENSITIVE = ${JSON.stringify(SENSITIVE_APPS)};
+const isSensitive = (name) => {
+  const n = String(name || '').toLowerCase().replace(/\\.(app|exe)$/, '').trim();
+  return !!n && SENSITIVE.some((s) => n === s || n.startsWith(s + ' ') || n.endsWith(' ' + s));
+};
+const ownerAt = (p) => {
+  const info = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0)); // on screen, no desktop
+  for (let i = 0; i < info.count; i++) {
+    const w = info.objectAtIndex(i);
+    if (Number(ObjC.unwrap(w.objectForKey('kCGWindowLayer'))) !== 0) continue;
+    const b = ObjC.deepUnwrap(w.objectForKey('kCGWindowBounds'));
+    if (p.x >= b.X && p.x < b.X + b.Width && p.y >= b.Y && p.y < b.Y + b.Height) return String(ObjC.unwrap(w.objectForKey('kCGWindowOwnerName')) || '');
+  }
+  return '';
+};
+const guard = (p) => { const o = ownerAt(p); if (isSensitive(o)) throw new Error(${JSON.stringify(SENSITIVE_WINDOW)} + o); };
 const post = (type, p, button, clicks) => {
   const e = $.CGEventCreateMouseEvent(null, type, p, button);
   if (clicks) $.CGEventSetIntegerValueField(e, 1, clicks);
@@ -129,6 +178,8 @@ const post = (type, p, button, clicks) => {
 };
 const at = pt(${X}, ${Y});
 const action = ${JSON.stringify(a)};
+guard(at);
+if (action === 'drag') guard(pt(${TX}, ${TY}));
 post(5, at, 0, 0);
 if (action === 'click') { post(1, at, 0, 1); post(2, at, 0, 1); }
 if (action === 'double_click') { post(1, at, 0, 1); post(2, at, 0, 1); post(1, at, 0, 2); post(2, at, 0, 2); }
@@ -149,10 +200,17 @@ export function winPointerScript({ action, x, y, toX, toY, dx = 0, dy = 0 }) {
   if (!['move', 'click', 'double_click', 'right_click', 'drag', 'scroll'].includes(a)) throw new Error(`Unknown pointer action ${a}`);
   const X = Math.round(num(x, 'x'));
   const Y = Math.round(num(y, 'y'));
+  const sensitive = SENSITIVE_APPS.map((n) => `'${n.replace(/'/g, "''")}'`).join(',');
+  // POINT is passed by value as one 64-bit value (y in the high half), as WindowFromPoint expects on x64
+  const guard = (gx, gy) =>
+    `$h = [Nimbus.Mouse]::GetAncestor([Nimbus.Mouse]::WindowFromPoint([long](${gy}) * 4294967296 + ${gx}), 2); $p = 0; [Nimbus.Mouse]::GetWindowThreadProcessId($h, [ref]$p) | Out-Null; ` +
+    `$n = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName; if ($n) { $l = $n.ToLower(); foreach ($s in @(${sensitive})) { if ($l -eq $s -or $l.StartsWith("$s ") -or $l.EndsWith(" $s")) { throw "${SENSITIVE_WINDOW}$n" } } }`;
   const lines = [
-    `Add-Type -Namespace Nimbus -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, int data, System.UIntPtr extra);'`,
-    `[Nimbus.Mouse]::SetCursorPos(${X}, ${Y}) | Out-Null`,
+    `Add-Type -Namespace Nimbus -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, int data, System.UIntPtr extra); [DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(long p); [DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr h, uint f); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(System.IntPtr h, out int p);'`,
+    guard(X, Y),
   ];
+  if (a === 'drag') lines.push(guard(Math.round(num(toX, 'toX')), Math.round(num(toY, 'toY'))));
+  lines.push(`[Nimbus.Mouse]::SetCursorPos(${X}, ${Y}) | Out-Null`);
   const ev = (flag, data = 0) => `[Nimbus.Mouse]::mouse_event(${flag}, 0, 0, ${data}, [System.UIntPtr]::Zero)`;
   if (a === 'click') lines.push(ev('0x2'), ev('0x4'));
   if (a === 'double_click') lines.push(ev('0x2'), ev('0x4'), ev('0x2'), ev('0x4'));

@@ -110,6 +110,8 @@ export interface BotSession {
   pendingApproval?: Approval | null;
   /** The text the user wrote in "Edit draft": the next held action is checked against it. */
   expectedDraft?: string | null;
+  /** The approval pattern the edited draft belongs to: only a re-issue of that action is checked against it. */
+  expectedDraftPattern?: string | null;
   /** Device actions this bot's job covers; the approval hook asks before anything else. */
   scope?: string[] | null;
   pendingQuestion?: PendingQuestion | null;
@@ -581,6 +583,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         }
         const before = await readTranscript(session.conversationId);
         try {
+          if (!session.pendingApproval) {
+            // A new request: an edit the bot never re-issued belongs to the old one
+            session.expectedDraft = null;
+            session.expectedDraftPattern = null;
+          }
           if (session.pendingApproval) {
             // Antigravity is holding a step for the user's OK: answer it (a free-form reply means "no, do this instead")
             const d = approvalDecision ? { decision: approvalDecision, instruction: prompt } : decisionFromText(prompt);
@@ -868,11 +875,13 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       expiresAt: new Date(now + this.timings.approvalTtlMs).toISOString(),
       draft: draftOf(found.target),
     };
-    if (session.expectedDraft) {
+    if (session.expectedDraft && (!session.expectedDraftPattern || session.expectedDraftPattern === approval.pattern)) {
       // The user rewrote the last draft: say plainly whether this one carries their text
       approval.draftCheck = { expected: session.expectedDraft, matches: draftMatches(found.target, session.expectedDraft) };
-      session.expectedDraft = null;
     }
+    // One check per edit: an unrelated approval later is never compared with an old edit
+    session.expectedDraft = null;
+    session.expectedDraftPattern = null;
     session.pendingApproval = approval;
     this.log.info('approval requested', { threadKey, action: approval.action, pattern: approval.pattern });
     this.emit('approval', { threadKey, botName: session.botName, approval });
@@ -898,6 +907,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         decision = 'deny';
         instruction = '';
         session.expectedDraft = editedDraft;
+        session.expectedDraftPattern = a.pattern || null;
       }
     }
     const allow = decision === 'once' || decision === 'always';

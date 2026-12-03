@@ -1,10 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { AntigravityApproval } from '../types';
+import { EDITED_DRAFT_PREFIX } from '../../shared/approval-text.ts';
 
 type Decision = 'Allow once' | 'Always allow' | 'Deny';
-
-/** What the card sends when the user rewrote the draft (the backend parses this prefix). */
-export const EDITED_DRAFT_PREFIX = 'Edited draft:';
 
 interface Props {
   approval: AntigravityApproval;
