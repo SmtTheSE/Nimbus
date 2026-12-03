@@ -45,6 +45,15 @@ contextBridge.exposeInMainWorld('nimbus', {
   captureSkill: (threadId: string, hint?: string) => ipcRenderer.invoke('nimbus:skills:capture', { threadId, hint }),
   promoteSkill: (payload: Payload) => ipcRenderer.invoke('nimbus:skills:promote', payload),
 
+  // Initiative offers ("Want me to…?")
+  listOffers: () => ipcRenderer.invoke('nimbus:offers:list'),
+  acceptOffer: (id: string) => ipcRenderer.invoke('nimbus:offers:accept', id),
+  dismissOffer: (id: string) => ipcRenderer.invoke('nimbus:offers:dismiss', id),
+  getInitiative: () => ipcRenderer.invoke('nimbus:initiative:get'),
+  setInitiative: (patch: Payload) => ipcRenderer.invoke('nimbus:initiative:set', patch),
+  scanInitiativeNow: () => ipcRenderer.invoke('nimbus:initiative:scanNow'),
+  muteInitiative: (projectId: string, muted: boolean) => ipcRenderer.invoke('nimbus:initiative:mute', { projectId, muted }),
+
   // MCP Hub
   getMcpSnapshot: () => ipcRenderer.invoke('nimbus:mcp:snapshot'),
   addMcpServer: (config: Payload) => ipcRenderer.invoke('nimbus:mcp:add', config),

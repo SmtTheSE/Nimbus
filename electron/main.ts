@@ -27,6 +27,9 @@ import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { parseSchedule } from '../shared/schedule.ts';
+import { antigravityAsk } from '../backend/ask.ts';
+import { defaultMailSource } from '../backend/mail-source.ts';
+import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { backgroundRunnerStatus, setBackgroundRunner } from '../backend/background-runner.ts';
@@ -258,7 +261,16 @@ function toggleStudioWindow(): void {
 const store = new NimbusStore();
 const mcpHub = new McpHub(store);
 const orchestrator = new NimbusOrchestrator(store, mcpHub);
-const routines = new RoutineScheduler(store, orchestrator);
+const ask = antigravityAsk(orchestrator.agBot, () => store.getState().projects);
+const routines = new RoutineScheduler(store, orchestrator, {
+  mail: defaultMailSource(ask),
+  approvalGateOn: async () => (await approvalHookStatus()).installed,
+});
+const initiative = new Initiative({
+  store,
+  ask,
+  startRun: ({ prompt, projectId, threadId }) => orchestrator.runPrompt({ prompt, projectId, threadId, source: 'studio' }),
+});
 let runnerLock: Awaited<ReturnType<typeof takeOverLock>> | null = null;
 // Keep the Mac awake while a routine runs, so a scheduled job is not cut off halfway
 let routineBlocker: number | null = null;
@@ -557,6 +569,31 @@ function registerIpc(): void {
   });
 
   // Skills: workflows the bot learned, stored where Antigravity discovers skills
+  // Initiative: the daily "Want me to…?" offers. Nothing runs until the user accepts one.
+  ipcMain.handle('nimbus:offers:list', () => initiative.offers('open'));
+  ipcMain.handle('nimbus:offers:accept', async (_e: IpcMainInvokeEvent, id: string) => {
+    const res = await initiative.accept(String(id));
+    broadcast('nimbus:state:updated', store.getState());
+    return res;
+  });
+  ipcMain.handle('nimbus:offers:dismiss', (_e: IpcMainInvokeEvent, id: string) => {
+    const offer = initiative.dismiss(String(id));
+    broadcast('nimbus:state:updated', store.getState());
+    return offer;
+  });
+  ipcMain.handle('nimbus:initiative:get', () => ({ settings: initiative.settings(), state: store.getState().initiative ?? null }));
+  ipcMain.handle('nimbus:initiative:set', (_e: IpcMainInvokeEvent, patch: unknown) => initiative.setSettings(patch));
+  ipcMain.handle('nimbus:initiative:scanNow', () => initiative.scan());
+  ipcMain.handle('nimbus:initiative:mute', (_e: IpcMainInvokeEvent, { projectId, muted }: { projectId: string; muted: boolean }) => {
+    const project = store.updateProject(String(projectId), { initiativeMuted: Boolean(muted) });
+    broadcast('nimbus:state:updated', store.getState());
+    return project;
+  });
+  initiative.on('offers', (made: { title: string }[]) => {
+    broadcast('nimbus:state:updated', store.getState());
+    if (Notification.isSupported()) new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200) }).show();
+  });
+
   ipcMain.handle('nimbus:skills:list', () => orchestrator.agBot.skills.list());
   ipcMain.handle('nimbus:skills:save', (_e: IpcMainInvokeEvent, skill: any) => orchestrator.agBot.skills.save(skill));
   ipcMain.handle('nimbus:skills:remove', (_e: IpcMainInvokeEvent, name: string) => orchestrator.agBot.skills.remove(name));
@@ -888,11 +925,13 @@ app.whenReady().then(async () => {
   // Boot local HTTP+SSE Gateway & 24/7 Routine Scheduler
   gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
   routines.start();
+  initiative.start();
 
-  // After sleep: catch up on due routines and results that landed meanwhile
+  // After sleep: catch up on due routines, the daily scan and results that landed meanwhile
   powerMonitor.on('resume', () => {
     setTimeout(() => {
       routines._tick();
+      initiative.tick().catch(() => {});
       orchestrator.agBot.checkInbox().catch(() => {});
     }, 5000);
   });
@@ -923,6 +962,7 @@ app.on('before-quit', async () => {
   stopDrivingOverlay?.();
   globalShortcut.unregisterAll();
   routines.stop();
+  initiative.stop();
   orchestrator.agBot.stopAll();
   await orchestrator.agBot.flush().catch(() => {});
   await gateway.stop().catch(() => {});

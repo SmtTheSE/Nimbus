@@ -16,6 +16,10 @@ import { NimbusOrchestrator } from '../backend/orchestrator.ts';
 import { RoutineScheduler } from '../backend/routines.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { acquireLock } from '../backend/runner-lock.ts';
+import { antigravityAsk } from '../backend/ask.ts';
+import { defaultMailSource } from '../backend/mail-source.ts';
+import { Initiative } from '../backend/initiative.ts';
+import { approvalHookStatus } from '../backend/antigravity-bot/approval-hook-install.ts';
 
 const once = process.argv.includes('--once');
 const dataDir = getDataDir();
@@ -32,7 +36,17 @@ const store = new NimbusStore();
 await store.load();
 const mcpHub = new McpHub(store);
 const orchestrator = new NimbusOrchestrator(store, mcpHub);
-const routines = new RoutineScheduler(store, orchestrator);
+const ask = antigravityAsk(orchestrator.agBot, () => store.getState().projects);
+const routines = new RoutineScheduler(store, orchestrator, {
+  mail: defaultMailSource(ask),
+  approvalGateOn: async () => (await approvalHookStatus()).installed,
+});
+const initiative = new Initiative({
+  store,
+  ask,
+  startRun: ({ prompt, projectId, threadId }) => orchestrator.runPrompt({ prompt, projectId, threadId, source: 'studio' }),
+  log,
+});
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
 
 // No windows here: tell the user through macOS notifications (approvals, finished work)
@@ -49,6 +63,7 @@ async function shutdown(reason: string): Promise<void> {
   stopping = true;
   log(`stopping: ${reason}`);
   routines.stop();
+  initiative.stop();
   orchestrator.agBot.stopAll();
   await orchestrator.agBot.flush().catch(() => {});
   await gateway.stop().catch(() => {});
@@ -65,6 +80,7 @@ await mcpHub.connectAllEnabled().catch((err) => log(`MCP connect warning: ${err.
 if (once) {
   routines._recoverInterrupted();
   routines._tick();
+  await initiative.tick().catch((err: Error) => log(`initiative: ${err.message}`));
   await orchestrator.agBot.checkInbox().catch((err: Error) => log(`inbox: ${err.message}`));
   // let started routine runs finish
   while (routines._runningIds.size) await new Promise((r) => setTimeout(r, 1000));
@@ -73,6 +89,8 @@ if (once) {
   await gateway.start().catch((err) => log(`gateway warning: ${err.message}`));
   routines.start();
   routines._tick(); // catch up on anything due while nothing was running
+  initiative.start();
+  initiative.tick().catch((err: Error) => log(`initiative: ${err.message}`));
   orchestrator.agBot.startInbox();
   log(`running (pid ${process.pid}, data ${dataDir})`);
 }
