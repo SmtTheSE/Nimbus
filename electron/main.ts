@@ -1055,8 +1055,30 @@ function registerIpc(): void {
 
   // Main-process drag for the floating cloud: once the pointer moves past 3px, temporarily shrinks to a
   // compact 116x116 window around the cloud so it can glide smoothly to every pixel of every display
-  // (including the top half of macOS screens where AppKit blocks y < menuBarHeight), then expands back
-  // to 420x520 anchored at the mathematically safe corner on drop.
+  // (including the top half of macOS screens where AppKit blocks y < menuBarHeight), then waits for
+  // the renderer to commit the new corner anchor before expanding back to 420x520 (zero drop flash).
+  let pendingMascotExpand: {
+    x: number;
+    y: number;
+    timer: NodeJS.Timeout;
+  } | null = null;
+
+  const commitMascotExpand = (): boolean => {
+    if (!pendingMascotExpand) return false;
+    const { x, y, timer } = pendingMascotExpand;
+    clearTimeout(timer);
+    pendingMascotExpand = null;
+    if (!mascotWindow || mascotWindow.isDestroyed() || mascotDrag) return false;
+    placeMascotWindow(mascotWindow, x, y);
+    return true;
+  };
+
+  const cancelPendingMascotExpand = () => {
+    if (!pendingMascotExpand) return;
+    clearTimeout(pendingMascotExpand.timer);
+    pendingMascotExpand = null;
+  };
+
   const stopMascotDrag = (): MascotDragEndResult => {
     if (!mascotDrag) return { moved: false };
     clearInterval(mascotDrag.timer);
@@ -1089,6 +1111,21 @@ function registerIpc(): void {
       cloudY = wa.y + wa.height - MASCOT_CLOUD_PAD - MASCOT_CLOUD_SIZE;
     }
 
+    // Move compact window to the snapped cloud position immediately (zero resize)
+    const snappedCompact = clampCompactPos(cloudX - MASCOT_CLOUD_PAD, cloudY - MASCOT_CLOUD_PAD);
+    cloudX = snappedCompact.x + MASCOT_CLOUD_PAD;
+    cloudY = snappedCompact.y + MASCOT_CLOUD_PAD;
+    if (process.platform === 'darwin') {
+      mascotWindow.setPosition(snappedCompact.x, snappedCompact.y);
+    } else {
+      setMascotWinBounds(mascotWindow, {
+        x: snappedCompact.x,
+        y: snappedCompact.y,
+        width: MASCOT_COMPACT_SIZE.width,
+        height: MASCOT_COMPACT_SIZE.height,
+      });
+    }
+
     const rightOffsetX = MASCOT_WIN_SIZE.width - MASCOT_CLOUD_PAD - MASCOT_CLOUD_SIZE;
     const bottomOffsetY = MASCOT_WIN_SIZE.height - MASCOT_CLOUD_PAD - MASCOT_CLOUD_SIZE;
     const h: 'left' | 'right' = cloudX - wa.x < rightOffsetX ? 'left' : 'right';
@@ -1100,25 +1137,36 @@ function registerIpc(): void {
     const nextWinX = Math.round(cloudX - newCloudX);
     const nextWinY = Math.round(cloudY - newCloudY);
     mascotWindow.webContents.send('nimbus:mascot:anchor', { h, v });
-    placeMascotWindow(mascotWindow, nextWinX, nextWinY);
+
+    // Defer expanding back to 420x520 until renderer commits the new anchor (with a 120ms safety fallback)
+    cancelPendingMascotExpand();
+    pendingMascotExpand = {
+      x: nextWinX,
+      y: nextWinY,
+      timer: setTimeout(() => { commitMascotExpand(); }, 120),
+    };
     return { moved, anchor: { h, v } };
   };
 
   ipcMain.on('nimbus:mascot:dragStart', (e: IpcMainEvent) => {
     stopMascotDrag();
+    cancelPendingMascotExpand();
     if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents) return;
     mascotWindow.setIgnoreMouseEvents(false);
     const startCursor = screen.getCursorScreenPoint();
     const startWin = mascotWindow.getPosition() as [number, number];
+    const startBounds = mascotWindow.getBounds();
+    const alreadyCompact =
+      startBounds.width === MASCOT_COMPACT_SIZE.width && startBounds.height === MASCOT_COMPACT_SIZE.height;
     const startCloudScreen = {
-      x: startWin[0] + mascotCloudRect.x,
-      y: startWin[1] + mascotCloudRect.y,
+      x: startWin[0] + (alreadyCompact ? MASCOT_CLOUD_PAD : mascotCloudRect.x),
+      y: startWin[1] + (alreadyCompact ? MASCOT_CLOUD_PAD : mascotCloudRect.y),
     };
     const drag: MascotDragState = {
       startCursor,
       startCloudScreen,
       moved: false,
-      compact: false,
+      compact: alreadyCompact,
       startedAt: Date.now(),
       timer: setInterval(() => {
         if (!mascotWindow || mascotWindow.isDestroyed() || Date.now() - drag.startedAt > 30_000) {
@@ -1147,21 +1195,26 @@ function registerIpc(): void {
         }
         const [cx, cy] = mascotWindow.getPosition();
         if (cx === target.x && cy === target.y) return;
-        setMascotWinBounds(mascotWindow, {
-          x: target.x,
-          y: target.y,
-          width: MASCOT_COMPACT_SIZE.width,
-          height: MASCOT_COMPACT_SIZE.height,
-        });
-      }, 16),
+        if (process.platform === 'darwin') {
+          mascotWindow.setPosition(target.x, target.y);
+        } else {
+          setMascotWinBounds(mascotWindow, {
+            x: target.x,
+            y: target.y,
+            width: MASCOT_COMPACT_SIZE.width,
+            height: MASCOT_COMPACT_SIZE.height,
+          });
+        }
+      }, 8),
     };
     mascotDrag = drag;
   });
   ipcMain.handle('nimbus:mascot:dragEnd', () => stopMascotDrag());
+  ipcMain.handle('nimbus:mascot:commitExpand', () => commitMascotExpand());
 
   // The renderer reports where the cloud sits inside its window, so the on-screen clamp protects the cloud itself.
   ipcMain.on('nimbus:mascot:cloudRect', (e: IpcMainEvent, rect: { x?: unknown; y?: unknown; width?: unknown; height?: unknown } | undefined) => {
-    if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents || mascotDrag) return;
+    if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents || mascotDrag || pendingMascotExpand) return;
     const n = (v: unknown) => Number(v);
     const w = n(rect?.width), h = n(rect?.height), x = n(rect?.x), y = n(rect?.y);
     if (![w, h, x, y].every(Number.isFinite) || w < 8 || h < 8) return;
@@ -1178,7 +1231,7 @@ function registerIpc(): void {
   // Monitor unplugged, added, or rescaled: bring the cloud back onto a visible work area.
   for (const ev of ['display-removed', 'display-added', 'display-metrics-changed'] as const) {
     screen.on(ev as 'display-added', () => setTimeout(() => {
-      if (!mascotDrag) reclampMascotWindow();
+      if (!mascotDrag && !pendingMascotExpand) reclampMascotWindow();
     }, 100));
   }
 

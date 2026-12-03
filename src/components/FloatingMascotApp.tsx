@@ -599,7 +599,6 @@ export const FloatingMascotApp: React.FC = () => {
       rafId: null,
     };
     cloudMotionRef.current?.style.setProperty('--cloud-tilt', '0deg');
-    setIsDragging(true);
     setHoverTagVisible(false);
     if (hoverTagTimerRef.current) {
       window.clearTimeout(hoverTagTimerRef.current);
@@ -617,6 +616,7 @@ export const FloatingMascotApp: React.FC = () => {
     d.latestY = e.screenY;
     if (!d.moved && Math.hypot(e.screenX - d.startX, e.screenY - d.startY) > 3) {
       d.moved = true;
+      setIsDragging(true);
     }
   };
 
@@ -628,7 +628,7 @@ export const FloatingMascotApp: React.FC = () => {
     let mainAnchored = false;
     if (nativeDrag) {
       d.active = false;
-      ignoreLeaveUntilRef.current = Date.now() + 150;
+      ignoreLeaveUntilRef.current = Date.now() + 180;
       const res = await window.nimbus?.mascotDragEnd?.().catch(() => false);
       const movedByMain = typeof res === 'boolean' ? res : Boolean(res?.moved);
       wasMoved = wasMoved || movedByMain;
@@ -637,6 +637,12 @@ export const FloatingMascotApp: React.FC = () => {
         anchorRef.current = res.anchor;
         setAnchor(res.anchor);
         saveAnchor(res.anchor);
+        // Wait for React to commit the new corner anchor inside the compact 116x116 window
+        // before telling main to expand back to 420x520 — eliminates the drop teleport flash!
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        );
+        await window.nimbus?.mascotCommitExpand?.().catch(() => false);
         recalcPlacement(res.anchor);
       }
     } else if (wasMoved) {

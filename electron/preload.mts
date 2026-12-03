@@ -107,6 +107,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   mascotDragStart: () => ipcRenderer.send('nimbus:mascot:dragStart'),
   mascotDragEnd: (): Promise<{ moved: boolean; anchor?: { h: 'left' | 'right'; v: 'top' | 'bottom' } }> =>
     ipcRenderer.invoke('nimbus:mascot:dragEnd'),
+  mascotCommitExpand: (): Promise<boolean> => ipcRenderer.invoke('nimbus:mascot:commitExpand'),
   onMascotAnchor: (cb: (anchor: { h: 'left' | 'right'; v: 'top' | 'bottom' }) => void) =>
     subscribe('nimbus:mascot:anchor', cb as (payload: Payload) => void),
   setMascotCloudRect: (rect: { x: number; y: number; width: number; height: number }) =>

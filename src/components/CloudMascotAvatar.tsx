@@ -127,7 +127,8 @@ export const CloudMascotAvatar: React.FC<Props> = ({
   const eyeY = isThinking ? -2.2 : effectiveMood === 'listening' ? -1.1 : interactive ? gaze.y : 0;
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!interactive || !svgRef.current) return;
+    // Skip eye-tracking re-renders while a mouse button is held down (dragging) so drag stays 120fps smooth.
+    if (!interactive || e.buttons !== 0 || !svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;

@@ -196,20 +196,21 @@ export const StudioApp: React.FC = () => {
   });
   const [railDrag, setRailDrag] = useState<{
     botId: string;
-    x: number;
-    y: number;
-    tilt: number;
     targetIndex: number;
   } | null>(null);
+  const railGhostRef = useRef<HTMLDivElement>(null);
   const railDragRef = useRef<{
     active: boolean;
     moved: boolean;
     botId: string;
     startX: number;
     startY: number;
-    lastX: number;
+    latestX: number;
+    latestY: number;
+    prevFrameX: number;
     tilt: number;
     targetIndex: number;
+    rafId: number | null;
   } | null>(null);
   const suppressBotClickUntilRef = useRef(0);
   const botSlotRefs = useRef(new Map<string, HTMLDivElement>());
@@ -629,18 +630,32 @@ export const StudioApp: React.FC = () => {
   orderedProjectsRef.current = state ? computeOrderedProjects(state.projects, botOrder) : [];
 
   useEffect(() => {
+    const updateGhost = () => {
+      const s = railDragRef.current;
+      if (!s || !s.active) return;
+      if (s.moved && railGhostRef.current) {
+        const vx = s.latestX - s.prevFrameX;
+        s.prevFrameX = s.latestX;
+        s.tilt = s.tilt * 0.65 + Math.max(-12, Math.min(12, vx * 0.55)) * 0.35;
+        railGhostRef.current.style.transform = `translate3d(${s.latestX.toFixed(1)}px, ${s.latestY.toFixed(1)}px, 0) translate(-50%, -50%) scale(1.08) rotate(${s.tilt.toFixed(2)}deg)`;
+      }
+      s.rafId = requestAnimationFrame(updateGhost);
+    };
+
     const onMove = (e: PointerEvent) => {
       const s = railDragRef.current;
       if (!s || !s.active) return;
+      s.latestX = e.clientX;
+      s.latestY = e.clientY;
       const dx = e.clientX - s.startX;
       const dy = e.clientY - s.startY;
-      if (!s.moved) {
+      const justStarted = !s.moved;
+      if (justStarted) {
         if (Math.hypot(dx, dy) <= 6) return;
         s.moved = true;
+        s.prevFrameX = e.clientX;
+        if (s.rafId === null) s.rafId = requestAnimationFrame(updateGhost);
       }
-      const vx = e.clientX - s.lastX;
-      s.lastX = e.clientX;
-      s.tilt = s.tilt * 0.6 + Math.max(-14, Math.min(14, vx * 0.85)) * 0.4;
 
       const list = orderedProjectsRef.current;
       let targetIndex = list.length - 1;
@@ -653,19 +668,16 @@ export const StudioApp: React.FC = () => {
           break;
         }
       }
-      s.targetIndex = targetIndex;
-      setRailDrag({
-        botId: s.botId,
-        x: e.clientX,
-        y: e.clientY,
-        tilt: Number(s.tilt.toFixed(2)),
-        targetIndex,
-      });
+      if (justStarted || targetIndex !== s.targetIndex) {
+        s.targetIndex = targetIndex;
+        setRailDrag({ botId: s.botId, targetIndex });
+      }
     };
 
     const onUp = () => {
       const s = railDragRef.current;
       if (!s || !s.active) return;
+      if (s.rafId !== null) cancelAnimationFrame(s.rafId);
       railDragRef.current = null;
       setRailDrag(null);
       if (!s.moved) return;
@@ -691,6 +703,7 @@ export const StudioApp: React.FC = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (railDragRef.current?.rafId) cancelAnimationFrame(railDragRef.current.rafId);
     };
   }, []);
 
@@ -862,9 +875,12 @@ export const StudioApp: React.FC = () => {
                       botId: bot.id,
                       startX: e.clientX,
                       startY: e.clientY,
-                      lastX: e.clientX,
+                      latestX: e.clientX,
+                      latestY: e.clientY,
+                      prevFrameX: e.clientX,
                       tilt: 0,
                       targetIndex: botIdx,
+                      rafId: null,
                     };
                   }}
                   onClick={() => {
@@ -1673,15 +1689,19 @@ export const StudioApp: React.FC = () => {
         const draggedBot = orderedProjectsRef.current.find((p) => p.id === railDrag.botId);
         if (!draggedBot) return null;
         const st = botStatus(draggedBot.id, state.threads, runningThreads);
+        const initX = railDragRef.current?.latestX ?? 0;
+        const initY = railDragRef.current?.latestY ?? 0;
         return (
           <div
+            ref={railGhostRef}
             aria-hidden
             style={{
               position: 'fixed',
-              left: railDrag.x,
-              top: railDrag.y,
-              transform: `translate(-50%, -50%) scale(1.1) rotate(${railDrag.tilt}deg)`,
+              left: 0,
+              top: 0,
+              transform: `translate3d(${initX}px, ${initY}px, 0) translate(-50%, -50%) scale(1.08)`,
               pointerEvents: 'none',
+              willChange: 'transform',
               zIndex: 9999,
             }}
             className="flex items-center gap-2 rounded-2xl border border-hairline bg-canvas/95 p-1.5 pr-3 shadow-2xl backdrop-blur-xl"

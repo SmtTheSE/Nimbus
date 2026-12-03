@@ -90,18 +90,19 @@ export const InstallWizardModal: React.FC<Props> = ({
   const [triedDragMascot, setTriedDragMascot] = useState(false);
   const [mascotDragging, setMascotDragging] = useState(false);
 
-  // Pointer-based drag state for Step 1 (drag a bot into the team dock) & Step 2 (drag a prompt onto Nimbus)
+  // Pointer-based drag state for Step 1 (drag a bot into the team dock) & Step 2 (drag a prompt onto Nimbus).
+  // Live x/y/tilt are written directly to dragGhostRef in rAF — zero React re-renders per mousemove.
   const [dragCard, setDragCard] = useState<{
     kind: 'bot' | 'prompt';
     id: string;
     label: string;
     accent?: string;
-    x: number;
-    y: number;
-    tilt: number;
     overTarget: boolean;
   } | null>(null);
+  const dragGhostRef = useRef<HTMLDivElement>(null);
   const suppressClickUntilRef = useRef(0);
+  const pickTemplateRef = useRef<(id: string) => Promise<void>>(async () => {});
+  const runStarterRef = useRef<(prompt: string) => Promise<void>>(async () => {});
   const dragSessionRef = useRef<{
     active: boolean;
     moved: boolean;
@@ -112,8 +113,12 @@ export const InstallWizardModal: React.FC<Props> = ({
     accent?: string;
     startX: number;
     startY: number;
-    lastX: number;
+    latestX: number;
+    latestY: number;
+    prevFrameX: number;
     tilt: number;
+    overTarget: boolean;
+    rafId: number | null;
   } | null>(null);
 
   const isMac = platform === 'darwin';
@@ -126,13 +131,14 @@ export const InstallWizardModal: React.FC<Props> = ({
       setStep(0);
       setTriedDragMascot(false);
       setDragCard(null);
+      if (dragSessionRef.current?.rafId) cancelAnimationFrame(dragSessionRef.current.rafId);
       dragSessionRef.current = null;
       el.showModal();
     }
     if (!open && el.open) el.close();
   }, [open]);
 
-  // Global pointer tracking for dragging onboarding bot cards / starter prompt cards smoothly
+  // Global pointer tracking for dragging onboarding bot cards / starter prompt cards at 120fps
   useEffect(() => {
     const isOverEl = (el: HTMLElement | null, x: number, y: number): boolean => {
       if (!el) return false;
@@ -140,45 +146,61 @@ export const InstallWizardModal: React.FC<Props> = ({
       return x >= r.left - 12 && x <= r.right + 12 && y >= r.top - 12 && y <= r.bottom + 12;
     };
 
+    const updateGhost = () => {
+      const s = dragSessionRef.current;
+      if (!s || !s.active) return;
+      if (s.moved && dragGhostRef.current) {
+        const vx = s.latestX - s.prevFrameX;
+        s.prevFrameX = s.latestX;
+        s.tilt = s.tilt * 0.65 + Math.max(-12, Math.min(12, vx * 0.55)) * 0.35;
+        const scale = s.overTarget ? 1.06 : 1.02;
+        dragGhostRef.current.style.transform = `translate3d(${s.latestX.toFixed(1)}px, ${s.latestY.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale}) rotate(${s.tilt.toFixed(2)}deg)`;
+      }
+      s.rafId = requestAnimationFrame(updateGhost);
+    };
+
     const onMove = (e: PointerEvent) => {
       const s = dragSessionRef.current;
       if (!s || !s.active) return;
+      s.latestX = e.clientX;
+      s.latestY = e.clientY;
       const dx = e.clientX - s.startX;
       const dy = e.clientY - s.startY;
-      if (!s.moved) {
+      const justStarted = !s.moved;
+      if (justStarted) {
         if (Math.hypot(dx, dy) <= 6) return;
         s.moved = true;
+        s.prevFrameX = e.clientX;
+        if (s.rafId === null) s.rafId = requestAnimationFrame(updateGhost);
       }
-      const vx = e.clientX - s.lastX;
-      s.lastX = e.clientX;
-      s.tilt = s.tilt * 0.6 + Math.max(-12, Math.min(12, vx * 0.7)) * 0.4;
       const targetEl = s.kind === 'bot' ? teamDockRef.current : promptDockRef.current;
       const overTarget = isOverEl(targetEl, e.clientX, e.clientY);
-      setDragCard({
-        kind: s.kind,
-        id: s.id,
-        label: s.label,
-        accent: s.accent,
-        x: e.clientX,
-        y: e.clientY,
-        tilt: Number(s.tilt.toFixed(2)),
-        overTarget,
-      });
+      if (justStarted || overTarget !== s.overTarget) {
+        s.overTarget = overTarget;
+        setDragCard({
+          kind: s.kind,
+          id: s.id,
+          label: s.label,
+          accent: s.accent,
+          overTarget,
+        });
+      }
     };
 
     const onUp = (e: PointerEvent) => {
       const s = dragSessionRef.current;
       if (!s || !s.active) return;
+      if (s.rafId !== null) cancelAnimationFrame(s.rafId);
       dragSessionRef.current = null;
       setDragCard(null);
       if (!s.moved) return;
-      suppressClickUntilRef.current = Date.now() + 200;
+      suppressClickUntilRef.current = Date.now() + 220;
       const targetEl = s.kind === 'bot' ? teamDockRef.current : promptDockRef.current;
       if (isOverEl(targetEl, e.clientX, e.clientY)) {
         if (s.kind === 'bot') {
-          void handlePickTemplate(s.id);
+          void pickTemplateRef.current(s.id);
         } else if (s.prompt) {
-          void handleRunStarter(s.prompt);
+          void runStarterRef.current(s.prompt);
         }
       }
     };
@@ -190,22 +212,28 @@ export const InstallWizardModal: React.FC<Props> = ({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
+      if (dragSessionRef.current?.rafId) cancelAnimationFrame(dragSessionRef.current.rafId);
     };
-  });
+  }, []);
 
   const startCardDrag = (
     e: React.PointerEvent,
     payload: { kind: 'bot' | 'prompt'; id: string; label: string; prompt?: string; accent?: string }
   ) => {
     if (e.button !== 0 || addingBotId !== null) return;
+    if (dragSessionRef.current?.rafId) cancelAnimationFrame(dragSessionRef.current.rafId);
     dragSessionRef.current = {
       active: true,
       moved: false,
       ...payload,
       startX: e.clientX,
       startY: e.clientY,
-      lastX: e.clientX,
+      latestX: e.clientX,
+      latestY: e.clientY,
+      prevFrameX: e.clientX,
       tilt: 0,
+      overTarget: false,
+      rafId: null,
     };
   };
 
@@ -266,6 +294,8 @@ export const InstallWizardModal: React.FC<Props> = ({
     onClose();
     onTryPrompt?.(prompt);
   };
+  pickTemplateRef.current = handlePickTemplate;
+  runStarterRef.current = handleRunStarter;
 
   const checklist = [
     { label: 'Connect Antigravity', done: agReady },
@@ -636,13 +666,15 @@ export const InstallWizardModal: React.FC<Props> = ({
         {/* Floating lifted drag ghost while dragging a bot or prompt card */}
         {dragCard && (
           <div
+            ref={dragGhostRef}
             aria-hidden
             style={{
               position: 'fixed',
-              left: dragCard.x,
-              top: dragCard.y,
-              transform: `translate(-50%, -50%) scale(${dragCard.overTarget ? 1.06 : 1.02}) rotate(${dragCard.tilt}deg)`,
+              left: 0,
+              top: 0,
+              transform: `translate3d(${dragSessionRef.current?.latestX ?? 0}px, ${dragSessionRef.current?.latestY ?? 0}px, 0) translate(-50%, -50%) scale(${dragCard.overTarget ? 1.06 : 1.02})`,
               pointerEvents: 'none',
+              willChange: 'transform',
               zIndex: 9999,
             }}
             className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-xs font-semibold shadow-2xl backdrop-blur-xl transition-colors ${
