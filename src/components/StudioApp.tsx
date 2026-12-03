@@ -1002,16 +1002,24 @@ export const StudioApp: React.FC = () => {
                       </div>
                       <div className="flex items-center gap-2 pl-1">
                         {msg.orchestration?.antigravity && (
-                          <div className="text-[11px] text-fg-faint">
+                          <div
+                            className={`text-[11px] text-fg-faint transition-opacity ${
+                              msg.orchestration.antigravity.pending ||
+                              msg.orchestration.antigravity.question ||
+                              msg.orchestration.antigravity.approval
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover/msg:opacity-100'
+                            }`}
+                          >
                             {msg.proactive ? 'Follow-up · ' : ''}
-                            Antigravity{msg.orchestration.antigravity.model ? ` · ${modelLabel(msg.orchestration.antigravity.model)}` : ''}
-                            {msg.orchestration.antigravity.routing ? ` (${msg.orchestration.antigravity.routing.reason})` : ''} ·{' '}
+                            {msg.orchestration.antigravity.model ? modelLabel(msg.orchestration.antigravity.model) : 'Auto'}
+                            {' · '}
                             {(
                               msg.orchestration.antigravity.tokens.input + msg.orchestration.antigravity.tokens.output
                             ).toLocaleString()}{' '}
-                            plan tokens
-                            {msg.orchestration.antigravity.pending ? ' · still working in the background' : ''}
-                            {msg.orchestration.antigravity.question ? ' · needs your decision' : ''}
+                            tokens
+                            {msg.orchestration.antigravity.pending ? ' · finishing in the background' : ''}
+                            {msg.orchestration.antigravity.question ? ' · waiting for your reply' : ''}
                             {msg.orchestration.antigravity.approval ? ' · waiting for your OK' : ''}
                           </div>
                         )}
@@ -1192,8 +1200,6 @@ export const StudioApp: React.FC = () => {
               dragging={isDraggingFile}
               onSend={() => void sendPrompt()}
               onStop={() => { window.nimbus?.cancelRun().catch(() => showToast('Could not stop the reply. Try again.')); }}
-              voice={!!state.settings.mascotVoice}
-              onToggleVoice={() => { window.nimbus?.updateSettings({ mascotVoice: !state.settings.mascotVoice }).catch(() => showToast('Could not change voice replies.')); }}
               model={state.settings.model}
               models={state.settings.provider === 'antigravity-pro' ? [
                 { id: 'auto', label: 'Auto · task routing' },

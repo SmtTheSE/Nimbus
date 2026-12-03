@@ -403,6 +403,7 @@ export class NimbusStore {
         settings: {
           ...defaults.settings,
           ...(parsed.settings || {}),
+          mascotVoice: false,
           apiKeys: {
             ...defaults.settings.apiKeys,
             ...(parsed.settings?.apiKeys || {}),

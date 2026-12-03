@@ -702,6 +702,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         if (!createdId) throw new BotError('model', 'Antigravity did not start a conversation. Try again in a moment.');
 
         conversationId = createdId;
+        // Archive Nimbus's backing conversation immediately so it runs silently behind Nimbus without cluttering or alerting in Antigravity
+        await client.updateConversation(conversationId, { archived: true }).catch(() => {});
         session = {
           conversationId,
           model: modelTier,

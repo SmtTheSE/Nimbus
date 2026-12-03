@@ -624,18 +624,11 @@ export class NimbusOrchestrator extends EventEmitter {
       const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Done!';
       this.setMascotState({
         mood: trace.qc.status === 'warn' ? 'speaking' : 'success',
-        statusText: `QC ${trace.qc.score}% • Done`,
+        statusText: 'All set',
         activeAgent: AGENT_ROSTER[4],
         activeTool: null,
         lastReplyPreview: shortPreview.slice(0, 140),
       });
-
-      // Optional Cloud Mascot voice readout
-      if (settings.mascotVoice && shortPreview) {
-        this.mcpHub
-          .callTool('nimbus-os-control', 'os_speak', { text: shortPreview.slice(0, 180) }, { skipApproval: true })
-          .catch(() => {});
-      }
 
       setTimeout(() => {
         if (!this.activeRun) {

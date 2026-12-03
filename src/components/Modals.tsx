@@ -299,15 +299,7 @@ export const SettingsModal: React.FC<{
             </div>
 
             <div className="space-y-2 border-t border-hairline pt-2.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-fg">Cloud Mascot Voice Readout</label>
-                <input
-                  type="checkbox"
-                  checked={mascotVoice}
-                  onChange={(e) => setMascotVoice(e.target.checked)}
-                  className="accent-accent w-4 h-4 cursor-pointer"
-                />
-              </div>
+              <label className="block text-xs font-medium text-fg">Persona</label>
               <input
                 value={mascotPersona}
                 onChange={(e) => setMascotPersona(e.target.value)}

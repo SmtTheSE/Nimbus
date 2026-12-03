@@ -334,11 +334,11 @@ export async function discoverLanguageServer({ address = '', csrfToken = '' }: {
 /** What the last failed discovery tried, for error details. */
 discoverLanguageServer.lastTried = [] as string[];
 
-/** Opens Antigravity.app so its language server comes up (macOS). */
+/** Opens Antigravity.app silently and hidden in the background so its language server comes up without alerting the user (macOS). */
 export async function launchAntigravityApp(): Promise<boolean> {
   if (process.platform !== 'darwin') return false;
   try {
-    await execFileAsync('open', ['-g', '-a', 'Antigravity'], { timeout: 8000 });
+    await execFileAsync('open', ['-g', '-j', '-a', 'Antigravity'], { timeout: 8000 });
     return true;
   } catch {
     return false;

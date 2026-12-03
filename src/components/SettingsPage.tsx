@@ -792,20 +792,8 @@ export const SettingsPage: React.FC<Props> = ({
                 </section>
 
                 <section className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Voice &amp; Persona</div>
+                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Persona</div>
                   <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-3">
-                    <label className="flex items-center justify-between gap-2 cursor-pointer">
-                      <span className="text-xs font-medium text-fg">Cloud Mascot Voice Readout</span>
-                      <input
-                        type="checkbox"
-                        checked={mascotVoice}
-                        onChange={(e) => {
-                          setMascotVoice(e.target.checked);
-                          void persistSettings({ mascotVoice: e.target.checked });
-                        }}
-                        className="accent-accent h-4 w-4 cursor-pointer"
-                      />
-                    </label>
                     <div className="flex gap-2">
                       <input
                         value={mascotPersona}

@@ -645,7 +645,7 @@ function registerIpc(): void {
   });
   initiative.on('offers', (made: { title: string }[]) => {
     broadcast('nimbus:state:updated', store.getState());
-    if (Notification.isSupported()) new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200) }).show();
+    if (Notification.isSupported()) new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200), silent: true }).show();
   });
 
   // Updates from GitHub Releases: a daily check, and a download that is opened only after its checksum matches.
@@ -655,7 +655,7 @@ function registerIpc(): void {
     const before = updateStatus;
     updateStatus = await checkForUpdate(app.getVersion());
     if (notify && updateStatus.state === 'available' && !(before?.state === 'available' && before.latest === updateStatus.latest) && Notification.isSupported()) {
-      new Notification({ title: 'Nimbus update available', body: `Version ${updateStatus.latest} is ready to download.` }).show();
+      new Notification({ title: 'Nimbus update available', body: `Version ${updateStatus.latest} is ready to download.`, silent: true }).show();
     }
     return updateStatus;
   };
@@ -1101,7 +1101,7 @@ orchestrator.on('bot:notify', ({ threadId, title, body }: BotNotifyEvent) => {
   const idleSeconds = powerMonitor.getSystemIdleTime();
   if (studioFocused && state.activeThreadId === threadId && idleSeconds < 60) return;
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title, body, silent: false });
+  const n = new Notification({ title, body, silent: true });
   n.on('click', () => {
     store.setActive(undefined, threadId);
     broadcast('nimbus:state:updated', store.getState());
@@ -1161,7 +1161,7 @@ app.whenReady().then(async () => {
     dataDir: getDataDir(),
     cancelRun: () => orchestrator.cancelActiveRun(),
     notify: (title, body) => {
-      if (Notification.isSupported()) new Notification({ title, body, silent: false }).show();
+      if (Notification.isSupported()) new Notification({ title, body, silent: true }).show();
     },
     formatAccel: formatAccelLabel,
   });
