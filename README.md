@@ -62,6 +62,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Bots you can see: each bot wears the mascot in its own colour, with a status (working / idle / waiting for you) built from its threads, in the Studio rail and a bot switcher on the floating bot; clicking a waiting bot opens the thread that needs you |
 | Done | Bot library: Inbox, Research, Meetings, Desktop, Docs and Files, each with role instructions, a scope (what its job covers; the hook asks before anything else), the integrations it needs, and routines that start switched off; an eval runs every template's first-run calls through the real hook verdict |
 | Done | Edit draft on approval cards: the original is denied and never runs, the bot re-issues the action with your text, and the new card says whether it carries your edit |
+| Done | Safe deletes: a bot's `rm`, `rmdir`, `unlink` or PowerShell `Remove-Item` / `del` run through `os_shell_exec` moves files to the Trash (macOS Trash, Windows Recycle Bin) and says so; `shred`, `srm`, `find -delete`, patterns, chained commands and over-broad targets like `~` are refused with a reason |
 
 **Landing page promises vs. today**
 
@@ -78,7 +79,7 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 | Approval card with "Send" and "Edit draft" | Done | |
 | Bot status at a glance: working, idle, waiting for you | Done | |
 | Clicks, types and exports in apps with no API, with "you can take over" | Partial: AppleScript, typing and screenshots; no pointer clicks, no visible take-over state | 2 |
-| Nothing deleted for good without asking: old files go to the Trash | Partial: deletes are gated by permissions, but nothing routes them to the Trash | 2 |
+| Nothing deleted for good without asking: old files go to the Trash | Done for `os_shell_exec`; deletes run by Antigravity's own shell tool are still only gated by the hook | 2 |
 | Writes are checked: files, events and messages really exist afterwards | Missing (prompt-only today) | 2 |
 | Routines every morning, every Friday, or when a file shows up | Partial: interval and daily only; no weekly / weekday schedule, no folder or mail triggers | 3 |
 | Spots work before you ask (due dates, unanswered threads, renewals) and offers to handle it | Missing: routines run only what you scheduled | 3 |
@@ -93,7 +94,6 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 | Phase | Work | Done when |
 | --- | --- | --- |
 | 2. Computer use | On-demand helper for pointer clicks, scrolling and screenshot-grounded actions; a visible "bot is driving" overlay with one-key take-over that pauses the bot; password managers and other sensitive apps blocked | The Numbers to PDF example from the landing page works on a clean machine; pressing the take-over key stops the next action |
-| 2. Safe deletes | File deletions from bots go to the Trash (macOS Finder / Windows Recycle Bin); permanent deletion needs an explicit approval | `rm` and `os_fs_*` deletes are rewritten or refused, with tests on both platforms |
 | 2. Verified writes | After a write, check in code that the file, event or message exists and matches, and report a mismatch instead of success | Each write tool has a verifier, and replies that claim a write without a passing check are flagged |
 | 3. Better schedules | Weekly and weekday schedules; triggers when a file lands in a watched folder or a matching email arrives | "Every Friday 5 PM" and "when a PDF lands in Downloads" routines run in the scheduler tests |
 | 3. Initiative | A quiet daily scan of mail, calendar and files for due dates, unanswered threads and renewals; each finding becomes an offer card ("Want me to…?") and nothing runs without a yes | Offers are deduplicated, rate-limited, can be muted per bot, and stay silent when there is nothing new |
