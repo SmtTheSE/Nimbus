@@ -3,6 +3,17 @@ import { EVERY_DAY, MANUAL, WEEKDAYS, parseClock, type Schedule, type Weekday } 
 
 type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'folder';
 
+const MODES: { value: Mode; label: string; title: string }[] = [
+  { value: 'daily', label: 'Daily', title: 'Daily at a set time' },
+  { value: 'weekdays', label: 'Weekdays', title: 'Monday to Friday at a set time' },
+  { value: 'weekly', label: 'A day', title: 'Once a week on a chosen day' },
+  { value: 'folder', label: 'Folder', title: 'When a file lands in a folder' },
+  { value: 'every15', label: '15m', title: 'Every 15 minutes' },
+  { value: 'every30', label: '30m', title: 'Every 30 minutes' },
+  { value: 'every60', label: '1h', title: 'Every hour' },
+  { value: 'manual', label: 'Manual', title: 'Manual only' },
+];
+
 const DAYS: { value: Weekday; label: string }[] = [
   { value: 1, label: 'Mon' },
   { value: 2, label: 'Tue' },
@@ -47,7 +58,8 @@ function toSchedule(d: Draft): Schedule | null {
   }
 }
 
-const field = 'rounded-lg border border-hairline bg-raised px-1.5 py-1 text-[11px] text-fg-muted';
+const inputCls =
+  'rounded-full border border-hairline bg-input px-3 py-1.5 text-xs text-fg placeholder:text-fg-faint transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint disabled:opacity-45 disabled:cursor-not-allowed';
 
 /** Picks when a routine runs. Reports null while the choice is incomplete. */
 export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMode?: Mode; onChange: (s: Schedule | null) => void }) {
@@ -57,32 +69,97 @@ export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMod
   const timed = d.mode === 'daily' || d.mode === 'weekdays' || d.mode === 'weekly';
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <select value={d.mode} onChange={(e) => set({ mode: e.target.value as Mode })} className={field}>
-        <option value="manual">Manual only</option>
-        <option value="every15">Every 15m</option>
-        <option value="every30">Every 30m</option>
-        <option value="every60">Every hour</option>
-        <option value="daily">Daily at…</option>
-        <option value="weekdays">Weekdays at…</option>
-        <option value="weekly">Every week on…</option>
-        <option value="folder">When a file lands in…</option>
-      </select>
+    <div className="w-full space-y-2">
+      {/* Pill-segmented schedule choices */}
+      <div
+        role="radiogroup"
+        aria-label="Routine schedule"
+        className="grid grid-cols-4 gap-0.5 rounded-2xl border border-hairline bg-raised p-1"
+      >
+        {MODES.map((m) => {
+          const selected = d.mode === m.value;
+          return (
+            <button
+              key={m.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              title={m.title}
+              onClick={() => set({ mode: m.value })}
+              className={`rounded-full px-2 py-1 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-45 cursor-pointer ${
+                selected
+                  ? 'bg-surface text-accent-text font-semibold shadow-xs'
+                  : 'text-fg-muted hover:text-fg'
+              }`}
+            >
+              {m.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Day of week pills when Weekly ("A day") is selected */}
       {d.mode === 'weekly' && (
-        <select value={d.day} onChange={(e) => set({ day: Number(e.target.value) as Weekday })} className={field}>
-          {DAYS.map((x) => (
-            <option key={x.value} value={x.value}>
-              {x.label}
-            </option>
-          ))}
-        </select>
+        <div
+          role="radiogroup"
+          aria-label="Day of week"
+          className="grid grid-cols-7 gap-0.5 rounded-full border border-hairline bg-raised p-0.5"
+        >
+          {DAYS.map((x) => {
+            const selected = d.day === x.value;
+            return (
+              <button
+                key={x.value}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                onClick={() => set({ day: x.value })}
+                className={`rounded-full py-1 text-[10.5px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-45 cursor-pointer ${
+                  selected
+                    ? 'bg-surface text-accent-text font-semibold shadow-xs'
+                    : 'text-fg-muted hover:text-fg'
+                }`}
+              >
+                {x.label}
+              </button>
+            );
+          })}
+        </div>
       )}
-      {timed && <input type="time" value={d.at} onChange={(e) => set({ at: e.target.value })} className={field} />}
+
+      {/* Time picker for timed schedules */}
+      {timed && (
+        <div className="flex items-center gap-2">
+          <span className="text-[11px] font-medium text-fg-muted pl-1">At</span>
+          <input
+            type="time"
+            aria-label="Run time"
+            value={d.at}
+            onChange={(e) => set({ at: e.target.value })}
+            className={`${inputCls} cursor-pointer`}
+          />
+        </div>
+      )}
+
+      {/* Folder & file extensions inputs */}
       {d.mode === 'folder' && (
-        <>
-          <input value={d.dir} onChange={(e) => set({ dir: e.target.value })} placeholder="~/Downloads" className={`${field} min-w-0 flex-1`} />
-          <input value={d.extensions} onChange={(e) => set({ extensions: e.target.value })} placeholder="pdf, png (blank = any)" title="File types, blank for any file" className={`${field} w-20`} />
-        </>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            aria-label="Folder path"
+            value={d.dir}
+            onChange={(e) => set({ dir: e.target.value })}
+            placeholder="~/Downloads"
+            className={`${inputCls} min-w-[140px] flex-1 font-mono text-[11px]`}
+          />
+          <input
+            aria-label="File types"
+            value={d.extensions}
+            onChange={(e) => set({ extensions: e.target.value })}
+            placeholder="pdf, png (any)"
+            title="File types, blank for any file"
+            className={`${inputCls} w-28 font-mono text-[11px]`}
+          />
+        </div>
       )}
     </div>
   );

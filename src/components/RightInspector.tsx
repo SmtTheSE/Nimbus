@@ -205,7 +205,7 @@ export const RightInspector: React.FC<Props> = ({
             ? undefined
             : 'max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px))',
         }}
-        className={`shrink-0 flex items-center justify-between gap-2 bg-surface pl-4 app-drag ${isMac ? 'pr-3' : ''}`}
+        className={`relative z-10 shrink-0 flex items-center justify-between gap-2 bg-surface pl-4 app-drag ${isMac ? 'pr-3' : ''}`}
       >
         <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
         <button
@@ -220,7 +220,7 @@ export const RightInspector: React.FC<Props> = ({
       </div>
 
       {/* Tabs get their own full-width row under the title strip. */}
-      <div className="shrink-0 border-b border-hairline bg-surface px-2 pb-2">
+      <div className="relative z-10 shrink-0 border-b border-hairline bg-surface px-2 pb-2">
         <div className="min-w-0 overflow-x-auto nimbus-no-scrollbar nimbus-scroll-fade-x">
           <div className="inline-flex items-center gap-1 px-2 py-1" role="tablist" aria-label="Inspector sections">
             {[

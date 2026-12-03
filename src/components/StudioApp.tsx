@@ -19,7 +19,7 @@ import {
   Check,
   Copy,
   Settings,
-  Settings2,
+  Users,
   PanelLeft,
   Search,
   X,
@@ -180,7 +180,6 @@ export const StudioApp: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [installOpen, setInstallOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
-  const [managingBots, setManagingBots] = useState(false);
   const [botManagerBusy, setBotManagerBusy] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [addMcpOpen, setAddMcpOpen] = useState(false);
@@ -193,18 +192,10 @@ export const StudioApp: React.FC = () => {
   const historyToggleRef = useRef<HTMLButtonElement>(null);
   const themePickerRef = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLDivElement>(null);
-  const botManagerRef = useRef<HTMLDialogElement>(null);
 
   const showToast = (msg: string) => {
     pushToast({ text: msg });
   };
-
-  useEffect(() => {
-    if (!managingBots) return;
-    const dialog = botManagerRef.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, [managingBots]);
 
   useEffect(() => () => {
     for (const { timer, toastId } of deleteTimers.current.values()) { window.clearTimeout(timer); dismissToast(toastId); }
@@ -573,20 +564,11 @@ export const StudioApp: React.FC = () => {
           <button
             type="button"
             onClick={() => setLibraryOpen(true)}
-            title="Add a bot"
-            aria-label="Add a bot"
+            title="Bots: add or manage"
+            aria-label="Bots: add or manage"
             className="w-9 h-9 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
           >
-            <Plus aria-hidden className="w-4 h-4 stroke-[1.75]" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setManagingBots(true)}
-            title="Manage bots"
-            aria-label="Manage bots"
-            className="w-9 h-9 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-          >
-            <Settings2 aria-hidden className="w-4 h-4 stroke-[1.75]" />
+            <Users aria-hidden className="w-4 h-4 stroke-[1.75]" />
           </button>
         </nav>
 
@@ -1028,28 +1010,6 @@ export const StudioApp: React.FC = () => {
         onSelect={selectChat}
         onError={showToast}
       />
-      <dialog ref={botManagerRef} aria-label="Manage bots" onCancel={(event) => { event.preventDefault(); setManagingBots(false); }} onClick={(event) => { if (event.target === event.currentTarget) setManagingBots(false); }} className="fixed inset-0 m-auto w-[min(28rem,calc(100vw-2rem))] max-h-[75vh] overflow-y-auto rounded-2xl border border-hairline bg-surface p-5 text-fg shadow-xl backdrop:bg-fg/20">
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <h2 className="text-lg font-medium">Manage bots</h2>
-          <button type="button" aria-label="Close bot manager" onClick={() => setManagingBots(false)} className="rounded-full p-2 text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"><X aria-hidden className="h-4 w-4" /></button>
-        </div>
-        <p className="mb-4 text-sm text-fg-muted">Choose a bot to edit its instructions and knowledge.</p>
-        <ul className="space-y-1">
-          {state.projects.map((bot) => <li key={bot.id}>
-            <button type="button" disabled={isRunning || creatingThread || botManagerBusy} aria-label={`Configure ${bot.name}`} onClick={async () => {
-              setBotManagerBusy(true);
-              try { await switchBot(bot.id); setManagingBots(false); openPanel('brain'); }
-              catch { showToast('Could not open this bot. Try again.'); }
-              finally { setBotManagerBusy(false); }
-            }} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-              <span aria-hidden className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: bot.accent || 'var(--accent)' }} />
-              <span className="min-w-0 flex-1 truncate text-sm font-medium">{bot.name}</span>
-              <span className="text-xs text-fg-muted">Configure</span>
-            </button>
-          </li>)}
-        </ul>
-        <button type="button" disabled={isRunning || botManagerBusy} onClick={() => { setManagingBots(false); setNewProjectOpen(true); }} className="mt-4 inline-flex items-center gap-2 rounded-full border border-hairline bg-raised px-4 py-2 text-sm hover:bg-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"><Plus aria-hidden className="h-4 w-4" />New bot</button>
-      </dialog>
       <ToastStack />
       {/* Sheets */}
       <SettingsModal
@@ -1075,6 +1035,56 @@ export const StudioApp: React.FC = () => {
           showToast(`Added ${res.project.name}. Try the first request below.`);
           setTimeout(() => composerRef.current?.focus(), 60);
         }}
+        renderManage={(openLibrary) => (
+          <div>
+            <ul className="max-h-[54vh] space-y-1.5 overflow-y-auto pr-0.5">
+              {state.projects.map((bot) => (
+                <li key={bot.id}>
+                  <button
+                    type="button"
+                    disabled={isRunning || creatingThread || botManagerBusy}
+                    aria-label={`Configure ${bot.name}`}
+                    onClick={async () => {
+                      setBotManagerBusy(true);
+                      try {
+                        await switchBot(bot.id);
+                        setLibraryOpen(false);
+                        openPanel('brain');
+                      } catch {
+                        showToast('Could not open this bot. Try again.');
+                      } finally {
+                        setBotManagerBusy(false);
+                      }
+                    }}
+                    className="flex w-full items-center gap-3 rounded-2xl border border-hairline bg-raised px-3.5 py-2.5 text-left transition hover:bg-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  >
+                    <span
+                      aria-hidden
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: bot.accent || 'var(--accent)' }}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg">{bot.name}</span>
+                    <span className="rounded-full bg-subtle px-2.5 py-0.5 text-[11px] font-medium text-fg-muted">
+                      Configure
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4 flex items-center justify-between border-t border-hairline pt-3.5">
+              <span className="text-[11px] text-fg-muted">Want another specialist bot?</span>
+              <button
+                type="button"
+                disabled={isRunning || botManagerBusy}
+                onClick={openLibrary}
+                className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-raised px-4 py-1.5 text-xs font-medium text-fg transition hover:bg-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+              >
+                <Plus aria-hidden className="h-3.5 w-3.5" />
+                Add from library
+              </button>
+            </div>
+          </div>
+        )}
       />
 
       <NewProjectModal
