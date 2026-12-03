@@ -611,35 +611,34 @@ test('an approval nobody answers expires as "no" — never as "yes"', async () =
 
 // ---- edit before send: the user's text goes out, the original never does ----
 
-test('Edit draft: the original is never sent, and the edited text is what goes out', async () => {
+test('Edit draft: Nimbus puts the edit in itself; the exact edited command goes out without a second OK', async () => {
   const bot = makeBot();
   const held = await turn(bot, 'e1', 'reply to bob #scenario:editmail');
   assert.ok(held.approval);
   assert.equal(held.approval.draft, 'Friday works for me, see you then', 'the card offers the message body, not the whole command');
 
-  const edited = await turn(bot, 'e1', 'Edited draft:\nFriday is great. Can we do 1pm instead of noon?');
+  const text = "Friday's great.\nCan we do 1pm instead of noon?";
+  const edited = await turn(bot, 'e1', `Edited draft:\n${text}`);
   const first = fake.callsTo('HandleCascadeUserInteraction').at(-1)!.body.interaction.permission;
   assert.equal(first.allow, false, 'the unedited draft was denied');
-  assert.ok(!fake.ran.some((c) => c.includes('see you then')), 'the unedited draft never ran');
+  assert.match(first.userDenyInstruction, /Run exactly this command next/);
+  // Quoted for the shell it runs in: POSIX on macOS / Linux, PowerShell on Windows
+  const quoted = process.platform === 'win32' ? `--body 'Friday''s great.\nCan we do 1pm instead of noon?'` : `--body 'Friday'\\''s great.\nCan we do 1pm instead of noon?'`;
+  assert.ok(first.userDenyInstruction.includes(quoted), 'Nimbus built the command itself');
 
-  assert.ok(edited.approval, 'the re-issued send waits for the user again');
-  assert.deepEqual(edited.approval.draftCheck, { expected: 'Friday is great. Can we do 1pm instead of noon?', matches: true });
-  assert.doesNotMatch(edited.text, /not the text you wrote/);
-
-  const sent = await turn(bot, 'e1', 'yes');
-  assert.match(sent.text, /Sent your edited reply/);
-  assert.ok(fake.ran.some((c) => c.includes('Can we do 1pm instead of noon?')), 'the edited text went out');
+  assert.equal(edited.approval, null, 'the user already approved this text: no second card');
+  assert.match(edited.text, /Sent your edited reply/);
+  assert.ok(fake.ran.some((c) => c.includes(text)), 'the edited text went out, line break and apostrophe intact');
   assert.ok(!fake.ran.some((c) => c.includes('see you then')), 'and the original never did');
 });
 
-test('Edit draft: a re-issued action without the user\'s text is flagged, not passed off as the edit', async () => {
+test('Edit draft: a bot that sends its own text instead of the edit is refused by the hook', async () => {
   const bot = makeBot();
   await turn(bot, 'e2', 'reply to bob #scenario:editmailrogue');
   const res = await turn(bot, 'e2', 'Edited draft:\nSorry, Friday is out. Monday?');
-  assert.ok(res.approval);
-  assert.equal(res.approval.draftCheck?.matches, false);
-  assert.match(res.text, /not the text you wrote/);
-  assert.ok(!fake.ran.some((c) => c.includes('see you then')), 'nothing was sent');
+  assert.equal(res.approval, null);
+  assert.match(res.text, /did not send/);
+  assert.ok(!fake.ran.some((c) => c.includes('see you then')), 'neither the original nor the rogue version was sent');
 });
 
 test('Edit draft with no changes is a plain yes', async () => {

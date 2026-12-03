@@ -80,7 +80,7 @@ export interface HookPayload {
 
 /** The slice of the bot's state file the hook reads. */
 export interface HookState {
-  sessions?: Record<string, { conversationId?: string | null; botName?: string; scope?: string[] | null }>;
+  sessions?: Record<string, { conversationId?: string | null; botName?: string; scope?: string[] | null; editedCommand?: EditedCommand | null }>;
   approvalRules?: ApprovalRules;
 }
 
@@ -354,6 +354,104 @@ export function draftUnchanged(original: string, edited: string): boolean {
   return norm(original) === norm(edited);
 }
 
+/**
+ * The held command with the user's edit put in place of the draft, built by Nimbus (not the bot).
+ * Only this exact command may run next: the hook refuses any other command of the same kind, and
+ * the bot lets the exact one through without asking again, since the user already approved its text.
+ */
+export interface EditedCommand {
+  /** The rewritten command line, quoted for the shell it runs in. */
+  line: string;
+  /** Its words from the program on (program as a basename), for comparing what the bot runs. */
+  words: string[];
+  /** The kind of action (`gmail mutate send`): any command of this kind must be the exact one. */
+  kind: string[];
+  expiresAt: string;
+}
+
+const ENV_WORD = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const SAFE_WORD = /^[A-Za-z0-9_@%+=:,./-]+$/;
+
+/** Quotes one word for a POSIX shell or PowerShell so it parses back to exactly itself. */
+function quoteWord(w: string, windows: boolean): string {
+  if (w && SAFE_WORD.test(w)) return w;
+  if (windows) return `'${w.replace(/'/g, "''")}'`;
+  const env = /^([A-Za-z_][A-Za-z0-9_]*=)([\s\S]*)$/.exec(w);
+  if (env) return env[1] + quoteWord(env[2], false); // VAR='a b', not 'VAR=a b'
+  return `'${w.replace(/'/g, `'\\''`)}'`;
+}
+
+/** Words from the program on, with the program reduced to its basename (/x/gmail -> gmail). */
+export function commandWords(line: string, windows = false): string[] | null {
+  const w = shellWords(line, { windows });
+  if (!w) return null;
+  let i = 0;
+  while (i < w.length && ENV_WORD.test(w[i])) i++;
+  const rest = w.slice(i);
+  if (rest[0]) rest[0] = rest[0].split(/[\\/]/).pop()!.replace(/\.exe$/i, '');
+  return rest;
+}
+
+/** The program and its subcommands (`gmail mutate send`): the words before the first flag or argument value. */
+function commandKind(words: string[]): string[] {
+  const kind: string[] = [];
+  for (const w of words) {
+    if (w.startsWith('-') || kind.length >= 3 || /[^a-z0-9_-]/i.test(w)) break;
+    kind.push(w);
+  }
+  return kind;
+}
+
+/**
+ * Builds the edited command: the held command with the draft replaced by the user's text. Returns
+ * null when Nimbus cannot do it exactly (a chain of commands, or the draft is not one whole word of
+ * the command); the bot is then asked to re-issue it, and the result is checked against the edit.
+ */
+export function rewriteDraft(target: string, edited: string, { windows = false, now = Date.now(), ttlMs = 15 * 60_000 } = {}): EditedCommand | null {
+  if (commandSegments(target).length !== 1) return null;
+  const words = shellWords(target, { windows });
+  const original = draftOf(target);
+  if (!words || !original || original === target) return null;
+  let replaced = false;
+  const next = words.map((w) => {
+    if (replaced) return w;
+    if (w === original) {
+      replaced = true;
+      return edited;
+    }
+    const flag = /^(--[A-Za-z][\w-]*=)([\s\S]*)$/.exec(w);
+    if (flag && flag[2] === original) {
+      replaced = true;
+      return flag[1] + edited;
+    }
+    return w;
+  });
+  if (!replaced) return null;
+  const line = next.map((w) => quoteWord(w, windows)).join(' ');
+  const cw = commandWords(line, windows);
+  if (!cw || !cw.length) return null;
+  return { line, words: cw, kind: commandKind(cw), expiresAt: new Date(now + ttlMs).toISOString() };
+}
+
+/** How a command the bot runs compares with the edited one: the exact one, the same kind but different, or unrelated. */
+export function compareToEdit(line: string, edit: EditedCommand, { windows = false, now = Date.now() } = {}): 'exact' | 'different' | 'unrelated' {
+  if (now > Date.parse(edit.expiresAt)) return 'unrelated';
+  const w = commandWords(line, windows);
+  if (!w) return 'unrelated';
+  if (w.length === edit.words.length && w.every((x, i) => x === edit.words[i])) return 'exact';
+  return edit.kind.length && edit.kind.every((k, i) => w[i] === k) ? 'different' : 'unrelated';
+}
+
+/** What the bot is told when Nimbus built the edited command itself. */
+export function editedCommandInstruction(edit: EditedCommand, edited: string): string {
+  return [
+    'The user edited this before it went out, so the original was NOT run and must not be.',
+    'Nimbus has put their text in. Run exactly this command next, copied character for character, with nothing added, removed or reworded. Only this exact command will be let through:',
+    `<<<\n${edit.line}\n>>>`,
+    `User's text:\n<<<\n${edited}\n>>>`,
+  ].join('\n');
+}
+
 /** What the bot is told when the user rewrote the draft: the original never runs. */
 export function editedDraftInstruction(original: string, edited: string): string {
   return [
@@ -471,6 +569,12 @@ export function applyScope(v: CallVerdict, scope: readonly string[] | null | und
   return { ...v, decision: 'ask', code: 'scope', key: out.key, target: out.target, reason, agentReason: reason };
 }
 
+/** The edited command waiting to run in `conversationId`, if the user rewrote a draft there. */
+export function editedCommandOf(state: HookState, conversationId: string | undefined): EditedCommand | null {
+  const s = Object.values(state.sessions || {}).find((x) => !!conversationId && x.conversationId === conversationId);
+  return s?.editedCommand || null;
+}
+
 /** The scope of the bot that owns `conversationId`, if it has one. */
 export function scopeOf(state: HookState, conversationId: string | undefined): { scope: string[] | null; botName?: string } {
   const s = Object.values(state.sessions || {}).find((x) => !!conversationId && x.conversationId === conversationId);
@@ -534,7 +638,19 @@ export function hookVerdict(
       ? { kind: 'mcp', target: `${String(args.ServerName || args.serverName || '')}/${String(args.ToolName || args.toolName || '')}` }
       : { kind: 'other', target: '' };
   const { scope, botName } = scopeOf(state, payload.conversationId);
-  const v = applyScope(evaluateCall(actions, call, state.approvalRules || {}, modes), scope, botName, line);
+  const base = evaluateCall(actions, call, state.approvalRules || {}, modes);
+  // After an "Edit draft", only the exact edited command may run, and it needs no second OK
+  const edit = line ? editedCommandOf(state, payload.conversationId) : null;
+  if (edit && base.decision !== 'deny') {
+    const windows = (ctx.platform || process.platform) === 'win32';
+    const cmp = compareToEdit(line, edit, { windows });
+    if (cmp === 'exact') return { ...base, decision: 'allow', code: 'edited', reason: 'The user approved this edited text.', agentReason: '' };
+    if (cmp === 'different') {
+      const reason = `Not run: the user edited this message, and only their exact version may go out. Run exactly this command, with nothing changed:\n${edit.line}`;
+      return { ...base, decision: 'deny', code: 'edited', reason: 'Only the edited text may go out.', agentReason: reason };
+    }
+  }
+  const v = applyScope(base, scope, botName, line);
   // The folder the command runs in: run_command's own Cwd first, then the workspace; null when neither is known
   const cwd = String(args.Cwd || args.cwd || payload.cwd || '') || null;
   return controlVerdict(trashInstead(v, line, { platform: ctx.platform, cwd, home: ctx.home }), actions, ctx);

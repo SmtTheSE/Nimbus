@@ -25,8 +25,8 @@ import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildA
 import { BotLogger } from './logger.ts';
 import { SkillStore, buildSkillCaptureMessage, extractSkillFromReply } from './skills.ts';
 import type { Skill } from './skills.ts';
-import { applyScope, approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, draftOf, draftMatches, draftUnchanged, editedDraftInstruction, APPROVAL_TTL_MS } from './approvals.ts';
-import type { Approval, ApprovalDecision, ApprovalRules, PendingApproval, PermissionsConfig } from './approvals.ts';
+import { applyScope, approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, draftOf, draftMatches, draftUnchanged, editedDraftInstruction, rewriteDraft, compareToEdit, editedCommandInstruction, APPROVAL_TTL_MS } from './approvals.ts';
+import type { Approval, ApprovalDecision, ApprovalRules, EditedCommand, PendingApproval, PermissionsConfig } from './approvals.ts';
 import { routeTurn, exhaustedModels } from './model-router.ts';
 import { loadPolicy, audit } from '../../mcp-server/permissions.mjs';
 import type { RouteDecision, RoutingMode, Route } from './model-router.ts';
@@ -112,6 +112,8 @@ export interface BotSession {
   expectedDraft?: string | null;
   /** The approval pattern the edited draft belongs to: only a re-issue of that action is checked against it. */
   expectedDraftPattern?: string | null;
+  /** The command Nimbus built from the user's edit: the only one of its kind the hook lets run. */
+  editedCommand?: EditedCommand | null;
   /** Device actions this bot's job covers; the approval hook asks before anything else. */
   scope?: string[] | null;
   pendingQuestion?: PendingQuestion | null;
@@ -587,6 +589,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
             // A new request: an edit the bot never re-issued belongs to the old one
             session.expectedDraft = null;
             session.expectedDraftPattern = null;
+            session.editedCommand = null;
           }
           if (session.pendingApproval) {
             // Antigravity is holding a step for the user's OK: answer it (a free-form reply means "no, do this instead")
@@ -704,6 +707,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       });
 
       sess.checklist = result.checklist;
+      // The edited command ran (the hook let it through): it may not run a second time
+      const edit = sess.editedCommand;
+      if (edit && result.toolCalls.some((c) => typeof c.args.CommandLine === 'string' && compareToEdit(c.args.CommandLine, edit) === 'exact')) {
+        sess.editedCommand = null;
+      }
       const spoken = await this._checkReply(threadKey, stripChecklist(result.reply), result, started);
       const base = {
         conversationId: convId,
@@ -843,6 +851,18 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private async _answerByRule(conversationId: string, found: PendingApproval): Promise<boolean> {
     const policy = loadPolicy(this.dataDir);
     const owner = Object.values(this.state.sessions).find((x) => x.conversationId === conversationId);
+    const edit = owner?.editedCommand;
+    if (edit && found.action === 'command' && compareToEdit(found.target, edit, { windows: process.platform === 'win32' }) === 'exact' && this.client) {
+      // The exact command Nimbus built from the user's edit: they already approved this text
+      await this.client.respondToPermission({ conversationId, trajectoryId: found.trajectoryId, stepIndex: found.stepIndex, allow: true, scope: 'PERMISSION_SCOPE_ONCE' });
+      owner.editedCommand = null;
+      owner.expectedDraft = null;
+      owner.expectedDraftPattern = null;
+      audit(this.dataDir, { source: 'bot', conversationId, tool: `command:${found.target}`, decision: 'allow', code: 'edited', key: 'edited', target: found.target.slice(0, 200) });
+      this.log.info('edited command let through', { conversationId });
+      this._save();
+      return true;
+    }
     const v = applyScope(approvalVerdict(found, this.state.approvalRules, policy.modes), owner?.scope, owner?.botName, found.action === 'command' ? found.target : '');
     audit(this.dataDir, { source: 'bot', conversationId, tool: `${found.action}:${found.target}`, decision: v.decision, code: v.code, key: v.key, target: v.target });
     if (v.decision === 'ask') return false;
@@ -908,6 +928,9 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         instruction = '';
         session.expectedDraft = editedDraft;
         session.expectedDraftPattern = a.pattern || null;
+        // For a shell command Nimbus puts the text in itself; only that exact command may then run
+        session.editedCommand = a.action === 'command' ? rewriteDraft(a.target, editedDraft, { windows: process.platform === 'win32' }) : null;
+        if (session.editedCommand) await this.flush(); // the hook reads it from disk before the next command
       }
     }
     const allow = decision === 'once' || decision === 'always';
@@ -926,8 +949,10 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         ? ''
         : expired
           ? DENY_EXPIRED
-          : session.expectedDraft && editedDraft !== undefined
-            ? editedDraftInstruction(a.draft ?? draftOf(a.target), editedDraft)
+          : session.editedCommand && editedDraft !== undefined
+            ? editedCommandInstruction(session.editedCommand, editedDraft)
+            : session.expectedDraft && editedDraft !== undefined
+              ? editedDraftInstruction(a.draft ?? draftOf(a.target), editedDraft)
             : instruction
               ? `The user said no, and instead: ${instruction}`
               : DENY_DEFAULT,

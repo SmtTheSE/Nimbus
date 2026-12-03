@@ -319,7 +319,9 @@ export function shellWords(segment, { windows = process.platform === 'win32' } =
   for (let i = 0; i < segment.length; i++) {
     const ch = segment[i];
     if (q) {
-      if (ch === q) q = null;
+      // PowerShell writes a single quote inside single quotes as ''
+      if (windows && q === "'" && ch === "'" && segment[i + 1] === "'") cur += segment[++i];
+      else if (ch === q) q = null;
       else if (ch === '\\' && q === '"' && !windows && i + 1 < segment.length) cur += segment[++i];
       else cur += ch;
       continue;
