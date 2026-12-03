@@ -4,6 +4,8 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { legacySchedule, parseSchedule, ScheduleError } from '../shared/schedule.ts';
 import type { Schedule } from '../shared/schedule.ts';
+import type { MailCost } from './mail-source.ts';
+import type { InitiativeSettings, InitiativeState, Offer } from './initiative.ts';
 
 export type SafetyMode = 'auto' | 'smart' | 'strict';
 
@@ -33,6 +35,8 @@ export interface Settings {
   routinePauseAfterDays?: number;
   antigravityBotModel?: string;
   antigravityTurnTimeoutMs?: number;
+  /** Daily "Want me to…?" scan (backend/initiative.ts). Missing means the defaults. */
+  initiative?: InitiativeSettings;
 }
 
 /** A settings patch from the UI; apiKeys may be partial. */
@@ -78,6 +82,8 @@ export interface Project {
   templateId?: string;
   /** What this bot's job covers (device actions and programs); anything else is asked first. */
   scope?: string[];
+  /** Leaves this bot out of the daily Initiative scan. */
+  initiativeMuted?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -147,6 +153,8 @@ export interface Routine {
   enabledAt?: string | null;
   /** Folder routines: file names already seen in the watched folder. */
   folderSeen?: string[];
+  /** Mail routines: what the checks have seen and when the next one is due. */
+  mailWatch?: MailWatch;
   skill?: string;
   threadId?: string | null;
   pausedReason?: string | null;
@@ -155,6 +163,21 @@ export interface Routine {
   runCount: number;
   history?: RoutineRun[];
   createdAt: string;
+}
+
+export interface MailWatch {
+  /** Checks ask for mail after this time (epoch seconds). */
+  sinceSec: number;
+  /** Message ids that already started a run, newest first. */
+  seenIds: string[];
+  failures: number;
+  authFailures: number;
+  /** Epoch ms; later after failures (backoff). */
+  nextCheckAt: number;
+  lastCheckAt: string | null;
+  /** 'free' (gmail CLI) or 'plan-tokens' (checked through Antigravity). */
+  lastCost: MailCost | null;
+  lastError: string | null;
 }
 
 export interface AppState {
@@ -166,6 +189,9 @@ export interface AppState {
   activeProjectId: string;
   activeThreadId: string;
   routines: Routine[];
+  /** "Want me to…?" offers from the daily Initiative scan. */
+  offers?: Offer[];
+  initiative?: InitiativeState;
   /** Last time the user used Studio or the mascot; routines pause when the user is away. */
   lastUserActivityAt?: string;
 }
