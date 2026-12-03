@@ -114,6 +114,7 @@ contextBridge.exposeInMainWorld('nimbus', {
     ipcRenderer.send('nimbus:mascot:cloudRect', rect),
   openExternal: (url: string) => ipcRenderer.invoke('nimbus:openExternal', url),
   setTitleBarTheme: (theme: 'light' | 'dark') => ipcRenderer.send('nimbus:titleBar:theme', theme),
+  setAppIcon: (icons: { dock: string; tray: string } | null) => ipcRenderer.send('nimbus:appIcon:set', icons),
 
   // Live Event Streams
   onStateUpdate: (cb: (payload: Payload) => void) => subscribe('nimbus:state:updated', cb),

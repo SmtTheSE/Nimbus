@@ -3,6 +3,7 @@ import { ThemePicker } from './ThemePicker';
 import { ThreadHistory } from './ThreadHistory';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { Composer } from './Composer';
+import { AppIconSync } from './AppIconSync';
 import { ToastStack, dismissToast, showToast as pushToast } from './Toast';
 import { removeThreadMeta, threadTitle, useThreadMeta } from '../threadMeta';
 import {
@@ -1466,6 +1467,7 @@ export const StudioApp: React.FC = () => {
         onError={showToast}
       />
       <ToastStack />
+      <AppIconSync look={activeLook} />
       {/* Unified Settings Page (U6) */}
       <SettingsPage
         open={settingsOpen}

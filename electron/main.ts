@@ -94,6 +94,15 @@ interface OrchestratorEvent {
   [key: string]: unknown;
 }
 
+// Run from source, Electron names the app after package.json ("nimbus-orchestrator"), so menus read
+// "Quit nimbus-orchestrator". Call it Nimbus, but keep the browser data (where mascot looks live) in the
+// folder it already uses. Packaged builds are already named Nimbus by the installer.
+if (app.getName() !== 'Nimbus') {
+  const userData = app.getPath('userData');
+  app.setName('Nimbus');
+  app.setPath('userData', userData);
+}
+
 // The directory of this module: dist-node/electron/ when compiled, where preload.mts lands as preload.mjs
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const IS_DEV = process.env.ELECTRON_DEV === '1';
@@ -496,6 +505,43 @@ function createMascotWindow(): BrowserWindow {
 
   loadAppUrl(mascotWindow, 'mascot');
   return mascotWindow;
+}
+
+const PNG_DATA_URL = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+const MAX_ICON_URL = 4 * 1024 * 1024;
+
+/** The renderer's icons, or null for the official ones. Anything malformed also means the official icons. */
+function parseAppIcons(v: unknown): { dock: Electron.NativeImage; tray: Electron.NativeImage } | null {
+  if (!v || typeof v !== 'object') return null;
+  const { dock, tray } = v as Record<string, unknown>;
+  const ok = (s: unknown): s is string => typeof s === 'string' && s.length < MAX_ICON_URL && PNG_DATA_URL.test(s);
+  if (!ok(dock) || !ok(tray)) return null;
+  const images = { dock: nativeImage.createFromDataURL(dock), tray: nativeImage.createFromDataURL(tray) };
+  return images.dock.isEmpty() || images.tray.isEmpty() ? null : images;
+}
+
+/** Menu bar / tray image at 1x and 2x: 18pt on macOS, 16px on Windows. */
+function trayImage(source: Electron.NativeImage): Electron.NativeImage {
+  const base = process.platform === 'darwin' ? 18 : 16;
+  const out = nativeImage.createEmpty();
+  for (const scaleFactor of [1, 2]) {
+    const px = base * scaleFactor;
+    out.addRepresentation({ scaleFactor, width: px, height: px, buffer: source.resize({ width: px, height: px, quality: 'best' }).toPNG() });
+  }
+  return out;
+}
+
+function applyAppIcons(icons: { dock: Electron.NativeImage; tray: Electron.NativeImage } | null): void {
+  const dock = icons?.dock ?? nativeImage.createFromPath(APP_ICON_PATH);
+  if (process.platform === 'darwin') {
+    // The official icon is the same art as the bundle icon, so restoring it is just setting it back.
+    if (!dock.isEmpty()) app.dock?.setIcon(dock);
+  } else if (studioWindow && !studioWindow.isDestroyed()) {
+    studioWindow.setIcon(dock);
+  }
+  if (tray && !tray.isDestroyed()) {
+    tray.setImage(icons ? trayImage(icons.tray) : nativeImage.createFromPath(path.join(ASSETS_DIR, process.platform === 'darwin' ? 'tray.png' : 'tray-win.png')));
+  }
 }
 
 function createSystemTray(): void {
@@ -1009,6 +1055,12 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:window:openStudio', () => {
     createStudioWindow();
     return true;
+  });
+
+  // Dock / taskbar and menu bar / tray icons follow the active bot's customized mascot.
+  ipcMain.on('nimbus:appIcon:set', (e: IpcMainEvent, icons: unknown) => {
+    if (!studioWindow || studioWindow.isDestroyed() || e.sender !== studioWindow.webContents) return;
+    applyAppIcons(parseAppIcons(icons));
   });
 
   // Studio caption buttons (Windows/Linux overlay) and window background follow the in-app theme.
