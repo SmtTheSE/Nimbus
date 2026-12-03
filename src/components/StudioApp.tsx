@@ -67,6 +67,7 @@ import { useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
 import { LiveThinkingStatus, OrchestrationCard } from './OrchestrationCard';
 import { HandoffChip } from './HandoffChip';
+import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal } from './Modals';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
@@ -513,16 +514,7 @@ export const StudioApp: React.FC = () => {
 
   const attachFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
-    const added: FileAttachment[] = [];
-    for (const f of Array.from(fileList)) {
-      const electronPath = (f as any).path as string | undefined;
-      added.push({
-        name: f.name,
-        path: electronPath,
-        size: f.size,
-        ext: f.name.split('.').pop()?.toLowerCase() || '',
-      });
-    }
+    const added = attachmentsFrom(fileList, (f) => window.nimbus!.pathForFile(f as unknown as File));
     setPendingFiles((prev) => [...prev, ...added]);
     composerRef.current?.focus();
   };
@@ -531,10 +523,7 @@ export const StudioApp: React.FC = () => {
     const rawText = (customText ?? promptInput).trim();
     if ((!rawText && pendingFiles.length === 0) || isRunning || runningRef.current || modelBusy || !window.nimbus) return;
 
-    const filesPrefix =
-      pendingFiles.length > 0
-        ? `[Attached files: ${pendingFiles.map((f) => f.path || f.name).join(', ')}]\n`
-        : '';
+    const filesPrefix = attachedFilesLine(pendingFiles);
     const finalPrompt = `${filesPrefix}${rawText || 'Inspect the attached file(s).'}`.trim();
 
     if (!customText) {

@@ -11,7 +11,8 @@ import {
   Moon,
   Sparkles,
 } from 'lucide-react';
-import type { MascotMood, MascotState, McpSnapshot, NimbusState, OrchestrationTrace, PendingApproval } from '../types';
+import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
+import type { FileAttachment, MascotMood, MascotState, McpSnapshot, NimbusState, OrchestrationTrace, PendingApproval } from '../types';
 import { BotAvatar } from './BotAvatar';
 import { botStatus } from '../lib/botStatus';
 import { useRunningThreads } from '../lib/useRunningThreads';
@@ -143,6 +144,8 @@ export const FloatingMascotApp: React.FC = () => {
   useFollowSavedTheme();
   const [hudOpen, setHudOpen] = useState(false);
   const [command, setCommand] = useState('');
+  const [files, setFiles] = useState<FileAttachment[]>([]);
+  const [dropping, setDropping] = useState(false);
   const [busy, setBusy] = useState(false);
   const [runStartedAt, setRunStartedAt] = useState<number>(Date.now());
   const [liveTrace, setLiveTrace] = useState<OrchestrationTrace | null>(null);
@@ -498,15 +501,21 @@ export const FloatingMascotApp: React.FC = () => {
 
   const runQuick = async (text: string) => {
     const trimmed = text.trim();
-    if (!trimmed || busy || !window.nimbus) return;
+    if ((!trimmed && files.length === 0) || busy || !window.nimbus) return;
+    const attached = files;
+    const prompt = `${attachedFilesLine(attached)}${trimmed || 'Inspect the attached file(s).'}`.trim();
     setBusy(true);
     setRunStartedAt(Date.now());
-    setLastPrompt(trimmed);
+    setLastPrompt(trimmed || attached.map((f) => f.name).join(', '));
     setCommand('');
+    setFiles([]);
     setReplyText('');
     try {
-      const res = await window.nimbus.runPrompt({ prompt: trimmed, source: 'mascot' });
-      if (!res.ok && res.error) setReplyText(res.error);
+      const res = await window.nimbus.runPrompt({ prompt, source: 'mascot' });
+      if (!res.ok && res.error) {
+        setReplyText(res.error);
+        setFiles(attached); // keep them so the user can try again
+      }
     } finally {
       setBusy(false);
     }
@@ -844,6 +853,18 @@ export const FloatingMascotApp: React.FC = () => {
             }}
             className="p-3 pt-1"
           >
+            {files.length > 0 && (
+              <div className="mb-1.5 flex flex-wrap gap-1.5">
+                {files.map((f, i) => (
+                  <span key={`${f.path || f.name}-${i}`} className="inline-flex max-w-[170px] items-center gap-1 rounded-full border border-hairline bg-raised px-2 py-0.5 text-[10.5px] text-fg-muted">
+                    <span className="truncate">{f.name}</span>
+                    <button type="button" aria-label={`Remove ${f.name}`} className="cursor-pointer text-fg-faint hover:text-fg" onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}>
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="flex items-center gap-2 rounded-full border border-hairline bg-input pl-3.5 pr-1.5 py-1.5 transition focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint">
               <input
                 ref={inputRef}
@@ -864,7 +885,7 @@ export const FloatingMascotApp: React.FC = () => {
               ) : (
                 <button
                   type="submit"
-                  disabled={!command.trim()}
+                  disabled={!command.trim() && files.length === 0}
                   aria-label="Send"
                   className="h-7 w-7 rounded-full bg-accent hover:opacity-90 disabled:bg-subtle disabled:text-fg-faint text-on-accent flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer disabled:cursor-not-allowed"
                 >
@@ -909,6 +930,23 @@ export const FloatingMascotApp: React.FC = () => {
       <div
         ref={cloudRef}
         data-mascot-hit
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes('Files')) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          setDropping(true);
+        }}
+        onDragLeave={() => setDropping(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDropping(false);
+          const added = attachmentsFrom(e.dataTransfer.files, (f) => window.nimbus!.pathForFile(f as unknown as File));
+          if (!added.length) return;
+          setFiles((prev) => [...prev, ...added]);
+          syncAnchorToScreen();
+          setHudOpen(true);
+          window.setTimeout(() => inputRef.current?.focus(), 60);
+        }}
         onMouseEnter={onCloudEnter}
         onMouseLeave={onCloudLeave}
         onPointerDown={onPointerDownCloud}
@@ -916,7 +954,7 @@ export const FloatingMascotApp: React.FC = () => {
         onPointerUp={onPointerUpCloud}
         onPointerCancel={onPointerCancelCloud}
         onLostPointerCapture={() => { if (!nativeDrag) void finishDrag(false); }}
-        className={`pointer-events-auto relative flex flex-col items-center ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+        className={`pointer-events-auto relative flex flex-col items-center ${isDragging ? 'cursor-grabbing' : 'cursor-grab'} ${dropping ? 'scale-110' : ''}`}
       >
         {/* E2 #5: Name and status hover tag (250ms delay, flips with anchor corner, pointer-events-none) */}
         {hoverTagVisible && !hudOpen && approvals.length === 0 && !isDragging && (

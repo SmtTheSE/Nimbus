@@ -28,6 +28,7 @@ import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { parseSchedule } from '../shared/schedule.ts';
+import { cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
 import { antigravityAsk } from '../backend/ask.ts';
 import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
 import { defaultMailSource } from '../backend/mail-source.ts';
@@ -939,10 +940,20 @@ function registerIpc(): void {
     }
   });
 
+  // The page asks for click-through; over the cloud the window stays interactive so a file dragged
+  // from Finder or Explorer can land on it (a click-through window never sees drags)
+  let mascotPageIgnores = true;
+  const applyMascotIgnore = () => {
+    if (!mascotWindow || mascotWindow.isDestroyed()) return;
+    const over = cursorOverCloud(mascotWindow.getBounds(), mascotCloudRect, screen.getCursorScreenPoint());
+    mascotWindow.setIgnoreMouseEvents(effectiveIgnore(mascotPageIgnores, over), { forward: true });
+  };
+  setInterval(() => {
+    if (mascotPageIgnores) applyMascotIgnore();
+  }, 120).unref();
   ipcMain.on('nimbus:mascot:ignoreMouse', (_e: IpcMainEvent, ignore: unknown) => {
-    if (mascotWindow && !mascotWindow.isDestroyed()) {
-      mascotWindow.setIgnoreMouseEvents(Boolean(ignore), { forward: true });
-    }
+    mascotPageIgnores = Boolean(ignore);
+    applyMascotIgnore();
   });
 
   // Main-process drag for the floating cloud: the window follows the real cursor ~60x/s, so there is no

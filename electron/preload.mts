@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { IpcRendererEvent } from 'electron';
 
 /** IPC payloads are structured-cloned JSON-ish values; the main process owns their shapes. */
@@ -97,6 +97,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   // Floating Cloud Mascot & Window Management
   toggleMascot: (visible?: boolean) => ipcRenderer.invoke('nimbus:window:toggleMascot', visible),
   openStudio: () => ipcRenderer.invoke('nimbus:window:openStudio'),
+  /** The real path of a dropped or picked file (File.path was removed in Electron 32). */
+  pathForFile: (file: File): string => webUtils.getPathForFile(file),
   setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),
   moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
   mascotDragStart: () => ipcRenderer.send('nimbus:mascot:dragStart'),

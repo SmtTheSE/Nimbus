@@ -569,6 +569,7 @@ export interface NimbusBridge {
   setLaunchAtLogin: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;
   toggleMascot: (visible?: boolean) => Promise<boolean>;
   openStudio: () => Promise<boolean>;
+  pathForFile: (file: File) => string;
   setMascotIgnoreMouse: (ignore: boolean) => void;
   moveMascotBy: (dx: number, dy: number) => void;
   /** Main process follows the cursor until mascotDragEnd; resolves true if the cloud actually moved. */
