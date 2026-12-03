@@ -1071,16 +1071,17 @@ export const StudioApp: React.FC = () => {
       <main className="flex-1 flex flex-col min-w-0 relative bg-canvas">
         {/* Header bot label and Setup */}
         {/* titleBar:separate */}
-        <div className={`z-30 h-12 shrink-0 relative flex items-center justify-between gap-2 pl-4 ${separateTitleBar || isMac || drawerTab ? 'pr-4' : 'pr-36'} ${separateTitleBar ? '' : 'app-drag'}`}>
-          <div className="min-w-0 inline-flex items-center gap-2 px-1 text-fg select-none">
-            <BotAvatar botId={activeBot.id} accent={accent} status={activeStatus.status} size={20} />
-            <span className="truncate text-sm font-medium text-fg">{botDisplayName}</span>
-            <span
-              className={`shrink-0 text-xs ${
-                activeStatus.status === 'waiting' ? 'text-warning-text' : activeStatus.status === 'working' ? 'text-accent-text' : 'text-fg-muted'
-              }`}
-            >
-              · {activeStatus.label.toLowerCase()}
+        <div className={`z-30 h-[var(--d-header-h)] nimbus-density-transition shrink-0 relative flex items-center justify-between gap-2 pl-4 ${separateTitleBar || isMac || drawerTab ? 'pr-4' : 'pr-36'} ${separateTitleBar ? '' : 'app-drag'}`}>
+          <div
+            tabIndex={0}
+            role="img"
+            aria-label={`${botDisplayName}, ${activeStatus.label}`}
+            className="group relative min-w-0 flex items-center gap-2 px-1 text-fg select-none app-no-drag rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <BotAvatar botId={activeBot.id} accent={accent} status={activeStatus.status} size={26} header />
+            <span className="truncate text-[var(--d-ui-text)] font-semibold leading-none text-fg nimbus-density-transition">{botDisplayName}</span>
+            <span role="tooltip" className="pointer-events-none absolute left-0 top-full z-50 mt-2 whitespace-nowrap rounded-md border border-hairline bg-surface px-2 py-1 text-xs text-fg opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100">
+              {activeStatus.label}
             </span>
           </div>
 
@@ -1089,12 +1090,15 @@ export const StudioApp: React.FC = () => {
             <button
               type="button"
               onClick={() => setInstallOpen(true)}
-              className="h-9 inline-flex items-center gap-1.5 rounded-full border-[0.8px] border-hairline bg-transparent px-3 text-[14px] font-medium text-fg-muted transition-[background-color,border-color,color,transform] duration-150 hover:bg-hover hover:border-fg-faint hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:text-fg active:scale-[0.97] active:bg-subtle"
+              title="Setup"
+              aria-label="Setup"
+              className="h-[calc(var(--d-header-h)-12px)] min-w-[calc(var(--d-header-h)-12px)] inline-flex items-center justify-center gap-1.5 rounded-full border-[0.8px] border-hairline bg-transparent px-[var(--d-pad-x)] text-[var(--d-ui-text)] font-medium text-fg-muted nimbus-density-transition hover:bg-hover hover:border-fg-faint hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:text-fg active:scale-[0.97] active:bg-subtle cursor-pointer"
             >
               {!state.settings.onboardingCompleted && (
                 <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
               )}
-              <span>Setup</span>
+              <Plug className="nimbus-compact-only h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" aria-hidden />
+              <span className="nimbus-comfortable-only">Setup</span>
             </button>
             <button
               type="button"
@@ -1102,13 +1106,13 @@ export const StudioApp: React.FC = () => {
               title={`${drawerTab ? 'Hide' : 'Show'} tools & agents panel · Ctrl+.`}
               aria-label="Tools and agents panel"
               aria-pressed={!!drawerTab}
-              className={`h-9 w-9 inline-flex items-center justify-center rounded-full border-[0.8px] transition-[background-color,border-color,color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas active:scale-[0.97] ${
+              className={`h-[calc(var(--d-header-h)-12px)] w-[calc(var(--d-header-h)-12px)] inline-flex items-center justify-center rounded-full border-[0.8px] nimbus-density-transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas active:scale-[0.97] cursor-pointer ${
                 drawerTab
                   ? 'border-transparent bg-accent-tint text-accent-text'
                   : 'border-hairline text-fg-muted hover:bg-hover hover:border-fg-faint hover:text-fg'
               }`}
             >
-              <LayoutGrid className="w-4 h-4 stroke-[1.75]" />
+              <LayoutGrid className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
             </button>
           </div>
         </div>
@@ -1155,13 +1159,20 @@ export const StudioApp: React.FC = () => {
 
         {/* MESSAGE STREAM (hidden on the empty state, where the composer is centred) */}
         <div className={isEmptyChat ? 'hidden' : 'flex-1 overflow-y-auto px-6 sm:px-10 py-4'}>
-          <div className="max-w-[764px] mx-auto space-y-4 pb-6">
+          <div className="nimbus-message-list max-w-[720px] mx-auto pb-6">
 
+            <style>{`
+              :root[data-density="compact"] .nimbus-message-list { --chat-text: 13.5px; --chat-leading: 1.42; --chat-avatar: 22px; --chat-turn-gap: 12px; --chat-radius: 10px; }
+              .nimbus-chat-avatar > [data-avatar-state] { width: 100%; height: 100%; min-height: 0; margin-top: 0; }
+              .nimbus-chat-avatar svg[aria-label] { width: 1em; height: 1em; }
+              .nimbus-chat-avatar [data-avatar-state] > span:nth-child(-n+2) { width: 1.4em; height: 1.4em; top: -.2em; left: -.2em; }
+              .nimbus-chat-avatar .nimbus-rain-container { top: .9em; }
+            `}</style>
             {messages.map((msg, idx) => {
               const prev = idx > 0 ? messages[idx - 1] : null;
               const showDivider =
                 !prev ||
-                new Date(msg.createdAt).getTime() - new Date(prev.createdAt).getTime() > 15 * 60 * 1000;
+                new Date(msg.createdAt).getTime() - new Date(prev.createdAt).getTime() > 60 * 60 * 1000;
 
               // Strip internal `[Attached files: ...]` prefix from rendered user bubble and show clean FileCards
               let displayContent = msg.content;
@@ -1183,10 +1194,19 @@ export const StudioApp: React.FC = () => {
               const hideAvatar =
                 msg.role === 'assistant' && !showDivider && idx > 0 && messages[idx - 1].role === 'assistant';
 
+              const ag = msg.orchestration?.antigravity;
+              const notes = [
+                msg.proactive ? 'Follow-up' : '',
+                ag?.pending ? 'Finishing in the background' : '',
+                ag?.question ? 'Waiting for your reply' : '',
+                ag?.approval ? 'Waiting for your OK' : '',
+              ].filter(Boolean);
+              const marginTop = !prev ? 0 : msg.role === 'user' ? 'var(--d-turn-gap, var(--chat-turn-gap, 20px))' : prev.role === 'user' ? 'calc(var(--d-turn-gap, var(--chat-turn-gap, 20px)) * .4)' : 'calc(var(--d-turn-gap, var(--chat-turn-gap, 20px)) * .3)';
+
               return (
-                <React.Fragment key={msg.id}>
+                <div key={msg.id} style={{ marginTop }}>
                   {showDivider && (
-                    <div className="py-2 text-center text-[11px] font-medium text-fg-faint">
+                    <div className="my-3 text-center text-[11px] text-fg-faint">
                       {formatTimeDivider(msg.createdAt)}
                     </div>
                   )}
@@ -1204,16 +1224,17 @@ export const StudioApp: React.FC = () => {
                       ))}
                       {msg.handoff && <HandoffChip note={msg.handoff} />}
                       {displayContent && (
-                        <div className="max-w-[75%] whitespace-pre-wrap rounded-[14px] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-[15px] leading-relaxed text-fg">
+                        <div className="max-w-[75%] whitespace-pre-wrap rounded-[var(--d-radius,var(--chat-radius,14px))] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-fg" style={{ fontSize: 'var(--d-text, var(--chat-text, 15px))', lineHeight: 'min(1.5, var(--d-leading, var(--chat-leading, 1.55)))' }}>
                           {displayContent}
                         </div>
                       )}
                     </div>
                   ) : (
-                    <div className="group/msg flex items-start gap-3 animate-nimbus-msg-in">
+                    <div className="group/msg flex items-start gap-2.5 animate-nimbus-msg-in">
                       {hideAvatar ? (
-                        <div className="w-9 shrink-0" aria-hidden />
+                        <div className="shrink-0" style={{ width: 'var(--d-avatar, var(--chat-avatar, 28px))' }} aria-hidden />
                       ) : (
+                        <div className="nimbus-chat-avatar shrink-0" style={{ width: 'var(--d-avatar, var(--chat-avatar, 28px))', height: 'var(--d-avatar, var(--chat-avatar, 28px))', fontSize: 'var(--d-avatar, var(--chat-avatar, 28px))' }}>
                         <ReplyMascotAvatar
                           state="idle"
                           look={activeLook}
@@ -1221,8 +1242,9 @@ export const StudioApp: React.FC = () => {
                           alive={!isRunning && idx === latestVisibleAssistantIdx}
                           justFinished={msg.id === justFinishedMsgId}
                         />
+                        </div>
                       )}
-                      <div className="min-w-0 flex-1 max-w-[680px] space-y-1.5 text-[15px] text-fg">
+                      <div className="min-w-0 flex-1 space-y-1.5 text-fg" style={{ fontSize: 'var(--d-text, var(--chat-text, 15px))', lineHeight: 'var(--d-leading, var(--chat-leading, 1.55))' }}>
                         {outputFiles.map((f, i) => (
                           <FileCard
                             key={i}
@@ -1243,24 +1265,12 @@ export const StudioApp: React.FC = () => {
                             onDecide={(d) => sendPrompt(d)}
                           />
                         )}
-                        <div className="flex items-center gap-2 pt-0.5">
-                          {(() => {
-                            // Status notes only; the model name and token count are not shown to users.
-                            const ag = msg.orchestration?.antigravity;
-                            const notes = [
-                              msg.proactive ? 'Follow-up' : '',
-                              ag?.pending ? 'Finishing in the background' : '',
-                              ag?.question ? 'Waiting for your reply' : '',
-                              ag?.approval ? 'Waiting for your OK' : '',
-                            ].filter(Boolean);
-                            return notes.length > 0 ? (
-                              <div className="text-[11px] text-fg-faint">{notes.join(' · ')}</div>
-                            ) : null;
-                          })()}
+                        <div className={`flex items-center gap-2 overflow-visible group-hover/msg:h-5 group-focus-within/msg:h-5 ${notes.length ? 'h-5' : 'h-0 !mt-0 group-hover/msg:!mt-1.5 group-focus-within/msg:!mt-1.5'}`}>
+                          {notes.length > 0 && <div className="text-[11px] text-fg-faint">{notes.join(' · ')}</div>}
                           <button
                             type="button"
                             onClick={() => handleCopyMessage(msg.id, msg.content)}
-                            className="opacity-0 group-hover/msg:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-fg-faint hover:text-fg hover:bg-hover transition"
+                            className="opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-fg-faint hover:text-fg hover:bg-hover transition"
                             title="Copy reply"
                           >
                             {copiedMsgId === msg.id ? (
@@ -1279,7 +1289,7 @@ export const StudioApp: React.FC = () => {
                       </div>
                     </div>
                   )}
-                </React.Fragment>
+                </div>
               );
             })}
 
@@ -1290,14 +1300,14 @@ export const StudioApp: React.FC = () => {
                 messages[messages.length - 1].role === 'user' &&
                 messages[messages.length - 1].content.endsWith(optimisticUserText)
               ) && (
-                <div className="flex justify-end animate-nimbus-msg-in">
-                  <div className="max-w-[75%] whitespace-pre-wrap rounded-[14px] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-[15px] leading-relaxed text-fg">
+                <div className="flex justify-end animate-nimbus-msg-in" style={{ marginTop: messages.length ? 'var(--d-turn-gap, var(--chat-turn-gap, 20px))' : 0 }}>
+                  <div className="max-w-[75%] whitespace-pre-wrap rounded-[var(--d-radius,var(--chat-radius,14px))] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-fg" style={{ fontSize: 'var(--d-text, var(--chat-text, 15px))', lineHeight: 'min(1.5, var(--d-leading, var(--chat-leading, 1.55)))' }}>
                     {optimisticUserText}
                   </div>
                 </div>
               )}
 
-            {/* Live thinking, working, & streaming response (same 24px avatar slot as finished replies) */}
+            {/* Live thinking, working, & streaming response (same density-aware avatar slot as finished replies) */}
             {isRunning &&
               (() => {
                 const liveWorking =
@@ -1309,9 +1319,11 @@ export const StudioApp: React.FC = () => {
                     ? 'streaming'
                     : 'thinking';
                 return (
-                  <div className="flex items-start gap-3 animate-nimbus-msg-in">
-                    <ReplyMascotAvatar state={liveAvatarState} look={activeLook} accent={accent} />
-                    <div className="min-w-0 flex-1 max-w-[680px] space-y-2 text-[15px] text-fg">
+                  <div className="flex items-start gap-2.5 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'calc(var(--d-turn-gap, var(--chat-turn-gap, 20px)) * .4)' : 'calc(var(--d-turn-gap, var(--chat-turn-gap, 20px)) * .3)' }}>
+                    <div className="nimbus-chat-avatar shrink-0" style={{ width: 'var(--d-avatar, var(--chat-avatar, 28px))', height: 'var(--d-avatar, var(--chat-avatar, 28px))', fontSize: 'var(--d-avatar, var(--chat-avatar, 28px))' }}>
+                      <ReplyMascotAvatar state={liveAvatarState} look={activeLook} accent={accent} />
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5 text-fg" style={{ fontSize: 'var(--d-text, var(--chat-text, 15px))', lineHeight: 'var(--d-leading, var(--chat-leading, 1.55))' }}>
                       <LiveThinkingStatus
                         trace={liveTrace}
                         statusText={mascotState.statusText}
@@ -1320,9 +1332,9 @@ export const StudioApp: React.FC = () => {
                         visible={!liveStreamText || liveWorking}
                       />
                       {liveStreamText && (
-                        <div className="text-fg">
+                        <div className="relative text-fg">
                           <MarkdownLite content={liveStreamText} />
-                          <span className="inline-block ml-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
+                          <span className="absolute -right-2 bottom-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
                         </div>
                       )}
                       {liveTrace && <OrchestrationCard trace={liveTrace} live startedAt={runStartedAt} />}

@@ -15,13 +15,9 @@ import {
   RefreshCw,
   Trash2,
   Download,
-  Monitor,
-  Sun,
-  Moon,
   ExternalLink,
 } from 'lucide-react';
-import { AntigravityMcpList } from './AntigravityMcpList';
-import { McpServerSignIn } from './McpServerSignIn';
+import { ConnectorDirectory } from './ConnectorDirectory';
 import type {
   AntigravityStatus,
   InstallStatus,
@@ -37,14 +33,15 @@ import type {
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { PlanUsagePanel } from './PlanUsageMeter';
 import type { Schedule } from '../../shared/schedule.ts';
-import { useTheme, type ThemePreference } from '../theme';
-import { useDensity, useTitleBarMode, type DensityMode } from '../layoutPrefs';
+import { useTheme } from '../theme';
+import { useDensity, useTitleBarMode } from '../layoutPrefs';
 import { PermissionsPanel } from './PermissionsPanel';
 import { ApprovalGateToggle } from './ApprovalGateToggle';
-import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
-import { RoutineCard } from './RoutineCard';
 import { ConnectorLogo } from './ConnectorLogo';
-import { SchedulePicker } from './SchedulePicker';
+import { RoutinesPane } from './settings/RoutinesPane';
+import { AppearancePane } from './settings/AppearancePane';
+import { AccountPane } from './settings/AccountPane';
+import { BotsPane } from './settings/BotsPane';
 
 export type SettingsSection =
   | 'account'
@@ -328,518 +325,112 @@ export const SettingsPage: React.FC<Props> = ({
 
           <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-5">
             {section === 'account' && (
-              <div className="space-y-4">
-                <section className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Antigravity Pro</div>
-                  <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-semibold text-fg">Antigravity Connection</div>
-                        <p className="text-xs text-fg-muted">Routes directly through your Antigravity Pro account with no API key required.</p>
-                      </div>
-                      <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${antigravity?.ready ? 'bg-success-tint text-success-text' : 'bg-warning-tint text-warning-text'}`}>
-                        <Check className="h-3.5 w-3.5 stroke-[2]" />
-                        {antigravity?.ready ? 'Connected' : antigravity?.mcpRegistered ? 'MCP Synced' : 'Not running'}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={onRegisterAntigravity}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-on-accent hover:opacity-90 transition cursor-pointer"
-                      >
-                        <Plug className="h-4 w-4 stroke-[1.75]" />
-                        {antigravity?.mcpRegistered ? 'Re-sync OS MCP' : 'Connect OS MCP'}
-                      </button>
-                      {!antigravity?.ready && (
-                        <button
-                          type="button"
-                          onClick={onLaunchAntigravity}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-1.5 text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
-                        >
-                          <ExternalLink className="h-4 w-4 stroke-[1.75]" />
-                          Open Antigravity
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenOnboarding();
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
-                      >
-                        Run Guided Setup
-                      </button>
-                    </div>
-                  </div>
-                </section>
-
-                <section className="rounded-2xl border border-hairline bg-raised p-4">
-                  <PlanUsagePanel usage={planUsage} connected={planConnected} />
-                </section>
-
-                {/* Setup checklist (U1) */}
-                <section className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Setup Checklist</div>
-                  <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-2">
-                    {checklist.map((item) => (
-                      <div key={item.label} className="flex items-center gap-2.5 text-xs">
-                        <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${item.done ? 'bg-success-tint text-success-text' : 'border border-hairline bg-surface text-fg-faint'}`}>
-                          {item.done && <Check className="h-3 w-3 stroke-[2.5]" />}
-                        </span>
-                        <span className={item.done ? 'text-fg-muted line-through' : 'text-fg font-medium'}>{item.label}</span>
-                      </div>
-                    ))}
-                  </div>
-                </section>
-
-                {/* Provider & Model */}
-                <section className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Model &amp; Provider</div>
-                  <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-3">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-fg-muted">Provider</label>
-                        <select
-                          value={provider}
-                          onChange={(e) => handleProviderChange(e.target.value as ProviderId)}
-                          className="w-full rounded-xl border border-hairline bg-input px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
-                        >
-                          <option value="cli-agy">Antigravity Bot (agy CLI · Streaming)</option>
-                          <option value="cli-gemini">Gemini Bot (Signed-in CLI · Streaming)</option>
-                          <option value="cli-claude">Claude Bot (Signed-in claude CLI · Streaming)</option>
-                          <option value="antigravity-pro">Antigravity App Bridge</option>
-                          <option value="local">Nimbus Instant OS Router</option>
-                          <option value="xai">xAI API</option>
-                          <option value="anthropic">Anthropic API</option>
-                          <option value="openai">OpenAI API</option>
-                          <option value="ollama">Local Ollama</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="mb-1.5 block text-xs font-medium text-fg-muted">Model</label>
-                        {models.length > 0 ? (
-                          <select
-                            value={model}
-                            onChange={(e) => setModel(e.target.value)}
-                            className="w-full rounded-xl border border-hairline bg-input px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
-                          >
-                            {models.map((m) => (
-                              <option key={m.id} value={m.id}>{m.label}</option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input
-                            value={model}
-                            onChange={(e) => setModel(e.target.value)}
-                            placeholder="Enter model name…"
-                            className="w-full rounded-xl border border-hairline bg-input px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
-                          />
-                        )}
-                      </div>
-                    </div>
-
-                    {provider === 'antigravity-pro' && (
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div>
-                          <label className="mb-1 block text-xs text-fg-muted">LS Address (auto-detected)</label>
-                          <input
-                            value={lsAddress}
-                            onChange={(e) => setLsAddress(e.target.value)}
-                            placeholder="host:port (optional)"
-                            className="w-full rounded-xl border border-hairline bg-input px-3 py-1.5 font-mono text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
-                          />
-                        </div>
-                        <div>
-                          <label className="mb-1 block text-xs text-fg-muted">CSRF Token (auto-detected)</label>
-                          <input
-                            type="password"
-                            value={csrfToken}
-                            onChange={(e) => setCsrfToken(e.target.value)}
-                            placeholder="From session env"
-                            className="w-full rounded-xl border border-hairline bg-input px-3 py-1.5 font-mono text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
-                          />
-                        </div>
-                      </div>
-                    )}
-
-                    {['xai', 'anthropic', 'openai'].includes(provider) && (
-                      <div>
-                        <label className="mb-1 block text-xs font-medium uppercase text-fg-muted">{provider} API Key</label>
-                        <input
-                          type="password"
-                          value={apiKeys[provider] || ''}
-                          onChange={(e) => setApiKeys({ ...apiKeys, [provider]: e.target.value })}
-                          placeholder={`Paste your ${provider} key…`}
-                          className="w-full rounded-xl border border-hairline bg-input px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
-                        />
-                      </div>
-                    )}
-
-                    {provider === 'ollama' && (
-                      <div>
-                        <label className="mb-1 block text-xs font-medium text-fg-muted">Ollama Base URL</label>
-                        <input
-                          value={ollamaBaseUrl}
-                          onChange={(e) => setOllamaBaseUrl(e.target.value)}
-                          className="w-full rounded-xl border border-hairline bg-input px-3 py-2 font-mono text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
-                        />
-                      </div>
-                    )}
-
-                    <div className="flex justify-end pt-1">
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => void persistSettings()}
-                        className="rounded-full bg-accent px-5 py-1.5 text-xs font-semibold text-on-accent hover:opacity-90 disabled:opacity-50 transition cursor-pointer"
-                      >
-                        {saving ? 'Saving…' : 'Save Model Settings'}
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              </div>
+              <AccountPane
+                antigravity={antigravity}
+                planUsage={planUsage}
+                planConnected={planConnected}
+                checklist={checklist}
+                provider={provider}
+                model={model}
+                models={models}
+                lsAddress={lsAddress}
+                csrfToken={csrfToken}
+                ollamaBaseUrl={ollamaBaseUrl}
+                apiKeys={apiKeys}
+                onProviderChange={handleProviderChange}
+                onModelChange={setModel}
+                onLsAddressChange={setLsAddress}
+                onCsrfTokenChange={setCsrfToken}
+                onOllamaBaseUrlChange={setOllamaBaseUrl}
+                onApiKeyChange={(p, next) => setApiKeys({ ...apiKeys, [p]: next })}
+                onPersistSettings={(override) => {
+                  const nextProvider = override?.provider;
+                  const firstModel = nextProvider && !override?.model ? modelCatalog[nextProvider]?.[0]?.id : undefined;
+                  return persistSettings({ ...override, ...(firstModel ? { model: firstModel } : {}) });
+                }}
+                onRegisterAntigravity={onRegisterAntigravity}
+                onLaunchAntigravity={onLaunchAntigravity}
+                onRunGuidedSetup={() => {
+                  onClose();
+                  onOpenOnboarding();
+                }}
+              />
             )}
 
             {section === 'bots' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-semibold text-fg">Your Bots ({projects.length})</div>
-                    <p className="text-xs text-fg-muted">Each bot has its own threads, memory, and access scope.</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onClose();
-                      onOpenBotLibrary();
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-on-accent hover:opacity-90 transition cursor-pointer"
-                  >
-                    <Plus className="h-4 w-4 stroke-[1.75]" /> Add from Library
-                  </button>
-                </div>
-                <div className="space-y-2">
-                  {projects.map((bot) => (
-                    <div
-                      key={bot.id}
-                      className="flex items-center justify-between gap-3 rounded-2xl border border-hairline bg-raised px-4 py-3"
-                    >
-                      <div className="flex min-w-0 items-center gap-3">
-                        <span
-                          className="h-3 w-3 shrink-0 rounded-full"
-                          style={{ backgroundColor: bot.accent || 'var(--accent)' }}
-                        />
-                        <div className="min-w-0">
-                          <div className="truncate text-sm font-medium text-fg">{bot.name}</div>
-                          {bot.description && <div className="truncate text-xs text-fg-muted">{bot.description}</div>}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await onConfigureBot(bot.id);
-                          onClose();
-                        }}
-                        className="shrink-0 rounded-full border border-hairline bg-surface px-3.5 py-1 text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
-                      >
-                        Configure
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <BotsPane
+                projects={projects}
+                onAddBot={() => {
+                  onClose();
+                  onOpenBotLibrary();
+                }}
+                onConfigureBot={async (botId) => {
+                  await onConfigureBot(botId);
+                  onClose();
+                }}
+                onCustomizeMascot={
+                  onOpenBotMascot
+                    ? () => {
+                        onClose();
+                        onOpenBotMascot();
+                      }
+                    : undefined
+                }
+              />
             )}
 
             {section === 'mcp' && (
-              <div className="space-y-4">
-                <AntigravityMcpList
-                  options={antigravity?.mcpOptions || []}
-                  busyId={mcpBusyId}
-                  onToggle={(id, connected) => { void onSetAntigravityMcp(id, connected); }}
-                />
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-semibold text-fg">MCP Servers ({mcp.servers.length})</div>
-                    <p className="text-xs text-fg-muted">{mcp.totalTools} tools available across connected servers.</p>
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void onImportMcp('antigravity')}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-raised px-3.5 py-1.5 text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
-                    >
-                      <Download className="h-4 w-4 stroke-[1.75]" /> Import AGY MCPs
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onOpenAddMcp}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3.5 py-1.5 text-xs font-semibold text-on-accent hover:opacity-90 transition cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4 stroke-[1.75]" /> Add Server
-                    </button>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  {mcp.servers.map((srv) => (
-                    <div key={srv.id} className="rounded-2xl border border-hairline bg-raised p-3.5 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <ConnectorLogo name={srv.name} builtin={srv.builtin} />
-                          <span className={`h-2 w-2 shrink-0 rounded-full ${srv.status === 'connected' ? 'bg-success' : srv.status === 'error' ? 'bg-danger' : 'bg-fg-faint'}`} />
-                          <span className="truncate text-xs font-semibold text-fg">{srv.name}</span>
-                          <span className="font-mono text-xs text-fg-muted">· {srv.toolCount} tools</span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void onReconnectServer(srv.id)}
-                            title="Reconnect"
-                            aria-label={`Reconnect ${srv.name}`}
-                            className="rounded-full p-1.5 text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
-                          >
-                            <RefreshCw className="h-4 w-4 stroke-[1.75]" />
-                          </button>
-                          {!srv.builtin && (
-                            <button
-                              type="button"
-                              onClick={() => onRemoveServer(srv.id)}
-                              title="Remove server"
-                              aria-label={`Remove ${srv.name}`}
-                              className="rounded-full p-1.5 text-fg-muted hover:bg-danger-tint hover:text-danger-text transition cursor-pointer"
-                            >
-                              <Trash2 className="h-4 w-4 stroke-[1.75]" />
-                            </button>
-                          )}
-                          <input
-                            type="checkbox"
-                            checked={srv.enabled}
-                            onChange={(e) => void onToggleServer(srv.id, e.target.checked)}
-                            aria-label={`Enable ${srv.name}`}
-                            className="accent-accent cursor-pointer"
-                          />
-                        </div>
-                      </div>
-                      {srv.error && <div className={`text-xs break-all ${srv.needsSignIn ? 'text-fg-muted' : 'font-mono text-danger-text'}`}>{srv.error}</div>}
-                      <McpServerSignIn server={srv} />
-                    </div>
-                  ))}
-                </div>
-
-                {antigravity?.integrations && antigravity.integrations.length > 0 && (
-                  <section className="space-y-2">
-                    <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-                      Customizations for this bot ({antigravity.integrations.length})
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {antigravity.integrations.map((item) => {
-                        const disabled = (activeProject.disabledIntegrationIds || []).includes(item.id);
-                        return (
-                          <label
-                            key={item.id}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-hairline bg-raised px-3 py-2 cursor-pointer hover:bg-hover transition"
-                          >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <ConnectorLogo name={item.name} logo={item.logo} builtin={item.id === 'mcp:nimbus-os-control'} />
-                              <div className="min-w-0">
-                                <div className="truncate text-xs font-medium text-fg">{item.name}</div>
-                                <div className="truncate text-xs text-fg-muted">{item.category}{item.connected ? '' : ' · not connected'}</div>
-                              </div>
-                            </div>
-                            <input
-                              type="checkbox"
-                              checked={!disabled}
-                              onChange={(e) => {
-                                const cur = new Set(activeProject.disabledIntegrationIds || []);
-                                if (e.target.checked) cur.delete(item.id);
-                                else cur.add(item.id);
-                                void onUpdateProject({ disabledIntegrationIds: Array.from(cur) });
-                              }}
-                              className="accent-accent cursor-pointer shrink-0"
-                            />
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </section>
-                )}
-              </div>
+              <ConnectorDirectory
+                mcp={mcp}
+                integrations={antigravity?.integrations || []}
+                mcpOptions={antigravity?.mcpOptions || []}
+                disabledIntegrationIds={activeProject.disabledIntegrationIds || []}
+                busyId={mcpBusyId}
+                onToggleServer={onToggleServer}
+                onReconnectServer={onReconnectServer}
+                onRemoveServer={onRemoveServer}
+                onToggleIntegration={(integrationId, enabled) => {
+                  const cur = new Set(activeProject.disabledIntegrationIds || []);
+                  if (enabled) cur.delete(integrationId);
+                  else cur.add(integrationId);
+                  void onUpdateProject({ disabledIntegrationIds: Array.from(cur) });
+                }}
+                onSetAntigravityMcp={onSetAntigravityMcp}
+                onOpenAddMcp={onOpenAddMcp}
+                onImportMcp={onImportMcp}
+              />
             )}
 
             {section === 'routines' && (
-              <div className="space-y-4">
-                <div>
-                  <div className="text-sm font-semibold text-fg">24/7 Bot Routines ({routines.length})</div>
-                  <p className="text-xs text-fg-muted">Automate scheduled checks and folder watchers.</p>
-                </div>
-                <BackgroundRunnerToggle />
-                {routines.length > 0 && (
-                  <div className="space-y-2">
-                    {routines.map((r) => (
-                      <RoutineCard
-                        key={r.id}
-                        routine={r}
-                        onRun={onRunRoutine}
-                        onTest={(id) => window.nimbus?.testRoutine(id)}
-                        onToggle={onToggleRoutine}
-                        onRemove={onRemoveRoutine}
-                      />
-                    ))}
-                  </div>
-                )}
-                <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-3">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Create Routine</div>
-                  <div className="space-y-2">
-                    <input
-                      value={rtnName}
-                      onChange={(e) => setRtnName(e.target.value)}
-                      placeholder="New routine name (e.g. Morning Check)"
-                      className="w-full rounded-2xl border border-hairline bg-input px-3.5 py-2 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
-                    />
-                    <input
-                      value={rtnPrompt}
-                      onChange={(e) => setRtnPrompt(e.target.value)}
-                      placeholder="Command or prompt"
-                      className="w-full rounded-2xl border border-hairline bg-input px-3.5 py-2 text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
-                    />
-                    <SchedulePicker initialMode="every30" onChange={setRtnSchedule} />
-                    <button
-                      type="button"
-                      disabled={!rtnName.trim() || !rtnPrompt.trim() || !rtnSchedule}
-                      onClick={async () => {
-                        if (!rtnName.trim() || !rtnPrompt.trim() || !rtnSchedule) return;
-                        await onCreateRoutine({
-                          name: rtnName.trim(),
-                          prompt: rtnPrompt.trim(),
-                          schedule: rtnSchedule,
-                          enabled: rtnSchedule.kind !== 'manual',
-                        });
-                        setRtnName('');
-                        setRtnPrompt('');
-                      }}
-                      className="w-full rounded-full bg-accent py-2 text-xs font-semibold text-on-accent hover:opacity-90 disabled:opacity-40 transition cursor-pointer"
-                    >
-                      + Save Routine
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <RoutinesPane
+                routines={routines}
+                name={rtnName}
+                prompt={rtnPrompt}
+                schedule={rtnSchedule}
+                onNameChange={setRtnName}
+                onPromptChange={setRtnPrompt}
+                onScheduleChange={setRtnSchedule}
+                onCreateRoutine={onCreateRoutine}
+                onToggleRoutine={onToggleRoutine}
+                onRunRoutine={onRunRoutine}
+                onRemoveRoutine={onRemoveRoutine}
+              />
             )}
 
             {section === 'appearance' && (
-              <div className="space-y-4">
-                <section className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Theme</div>
-                  <div
-                    role="radiogroup"
-                    aria-label="Theme preference"
-                    className="grid grid-cols-3 gap-2 rounded-2xl border border-hairline bg-raised p-2"
-                  >
-                    {(
-                      [
-                        { id: 'system', label: 'System', Icon: Monitor },
-                        { id: 'light', label: 'Light', Icon: Sun },
-                        { id: 'dark', label: 'Dark', Icon: Moon },
-                      ] as { id: ThemePreference; label: string; Icon: typeof Sun }[]
-                    ).map((opt) => {
-                      const Icon = opt.Icon;
-                      const active = theme === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => setTheme(opt.id)}
-                          className={`flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-medium transition cursor-pointer ${
-                            active ? 'bg-surface text-accent-text shadow-xs font-semibold' : 'text-fg-muted hover:text-fg'
-                          }`}
-                        >
-                          <Icon className="h-4 w-4 stroke-[1.75]" />
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                <section className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Density</div>
-                  <div
-                    role="radiogroup"
-                    aria-label="Interface density"
-                    className="grid grid-cols-2 gap-2 rounded-2xl border border-hairline bg-raised p-2"
-                  >
-                    {(
-                      [
-                        { id: 'comfortable', label: 'Comfortable', hint: 'Roomy spacing' },
-                        { id: 'compact', label: 'Compact', hint: 'Fit more on screen' },
-                      ] as { id: DensityMode; label: string; hint: string }[]
-                    ).map((opt) => {
-                      const active = density === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={active}
-                          onClick={() => setDensity(opt.id)}
-                          className={`rounded-xl px-3.5 py-2.5 text-left transition cursor-pointer ${
-                            active ? 'bg-surface text-accent-text shadow-xs' : 'text-fg-muted hover:text-fg'
-                          }`}
-                        >
-                          <div className="text-xs font-semibold">{opt.label}</div>
-                          <div className="text-xs text-fg-muted">{opt.hint}</div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </section>
-
-                {/* titleBar:separate */}
-                <section className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Window</div>
-                  <div className="rounded-2xl border border-hairline bg-raised p-4">
-                    <label className="flex items-center justify-between gap-3 cursor-pointer">
-                      <div>
-                        <div className="text-xs font-semibold text-fg">Separate title bar</div>
-                        <div className="text-xs text-fg-muted">Show a dedicated strip across the top for window controls.</div>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={titleBar === 'separate'}
-                        onChange={(e) => setTitleBar(e.target.checked ? 'separate' : 'merged')}
-                        className="accent-accent h-4 w-4 cursor-pointer shrink-0"
-                      />
-                    </label>
-                  </div>
-                </section>
-
-                <section className="space-y-2">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Persona</div>
-                  <div className="rounded-2xl border border-hairline bg-raised p-4 space-y-3">
-                    <div className="flex gap-2">
-                      <input
-                        value={mascotPersona}
-                        onChange={(e) => setMascotPersona(e.target.value)}
-                        placeholder="System persona…"
-                        className="flex-1 rounded-xl border border-hairline bg-input px-3 py-2 text-xs text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint"
-                      />
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => void persistSettings()}
-                        className="rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-on-accent hover:opacity-90 transition cursor-pointer"
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </div>
-                </section>
-              </div>
+              <AppearancePane
+                theme={theme}
+                onThemeChange={setTheme}
+                density={density}
+                onDensityChange={setDensity}
+                titleBar={titleBar}
+                onTitleBarChange={setTitleBar}
+                mascotPersona={mascotPersona}
+                savedPersona={settings.mascotPersona}
+                onPersonaChange={setMascotPersona}
+                onSavePersona={(persona) => onSaveSettings({ mascotPersona: persona })}
+                saving={saving}
+              />
             )}
 
             {section === 'permissions' && (

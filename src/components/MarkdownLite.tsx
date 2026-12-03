@@ -70,7 +70,7 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
     window.setTimeout(() => setCopied(false), 1600);
   };
   return (
-    <div className="my-3 overflow-hidden rounded-2xl border border-hairline bg-canvas">
+    <div className="my-2 overflow-hidden rounded-2xl border border-hairline bg-canvas">
       <div className="flex items-center justify-between border-b border-hairline bg-raised px-3.5 py-1.5 text-xs text-fg-muted">
         <span className="font-mono uppercase tracking-wider">{lang || 'text'}</span>
         <button
@@ -113,7 +113,7 @@ function isTableSeparator(line: string): boolean {
   return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c));
 }
 
-function renderProseLines(prose: string, keyPrefix: string): React.ReactNode[] {
+function renderProseLines(prose: string, keyPrefix: string, finalSegment = false): React.ReactNode[] {
   const lines = prose.split('\n');
   const out: React.ReactNode[] = [];
   let i = 0;
@@ -137,7 +137,7 @@ function renderProseLines(prose: string, keyPrefix: string): React.ReactNode[] {
       out.push(
         <div
           key={`${keyPrefix}-tbl-${i}`}
-          className="my-2.5 overflow-x-auto rounded-2xl border border-hairline bg-surface"
+          className="my-2 overflow-x-auto rounded-2xl border border-hairline bg-surface"
         >
           <table className="w-full border-collapse text-left text-[13px]">
             <thead className="border-b border-hairline bg-raised text-fg">
@@ -168,7 +168,6 @@ function renderProseLines(prose: string, keyPrefix: string): React.ReactNode[] {
     }
 
     if (!line.trim()) {
-      out.push(<div key={`${keyPrefix}-${i}`} className="h-1" />);
       i += 1;
       continue;
     }
@@ -191,37 +190,31 @@ function renderProseLines(prose: string, keyPrefix: string): React.ReactNode[] {
           key={`${keyPrefix}-q-${i}`}
           className="my-1.5 rounded-r-xl border-l-2 border-accent/60 bg-subtle/60 pl-3.5 pr-3 py-1.5 text-fg-muted space-y-1"
         >
-          {quoteLines.map((ql, qi) => (
-            <p key={qi} className="leading-6">
-              {renderInline(ql)}
-            </p>
-          ))}
+          {renderProseLines(quoteLines.join('\n'), `${keyPrefix}-q-${i}`)}
         </blockquote>
       );
       i = j;
       continue;
     }
 
-    if (line.startsWith('- ') || line.startsWith('* ')) {
-      out.push(
-        <div key={`${keyPrefix}-${i}`} className="flex items-start gap-2.5 pl-0.5">
-          <span className="mt-3 h-1 w-1 shrink-0 rounded-full bg-fg-muted" />
-          <span className="leading-7">{renderInline(line.slice(2))}</span>
-        </div>
-      );
-      i += 1;
-      continue;
-    }
-
+    const unordered = /^[-*] /.test(line);
     const ordered = line.match(/^(\d+)\.\s+(.*)$/);
-    if (ordered) {
+    if (unordered || ordered) {
+      const items: { text: string; number?: number }[] = [];
+      let j = i;
+      while (j < lines.length) {
+        const match = lines[j].match(/^(\d+)\.\s+(.*)$/);
+        if (unordered ? !/^[-*] /.test(lines[j]) : !match) break;
+        items.push(unordered ? { text: lines[j].slice(2) } : { text: match![2], number: Number(match![1]) });
+        j += 1;
+      }
+      const Tag = unordered ? 'ul' : 'ol';
       out.push(
-        <div key={`${keyPrefix}-${i}`} className="flex items-start gap-2 pl-0.5">
-          <span className="mt-0.5 shrink-0 font-mono text-xs text-fg-muted leading-7">{ordered[1]}.</span>
-          <span className="leading-7">{renderInline(ordered[2])}</span>
-        </div>
+        <Tag key={`${keyPrefix}-list-${i}`} className={`space-y-0.5 pl-5 leading-[1.5] ${unordered ? 'list-disc' : 'list-decimal'}`} style={{ marginBlock: 6 }}>
+          {items.map((item, index) => <li key={index} value={item.number} className="pl-0.5 marker:text-fg-muted">{renderInline(item.text)}</li>)}
+        </Tag>
       );
-      i += 1;
+      i = j;
       continue;
     }
 
@@ -237,7 +230,7 @@ function renderProseLines(prose: string, keyPrefix: string): React.ReactNode[] {
 
     if (line.startsWith('## ')) {
       out.push(
-        <h3 key={`${keyPrefix}-${i}`} className="pt-2.5 text-[17px] font-semibold tracking-tight text-fg">
+        <h3 key={`${keyPrefix}-${i}`} className="pt-2 text-[17px] font-semibold tracking-tight text-fg">
           {renderInline(line.slice(3))}
         </h3>
       );
@@ -247,7 +240,7 @@ function renderProseLines(prose: string, keyPrefix: string): React.ReactNode[] {
 
     if (line.startsWith('# ')) {
       out.push(
-        <h2 key={`${keyPrefix}-${i}`} className="pt-3 text-[19px] font-semibold tracking-tight text-fg">
+        <h2 key={`${keyPrefix}-${i}`} className="pt-2 text-[17px] font-semibold tracking-tight text-fg">
           {renderInline(line.slice(2))}
         </h2>
       );
@@ -255,12 +248,22 @@ function renderProseLines(prose: string, keyPrefix: string): React.ReactNode[] {
       continue;
     }
 
+    const paragraph: string[] = [line];
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() &&
+      !/^(?:#{1,3} |[-*] |\d+\.\s|> |---+$)/.test(lines[j]) &&
+      !(lines[j].includes('|') && j + 1 < lines.length && isTableSeparator(lines[j + 1]))) {
+      paragraph.push(lines[j]);
+      j += 1;
+    }
+    const text = paragraph.join('\n');
+    const leadIn = finalSegment && lines.slice(j).every((rest) => !rest.trim()) && /^\*\*[^*\n]+(?::\*\*|\*\*:)(?:\s|$)/.test(text);
     out.push(
-      <p key={`${keyPrefix}-${i}`} className="leading-7">
-        {renderInline(line)}
+      <p key={`${keyPrefix}-${i}`} className={`leading-[var(--d-leading,var(--chat-leading,1.55))] ${leadIn ? 'nimbus-next-action text-[13px] text-fg-muted' : ''}`} style={leadIn ? { marginTop: 4 } : undefined}>
+        {renderInline(text)}
       </p>
     );
-    i += 1;
+    i = j;
   }
 
   return out;
@@ -303,11 +306,7 @@ export const MarkdownLite: React.FC<{ content: string }> = ({ content }) => {
   for (let i = 0; i < segments.length; i += 3) {
     const prose = segments[i] || '';
     if (prose.trim()) {
-      blocks.push(
-        <div key={`p-${i}`} className="space-y-2">
-          {renderProseLines(prose, `p-${i}`)}
-        </div>
-      );
+      blocks.push(...renderProseLines(prose, `p-${i}`, i === segments.length - 1 && visibleContent === content));
     }
     if (i + 2 < segments.length) {
       blocks.push(<CodeBlock key={`c-${i}`} lang={segments[i + 1]} code={segments[i + 2].replace(/\n$/, '')} />);
@@ -315,8 +314,8 @@ export const MarkdownLite: React.FC<{ content: string }> = ({ content }) => {
   }
 
   return (
-    <div className="text-[14px] text-fg space-y-2">
-      <div>{blocks}</div>
+    <div className="text-fg space-y-2" style={{ fontSize: 'var(--d-text, var(--chat-text, 15px))', lineHeight: 'var(--d-leading, var(--chat-leading, 1.55))' }}>
+      <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-0">{blocks}</div>
       {isVeryLongProse && (
         <button
           type="button"

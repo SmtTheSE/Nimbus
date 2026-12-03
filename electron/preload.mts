@@ -62,6 +62,11 @@ contextBridge.exposeInMainWorld('nimbus', {
   scanInitiativeNow: () => ipcRenderer.invoke('nimbus:initiative:scanNow'),
   muteInitiative: (projectId: string, muted: boolean) => ipcRenderer.invoke('nimbus:initiative:mute', { projectId, muted }),
 
+  getConnectorCatalog: () => ipcRenderer.invoke('nimbus:connectors:catalog'),
+  connectConnector: (id: string) => ipcRenderer.invoke('nimbus:connectors:connect', id),
+  disconnectConnector: (id: string) => ipcRenderer.invoke('nimbus:connectors:disconnect', id),
+  onConnectorsUpdated: (cb: () => void) => subscribe('nimbus:connectors:updated', cb),
+
   // MCP Hub
   getMcpSnapshot: () => ipcRenderer.invoke('nimbus:mcp:snapshot'),
   addMcpServer: (config: Payload) => ipcRenderer.invoke('nimbus:mcp:add', config),

@@ -9,6 +9,7 @@ interface Props {
   status: BotStatus;
   size?: number;
   active?: boolean;
+  header?: boolean;
   /** Draws an inset accent ring when active. Defaults to true; pass false in the rail where an outer ring is used. */
   ring?: boolean;
 }
@@ -24,7 +25,7 @@ export function tint(hex: string | undefined, alpha: number): string {
 const DOT: Record<BotStatus, string> = { waiting: 'bg-warning', working: 'bg-accent', idle: '' };
 
 /** A bot's face: the mascot on its own colour, wearing its status. */
-export function BotAvatar({ botId, accent, status, size = 40, active = false, ring = true }: Props) {
+export function BotAvatar({ botId, accent, status, size = 40, active = false, ring = true, header = false }: Props) {
   const look = useMascotLook(botId);
 
   return (
@@ -45,9 +46,9 @@ export function BotAvatar({ botId, accent, status, size = 40, active = false, ri
         bare={size <= 48}
       />
       {status !== 'idle' && (
-        <span className="absolute -right-1 -top-1 z-20 flex h-3 w-3 pointer-events-none">
+        <span className={`absolute z-20 flex pointer-events-none ${header ? '-right-0.5 -bottom-0.5 h-[9px] w-[9px]' : '-right-1 -top-1 h-3 w-3'}`}>
           {status === 'working' && <span className={`absolute inset-0 rounded-full ${DOT[status]} animate-ping opacity-60`} />}
-          <span className={`relative h-3 w-3 rounded-full border-2 border-rail ${DOT[status]}`} />
+          <span className={`relative h-full w-full rounded-full border-2 ${header ? 'border-canvas' : 'border-rail'} ${DOT[status]}`} />
         </span>
       )}
     </span>

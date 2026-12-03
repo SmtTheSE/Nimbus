@@ -676,6 +676,17 @@ function summonMascotHud(toggle = false): void {
 }
 
 function registerIpc(): void {
+  const connectorCatalog = import('../backend/connector-catalog.ts').then(({ ConnectorCatalog }) =>
+    new ConnectorCatalog(store, mcpHub, () => broadcast('nimbus:connectors:updated', undefined)));
+  ipcMain.handle('nimbus:connectors:catalog', async () => (await connectorCatalog).get());
+  ipcMain.handle('nimbus:connectors:connect', async (_e: IpcMainInvokeEvent, id: unknown) =>
+    (await connectorCatalog).setConnected(typeof id === 'string' ? id : '', true));
+  ipcMain.handle('nimbus:connectors:disconnect', async (_e: IpcMainInvokeEvent, id: unknown) => {
+    const { ok, error } = await (await connectorCatalog).setConnected(typeof id === 'string' ? id : '', false);
+    return { ok, ...(error ? { error } : {}) };
+  });
+  mcpHub.on('status', () => broadcast('nimbus:connectors:updated', undefined));
+
   ipcMain.handle('nimbus:bootstrap', async () => {
     const settings = store.getState().settings;
     const [{ catalog: modelCatalog, cliAgents }, antigravity, install] = await Promise.all([

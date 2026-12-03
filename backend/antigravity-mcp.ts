@@ -82,7 +82,8 @@ interface PluginConfigEntry {
   [key: string]: unknown;
 }
 
-interface RawMcpServer {
+export interface RawMcpServer {
+  disabled?: boolean;
   command?: string;
   args?: string[];
   env?: Record<string, string>;
@@ -92,7 +93,11 @@ interface RawMcpServer {
   headers?: Record<string, string>;
 }
 
-interface MarketplacePlugin {
+export interface MarketplacePlugin {
+  logo?: string;
+  keywords?: string[];
+  homepage?: string;
+  category?: string;
   name?: string;
   displayName?: string;
   version?: string;
@@ -101,7 +106,7 @@ interface MarketplacePlugin {
   source?: { type?: string; url?: string; sha256?: string };
 }
 
-interface CatalogEntry {
+export interface CatalogEntry {
   marketplace: string;
   plugin: MarketplacePlugin;
 }
@@ -243,12 +248,20 @@ export async function setAntigravityMcpConnected(
   }
   if (!ID_RE.test(parsed.pluginId)) return { ok: false, error: 'Unknown plugin.' };
 
-  if (connected && !(await exists(pluginDir(roots, parsed.pluginId)))) {
-    const entry = await findCatalogEntry(roots, parsed.pluginId);
+  return setAntigravityPluginConnected(parsed.pluginId, connected, roots);
+}
+
+/** Both MCP and CLI/skill plugins share Antigravity's archive installer and enabled map. */
+export async function setAntigravityPluginConnected(
+  pluginId: string,
+  connected: boolean,
+  roots: AntigravityMcpRoots = defaultAntigravityMcpRoots(),
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (!ID_RE.test(pluginId)) return { ok: false, error: 'Unknown plugin.' };
+
+  if (connected && !(await exists(pluginDir(roots, pluginId)))) {
+    const entry = await findCatalogEntry(roots, pluginId);
     if (!entry) return { ok: false, error: 'Antigravity does not list that plugin.' };
-    if (typeof entry.plugin.mcpServers !== 'string' || !entry.plugin.mcpServers) {
-      return { ok: false, error: 'That plugin does not ship an MCP server.' };
-    }
     try {
       await installCatalogPlugin(roots, entry);
     } catch (err) {
@@ -256,11 +269,11 @@ export async function setAntigravityMcpConnected(
     }
   }
 
-  if (!(await exists(pluginDir(roots, parsed.pluginId)))) {
+  if (!(await exists(pluginDir(roots, pluginId)))) {
     return { ok: false, error: 'That plugin is not installed.' };
   }
 
-  await writePluginEnabled(roots, parsed.pluginId, connected);
+  await writePluginEnabled(roots, pluginId, connected);
   return { ok: true };
 }
 
@@ -333,8 +346,7 @@ async function loadConnectedAndCatalog(roots: AntigravityMcpRoots): Promise<{ op
     });
   }
 
-  const globalFile = path.join(roots.configDir, 'mcp_config.json');
-  for (const [serverName, raw] of await readServerMap(globalFile)) {
+  for (const { name: serverName, raw } of await readGlobalMcpServers(roots)) {
     const builtin = NIMBUS_OWN_MCP_NAMES.has(serverName);
     const transport = serverTransport(raw);
     const needsSignIn = transport === 'http' && Boolean(httpAuthForConnect(serverUrl(raw), stringMap(raw.headers), {}).blocked);
@@ -345,12 +357,12 @@ async function loadConnectedAndCatalog(roots: AntigravityMcpRoots): Promise<{ op
       serverName,
       category: 'Global MCP',
       transport,
-      connected: true,
+      connected: raw.disabled !== true,
       installed: true,
       manageable: false,
       ...(needsSignIn ? { needsSignIn: true } : {}),
     });
-    if (!builtin && transport) {
+    if (!builtin && transport && raw.disabled !== true) {
       specs.push(await toSpec(agyHubId('global', serverName), serverName, raw, transport, 'Antigravity global MCP config'));
     }
   }
@@ -454,7 +466,7 @@ function stringMap(value: unknown): Record<string, string> {
   return out;
 }
 
-async function readMcpServers(pluginDirPath: string): Promise<[string, RawMcpServer][]> {
+export async function readMcpServers(pluginDirPath: string): Promise<[string, RawMcpServer][]> {
   const candidates = [
     path.join(pluginDirPath, 'mcp_config.json'),
     path.join(pluginDirPath, '.antigravity-plugin', 'mcp_config.json'),
@@ -474,7 +486,7 @@ async function readServerMap(file: string): Promise<[string, RawMcpServer][]> {
   return Object.entries(map).filter((entry): entry is [string, RawMcpServer] => Boolean(entry[1]) && typeof entry[1] === 'object');
 }
 
-async function readCatalog(roots: AntigravityMcpRoots): Promise<CatalogEntry[]> {
+export async function readCatalog(roots: AntigravityMcpRoots): Promise<CatalogEntry[]> {
   const dirs = await fs.readdir(roots.marketplaceDir, { withFileTypes: true }).catch(() => []);
   const entries: CatalogEntry[] = [];
   for (const dir of dirs) {
@@ -522,7 +534,7 @@ async function installCatalogPlugin(roots: AntigravityMcpRoots, entry: CatalogEn
     await fs.writeFile(tmp, bytes);
     await extractPluginArchive(tmp, dest);
     if (!(await exists(path.join(dest, 'plugin.json')))) throw new Error('That archive has no plugin.json.');
-    if (!(await readMcpServers(dest)).length) throw new Error('That plugin has no MCP server.');
+    if (entry.plugin.mcpServers && !(await readMcpServers(dest)).length) throw new Error('That plugin has no MCP server.');
     await writePluginEnabled(roots, pluginId, true, {
       id: `${entry.marketplace}/plugin/${pluginId}`,
       marketplace: entry.marketplace,
@@ -623,4 +635,31 @@ async function readJson<T = any>(file: string): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+/** Read both locations used by Antigravity; config/ takes precedence for duplicate names. */
+export async function readGlobalMcpServers(roots: AntigravityMcpRoots) {
+  const found = new Map<string, { name: string; raw: RawMcpServer; file: string }>();
+  for (const file of [path.join(roots.configDir, 'mcp_config.json'), path.join(roots.configDir, '..', 'antigravity', 'mcp_config.json')]) {
+    for (const [name, raw] of await readServerMap(file)) {
+      if (!found.has(name)) found.set(name, { name, raw, file });
+    }
+  }
+  return [...found.values()];
+}
+
+export async function setAntigravityGlobalMcpConnected(name: string, enabled: boolean, roots: AntigravityMcpRoots) {
+  if (NIMBUS_OWN_MCP_NAMES.has(name)) return { ok: false, error: 'Nimbus manages this server.' };
+  const servers = (await readGlobalMcpServers(roots)).filter((server) => server.name === name);
+  if (!servers.length) return { ok: false, error: 'Unknown MCP server.' };
+  // Update duplicate definitions too, so the other config cannot silently turn it back on.
+  for (const file of [path.join(roots.configDir, 'mcp_config.json'), path.join(roots.configDir, '..', 'antigravity', 'mcp_config.json')]) {
+    const json = await readJson(file);
+    if (!json?.mcpServers || !Object.hasOwn(json.mcpServers, name)) continue;
+    json.mcpServers[name].disabled = !enabled;
+    const tmp = `${file}.nimbus-${crypto.randomBytes(4).toString('hex')}`;
+    await fs.writeFile(tmp, JSON.stringify(json, null, 2) + '\n', 'utf8');
+    await fs.rename(tmp, file);
+  }
+  return { ok: true };
 }

@@ -51,8 +51,22 @@
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 24px;
-  --density-pad-y: 12px;
-  --density-gap: 16px;
+  /* Density tokens: Comfortable (default) vs Compact (Round 22 D1) */
+  --d-text: 15px;
+  --d-leading: 1.55;
+  --d-ui-text: 14px;
+  --d-row-h: 36px;
+  --d-header-h: 48px;
+  --d-icon: 18px;
+  --d-avatar: 28px;
+  --d-pad-x: 14px;
+  --d-pad-y: 10px;
+  --d-gap: 12px;
+  --d-turn-gap: 20px;
+  --d-radius: 14px;
+  --d-composer-min-h: 56px;
+  --density-pad-y: var(--d-pad-y);
+  --density-gap: var(--d-gap);
 
   /* Cloud mascot SVG palette tokens */
   --mascot-body-0: #ffffff;
@@ -206,8 +220,115 @@ body.mode-studio {
 }
 
 :root[data-density="compact"] {
-  --density-pad-y: 8px;
-  --density-gap: 10px;
+  --d-text: 13.5px;
+  --d-leading: 1.42;
+  --d-ui-text: 12.5px;
+  --d-row-h: 28px;
+  --d-header-h: 40px;
+  --d-icon: 15px;
+  --d-avatar: 22px;
+  --d-pad-x: 10px;
+  --d-pad-y: 6px;
+  --d-gap: 8px;
+  --d-turn-gap: 12px;
+  --d-radius: 10px;
+  --d-composer-min-h: 42px;
+  --density-pad-y: var(--d-pad-y);
+  --density-gap: var(--d-gap);
+}
+
+/* Density mode helpers (150ms smooth size transition; disabled under prefers-reduced-motion) */
+.nimbus-density-transition {
+  transition:
+    padding 150ms ease,
+    gap 150ms ease,
+    min-height 150ms ease,
+    height 150ms ease,
+    font-size 150ms ease,
+    border-radius 150ms ease,
+    border-color 150ms ease,
+    background-color 150ms ease;
+}
+
+.nimbus-compact-only {
+  display: none;
+}
+
+:root[data-density="compact"] .nimbus-compact-only {
+  display: inline-flex;
+}
+
+:root[data-density="compact"] .nimbus-comfortable-only {
+  display: none;
+}
+
+/* Settings cards: soft bordered group in Comfortable, flat hairline-divided list in Compact */
+.nimbus-setting-group {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--d-radius);
+  background: var(--bg-surface);
+}
+
+:root[data-density="compact"] .nimbus-setting-group {
+  border-left-color: transparent;
+  border-right-color: transparent;
+  border-radius: 0;
+  background: transparent;
+}
+
+/* Composer folds toolbar into one single row with the input in Compact mode */
+.nimbus-composer-form {
+  border-radius: calc(var(--d-radius) * 2);
+  padding: 12px;
+  min-height: var(--d-composer-min-h);
+}
+
+.nimbus-composer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nimbus-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+:root[data-density="compact"] .nimbus-composer-form {
+  border-radius: calc(var(--d-radius) * 1.4);
+  padding: 5px 6px;
+}
+
+:root[data-density="compact"] .nimbus-composer-body {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+:root[data-density="compact"] .nimbus-composer-toolbar {
+  display: contents;
+}
+
+:root[data-density="compact"] .nimbus-composer-left {
+  order: 1;
+}
+
+:root[data-density="compact"] .nimbus-composer-input {
+  order: 2;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+:root[data-density="compact"] .nimbus-composer-right {
+  order: 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nimbus-density-transition {
+    transition: none;
+  }
 }
 
 /* Brand gradient reserved strictly for the running send/stop button and active bot ring */

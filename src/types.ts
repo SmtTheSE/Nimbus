@@ -340,6 +340,20 @@ export interface McpSnapshot {
   exportSnippet: Record<string, unknown>;
 }
 
+export interface ConnectorCatalogEntry {
+  id: string;            // stable: 'agy:<pluginId>' | 'mcp:<serverId>' | 'builtin:nimbus-os-control'
+  name: string;          // displayName
+  description: string;   // one line, trimmed to ~90 chars
+  details?: string;      // full description
+  logo?: string;         // data URL (may be missing at first, see C4)
+  section: string;       // 'Connected' | 'Google' | 'Developer tools' | 'Partners' | 'Science' | …
+  keywords: string[];    // for search
+  source: 'antigravity' | 'mcp' | 'builtin';
+  status: 'connected' | 'off' | 'available' | 'needs-sign-in' | 'error';
+  connectable: boolean;
+  homepage?: string;
+}
+
 export interface AntigravityIntegration {
   id: string;
   name: string;
@@ -569,6 +583,10 @@ export interface NimbusBridge {
   removeSkill: (name: string) => Promise<boolean>;
   captureSkill: (threadId: string, hint?: string) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
   promoteSkill: (payload: { name: string; title?: string; projectId?: string; schedule: Schedule }) => Promise<Routine>;
+  getConnectorCatalog?: () => Promise<ConnectorCatalogEntry[]>;
+  connectConnector?: (id: string) => Promise<{ ok: boolean; error?: string; needsRestart?: boolean }>;
+  disconnectConnector?: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onConnectorsUpdated?: (cb: () => void) => () => void; // event 'nimbus:connectors:updated'
   getMcpSnapshot: () => Promise<McpSnapshot>;
   addMcpServer: (config: Record<string, unknown>) => Promise<McpSnapshot>;
   removeMcpServer: (serverId: string) => Promise<McpSnapshot>;

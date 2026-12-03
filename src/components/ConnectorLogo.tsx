@@ -1,4 +1,24 @@
-import { Cpu } from 'lucide-react';
+import {
+  Activity,
+  Calendar,
+  Chrome,
+  Cloud,
+  Database,
+  Figma,
+  FileText,
+  Github,
+  Gitlab,
+  HardDrive,
+  Kanban,
+  Mail,
+  Send,
+  Slack,
+  Table2,
+  Terminal,
+  Trello,
+  type LucideIcon,
+} from 'lucide-react';
+import { CloudMascotAvatar } from './CloudMascotAvatar';
 
 const PALETTE = ['#3186FF', '#00B95C', '#FBBC04', '#FC413D', '#749BFF'];
 
@@ -9,6 +29,33 @@ export function tileColor(name: string): string {
   return PALETTE[h % PALETTE.length];
 }
 
+const KNOWN_ICONS: Array<[RegExp, LucideIcon]> = [
+  [/\bfigma\b/i, Figma],
+  [/\bgithub\b/i, Github],
+  [/\bgitlab\b/i, Gitlab],
+  [/\bslack\b/i, Slack],
+  [/\btrello\b/i, Trello],
+  [/\bchrome\b/i, Chrome],
+  [/\b(gmail|mail|email)\b/i, Mail],
+  [/\b(calendar|gcal)\b/i, Calendar],
+  [/\b(gdocs|google docs|notion|confluence|docs)\b/i, FileText],
+  [/\b(gsheets|sheets|airtable)\b/i, Table2],
+  [/\b(gdrive|google drive|drive)\b/i, HardDrive],
+  [/\b(linear|jira|clickup|asana)\b/i, Kanban],
+  [/\b(postman|insomnia)\b/i, Send],
+  [/\b(arize|datadog|sentry|honeycomb|harness|grafana)\b/i, Activity],
+  [/\b(cloudflare|netlify|vercel|aws|gcp)\b/i, Cloud],
+  [/\b(postgres|supabase|databricks|bigquery|mysql|sqlite|mongo)\b/i, Database],
+  [/\b(terminal|shell|cli|bash)\b/i, Terminal],
+];
+
+function matchIcon(name: string): LucideIcon | null {
+  for (const [pattern, Icon] of KNOWN_ICONS) {
+    if (pattern.test(name)) return Icon;
+  }
+  return null;
+}
+
 interface Props {
   name: string;
   /** Data URL from the backend. Rendered only through <img>, so SVG scripts never run. */
@@ -17,29 +64,49 @@ interface Props {
   size?: number;
 }
 
-/** A connector's own logo, or a tinted first-letter tile when it has none. */
+/**
+ * Uniform connector logo tile:
+ * - Same tile surface (`bg-raised`) and `border border-hairline` across all connectors
+ * - `rounded-[10px]` at directory sizes (36px+), `rounded-lg` for compact inspector sizes
+ * - Transparent logos sit centred with 6px padding so every tile feels the same size
+ */
 export function ConnectorLogo({ name, logo, builtin, size = 28 }: Props) {
   const box = { width: size, height: size };
+  const radius = size >= 34 ? 'rounded-[10px]' : 'rounded-lg';
+  const tileBase = `inline-flex shrink-0 items-center justify-center overflow-hidden ${radius} border border-hairline bg-raised`;
+
   if (logo && logo.startsWith('data:image/')) {
     return (
-      <span className="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-1 ring-1 ring-hairline" style={box}>
+      <span className={`${tileBase} ${size >= 34 ? 'p-[6px]' : 'p-1'}`} style={box}>
         <img src={logo} alt="" draggable={false} className="h-full w-full object-contain" />
       </span>
     );
   }
+
   if (builtin) {
     return (
-      <span className="inline-flex shrink-0 items-center justify-center rounded-lg bg-accent-tint text-accent" style={box} aria-hidden>
-        <Cpu className="h-4 w-4 stroke-[1.75]" />
+      <span className={tileBase} style={box} aria-hidden>
+        <CloudMascotAvatar bare staticBody size={Math.round(size * 0.72)} />
       </span>
     );
   }
+
   const color = tileColor(name);
+  const MatchedIcon = matchIcon(name);
+  if (MatchedIcon) {
+    const iconPx = Math.round(size * 0.48);
+    return (
+      <span className={tileBase} style={{ ...box, color }} aria-hidden>
+        <MatchedIcon style={{ width: iconPx, height: iconPx }} className="stroke-[1.75]" />
+      </span>
+    );
+  }
+
   const letter = (name.trim().match(/[\p{L}\p{N}]/u)?.[0] || '?').toUpperCase();
   return (
     <span
-      className="inline-flex shrink-0 items-center justify-center rounded-lg text-xs font-semibold"
-      style={{ ...box, color, backgroundColor: `${color}26`, boxShadow: `inset 0 0 0 1px ${color}40` }}
+      className={`${tileBase} ${size >= 34 ? 'text-sm' : 'text-xs'} font-semibold`}
+      style={{ ...box, color }}
       aria-hidden
     >
       {letter}

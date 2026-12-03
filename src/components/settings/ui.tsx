@@ -1,0 +1,157 @@
+import React from 'react';
+import { Info, type LucideIcon } from 'lucide-react';
+
+export const controlClass =
+  'rounded-full px-3 py-1.5 text-xs font-medium transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40';
+export const inputClass =
+  'w-full rounded-[var(--d-radius)] border border-hairline bg-input px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-[var(--d-ui-text)] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint nimbus-density-transition';
+export const groupClass = 'nimbus-setting-group divide-y divide-hairline nimbus-density-transition';
+
+export function PaneHeader({ title, hint, children }: { title: string; hint: string; children?: React.ReactNode }) {
+  return (
+    <header className="flex items-start justify-between gap-4">
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5">
+          <h2 className="text-lg font-semibold text-fg">{title}</h2>
+          {hint && (
+            <span
+              className="nimbus-compact-only items-center text-fg-faint hover:text-fg-muted cursor-help"
+              title={hint}
+              aria-label={hint}
+            >
+              <Info className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+            </span>
+          )}
+        </div>
+        <p className="nimbus-comfortable-only mt-1 text-xs text-fg-muted">{hint}</p>
+      </div>
+      {children && <div className="shrink-0">{children}</div>}
+    </header>
+  );
+}
+
+export function SettingRow({
+  label,
+  hint,
+  title,
+  children,
+}: {
+  label: React.ReactNode;
+  hint?: React.ReactNode;
+  title?: string;
+  children: React.ReactNode;
+}) {
+  const hintText = typeof hint === 'string' ? hint : undefined;
+  return (
+    <div
+      className="flex min-h-[calc(var(--d-row-h)+18px)] items-center justify-between gap-[var(--d-gap)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] nimbus-density-transition"
+      title={title}
+    >
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <div className="truncate text-[var(--d-ui-text)] font-medium text-fg nimbus-density-transition">
+            {label}
+          </div>
+          {hint && (
+            <span
+              className="nimbus-compact-only shrink-0 items-center text-fg-faint hover:text-fg-muted cursor-help"
+              title={hintText}
+              aria-label={hintText}
+            >
+              <Info className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+            </span>
+          )}
+        </div>
+        {hint && <div className="nimbus-comfortable-only mt-0.5 text-xs text-fg-muted">{hint}</div>}
+      </div>
+      <div className="flex shrink-0 items-center gap-2">{children}</div>
+    </div>
+  );
+}
+
+export function Switch({
+  checked,
+  onChange,
+  label,
+  disabled = false,
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
+        checked ? 'bg-accent' : 'bg-fg-faint'
+      }`}
+    >
+      <span
+        aria-hidden
+        className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+          checked ? 'translate-x-4' : ''
+        }`}
+      />
+    </button>
+  );
+}
+
+export function Segmented<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: { value: T; label: string; Icon: LucideIcon; hint?: string }[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="inline-flex rounded-full bg-subtle p-0.5">
+      {options.map(({ value: id, label: text, Icon, hint }, index) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={value === id}
+          tabIndex={value === id ? 0 : -1}
+          title={hint}
+          onClick={() => onChange(id)}
+          onKeyDown={(event) => {
+            const offset =
+              event.key === 'ArrowRight' || event.key === 'ArrowDown'
+                ? 1
+                : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+                  ? -1
+                  : 0;
+            if (!offset && event.key !== 'Home' && event.key !== 'End') return;
+            event.preventDefault();
+            const next =
+              event.key === 'Home'
+                ? 0
+                : event.key === 'End'
+                  ? options.length - 1
+                  : (index + offset + options.length) % options.length;
+            onChange(options[next].value);
+            event.currentTarget.parentElement
+              ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
+              [next]?.focus();
+          }}
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+            value === id ? 'bg-raised text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
+          }`}
+        >
+          <Icon aria-hidden size={14} />
+          <span>{text}</span>
+        </button>
+      ))}
+    </div>
+  );
+}

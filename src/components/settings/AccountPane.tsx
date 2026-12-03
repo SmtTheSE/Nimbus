@@ -1,0 +1,408 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  MoreHorizontal,
+  Plug,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  AntigravityStatus,
+  ModelOption,
+  NimbusSettings,
+  ProviderId,
+} from '../../types';
+import type { PlanUsage } from '../../../shared/plan-usage.ts';
+import { CloudMascotAvatar } from '../CloudMascotAvatar';
+import { PlanUsagePanel } from '../PlanUsageMeter';
+import { PaneHeader, SettingRow, groupClass } from './ui';
+
+export interface SetupChecklistItem {
+  label: string;
+  done: boolean;
+}
+
+export interface AccountPaneProps {
+  antigravity: AntigravityStatus | null;
+  planUsage?: PlanUsage | null;
+  planConnected?: boolean | null;
+  checklist: SetupChecklistItem[];
+  provider: ProviderId;
+  model: string;
+  models: ModelOption[];
+  lsAddress: string;
+  csrfToken: string;
+  ollamaBaseUrl: string;
+  apiKeys: Record<string, string>;
+  onProviderChange: (next: ProviderId) => void;
+  onModelChange: (next: string) => void;
+  onLsAddressChange: (next: string) => void;
+  onCsrfTokenChange: (next: string) => void;
+  onOllamaBaseUrlChange: (next: string) => void;
+  onApiKeyChange: (provider: string, next: string) => void;
+  onPersistSettings: (override?: Partial<NimbusSettings>) => Promise<void>;
+  onRegisterAntigravity: () => Promise<void>;
+  onLaunchAntigravity: () => Promise<void>;
+  onRunGuidedSetup: () => void;
+}
+
+const PROVIDER_OPTIONS: Array<{ id: ProviderId; label: string }> = [
+  { id: 'cli-agy', label: 'Antigravity Bot (agy CLI)' },
+  { id: 'cli-gemini', label: 'Gemini Bot (CLI)' },
+  { id: 'cli-claude', label: 'Claude Bot (CLI)' },
+  { id: 'antigravity-pro', label: 'Antigravity App Bridge' },
+  { id: 'local', label: 'Nimbus Instant OS Router' },
+  { id: 'xai', label: 'xAI API' },
+  { id: 'anthropic', label: 'Anthropic API' },
+  { id: 'openai', label: 'OpenAI API' },
+  { id: 'ollama', label: 'Local Ollama' },
+];
+
+/** Drops verbose bridge prefixes like "Antigravity App Bridge · " from the visible model label. */
+function cleanModelLabel(label: string): string {
+  return (label || '').replace(/^Antigravity\s+App\s+Bridge\s*[·•–-]\s*/i, '').trim() || label;
+}
+
+const compactSelectClass =
+  'max-w-[220px] rounded-xl border border-hairline bg-input px-3 py-1.5 text-xs font-medium text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint cursor-pointer';
+
+const compactMonoInputClass =
+  'w-48 rounded-xl border border-hairline bg-input px-3 py-1.5 font-mono text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint';
+
+export const AccountPane: React.FC<AccountPaneProps> = ({
+  antigravity,
+  planUsage = null,
+  planConnected = null,
+  checklist,
+  provider,
+  model,
+  models,
+  lsAddress,
+  csrfToken,
+  ollamaBaseUrl,
+  apiKeys,
+  onProviderChange,
+  onModelChange,
+  onLsAddressChange,
+  onCsrfTokenChange,
+  onOllamaBaseUrlChange,
+  onApiKeyChange,
+  onPersistSettings,
+  onRegisterAntigravity,
+  onLaunchAntigravity,
+  onRunGuidedSetup,
+}) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [savedVisible, setSavedVisible] = useState(false);
+
+  const menuRef = useRef<HTMLDivElement>(null);
+  const saveTimerRef = useRef<number | null>(null);
+  const savedFadeRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    if (savedFadeRef.current !== null) window.clearTimeout(savedFadeRef.current);
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [menuOpen]);
+
+  const flashSaved = () => {
+    setSavedVisible(true);
+    if (savedFadeRef.current !== null) window.clearTimeout(savedFadeRef.current);
+    savedFadeRef.current = window.setTimeout(() => setSavedVisible(false), 1600);
+  };
+
+  const scheduleAutoSave = (override?: Partial<NimbusSettings>) => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(async () => {
+      await onPersistSettings(override);
+      flashSaved();
+    }, 180);
+  };
+
+  const saveImmediately = async (override?: Partial<NimbusSettings>) => {
+    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+    await onPersistSettings(override);
+    flashSaved();
+  };
+
+  const doneCount = checklist.filter((item) => item.done).length;
+  const totalCount = checklist.length;
+  const setupIncomplete = totalCount > 0 && doneCount < totalCount;
+  const setupPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 100;
+  const isConnected = Boolean(antigravity?.ready);
+
+  return (
+    <div className="space-y-4">
+      <PaneHeader title="Account" hint="Your Antigravity connection and model." />
+
+      {/* Compact setup progress row (hidden entirely once all items are done) */}
+      {setupIncomplete && (
+        <div
+          className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-surface px-4 py-3"
+          data-testid="setup-progress-row"
+        >
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <div className="flex items-center gap-1.5 text-sm font-medium text-fg">
+              <span>Finish setup</span>
+              <span className="text-xs font-normal text-fg-muted">
+                · {doneCount} of {totalCount} done
+              </span>
+            </div>
+            <div className="h-1.5 w-full max-w-[240px] overflow-hidden rounded-full bg-subtle" aria-hidden>
+              <div
+                className="h-full rounded-full bg-accent transition-all duration-300"
+                style={{ width: `${Math.max(8, setupPct)}%` }}
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onRunGuidedSetup}
+            className="shrink-0 rounded-md px-1.5 py-1 text-xs font-medium text-accent-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          >
+            Continue
+          </button>
+        </div>
+      )}
+
+      {/* Group 1: Connection */}
+      <div className={groupClass}>
+        <div className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-hairline bg-raised"
+              aria-hidden
+            >
+              <CloudMascotAvatar bare staticBody size={22} />
+            </span>
+            <div className="min-w-0">
+              <div className="truncate text-sm font-medium text-fg">Antigravity Pro</div>
+              <div className={`text-xs font-medium ${isConnected ? 'text-success-text' : 'text-warning-text'}`}>
+                {isConnected ? 'Connected' : 'Not connected'}
+              </div>
+            </div>
+          </div>
+
+          <div ref={menuRef} className="relative shrink-0">
+            <button
+              type="button"
+              aria-label="Connection options"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((v) => !v)}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+            >
+              <MoreHorizontal className="h-4 w-4 stroke-[1.75]" />
+            </button>
+
+            {menuOpen && (
+              <div
+                role="menu"
+                aria-label="Connection actions"
+                className="absolute right-0 top-full mt-1 z-30 w-52 rounded-2xl border border-hairline bg-surface p-1.5 shadow-lg"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void onRegisterAntigravity();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
+                >
+                  <Plug className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
+                  <span>Re-sync connection</span>
+                </button>
+                {!isConnected && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      void onLaunchAntigravity();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
+                    <span>Open Antigravity</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onRunGuidedSetup();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
+                  <span>Run guided setup</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Group 2: Plan usage (slim PlanUsagePanel inside grouped card) */}
+      <div className="rounded-2xl border border-hairline bg-surface px-4 py-3.5">
+        <PlanUsagePanel usage={planUsage} connected={planConnected} />
+      </div>
+
+      {/* Group 3: Model, Provider & collapsible Advanced */}
+      <div className={groupClass}>
+        <SettingRow label="Model">
+          <span
+            aria-live="polite"
+            className={`inline-flex items-center gap-1 text-xs text-success-text transition-opacity duration-200 ${
+              savedVisible ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            <Check className="h-3.5 w-3.5 stroke-[2]" />
+            <span>Saved</span>
+          </span>
+          {models.length > 0 ? (
+            <select
+              aria-label="Model"
+              value={model}
+              onChange={(e) => {
+                const next = e.target.value;
+                onModelChange(next);
+                scheduleAutoSave({ model: next });
+              }}
+              className={compactSelectClass}
+            >
+              {models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {cleanModelLabel(m.label)}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <input
+              aria-label="Model"
+              value={model}
+              onChange={(e) => onModelChange(e.target.value)}
+              onBlur={() => void saveImmediately({ model })}
+              placeholder="Model name"
+              className={compactMonoInputClass}
+            />
+          )}
+        </SettingRow>
+
+        {PROVIDER_OPTIONS.length > 1 && (
+          <SettingRow label="Provider">
+            <select
+              aria-label="Provider"
+              value={provider}
+              onChange={(e) => {
+                const next = e.target.value as ProviderId;
+                onProviderChange(next);
+                scheduleAutoSave({ provider: next });
+              }}
+              className={compactSelectClass}
+            >
+              {PROVIDER_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </SettingRow>
+        )}
+
+        {['xai', 'anthropic', 'openai'].includes(provider) && (
+          <SettingRow label={`${provider.toUpperCase()} API key`}>
+            <input
+              type="password"
+              aria-label={`${provider} API key`}
+              value={apiKeys[provider] || ''}
+              onChange={(e) => onApiKeyChange(provider, e.target.value)}
+              onBlur={() => void saveImmediately({ apiKeys })}
+              placeholder="Paste key…"
+              className={compactMonoInputClass}
+            />
+          </SettingRow>
+        )}
+
+        {provider === 'ollama' && (
+          <SettingRow label="Ollama URL">
+            <input
+              aria-label="Ollama base URL"
+              value={ollamaBaseUrl}
+              onChange={(e) => onOllamaBaseUrlChange(e.target.value)}
+              onBlur={() => void saveImmediately({ ollamaBaseUrl })}
+              placeholder="http://localhost:11434"
+              className={compactMonoInputClass}
+            />
+          </SettingRow>
+        )}
+
+        {/* Collapsed Advanced disclosure row */}
+        <div>
+          <button
+            type="button"
+            aria-expanded={advancedOpen}
+            onClick={() => setAdvancedOpen((v) => !v)}
+            className="flex min-h-12 w-full items-center justify-between gap-2 px-4 py-2 text-left text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+          >
+            <span>Advanced</span>
+            {advancedOpen ? (
+              <ChevronDown className="h-4 w-4 stroke-[1.75]" />
+            ) : (
+              <ChevronRight className="h-4 w-4 stroke-[1.75]" />
+            )}
+          </button>
+
+          {advancedOpen && (
+            <div className="divide-y divide-hairline border-t border-hairline">
+              <SettingRow label="LS address">
+                <input
+                  aria-label="LS address"
+                  value={lsAddress}
+                  onChange={(e) => onLsAddressChange(e.target.value)}
+                  onBlur={() => void saveImmediately({ antigravityLsAddress: lsAddress.trim() })}
+                  placeholder="Auto-detected"
+                  className={compactMonoInputClass}
+                />
+              </SettingRow>
+              <SettingRow label="CSRF token">
+                <input
+                  type="password"
+                  aria-label="CSRF token"
+                  value={csrfToken}
+                  onChange={(e) => onCsrfTokenChange(e.target.value)}
+                  onBlur={() => void saveImmediately({ antigravityCsrfToken: csrfToken.trim() })}
+                  placeholder="Auto-detected"
+                  className={compactMonoInputClass}
+                />
+              </SettingRow>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
