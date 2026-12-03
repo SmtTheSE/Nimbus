@@ -30,14 +30,15 @@
     "mcp:os": "node mcp-server/os-control-mcp.mjs",
     "mcp:macos": "node mcp-server/os-control-mcp.mjs",
     "test:mcp": "node scripts/test-mcp.ts",
+    "test:dist": "node scripts/test-dist.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "agbot": "node scripts/agbot.ts",
     "test:bot": "node --test tests/*.test.ts",
     "test": "npm run test:bot && npm run test:mcp",
     "runner": "node scripts/nimbus-runner.ts",
     "approval-gate": "npm run build:node --silent && node dist-node/scripts/approval-gate.js",
-    "build:node": "tsc -p tsconfig.node.json",
-    "postinstall": "tsc -p tsconfig.node.json || true"
+    "build:node": "tsc -p tsconfig.node.json && node scripts/copy-node-assets.mjs",
+    "postinstall": "npm run build:node || node -e \"\""
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",

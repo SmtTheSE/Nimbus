@@ -20,6 +20,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build:node
+      - run: npm run test:dist
       - run: npm run build:web
       - run: npm run test:bot
       - run: npm run test:mcp
