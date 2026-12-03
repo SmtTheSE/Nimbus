@@ -32,7 +32,9 @@ export type ReadBack =
   | { type: 'gcalendar'; what: string; id: string; cal: string; summary: string | null; via: CliOrigin }
   | { type: 'gmail'; what: string; id: string; subject: string | null; via: CliOrigin }
   | { type: 'messages'; what: string; text: string }
-  | { type: 'mail_app'; what: string; subject: string };
+  | { type: 'mail_app'; what: string; subject: string }
+  /** A send Nimbus cannot look up. It is reported as not checked, never passed as fine. */
+  | { type: 'blocked'; what: string; reason: string };
 
 export interface RunResult {
   code: number;
@@ -99,8 +101,9 @@ function cliCall(line: string, tool: string): { words: string[]; via: CliOrigin 
 }
 
 /**
- * What to read back for each outward call that reported success. Calls that failed, are still
- * running, or have no id are left to findUnconfirmedSends, which already flags them.
+ * What to read back for each outward call that reported success. Failed calls are left to
+ * findUnconfirmedSends (it quotes the tool's error); calls still running are delivered later by the
+ * inbox. Every other send gets a lookup, or a 'blocked' entry saying why it cannot be checked.
  */
 export function planReadBacks(calls: CallWithStep[], results: WriteResult[]): ReadBack[] {
   const plans: ReadBack[] = [];
@@ -116,13 +119,20 @@ export function planReadBacks(calls: CallWithStep[], results: WriteResult[]): Re
     const line = str(c.args.CommandLine) || str(c.args.commandLine) || '';
     const tool = `${str(c.args.ToolName) || str(c.args.toolName) || ''} ${c.name}`.toLowerCase();
 
+    const blocked = (reason: string) => plans.push({ type: 'blocked', what: s.what, reason });
+
     if (s.kind === 'event') {
       const id = idFromOutput(r.output);
-      if (!id) continue;
+      if (!id) {
+        blocked("the tool's answer has no event id to look it up by");
+        continue;
+      }
       const cli = line ? cliCall(line, 'gcalendar') : null;
-      if (line && !cli) continue;
+      if ((line && !cli) || (!line && !/calendar/.test(tool))) {
+        blocked('Nimbus can only look up Google Calendar events');
+        continue;
+      }
       const w = cli?.words ?? null;
-      if (!line && !/calendar/.test(tool)) continue;
       const isCreate = w ? /^(create|recurring)$/.test(w[2] || '') : /create|insert/.test(tool);
       plans.push({
         type: 'gcalendar',
@@ -138,21 +148,32 @@ export function planReadBacks(calls: CallWithStep[], results: WriteResult[]): Re
     if (line && /application\s+"Messages"/i.test(line)) {
       const m = /\bsend\s+"((?:[^"\\]|\\.)*)"/i.exec(line);
       if (m && m[1].trim()) plans.push({ type: 'messages', what: s.what, text: asUnescape(m[1]) });
+      else blocked('Nimbus could not tell from the script what text was sent');
       continue;
     }
     if (line && /application\s+"Mail"/i.test(line)) {
       const m = /\bsubject\s*:\s*"((?:[^"\\]|\\.)*)"/i.exec(line);
       if (m && m[1].trim()) plans.push({ type: 'mail_app', what: s.what, subject: asUnescape(m[1]) });
+      else blocked('the email has no subject in the script to look it up by');
+      continue;
+    }
+    if (line && /application\s+"Microsoft Outlook"/i.test(line)) {
+      blocked('Outlook sends are not read back yet');
       continue;
     }
 
     // Gmail, through the CLI or an MCP tool
     const id = idFromOutput(r.output);
-    if (!id) continue;
+    if (!id) {
+      blocked("the tool's answer has no message id to look it up by");
+      continue;
+    }
     const cli = line ? cliCall(line, 'gmail') : null;
-    if (line && !cli) continue;
+    if ((line && !cli) || (!line && !/gmail|google/.test(tool))) {
+      blocked('Nimbus can only look up Gmail messages');
+      continue;
+    }
     const w = cli?.words ?? null;
-    if (!line && !/gmail|google/.test(tool)) continue;
     const isSend = w ? w[2] === 'send' || w[2] === 'send-with-attachment' : /send_?(mail|email|message)/.test(tool);
     plans.push({ type: 'gmail', what: s.what, id, subject: isSend ? (w ? flag(w, '--subject') : str(c.args.subject)) : null, via: cli?.via ?? NO_VIA });
   }
@@ -305,9 +326,10 @@ export async function readBack(plans: ReadBack[], deps: ReadBackDeps): Promise<s
   for (const p of plans.slice(0, 6)) {
     try {
       let problem: string | null = null;
-      if (p.type === 'gcalendar') problem = await readCalendar(p, deps);
+      if (p.type === 'blocked') problem = `${p.what} could not be checked: ${p.reason}`;
+      else if (p.type === 'gcalendar') problem = await readCalendar(p, deps);
       else if (p.type === 'gmail') problem = await readGmail(p, deps);
-      else if (platform !== 'darwin') continue;
+      else if (platform !== 'darwin') problem = `${p.what} could not be checked: Messages and Mail are only read back on macOS`;
       else if (p.type === 'messages') problem = await readMessages(p, deps);
       else problem = await readMailApp(p, deps);
       if (problem) problems.push(problem);

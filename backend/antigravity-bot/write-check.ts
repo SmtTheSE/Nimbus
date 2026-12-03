@@ -76,8 +76,7 @@ export function flagUnverifiedWrites(reply: string, calls: WriteCall[], home?: s
 
 // ---- sends and calendar events ------------------------------------------------------------------
 //
-// First the tool's own answer: a calendar create or a mail send that worked reports an id (event id,
-// message id, link); an error or a missing id is flagged here. Then read-back.ts looks each one up
+// First the tool's own answer: an error is flagged here, quoting it. Then read-back.ts looks each one up
 // where it should now be (Calendar, Gmail, Messages history, Mail's Sent mailbox) and passes what it
 // could not find in as `readBackProblems`. A reply that says something was sent or scheduled in a
 // turn that ran no tools at all is flagged too.
@@ -111,7 +110,6 @@ export function sendKindOf(call: WriteCall): { kind: SendKind; what: string } | 
   return null;
 }
 
-const ID_EVIDENCE = /["']?\b(id|eventId|event_id|messageId|message_id|threadId|thread_id|htmlLink|iCalUID)\b["']?\s*[:=]|\b(created|sent|scheduled|updated|queued|delivered)\b/i;
 const FAILURE = /\b(error|failed|failure|denied|not found|invalid|unauthori[sz]ed|forbidden|exception)\b/i;
 const SEND_CLAIM = /\bI(?:'ve| have)?\s+(?:just\s+|already\s+)?(?:sent|emailed|replied|texted|scheduled|invited|booked|added (?:it|the event|this) to your calendar|created (?:an? |the )?(?:event|invite|meeting))\b|\b(?:has|have) been (?:sent|scheduled|booked)\b/i;
 
@@ -132,7 +130,6 @@ export function findUnconfirmedSends(reply: string, calls: CallWithStep[], resul
     if (!r || r.status === 'running') continue; // still going: the inbox delivers the outcome later
     const text = `${r.output}\n${r.error || ''}`;
     if (r.status === 'error' || r.error) problems.push(`${s.what} did not go through: ${(r.error || r.output).trim().slice(0, 160) || 'the tool reported an error'}`);
-    else if (s.kind !== 'message' && !ID_EVIDENCE.test(text)) problems.push(`${s.what} was not confirmed: the tool's answer has no ${s.kind === 'event' ? 'event' : 'message'} id`);
     else if (s.kind === 'message' && FAILURE.test(text)) problems.push(`${s.what} may not have been sent: ${text.trim().slice(0, 160)}`);
   }
   if (!outward && !calls.length && !results.length && SEND_CLAIM.test(reply)) {

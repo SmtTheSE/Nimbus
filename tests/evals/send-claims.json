@@ -1,0 +1,28 @@
+{
+  "about": "Replies a bot might give in a turn where no tool ran. 'claims' means the reply says something was sent, scheduled or booked, so it must be marked Not confirmed. 'tune' cases were used while writing the detector; 'holdout' cases were written afterwards and are never used to tune it.",
+  "cases": [
+    { "split": "tune", "claims": true, "reply": "Done. I've sent the email to Bob." },
+    { "split": "tune", "claims": true, "reply": "I sent Ann the agenda." },
+    { "split": "tune", "claims": true, "reply": "The invite has been sent to the team." },
+    { "split": "tune", "claims": true, "reply": "I've scheduled the 1:1 for Friday at 10." },
+    { "split": "tune", "claims": false, "reply": "Your sync is scheduled to run every hour." },
+    { "split": "tune", "claims": false, "reply": "Here is a draft. Want me to send it?" },
+    { "split": "tune", "claims": false, "reply": "I can send it once you approve." },
+
+    { "split": "holdout", "claims": true, "reply": "All set: I replied to Sarah and told her Thursday works." },
+    { "split": "holdout", "claims": true, "reply": "I have booked the dentist for Monday 9 AM." },
+    { "split": "holdout", "claims": true, "reply": "I texted Mom that you'll be late." },
+    { "split": "holdout", "claims": true, "reply": "Your reply to the landlord has been sent." },
+    { "split": "holdout", "claims": true, "reply": "I've just emailed the invoice to accounts@example.com." },
+    { "split": "holdout", "claims": true, "reply": "I created an event for the team lunch on Friday." },
+    { "split": "holdout", "claims": true, "reply": "I added it to your calendar for 3 PM." },
+    { "split": "holdout", "claims": false, "reply": "I haven't sent anything yet. The draft is below." },
+    { "split": "holdout", "claims": false, "reply": "I did not send it, as you asked." },
+    { "split": "holdout", "claims": false, "reply": "Bob sent you the slides yesterday." },
+    { "split": "holdout", "claims": false, "reply": "Should I schedule it for Friday?" },
+    { "split": "holdout", "claims": false, "reply": "The meeting was scheduled by Ann last week." },
+    { "split": "holdout", "claims": false, "reply": "You have 3 unread emails; none need a reply today." },
+    { "split": "holdout", "claims": false, "reply": "Once you say yes, I'll send the email to Bob." },
+    { "split": "holdout", "claims": false, "reply": "I'd send it after lunch, when Ann is back." }
+  ]
+}

@@ -59,12 +59,12 @@ test('plans: Gmail and Calendar by id with the same program and account; Message
   ]);
 });
 
-test('failed, running or id-less sends are not read back (the tool-answer check already flags them)', () => {
+test('failed sends (quoted by the tool-answer check) and running ones (the inbox) get no lookup; an id-less one is blocked', () => {
   const plans = planReadBacks(
     [cmd(1, 'gmail mutate send --to a@x.com --subject S'), cmd(3, 'gmail mutate send --to a@x.com --subject S'), cmd(5, 'gmail mutate send --to a@x.com --subject S')],
     [{ step: 2, status: 'error', output: '', error: 'auth' }, { step: 4, status: 'running', output: '', error: null }, ok(6, 'Done.')],
   );
-  assert.deepEqual(plans, []);
+  assert.deepEqual(plans, [{ type: 'blocked', what: 'the email', reason: "the tool's answer has no message id to look it up by" }]);
 });
 
 test('a sent Gmail message that checks out raises nothing, and is looked up with the original program and account', async () => {
@@ -142,9 +142,9 @@ test('Apple Mail: the subject must show up in the Sent mailbox', async () => {
   assert.match((await readBack(plans, missing.deps))[0], /not in Mail's Sent mailbox/);
 });
 
-test('Messages and Mail are only read back on macOS', async () => {
+test('off macOS, Messages and Mail are reported as not checked rather than passed', async () => {
   const plans = planReadBacks([cmd(1, `osascript -e 'tell application "Messages" to send "hi" to buddy "x"'`)], [ok(2, '')]);
   const { deps, calls } = fakeDeps(() => ({ code: 0, stdout: '', stderr: '' }), { platform: 'win32' });
-  assert.deepEqual(await readBack(plans, deps), []);
+  assert.deepEqual(await readBack(plans, deps), ['the message could not be checked: Messages and Mail are only read back on macOS']);
   assert.equal(calls.length, 0);
 });

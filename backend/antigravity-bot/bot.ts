@@ -697,20 +697,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       });
 
       sess.checklist = result.checklist;
-      // A reply that claims a write the disk doesn't back up gets a plain warning
-      // Sends and calendar changes are looked up where they should now be (Gmail, Calendar, Messages, Mail)
-      const readBackProblems = await readBack(planReadBacks(result.toolCalls, result.toolResults), {
-        run: this.readBackRunner,
-        binDir: antigravityBinDir(),
-        sinceMs: started,
-      });
-      if (readBackProblems.length) this.log.warn('read-back failed', { threadKey, problems: readBackProblems });
-      const spoken = flagUnconfirmedSends(
-        flagUnverifiedWrites(stripChecklist(result.reply), result.toolCalls),
-        result.toolCalls,
-        result.toolResults,
-        readBackProblems,
-      );
+      const spoken = await this._checkReply(threadKey, stripChecklist(result.reply), result, started);
       const base = {
         conversationId: convId,
         reused,
@@ -1147,7 +1134,9 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         } else if (t.error && !t.reply) {
           text = FRIENDLY[t.error.kind] || FRIENDLY.model;
         } else if (t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply)) {
-          text = stripChecklist(t.reply);
+          // Background work is checked like a live turn: it may have written files or sent things too
+          const since = sess.updatedAt ? Date.parse(sess.updatedAt) - 60_000 : Date.now() - maxAge;
+          text = await this._checkReply(threadKey, stripChecklist(t.reply), t, since);
         }
         this._save();
         if (!text) continue;
@@ -1164,6 +1153,26 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     } finally {
       this._inboxBusy = false;
     }
+  }
+
+  /**
+   * Checks a reply before the user sees it: claimed file writes against the disk, then every send and
+   * calendar change against where it should now be (Gmail, Calendar, Messages, Mail). Anything that
+   * does not check out is appended as a plain warning. Used by live turns and inbox deliveries alike.
+   */
+  private async _checkReply(
+    threadKey: string,
+    reply: string,
+    t: { toolCalls: TranscriptToolCall[]; toolResults: TranscriptToolResult[] },
+    sinceMs: number,
+  ): Promise<string> {
+    const readBackProblems = await readBack(planReadBacks(t.toolCalls, t.toolResults), {
+      run: this.readBackRunner,
+      binDir: antigravityBinDir(),
+      sinceMs,
+    });
+    if (readBackProblems.length) this.log.warn('read-back failed', { threadKey, problems: readBackProblems });
+    return flagUnconfirmedSends(flagUnverifiedWrites(reply, t.toolCalls), t.toolCalls, t.toolResults, readBackProblems);
   }
 
   stopAll(): void {

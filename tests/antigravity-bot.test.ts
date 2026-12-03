@@ -140,6 +140,21 @@ const SCENARIOS: Record<string, Scenario> = {
   ],
   // The model says it sent mail without running anything
   claimsend: [{ planner: { content: "Done. I've sent the email to Bob." } }, { idle: true }],
+  // Background work that sends mail is read back when the inbox delivers it
+  ghostbackground: [
+    { planner: { content: 'Started; I will send the summary when the research is done.', tools: [{ name: 'invoke_subagent', args: {} }] } },
+    { idle: true },
+    {
+      after: 1200,
+      steps: [
+        { system: 'subagent finished' },
+        { planner: { content: '', tools: [{ name: 'run_command', args: { CommandLine: 'gmail mutate send --to ann@example.com --subject "Summary" --json' } }] } },
+        { tool: { content: '{"id":"18cbackground01"}' } },
+        { planner: { content: "Research done. I've sent Ann the summary." } },
+        { idle: true },
+      ],
+    },
+  ],
   // The send reports an id, but reading it back finds nothing
   ghostsend: [
     {
@@ -667,6 +682,23 @@ test('a send whose id cannot be found afterwards is marked not confirmed', async
   }
   const res = await turn(bot, 'gs2', 'tell bob friday works #scenario:ghostsend');
   assert.doesNotMatch(res.text, /Not confirmed/, 'the same send that reads back fine is not flagged');
+});
+
+test('background work delivered by the inbox is read back too', async () => {
+  const bot = makeBot();
+  const landed: LandedEvent[] = [];
+  bot.on('work-landed', (e) => landed.push(e));
+  readBackAnswer = () => ({ code: 1, stdout: '', stderr: 'Error 404: Not Found' });
+  try {
+    const res = await turn(bot, 'gb1', 'research and send ann the summary #scenario:ghostbackground');
+    assert.equal(res.pending, true);
+    bot.startInbox();
+    const ev = await waitFor(() => landed.find((e) => e.threadKey === 'gb1'), 6000);
+    assert.match(ev.text, /I've sent Ann the summary\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail: looking up message 18cbackground01/);
+  } finally {
+    bot.stopInbox();
+    readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
+  }
 });
 
 // ---- skills: the bot writes down a workflow it learned, in the conversation that has the corrections ----
