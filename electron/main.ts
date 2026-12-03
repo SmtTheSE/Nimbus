@@ -367,6 +367,8 @@ function createMascotWindow(): BrowserWindow {
     height: winH,
     x: x + width - winW - 18,
     y: y + height - winH - 18,
+    // Empty title: Windows shows a frameless window's title as a hover tooltip over the mascot.
+    title: '',
     transparent: true,
     frame: false,
     hasShadow: false,
@@ -393,6 +395,9 @@ function createMascotWindow(): BrowserWindow {
 
   // Transparent background clicks pass through to underlying macOS/Windows apps
   mascotWindow.setIgnoreMouseEvents(true, { forward: true });
+
+  // Keep the page's <title> from becoming the window title (and that tooltip).
+  mascotWindow.on('page-title-updated', (event) => event.preventDefault());
 
   loadAppUrl(mascotWindow, 'mascot');
   return mascotWindow;
