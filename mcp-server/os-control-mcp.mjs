@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
+import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
 
 const execFileAsync = promisify(execFile);
 const IS_MAC = process.platform === 'darwin';
@@ -1111,6 +1112,17 @@ server.tool(
   async ({ command, cwd, timeoutMs }) => {
     try {
       const workDir = expandPath(cwd || '~');
+      // Nothing is deleted for good: plain deletes go to the Trash, permanent-only ones are refused
+      const del = planShellDelete(command, { cwd: workDir });
+      if (del.kind === 'refuse') {
+        audit(DATA_DIR, { source: 'mcp-server', tool: 'os_shell_exec', decision: 'deny', code: 'safe-delete', target: command.slice(0, 200) });
+        return { content: [{ type: 'text', text: `Not run: ${del.reason}` }], isError: true };
+      }
+      if (del.kind === 'trash') {
+        const r = runTrashPlan(del);
+        audit(DATA_DIR, { source: 'mcp-server', tool: 'os_shell_exec', decision: 'allow', code: 'safe-delete', target: del.paths.join(' ').slice(0, 200) });
+        return okText({ status: r.failed.length ? 'partial' : 'ok', note: 'Moved to the Trash instead of deleting for good.', trashed: r.moved, failed: r.failed });
+      }
       const res = IS_WIN
         ? await runPowerShell(command, { cwd: workDir, timeout: timeoutMs })
         : await runExec('/bin/zsh', ['-lc', command], { cwd: workDir, timeout: timeoutMs });
