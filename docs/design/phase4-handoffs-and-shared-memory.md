@@ -26,9 +26,8 @@ file; rules for this bot's job go to its own file; "for all bots" / "everywhere"
 the gateway write through `writeMemory`, which validates at the boundary (text only, size cap, no NUL)
 and writes atomically (temp file, then rename).
 
-**Concurrency.** Two bots writing the shared file in the same second is possible but rare (it takes two
-"remember"s at once). The profile tells the bot to read the file right before rewriting it. A lock would
-need the bot to cooperate through a tool we do not own, so we accept last-writer-wins and say so.
+**Concurrency.** Superseded in Phase 5: every write is a compare-and-swap under a lock (`os_memory_write`), see
+[phase5-channels-reach-and-quality.md](phase5-channels-reach-and-quality.md#decision-1-shared-memory-without-lost-updates).
 
 ## Hand-offs
 
