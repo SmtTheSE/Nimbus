@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Trash2, Repeat } from 'lucide-react';
 import type { BotSkill } from '../types';
+import type { Schedule } from '../../shared/schedule.ts';
+import { SchedulePicker } from './SchedulePicker';
 
 interface Props {
   /** Thread the bot just did the work in: the one whose corrections become the skill. */
@@ -18,8 +20,7 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [promoting, setPromoting] = useState<string | null>(null);
-  const [schedule, setSchedule] = useState<string>('daily');
-  const [dailyAt, setDailyAt] = useState('08:30');
+  const [schedule, setSchedule] = useState<Schedule | null>(null);
 
   const refresh = useCallback(async () => {
     setSkills((await window.nimbus?.listSkills()) || []);
@@ -43,9 +44,8 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
   };
 
   const promote = async (name: string) => {
-    if (!window.nimbus) return;
-    const intervalMinutes = schedule === 'hourly' ? 60 : schedule === 'manual' || schedule === 'daily' ? 0 : Number(schedule);
-    await window.nimbus.promoteSkill({ name, projectId, intervalMinutes, dailyAt: schedule === 'daily' ? dailyAt : '' });
+    if (!window.nimbus || !schedule) return;
+    await window.nimbus.promoteSkill({ name, projectId, schedule });
     setPromoting(null);
     setMessage({ ok: true, text: `Routine created from ${name}` });
   };
@@ -78,16 +78,9 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
             </div>
             <div className="line-clamp-2 text-[11px] leading-snug text-fg-muted">{s.description}</div>
             {promoting === s.name && (
-              <div className="flex items-center gap-1.5 pt-1">
-                <select value={schedule} onChange={(e) => setSchedule(e.target.value)} className="rounded-lg border border-hairline bg-surface px-1.5 py-1 text-[11px]">
-                  <option value="daily">Daily at…</option>
-                  <option value="hourly">Every hour</option>
-                  <option value="manual">Manual only</option>
-                </select>
-                {schedule === 'daily' && (
-                  <input type="time" value={dailyAt} onChange={(e) => setDailyAt(e.target.value)} className="rounded-lg border border-hairline bg-surface px-1.5 py-1 text-[11px]" />
-                )}
-                <button type="button" onClick={() => promote(s.name)} className="flex-1 rounded-full bg-accent py-1 text-[11px] font-semibold text-on-accent">
+              <div className="space-y-1.5 pt-1">
+                <SchedulePicker onChange={setSchedule} />
+                <button type="button" disabled={!schedule} onClick={() => promote(s.name)} className="w-full rounded-full bg-accent py-1 text-[11px] font-semibold text-on-accent">
                   Create routine
                 </button>
               </div>

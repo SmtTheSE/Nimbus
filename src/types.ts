@@ -1,3 +1,4 @@
+import type { Schedule } from '../shared/schedule.ts';
 export type SafetyMode = 'smart' | 'auto' | 'strict';
 export type ProviderId =
   | 'cli-agy'
@@ -345,8 +346,7 @@ export interface Routine {
   name: string;
   prompt: string;
   projectId: string;
-  intervalMinutes: number;
-  dailyAt?: string;
+  schedule: Schedule;
   enabled: boolean;
   lastRunAt: string | null;
   lastStatus: RoutineRunStatus | string | null;
@@ -463,7 +463,7 @@ export interface NimbusBridge {
     source?: 'studio' | 'mascot';
   }) => Promise<{ ok: boolean; error?: string; threadId: string; trace: OrchestrationTrace }>;
   cancelRun: () => Promise<boolean>;
-  createRoutine: (payload: { name: string; prompt: string; projectId?: string; intervalMinutes?: number; dailyAt?: string; enabled?: boolean }) => Promise<Routine>;
+  createRoutine: (payload: { name: string; prompt: string; projectId?: string; schedule: Schedule; enabled?: boolean }) => Promise<Routine>;
   updateRoutine: (id: string, patch: Partial<Routine>) => Promise<Routine>;
   removeRoutine: (id: string) => Promise<boolean>;
   runRoutine: (id: string) => Promise<any>;
@@ -478,7 +478,7 @@ export interface NimbusBridge {
   saveSkill: (skill: Pick<BotSkill, 'name' | 'description' | 'body'>) => Promise<BotSkill>;
   removeSkill: (name: string) => Promise<boolean>;
   captureSkill: (threadId: string, hint?: string) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
-  promoteSkill: (payload: { name: string; title?: string; projectId?: string; intervalMinutes?: number; dailyAt?: string }) => Promise<Routine>;
+  promoteSkill: (payload: { name: string; title?: string; projectId?: string; schedule: Schedule }) => Promise<Routine>;
   getMcpSnapshot: () => Promise<McpSnapshot>;
   addMcpServer: (config: Record<string, unknown>) => Promise<McpSnapshot>;
   removeMcpServer: (serverId: string) => Promise<McpSnapshot>;

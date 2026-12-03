@@ -26,6 +26,8 @@ import type {
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { RoutineCard } from './RoutineCard';
+import { SchedulePicker } from './SchedulePicker';
+import type { Schedule } from '../../shared/schedule.ts';
 import { SkillsPanel } from './SkillsPanel';
 import { ApprovalGateToggle } from './ApprovalGateToggle';
 import { PermissionsPanel } from './PermissionsPanel';
@@ -55,7 +57,7 @@ interface Props {
   onRemoveServer: (serverId: string) => Promise<void>;
   onCallTool: (serverId: string, toolName: string, args: Record<string, unknown>) => Promise<any>;
   onUpdateProject: (patch: Partial<Project>) => Promise<void>;
-  onCreateRoutine: (payload: { name: string; prompt: string; intervalMinutes: number; dailyAt?: string; enabled: boolean }) => Promise<void>;
+  onCreateRoutine: (payload: { name: string; prompt: string; schedule: Schedule; enabled: boolean }) => Promise<void>;
   onToggleRoutine: (id: string, enabled: boolean) => Promise<void>;
   onRunRoutine: (id: string) => Promise<void>;
   onRemoveRoutine: (id: string) => Promise<void>;
@@ -107,8 +109,7 @@ export const RightInspector: React.FC<Props> = ({
   const [pinPathDraft, setPinPathDraft] = useState('');
   const [rtnName, setRtnName] = useState('');
   const [rtnPrompt, setRtnPrompt] = useState('');
-  const [rtnInterval, setRtnInterval] = useState(30);
-  const [rtnDailyAt, setRtnDailyAt] = useState('08:00');
+  const [rtnSchedule, setRtnSchedule] = useState<Schedule | null>(null);
 
   useEffect(() => {
     setInstructionsDraft(project.instructions || '');
@@ -642,36 +643,17 @@ export const RightInspector: React.FC<Props> = ({
                   placeholder="Command or prompt (e.g. git status)"
                   className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-2.5 py-1.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
                 />
+                <SchedulePicker initialMode="every30" onChange={setRtnSchedule} />
                 <div className="flex items-center gap-1.5">
-                  <select
-                    value={rtnInterval}
-                    onChange={(e) => setRtnInterval(Number(e.target.value))}
-                    className="rounded-xl border border-hairline bg-raised px-2 py-1 text-[11px] text-fg-muted"
-                  >
-                    <option value={0}>Manual only</option>
-                    <option value={15}>Every 15m</option>
-                    <option value={30}>Every 30m</option>
-                    <option value={60}>Every 1h</option>
-                    <option value={-1}>Daily at…</option>
-                  </select>
-                  {rtnInterval === -1 && (
-                    <input
-                      type="time"
-                      value={rtnDailyAt}
-                      onChange={(e) => setRtnDailyAt(e.target.value)}
-                      className="rounded-xl border border-hairline bg-raised px-2 py-1 text-[11px] text-fg-muted"
-                    />
-                  )}
                   <button
                     type="button"
                     onClick={async () => {
-                      if (!rtnName.trim() || !rtnPrompt.trim()) return;
+                      if (!rtnName.trim() || !rtnPrompt.trim() || !rtnSchedule) return;
                       await onCreateRoutine({
                         name: rtnName.trim(),
                         prompt: rtnPrompt.trim(),
-                        intervalMinutes: rtnInterval > 0 ? rtnInterval : 0,
-                        dailyAt: rtnInterval === -1 ? rtnDailyAt : '',
-                        enabled: rtnInterval !== 0,
+                        schedule: rtnSchedule,
+                        enabled: rtnSchedule.kind !== 'manual',
                       });
                       setRtnName('');
                       setRtnPrompt('');
