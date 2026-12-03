@@ -220,6 +220,8 @@ const SCENARIOS: Record<string, Scenario> = {
       denied: [{ planner: { content: 'Not sent; kept as a draft.' } }, { idle: true }],
     },
   ],
+  // Answers in the user's preferred spelling only when the shared memory reached it
+  aboutme: (text) => [{ planner: { content: /British spelling/.test(text) ? 'Colour summary ready.' : 'Color summary ready.' } }, { idle: true }],
   remember: (text) => [{ planner: { content: text.includes('<memory>') ? 'MEMORY_SEEN' : 'NO_MEMORY' } }, { idle: true }],
   checklist: [
     {
@@ -468,6 +470,50 @@ test('the bot memory file is given to new conversations', async () => {
   const created = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === res.conversationId)!.body.items[0].text;
   assert.match(created, /Short answers/);
   assert.match(created, /\[silent\]/, 'the persona explains the silent token');
+});
+
+test('a preference saved to the shared memory by one bot is used by another bot in its next conversation', async () => {
+  const files = makeBot();
+  const first = await turn(files, 'files-1', 'tidy my downloads #scenario:aboutme', { botName: 'Files Bot' });
+  const opening = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === first.conversationId)!.body.items[0].text;
+  assert.ok(opening.includes(files.aboutMeFile), 'every bot is told where the shared memory lives');
+  assert.ok(opening.includes(files.memoryFile('Files Bot')), 'and where its own memory lives');
+  assert.match(opening, /The shared memory is empty so far/);
+
+  // "Remember: British spelling, for all bots" in the Files Bot: it writes the shared file (os_fs_write does this for real)
+  await fs.writeFile(files.aboutMeFile, '## Preferences\n- British spelling in everything I read');
+
+  const inbox = makeBot();
+  const res = await turn(inbox, 'inbox-1', 'summarise my inbox #scenario:aboutme', { botName: 'Inbox Bot' });
+  assert.equal(res.text, 'Colour summary ready.');
+  const inboxOpening = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === res.conversationId)!.body.items[0].text;
+  assert.match(inboxOpening, /<about_me>\n## Preferences\n- British spelling/);
+  assert.doesNotMatch(inboxOpening, /Files Bot/, "the Files Bot's own memory stays its own");
+});
+
+test('a conversation already open gets the shared memory once, when another bot changed it', async () => {
+  const bot = makeBot();
+  const first = await turn(bot, 'open-1', 'summarise my inbox #scenario:aboutme', { botName: 'Inbox Bot' });
+  assert.equal(first.text, 'Color summary ready.');
+  await bot.writeMemory({ kind: 'about-me' }, '- British spelling in everything I read');
+  const second = await turn(bot, 'open-1', 'again #scenario:aboutme', { botName: 'Inbox Bot' });
+  assert.equal(second.reused, true);
+  assert.equal(second.text, 'Colour summary ready.');
+  const third = await turn(bot, 'open-1', 'and again #scenario:aboutme', { botName: 'Inbox Bot' });
+  assert.equal(third.text, 'Color summary ready.', 'unchanged memory is not repeated on every message');
+  const sent = fake.callsTo('SendUserCascadeMessage').filter((c) => c.body.cascadeId === first.conversationId).map((c) => c.body.items[0].text);
+  assert.equal(sent.at(-1), 'and again #scenario:aboutme');
+});
+
+test('memory written from Studio is checked at the door and lands whole', async () => {
+  const bot = makeBot();
+  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 42), /must be text/);
+  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 'a\0b'), /plain text/);
+  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 'x'.repeat(4001)), /limited to 4000/);
+  const saved = await bot.writeMemory({ kind: 'bot', botName: 'Inbox Bot' }, '- Sign emails "S."');
+  assert.equal(saved.path, bot.memoryFile('Inbox Bot'));
+  assert.equal(await bot.readMemory('Inbox Bot'), '- Sign emails "S."');
+  assert.deepEqual((await fs.readdir(path.dirname(saved.path))).filter((f) => f.endsWith('.tmp')), [], 'no temp file left behind');
 });
 
 test('when Antigravity is not running, the error says so plainly', async () => {

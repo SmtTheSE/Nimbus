@@ -8,6 +8,11 @@ export interface PersonaOptions {
   integrations?: string[];
   memoryFile?: string;
   memory?: string;
+  /** The "about me" memory every bot shares. */
+  aboutMeFile?: string;
+  aboutMe?: string;
+  /** Other bots this one may hand work to (empty: hand-offs are off or there is no other bot). */
+  handoffTargets?: string[];
   platform?: NodeJS.Platform | string;
 }
 
@@ -23,6 +28,9 @@ export function buildPersonaPreamble({
   integrations = [],
   memoryFile = '',
   memory = '',
+  aboutMeFile = '',
+  aboutMe = '',
+  handoffTargets = [],
   platform = process.platform,
 }: PersonaOptions): string {
   const osName = platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : platform;
@@ -36,11 +44,24 @@ export function buildPersonaPreamble({
     instructions ? `Your job and standing instructions from the user:\n${instructions}` : '',
     tools,
     "For anything on the user's own computer (files and folders anywhere, apps, windows, screenshots, clipboard, notifications, shell), use the nimbus-os-control MCP tools (os_fs_list, os_fs_read, os_fs_write, os_fs_search, os_list_apps, os_screenshot, os_shell_exec, ...). Your built-in terminal is sandboxed and cannot see most of the user's folders.",
+    aboutMeFile
+      ? [
+          `Shared memory about the user, read by all of the user's bots: ${aboutMeFile}.`,
+          'Facts about the user and preferences that hold everywhere (name, time zone, tone, signature, people they work with) go there. Rules that only apply to your own job go in your own memory file. "For all bots" or "everywhere" means the shared file. Read the shared file right before you rewrite it and keep what you did not change.',
+          aboutMe.trim() ? `About the user:\n<about_me>\n${aboutMe.trim()}\n</about_me>` : 'The shared memory is empty so far.',
+        ].join('\n')
+      : '',
     memoryFile
       ? [
           `Your memory file is ${memoryFile} (read and write it with os_fs_read / os_fs_write).`,
           'When the user says "remember", "from now on", corrects you, or tells you to forget something, update that file in the same turn: keep short sections for Preferences, Rules, Facts about the user, and a dated Work log (one line per finished job). Keep it under 6,000 characters; never store passwords or secrets in it.',
           memory.trim() ? `Current memory:\n<memory>\n${memory.trim()}\n</memory>` : 'Your memory is empty so far.',
+        ].join('\n')
+      : '',
+    handoffTargets.length
+      ? [
+          `Other bots you can hand work to: ${handoffTargets.join(', ')}.`,
+          'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. They work in their own thread and their reply comes back to this one. Do not hand off what you can do yourself.',
         ].join('\n')
       : '',
     'How you work:',
@@ -85,9 +106,14 @@ export function buildOpeningMessage({
     .join('\n\n');
 }
 
-/** Follow-ups in the same conversation only need the user's words. */
-export function buildFollowUpMessage({ prompt }: { prompt: string }): string {
-  return prompt;
+/**
+ * Follow-ups in the same conversation only need the user's words, plus the shared memory when another
+ * bot changed it since this conversation last saw it.
+ */
+export function buildFollowUpMessage({ prompt, aboutMe }: { prompt: string; aboutMe?: string }): string {
+  if (aboutMe === undefined) return prompt;
+  const body = aboutMe.trim() ? `<about_me>\n${aboutMe.trim()}\n</about_me>` : '(it is empty now)';
+  return `The shared memory about me changed since we last talked:\n${body}\n\n${prompt}`;
 }
 
 /** The user's reply to questions Antigravity asked with ask_question (that wait was cancelled). */

@@ -34,6 +34,7 @@ import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { backgroundRunnerStatus, setBackgroundRunner } from '../backend/background-runner.ts';
 import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/approval-hook-install.ts';
+import type { MemoryTarget } from '../backend/antigravity-bot/bot.ts';
 import { getDataDir } from '../backend/store.ts';
 import type { SettingsPatch } from '../backend/store.ts';
 import { createCloudTrayPngBuffer } from './tray-icon.ts';
@@ -593,6 +594,24 @@ function registerIpc(): void {
     broadcast('nimbus:state:updated', store.getState());
     if (Notification.isSupported()) new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200) }).show();
   });
+
+  // Memory: the "about me" file every bot reads, and each bot's own file. Bots write them too (os_fs_write).
+  const memoryTarget = (projectId: unknown): MemoryTarget => {
+    if (projectId === undefined || projectId === null) return { kind: 'about-me' };
+    const project = store.getState().projects.find((p) => p.id === projectId);
+    if (!project) throw new Error('That bot no longer exists.');
+    return { kind: 'bot', botName: project.name || 'Nimbus' };
+  };
+  ipcMain.handle('nimbus:memory:get', async (_e: IpcMainInvokeEvent, projectId?: string | null) => {
+    const target = memoryTarget(projectId);
+    const bot = orchestrator.agBot;
+    return target.kind === 'about-me'
+      ? { path: bot.aboutMeFile, text: await bot.readAboutMe() }
+      : { path: bot.memoryFile(target.botName), text: await bot.readMemory(target.botName) };
+  });
+  ipcMain.handle('nimbus:memory:set', (_e: IpcMainInvokeEvent, { projectId, text }: { projectId?: string | null; text: unknown }) =>
+    orchestrator.agBot.writeMemory(memoryTarget(projectId), text)
+  );
 
   ipcMain.handle('nimbus:skills:list', () => orchestrator.agBot.skills.list());
   ipcMain.handle('nimbus:skills:save', (_e: IpcMainInvokeEvent, skill: any) => orchestrator.agBot.skills.save(skill));

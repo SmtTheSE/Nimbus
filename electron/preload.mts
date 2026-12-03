@@ -45,6 +45,9 @@ contextBridge.exposeInMainWorld('nimbus', {
   captureSkill: (threadId: string, hint?: string) => ipcRenderer.invoke('nimbus:skills:capture', { threadId, hint }),
   promoteSkill: (payload: Payload) => ipcRenderer.invoke('nimbus:skills:promote', payload),
 
+  // Memory: omit projectId for the shared "about me" memory
+  getMemory: (projectId?: string) => ipcRenderer.invoke('nimbus:memory:get', projectId ?? null),
+  setMemory: (text: string, projectId?: string) => ipcRenderer.invoke('nimbus:memory:set', { projectId: projectId ?? null, text }),
   // Initiative offers ("Want me to…?")
   listOffers: () => ipcRenderer.invoke('nimbus:offers:list'),
   acceptOffer: (id: string) => ipcRenderer.invoke('nimbus:offers:accept', id),
