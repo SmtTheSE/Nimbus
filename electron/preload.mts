@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('nimbus', {
 
   // Projects & Threads (workspace-free)
   createProject: (payload: Payload) => ipcRenderer.invoke('nimbus:project:create', payload),
+  addBotFromTemplate: (templateId: string) => ipcRenderer.invoke('nimbus:library:add', { templateId }),
   updateProject: (projectId: string, patch: Payload) => ipcRenderer.invoke('nimbus:project:update', { projectId, patch }),
   deleteProject: (projectId: string) => ipcRenderer.invoke('nimbus:project:delete', projectId),
   createThread: (projectId: string, title?: string) => ipcRenderer.invoke('nimbus:thread:create', { projectId, title }),

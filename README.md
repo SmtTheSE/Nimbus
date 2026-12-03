@@ -59,6 +59,9 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Background runner: `nimbus-runner` keeps routines and the inbox going when Nimbus is quit (opt-in macOS login agent, one host at a time via a lock); catches up after sleep |
 | Done | Device permissions: Files, Shell, Mail, Messages and Computer use, each split into look / act and set to Always, Ask or Never; enforced by the Antigravity hook (every tool), the OS MCP server at run time and the Nimbus hub; credential stores and Nimbus's own settings are locked; every refusal says what was blocked, why, and where to change it |
 | Done | Downloadable installers (macOS dmg / zip for Apple Silicon and Intel, Windows setup.exe) built and attached to a GitHub Release on every `v*` tag; the installed app needs no Node |
+| Done | Bots you can see: each bot wears the mascot in its own colour, with a status (working / idle / waiting for you) built from its threads, in the Studio rail and a bot switcher on the floating bot; clicking a waiting bot opens the thread that needs you |
+| Done | Bot library: Inbox, Research, Meetings, Desktop, Docs and Files, each with role instructions, a scope (what its job covers; the hook asks before anything else), the integrations it needs, and routines that start switched off; an eval runs every template's first-run calls through the real hook verdict |
+| Done | Edit draft on approval cards: the original is denied and never runs, the bot re-issues the action with your text, and the new card says whether it carries your edit |
 
 **Landing page promises vs. today**
 
@@ -70,10 +73,10 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 | One thread per conversation, memory per bot, routines, approvals, model routing | Done | |
 | Floating bot summoned with ⌘I / Ctrl+I from any app | Done | |
 | Device permissions (Always / Ask / Never), locked secrets, audit log | Done | |
-| Several named bots (Inbox, Docs, Files, Desktop, Research), each with its own mascot colour, thread list and memory | Partial: bots are Projects with a name, emoji, accent and memory file; no mascot identity, bot switcher or per-bot status | 1 |
-| Bot library: start from Inbox Manager, Research Analyst, Meeting Prep, Desktop Pilot | Missing | 1 |
-| Approval card with "Send" and "Edit draft" | Partial: Allow once / Always / Deny only; no way to edit the draft first | 1 |
-| Bot status at a glance: working, idle, waiting for you | Partial: per-thread state exists, no per-bot summary | 1 |
+| Several named bots (Inbox, Docs, Files, Desktop, Research), each with its own mascot colour, thread list and memory | Done | |
+| Bot library: start from Inbox Manager, Research Analyst, Meeting Prep, Desktop Pilot | Done | |
+| Approval card with "Send" and "Edit draft" | Done | |
+| Bot status at a glance: working, idle, waiting for you | Done | |
 | Clicks, types and exports in apps with no API, with "you can take over" | Partial: AppleScript, typing and screenshots; no pointer clicks, no visible take-over state | 2 |
 | Nothing deleted for good without asking: old files go to the Trash | Partial: deletes are gated by permissions, but nothing routes them to the Trash | 2 |
 | Writes are checked: files, events and messages really exist afterwards | Missing (prompt-only today) | 2 |
@@ -89,9 +92,6 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 
 | Phase | Work | Done when |
 | --- | --- | --- |
-| 1. Bots you can see | Make each Project a bot: mascot colour and mood as its avatar, a bot switcher in Studio and the floating bot, and a status line (working / idle / waiting for you) built from its threads | Five bots side by side, each with its own threads and memory, status visible without opening a thread |
-| 1. Bot library | Templates for Inbox Manager, Research Analyst, Meeting Prep, Desktop Pilot, Docs and Files: role instructions, suggested routines and default permissions; one click to add | A new user can add a working Inbox Manager in one click, and an eval checks each template's first run stays inside its permissions |
-| 1. Edit before send | Approval cards get "Edit draft": the bot hands over the draft (mail, message, doc), the user edits, and the edited text is what gets sent | Sending an edited draft is covered by a scenario test; the unedited draft is never sent by mistake |
 | 2. Computer use | On-demand helper for pointer clicks, scrolling and screenshot-grounded actions; a visible "bot is driving" overlay with one-key take-over that pauses the bot; password managers and other sensitive apps blocked | The Numbers to PDF example from the landing page works on a clean machine; pressing the take-over key stops the next action |
 | 2. Safe deletes | File deletions from bots go to the Trash (macOS Finder / Windows Recycle Bin); permanent deletion needs an explicit approval | `rm` and `os_fs_*` deletes are rewritten or refused, with tests on both platforms |
 | 2. Verified writes | After a write, check in code that the file, event or message exists and matches, and report a mismatch instead of success | Each write tool has a verifier, and replies that claim a write without a passing check are flagged |
