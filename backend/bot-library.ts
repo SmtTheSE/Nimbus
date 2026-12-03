@@ -6,6 +6,7 @@
 import { botTemplate, integrationWanted } from '../shared/bot-templates.ts';
 import type { BotTemplate } from '../shared/bot-templates.ts';
 import type { Project, Routine, Thread } from './store.ts';
+import type { Schedule } from '../shared/schedule.ts';
 
 export interface LibraryStore {
   createProject(input: { name: string; emoji: string; accent: string; description: string; instructions: string }): { project: Project; thread: Thread };
@@ -14,7 +15,7 @@ export interface LibraryStore {
 }
 
 export interface LibraryRoutines {
-  create(input: { name: string; prompt: string; projectId: string; dailyAt?: string; intervalMinutes?: number; enabled: boolean }): Routine;
+  create(input: { name: string; prompt: string; projectId: string; schedule: Schedule; enabled: boolean }): Routine;
 }
 
 export interface AddedBot {
@@ -48,7 +49,7 @@ export function addBotFromTemplate(
   const disabledIntegrationIds = integrations.filter((i) => !integrationWanted(template, i)).map((i) => i.id);
   const updated = store.updateProject(project.id, { templateId: template.id, scope: [...template.scope], disabledIntegrationIds }) || project;
   const made = template.routines.map((r) =>
-    routines.create({ name: r.name, prompt: r.prompt, projectId: project.id, dailyAt: r.dailyAt, intervalMinutes: r.intervalMinutes, enabled: false })
+    routines.create({ name: r.name, prompt: r.prompt, projectId: project.id, schedule: r.schedule, enabled: false })
   );
   return { project: updated, thread, routines: made, template };
 }

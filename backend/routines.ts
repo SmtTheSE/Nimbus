@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { AppState, Routine, RoutineRun, RoutineRunSource, Thread } from './store.ts';
+import { isClockDue, MANUAL } from '../shared/schedule.ts';
+import type { Schedule } from '../shared/schedule.ts';
+import { FolderMissingError, lookAtFolder } from './folder-watch.ts';
 
 export type { Routine, RoutineRun, RoutineRunSource } from './store.ts';
 
@@ -48,19 +51,20 @@ export interface RoutineOrchestrator {
 export interface RoutineSchedulerOptions {
   now?: () => number;
   tickMs?: number;
+  /** How long a new file must sit unchanged before a folder routine picks it up. */
+  settleMs?: number;
 }
 
 export interface CreateRoutineInput {
   name?: string;
   prompt?: string;
   projectId?: string;
-  intervalMinutes?: number | string;
-  dailyAt?: string;
+  schedule?: Schedule;
   enabled?: boolean;
   skill?: string;
 }
 
-export type RoutinePatch = Partial<Pick<Routine, 'name' | 'prompt' | 'projectId' | 'intervalMinutes' | 'dailyAt' | 'enabled' | 'pausedReason' | 'skill'>>;
+export type RoutinePatch = Partial<Pick<Routine, 'name' | 'prompt' | 'projectId' | 'schedule' | 'enabled' | 'pausedReason' | 'skill'>>;
 
 /** Payload of the 'run' event. */
 export interface RoutineRunEvent {
@@ -73,8 +77,9 @@ const DEFAULT_PAUSE_AFTER_DAYS = 7;
 const MAX_FAILURES_IN_A_ROW = 3;
 
 /**
- * Routine scheduler: runs saved routines (often "use your <skill> skill") on an interval or a daily
- * time, in a thread of their own, and keeps a run history the user can read:
+ * Routine scheduler: runs saved routines (often "use your <skill> skill") on their schedule
+ * (shared/schedule.ts: every N minutes, set days at a set time, or when a file lands in a folder),
+ * in a thread of their own, and keeps a run history the user can read:
  *   running · succeeded · quiet (checked, nothing to report) · needs_approval · failed (with reason)
  *
  * Reliability rules:
@@ -82,21 +87,27 @@ const MAX_FAILURES_IN_A_ROW = 3;
  *  - Scheduled runs pause when the user has been away for `routinePauseAfterDays` (default 7):
  *    nobody is reading the results and they spend plan tokens. Test runs always work.
  *  - After 3 failures in a row a routine pauses itself with the last reason, instead of failing forever.
+ *  - A clock routine that has never run counts from when it was switched on: no surprise run for a
+ *    slot that passed before that. After sleep it catches up once, not once per missed slot.
+ *  - A folder routine fires once per new file name. Files there when it was switched on never fire,
+ *    and the seen list is saved before the run starts, so a crash mid-run doesn't fire it twice.
  */
 export class RoutineScheduler extends EventEmitter {
   store: RoutineStore;
   orchestrator: RoutineOrchestrator;
   now: () => number;
   tickMs: number;
+  settleMs: number;
   _timer: ReturnType<typeof setInterval> | null;
   _runningIds: Set<string>;
 
-  constructor(store: RoutineStore, orchestrator: RoutineOrchestrator, { now = () => Date.now(), tickMs = 30000 }: RoutineSchedulerOptions = {}) {
+  constructor(store: RoutineStore, orchestrator: RoutineOrchestrator, { now = () => Date.now(), tickMs = 30000, settleMs = 5000 }: RoutineSchedulerOptions = {}) {
     super();
     this.store = store;
     this.orchestrator = orchestrator;
     this.now = now;
     this.tickMs = tickMs;
+    this.settleMs = settleMs;
     this._timer = null;
     this._runningIds = new Set<string>();
   }
@@ -123,7 +134,7 @@ export class RoutineScheduler extends EventEmitter {
     return this.list().find((r) => r.id === id) || null;
   }
 
-  create({ name, prompt, projectId, intervalMinutes = 0, dailyAt = '', enabled = false, skill = '' }: CreateRoutineInput): Routine {
+  create({ name, prompt, projectId, schedule = MANUAL, enabled = false, skill = '' }: CreateRoutineInput): Routine {
     const state = this.store.getState();
     if (!Array.isArray(state.routines)) state.routines = [];
     const routine: Routine = {
@@ -131,10 +142,9 @@ export class RoutineScheduler extends EventEmitter {
       name: (name || 'Untitled Routine').trim(),
       prompt: (prompt || '').trim(),
       projectId: projectId || state.activeProjectId,
-      intervalMinutes: Math.max(0, Number(intervalMinutes) || 0),
-      // "HH:MM" local time, e.g. "08:30" for a morning briefing
-      dailyAt: normalizeDailyAt(dailyAt),
+      schedule,
       enabled: Boolean(enabled),
+      enabledAt: enabled ? new Date(this.now()).toISOString() : null,
       skill: skill || '',
       threadId: null,
       pausedReason: null,
@@ -152,11 +162,14 @@ export class RoutineScheduler extends EventEmitter {
   update(id: string, patch: RoutinePatch = {}): Routine | null {
     const r = this.get(id);
     if (!r) return null;
-    const allowed: Array<keyof RoutinePatch> = ['name', 'prompt', 'projectId', 'intervalMinutes', 'dailyAt', 'enabled', 'pausedReason', 'skill'];
+    const allowed: Array<keyof RoutinePatch> = ['name', 'prompt', 'projectId', 'schedule', 'enabled', 'pausedReason', 'skill'];
     for (const k of allowed) if (k in patch) (r as unknown as Record<string, unknown>)[k] = patch[k];
-    if ('dailyAt' in patch) r.dailyAt = normalizeDailyAt(patch.dailyAt);
-    if ('intervalMinutes' in patch) r.intervalMinutes = Math.max(0, Number(patch.intervalMinutes) || 0);
-    if (patch.enabled === true) r.pausedReason = null; // turning it on again resumes it
+    // Switching it on (or resuming it) or changing when it runs starts the schedule from now
+    if (patch.enabled === true || patch.schedule) {
+      r.pausedReason = null;
+      r.enabledAt = new Date(this.now()).toISOString();
+      r.folderSeen = undefined;
+    }
     this._changed();
     return r;
   }
@@ -169,7 +182,7 @@ export class RoutineScheduler extends EventEmitter {
   }
 
   /** Runs a routine now. `source` 'test' is a dry run the user started; it never counts toward auto-pause. */
-  async runNow(id: string, source: RoutineRunSource = 'routine'): Promise<RoutineRunPromptResult> {
+  async runNow(id: string, source: RoutineRunSource = 'routine', newFiles: readonly string[] = []): Promise<RoutineRunPromptResult> {
     const routine = this.get(id);
     if (!routine) throw new Error(`Routine "${id}" not found`);
     if (this._runningIds.has(id)) return { ok: false, error: 'This routine is already running.' };
@@ -180,7 +193,8 @@ export class RoutineScheduler extends EventEmitter {
     this._changed();
     try {
       const threadId = this._threadFor(routine);
-      const res = await this.orchestrator.runPrompt({ prompt: routine.prompt, projectId: routine.projectId, threadId, source: source === 'test' ? 'routine-test' : 'routine' });
+      const prompt = newFiles.length ? `${routine.prompt}\n\nNew files:\n${newFiles.map((f) => `- ${f}`).join('\n')}` : routine.prompt;
+      const res = await this.orchestrator.runPrompt({ prompt, projectId: routine.projectId, threadId, source: source === 'test' ? 'routine-test' : 'routine' });
       const agy = res?.trace?.antigravity || null;
       run.threadId = res?.threadId || threadId;
       run.tokens = agy ? (agy.tokens?.input || 0) + (agy.tokens?.output || 0) : 0;
@@ -233,15 +247,43 @@ export class RoutineScheduler extends EventEmitter {
     const away = this.awayReason();
     for (const r of this.list()) {
       if (!r.enabled || r.pausedReason || this._runningIds.has(r.id)) continue;
-      const last = r.lastRunAt ? Date.parse(r.lastRunAt) : 0;
-      const due = (r.dailyAt && isDailyDue(r.dailyAt, last, now)) || (r.intervalMinutes > 0 && now - last >= r.intervalMinutes * 60000);
-      if (!due) continue;
+      const trigger = this._trigger(r, now);
+      if (!trigger) continue;
       if (away) {
         r.pausedReason = away;
         this._changed();
         continue;
       }
-      this.runNow(r.id, 'schedule').catch((err) => console.warn('[routine] error:', err?.message || err));
+      this.runNow(r.id, 'schedule', trigger.files).catch((err) => console.warn('[routine] error:', err?.message || err));
+    }
+  }
+
+  /** Why `r` should run now, or null. Folder routines save what they saw as a side effect. */
+  _trigger(r: Routine, now: number): { files: string[] } | null {
+    const s = r.schedule;
+    switch (s.kind) {
+      case 'manual':
+        return null;
+      case 'every':
+        return isClockDue(s, Date.parse(r.lastRunAt ?? '') || 0, now) ? { files: [] } : null;
+      case 'weekly': {
+        const since = Math.max(Date.parse(r.lastRunAt ?? '') || 0, Date.parse(r.enabledAt ?? r.createdAt) || 0);
+        return isClockDue(s, since, now) ? { files: [] } : null;
+      }
+      case 'folder':
+        try {
+          const look = lookAtFolder(s.dir, s.extensions, r.folderSeen, { nowMs: now, settleMs: this.settleMs });
+          if (!r.folderSeen || look.seen.join('\0') !== r.folderSeen.join('\0')) {
+            r.folderSeen = look.seen;
+            this._changed();
+          }
+          return look.arrived.length ? { files: look.arrived } : null;
+        } catch (err) {
+          if (!(err instanceof FolderMissingError)) throw err;
+          r.pausedReason = `${err.message} Pick another folder or create it, then switch the routine on again.`;
+          this._changed();
+          return null;
+        }
     }
   }
 
@@ -288,18 +330,4 @@ export class RoutineScheduler extends EventEmitter {
 /** The prompt a routine made from a skill runs. Quiet when there is nothing to report. */
 export function routinePromptForSkill(name: string): string {
   return `Use your "${name}" skill now. Report what you did and anything that needs my attention. If nothing needs my attention, reply with exactly [silent].`;
-}
-
-function normalizeDailyAt(v: unknown): string {
-  const s = String(v || '').trim();
-  return /^\d{1,2}:\d{2}$/.test(s) ? s : '';
-}
-
-/** True once per day after the local "HH:MM" time has passed and the routine hasn't run since then. */
-export function isDailyDue(dailyAt: string, lastRunMs: number, nowMs: number = Date.now()): boolean {
-  const [h, m] = dailyAt.split(':').map(Number);
-  if (!(h >= 0 && h < 24 && m >= 0 && m < 60)) return false;
-  const slot = new Date(nowMs);
-  slot.setHours(h, m, 0, 0);
-  return nowMs >= slot.getTime() && lastRunMs < slot.getTime();
 }

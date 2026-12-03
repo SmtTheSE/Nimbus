@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import { legacySchedule, parseSchedule, ScheduleError } from '../shared/schedule.ts';
+import type { Schedule } from '../shared/schedule.ts';
 
 export type SafetyMode = 'auto' | 'smart' | 'strict';
 
@@ -139,10 +141,12 @@ export interface Routine {
   name: string;
   prompt: string;
   projectId: string;
-  intervalMinutes: number;
-  /** "HH:MM" local time, or '' */
-  dailyAt?: string;
+  schedule: Schedule;
   enabled: boolean;
+  /** When it was last switched on; a clock routine that hasn't run yet counts from here. */
+  enabledAt?: string | null;
+  /** Folder routines: file names already seen in the watched folder. */
+  folderSeen?: string[];
   skill?: string;
   threadId?: string | null;
   pausedReason?: string | null;
@@ -296,7 +300,7 @@ export function createDefaultState(): AppState {
         name: 'Desktop QC Sweep',
         prompt: '/qc',
         projectId: projMacId,
-        intervalMinutes: 60,
+        schedule: { kind: 'every', minutes: 60 },
         enabled: false,
         lastRunAt: null,
         lastStatus: null,
@@ -308,7 +312,7 @@ export function createDefaultState(): AppState {
         name: 'System Telemetry Check',
         prompt: 'system status',
         projectId: projMacId,
-        intervalMinutes: 30,
+        schedule: { kind: 'every', minutes: 30 },
         enabled: false,
         lastRunAt: null,
         lastStatus: null,
@@ -317,6 +321,25 @@ export function createDefaultState(): AppState {
       },
     ],
   };
+}
+
+/**
+ * A routine as read from disk: the schedule is parsed (an unreadable one pauses the routine with the
+ * reason, rather than guessing), and the pre-schedule fields `intervalMinutes` / `dailyAt` become one.
+ * Returns the same object when nothing needed changing.
+ */
+export function readRoutine(saved: Routine): Routine {
+  if (!('schedule' in saved)) {
+    const { intervalMinutes, dailyAt, ...rest } = saved as Routine & { intervalMinutes?: unknown; dailyAt?: unknown };
+    return { ...rest, schedule: legacySchedule({ intervalMinutes, dailyAt }) };
+  }
+  try {
+    parseSchedule(saved.schedule);
+    return saved;
+  } catch (err) {
+    if (!(err instanceof ScheduleError)) throw err;
+    return { ...saved, schedule: { kind: 'manual' }, pausedReason: `Its saved schedule could not be read (${err.message}) Set it again.` };
+  }
 }
 
 export class NimbusStore {
@@ -366,6 +389,10 @@ export class NimbusStore {
         this.state.settings.model = 'auto';
         this.scheduleSave();
       }
+      // Routines saved before schedules (intervalMinutes / dailyAt) get one
+      const routines = (this.state.routines || []).map(readRoutine);
+      if (routines.some((r, i) => r !== this.state.routines[i])) this.scheduleSave();
+      this.state.routines = routines;
       // Ensure built-in OS MCP server always exists
       if (!this.state.mcpServers.some((s) => s.id === 'nimbus-os-control')) {
         this.state.mcpServers.unshift(defaults.mcpServers[0]);

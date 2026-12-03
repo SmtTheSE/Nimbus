@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { BOT_TEMPLATES, type BotTemplate } from '../../shared/bot-templates.ts';
+import { describeSchedule } from '../../shared/schedule.ts';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { tint } from './BotAvatar';
 import { useModalRef } from './Modals';
@@ -74,7 +75,7 @@ export function BotLibraryModal({ open, onClose, onAdd, onScratch }: Props) {
               </div>
               {t.routines.length > 0 && (
                 <p className="mb-2 text-[11px] text-fg-muted">
-                  Suggested routine: {t.routines.map((r) => `${r.name}${r.dailyAt ? ` at ${r.dailyAt}` : ''}`).join(', ')} (off until you switch it on)
+                  Suggested routine: {t.routines.map((r) => `${r.name} (${describeSchedule(r.schedule).toLowerCase()})`).join(', ')} (off until you switch it on)
                 </p>
               )}
               <button

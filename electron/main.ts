@@ -26,6 +26,7 @@ import { addBotFromTemplate } from '../backend/bot-library.ts';
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
+import { parseSchedule } from '../shared/schedule.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { backgroundRunnerStatus, setBackgroundRunner } from '../backend/background-runner.ts';
@@ -69,8 +70,7 @@ interface PromoteSkillPayload {
   name: string;
   title?: string;
   projectId?: string;
-  intervalMinutes?: number;
-  dailyAt?: string;
+  schedule: unknown;
 }
 
 /** Persisted flags this file writes that store.ts's Settings type does not declare (yet). */
@@ -527,13 +527,13 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('nimbus:routines:create', (_e: IpcMainInvokeEvent, payload: any) => {
-    const r = routines.create(payload);
+    const r = routines.create({ ...payload, schedule: parseSchedule(payload?.schedule ?? { kind: 'manual' }) });
     broadcast('nimbus:state:updated', store.getState());
     return r;
   });
 
   ipcMain.handle('nimbus:routines:update', (_e: IpcMainInvokeEvent, { id, patch }: { id: string; patch: any }) => {
-    const r = routines.update(id, patch);
+    const r = routines.update(id, patch?.schedule === undefined ? patch : { ...patch, schedule: parseSchedule(patch.schedule) });
     broadcast('nimbus:state:updated', store.getState());
     return r;
   });
@@ -570,15 +570,15 @@ function registerIpc(): void {
       return { ok: false, error: (err as Error).message };
     }
   });
-  ipcMain.handle('nimbus:skills:promote', (_e: IpcMainInvokeEvent, { name, title, projectId, intervalMinutes = 0, dailyAt = '' }: PromoteSkillPayload) => {
+  ipcMain.handle('nimbus:skills:promote', (_e: IpcMainInvokeEvent, { name, title, projectId, schedule: raw }: PromoteSkillPayload) => {
+    const schedule = parseSchedule(raw);
     const r = routines.create({
       name: title || name.replace(/^nimbus-/, '').replace(/-/g, ' '),
       prompt: routinePromptForSkill(name),
       projectId,
-      intervalMinutes,
-      dailyAt,
+      schedule,
       skill: name,
-      enabled: Boolean(intervalMinutes || dailyAt),
+      enabled: schedule.kind !== 'manual',
     });
     broadcast('nimbus:state:updated', store.getState());
     return r;

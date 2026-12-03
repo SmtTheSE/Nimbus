@@ -1,3 +1,6 @@
+import { EVERY_DAY, parseClock } from './schedule.ts';
+import type { Clock, Schedule } from './schedule.ts';
+
 /**
  * The bot library: ready-made bots, one per job. Adding one creates a bot with its role, a scope
  * (what its job covers: anything else is asked first), the integrations it needs, and suggested
@@ -11,9 +14,7 @@
 export interface BotTemplateRoutine {
   name: string;
   prompt: string;
-  /** "HH:MM", local time. */
-  dailyAt?: string;
-  intervalMinutes?: number;
+  schedule: Schedule;
 }
 
 export interface BotTemplate {
@@ -38,6 +39,10 @@ export interface BotTemplate {
   outOfScopeCalls: string[];
 }
 
+function daily(at: string): Schedule {
+  return { kind: 'weekly', days: EVERY_DAY, at: parseClock(at) as Clock };
+}
+
 const NEVER = 'Never send, share, delete or pay for anything without the user saying yes on the approval card.';
 
 export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze([
@@ -60,7 +65,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze([
       {
         name: 'Morning inbox sweep',
         prompt: 'Go through mail that arrived since yesterday. List what needs me, and draft replies for those. Send nothing.',
-        dailyAt: '08:00',
+        schedule: daily('08:00'),
       },
     ],
     firstRun: 'Go through my unread mail from the last day. Tell me what needs me, and draft replies for those. Don\'t send anything yet.',
@@ -91,7 +96,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze([
       {
         name: 'Daily topic watch',
         prompt: 'Check for news on the topics in your notes since yesterday. Report only what changed, with links. Stay quiet if nothing did.',
-        dailyAt: '09:00',
+        schedule: daily('09:00'),
       },
     ],
     firstRun: 'Compare the three main alternatives to the tool I use most, and write a one-page summary with sources.',
@@ -117,7 +122,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze([
       {
         name: 'Evening brief for tomorrow',
         prompt: 'Look at tomorrow\'s meetings and write a short brief for each one. Send nothing.',
-        dailyAt: '18:00',
+        schedule: daily('18:00'),
       },
     ],
     firstRun: 'Brief me on my meetings tomorrow: who is coming, what we last talked about, and what I should get out of each.',
@@ -163,7 +168,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze([
       {
         name: 'End-of-day notes digest',
         prompt: 'Collect today\'s notes from ~/Documents/Nimbus/Notes into one tidy digest document. Stay quiet if there were none.',
-        dailyAt: '17:30',
+        schedule: daily('17:30'),
       },
     ],
     firstRun: 'Turn the notes in my latest file in ~/Documents into a one-page brief with a summary up top.',
@@ -189,7 +194,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze([
       {
         name: 'Tidy Downloads',
         prompt: 'Sort ~/Downloads: move files older than a week into folders by type under ~/Documents/Sorted. Show what moved.',
-        dailyAt: '18:30',
+        schedule: daily('18:30'),
       },
     ],
     firstRun: 'Look at my Downloads folder and tell me how you would tidy it. Don\'t move anything yet.',

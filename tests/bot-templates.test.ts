@@ -44,7 +44,7 @@ test('every template is complete: role, scope, a first run, and routines that st
     assert.ok(t.scope.length && t.expectedCalls.length && t.outOfScopeCalls.length && t.firstRun);
     for (const k of t.scope) assert.ok((PERMISSION_KEYS as readonly string[]).includes(k) || /^command\(\S.*\)$/.test(k), `${t.id}: unknown scope entry ${k}`);
     assert.ok(!t.scope.includes('shell.run'), `${t.id}: "any command" is too wide for a template`);
-    for (const r of t.routines) assert.ok(r.dailyAt || r.intervalMinutes, `${t.id}: routine ${r.name} has a schedule`);
+    for (const r of t.routines) assert.notEqual(r.schedule.kind, 'manual', `${t.id}: routine ${r.name} has a schedule`);
   }
   assert.deepEqual([...ids].sort(), ['desktop-pilot', 'docs-writer', 'files-keeper', 'inbox-manager', 'meeting-prep', 'research-analyst']);
 });
