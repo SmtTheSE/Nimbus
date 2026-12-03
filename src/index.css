@@ -397,7 +397,7 @@ dialog.nimbus-dialog::backdrop {
   animation: nimbus-caret-pulse 1s ease-in-out infinite;
 }
 
-/* Landing page: floating "work done" cards around the hero mascot, and the soft colour field behind it. */
+/* Landing page: gentle float for the bot characters. */
 @keyframes landing-drift {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-8px); }
@@ -405,16 +405,8 @@ dialog.nimbus-dialog::backdrop {
 .landing-drift {
   animation: landing-drift 6s ease-in-out infinite;
 }
-@keyframes landing-glow {
-  0%, 100% { transform: scale(1); opacity: 0.85; }
-  50% { transform: scale(1.06); opacity: 1; }
-}
-.landing-glow {
-  animation: landing-glow 8s ease-in-out infinite;
-}
 @media (prefers-reduced-motion: reduce) {
-  .landing-drift,
-  .landing-glow {
+  .landing-drift {
     animation: none;
   }
 }
