@@ -13,6 +13,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
 import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
+import { describeToolError } from './tool-errors.mjs';
 import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
 import { MEMORY_LIMITS, memoryKind, readMemoryFile, writeMemoryFile } from './memory-file.mjs';
 import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW } from './computer-use.mjs';
@@ -62,9 +63,8 @@ function okText(data) {
 }
 
 function errText(error) {
-  const msg = error?.stderr || error?.message || String(error);
   return {
-    content: [{ type: 'text', text: `Error: ${msg}` }],
+    content: [{ type: 'text', text: `Error: ${describeToolError(error)}` }],
     isError: true,
   };
 }

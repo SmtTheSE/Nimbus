@@ -414,7 +414,6 @@ export class NimbusOrchestrator extends EventEmitter {
       // 1. Sub-100ms Local Natural-Language Daily & Coding Router (never touches slow cloud!)
       const instantReply = await tryFastLocalCommand({
         prompt,
-        trace,
         store: this.store,
         mcpHub: this.mcpHub,
         execTool: (serverId: string, toolName: string, args: Record<string, unknown>) =>

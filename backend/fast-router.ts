@@ -28,7 +28,6 @@ export interface FastRouterStore {
 
 export interface FastLocalCommandOptions {
   prompt: string;
-  trace?: unknown;
   store: FastRouterStore;
   mcpHub: FastRouterMcpHub;
   execTool: FastExecTool;
@@ -61,7 +60,7 @@ const QUICK_SITES: Record<string, string> = {
  * directly via live MCP tools without slow cloud round-trips.
  * Returns string reply if handled locally, or `null` to delegate to AI reasoning.
  */
-export async function tryFastLocalCommand({ prompt, trace, store, mcpHub, execTool }: FastLocalCommandOptions): Promise<string | null> {
+export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLocalCommandOptions): Promise<string | null> {
   const raw = prompt.trim();
   const lower = raw.toLowerCase();
 

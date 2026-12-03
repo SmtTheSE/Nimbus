@@ -121,7 +121,6 @@ export const DEFAULT_ASK: string[] = [
 ];
 
 
-export const DECISIONS: ApprovalDecision[] = ['once', 'always', 'deny'];
 
 /** Default time a background approval waits before it is treated as "not approved". */
 export const APPROVAL_TTL_MS = 30 * 60 * 1000;
