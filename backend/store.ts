@@ -4,6 +4,9 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { legacySchedule, parseSchedule, ScheduleError } from '../shared/schedule.ts';
 import type { Schedule } from '../shared/schedule.ts';
+import type { MailCost } from './mail-source.ts';
+import type { InitiativeSettings, InitiativeState, Offer } from './initiative.ts';
+import type { Handoff, HandoffNote, HandoffSettings } from './handoffs.ts';
 
 export type SafetyMode = 'auto' | 'smart' | 'strict';
 
@@ -33,6 +36,10 @@ export interface Settings {
   routinePauseAfterDays?: number;
   antigravityBotModel?: string;
   antigravityTurnTimeoutMs?: number;
+  /** Daily "Want me to…?" scan (backend/initiative.ts). Missing means the defaults. */
+  initiative?: InitiativeSettings;
+  /** Bots passing work to each other (backend/handoffs.ts). Missing means the defaults. */
+  handoffs?: HandoffSettings;
 }
 
 /** A settings patch from the UI; apiKeys may be partial. */
@@ -78,6 +85,8 @@ export interface Project {
   templateId?: string;
   /** What this bot's job covers (device actions and programs); anything else is asked first. */
   scope?: string[];
+  /** Leaves this bot out of the daily Initiative scan. */
+  initiativeMuted?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -101,6 +110,8 @@ export interface Message {
   orchestration: unknown;
   attachments?: unknown[];
   proactive?: true;
+  /** This message sends, receives or reports a handoff between bots. */
+  handoff?: HandoffNote;
 }
 
 export interface MessageInput {
@@ -111,6 +122,7 @@ export interface MessageInput {
   orchestration?: unknown;
   attachments?: unknown[];
   proactive?: boolean;
+  handoff?: HandoffNote;
 }
 
 export interface Thread {
@@ -120,6 +132,8 @@ export interface Thread {
   createdAt: string;
   updatedAt: string;
   messages: Message[];
+  /** Set on a thread another bot handed work to. */
+  handoffId?: string;
 }
 
 export type RoutineRunStatus = 'running' | 'succeeded' | 'quiet' | 'needs_approval' | 'failed';
@@ -147,6 +161,8 @@ export interface Routine {
   enabledAt?: string | null;
   /** Folder routines: file names already seen in the watched folder. */
   folderSeen?: string[];
+  /** Mail routines: what the checks have seen and when the next one is due. */
+  mailWatch?: MailWatch;
   skill?: string;
   threadId?: string | null;
   pausedReason?: string | null;
@@ -155,6 +171,21 @@ export interface Routine {
   runCount: number;
   history?: RoutineRun[];
   createdAt: string;
+}
+
+export interface MailWatch {
+  /** Checks ask for mail after this time (epoch seconds). */
+  sinceSec: number;
+  /** Message ids that already started a run, newest first. */
+  seenIds: string[];
+  failures: number;
+  authFailures: number;
+  /** Epoch ms; later after failures (backoff). */
+  nextCheckAt: number;
+  lastCheckAt: string | null;
+  /** 'free' (gmail CLI) or 'plan-tokens' (checked through Antigravity). */
+  lastCost: MailCost | null;
+  lastError: string | null;
 }
 
 export interface AppState {
@@ -166,6 +197,11 @@ export interface AppState {
   activeProjectId: string;
   activeThreadId: string;
   routines: Routine[];
+  /** "Want me to…?" offers from the daily Initiative scan. */
+  offers?: Offer[];
+  initiative?: InitiativeState;
+  /** Hand-offs between bots, newest last (the last 200). */
+  handoffs?: Handoff[];
   /** Last time the user used Studio or the mascot; routines pause when the user is away. */
   lastUserActivityAt?: string;
 }
@@ -482,7 +518,8 @@ export class NimbusStore {
     return true;
   }
 
-  createThread(projectId?: string | null, title = 'New Thread'): Thread {
+  /** `activate: false` leaves what the user is looking at alone (threads the app opens on its own). */
+  createThread(projectId?: string | null, title = 'New Thread', { activate = true }: { activate?: boolean } = {}): Thread {
     const now = new Date().toISOString();
     const thread: Thread = {
       id: uid('thr'),
@@ -493,8 +530,10 @@ export class NimbusStore {
       messages: [],
     };
     this.state.threads.unshift(thread);
-    this.state.activeProjectId = thread.projectId;
-    this.state.activeThreadId = thread.id;
+    if (activate) {
+      this.state.activeProjectId = thread.projectId;
+      this.state.activeThreadId = thread.id;
+    }
     this.scheduleSave();
     return thread;
   }
@@ -517,6 +556,9 @@ export class NimbusStore {
     if (projectId) this.state.activeProjectId = projectId;
     if (threadId) {
       this.state.activeThreadId = threadId;
+      // A thread alone (e.g. "open the thread this was handed to") also selects its bot
+      const owner = this.state.threads.find((t) => t.id === threadId)?.projectId;
+      if (!projectId && owner) this.state.activeProjectId = owner;
     } else if (projectId) {
       const first = this.state.threads.find((t) => t.projectId === projectId);
       if (first) this.state.activeThreadId = first.id;
@@ -536,6 +578,7 @@ export class NimbusStore {
       orchestration: message.orchestration || null,
       ...(message.attachments ? { attachments: message.attachments } : {}),
       ...(message.proactive ? { proactive: true } : {}),
+      ...(message.handoff ? { handoff: message.handoff } : {}),
     };
     thread.messages.push(msg);
     thread.updatedAt = msg.createdAt;

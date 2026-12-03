@@ -4,7 +4,7 @@ import { callLLMWithTools } from './llm-providers.ts';
 import type { LlmMessage } from './llm-providers.ts';
 import { discoverAntigravityCustomizations } from './antigravity-pro.ts';
 import { AntigravityBot, BotError } from './antigravity-bot/bot.ts';
-import type { Approval, ChecklistItem, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
+import type { AntigravityBotOptions, Approval, ChecklistItem, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
 import { milestoneLine } from './antigravity-bot/checklist.ts';
 import { tryFastLocalCommand } from './fast-router.ts';
 import type { FastToolResult } from './fast-router.ts';
@@ -23,6 +23,11 @@ import { readTakeover, setTakeover } from '../mcp-server/computer-use.mjs';
 import { getDataDir } from './store.ts';
 import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
+import { Handoffs, extractHandoffs } from './handoffs.ts';
+import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
+
+/** Messages the user typed; only these can @mention another bot. */
+const USER_SOURCES = new Set(['studio', 'mascot']);
 
 /** The Antigravity model setting is the routing mode; anything else (legacy aliases) means auto. */
 export function routingModeOf(value: string | undefined): RoutingMode {
@@ -136,6 +141,8 @@ export interface RunPromptOptions {
   threadId?: string | null;
   projectId?: string | null;
   source?: string;
+  /** Set when another bot handed this prompt over; stored on the prompt's message. */
+  handoff?: HandoffNote;
 }
 
 export type RunPromptResult =
@@ -257,8 +264,10 @@ export class NimbusOrchestrator extends EventEmitter {
   _cancelActive: (() => void) | null;
   mascotState: MascotState;
   agBot: AntigravityBot;
+  handoffs: Handoffs;
 
-  constructor(store: NimbusStore, mcpHub: McpHub) {
+  /** `botOptions` adjusts the Antigravity Bot (tests pass fast timings). */
+  constructor(store: NimbusStore, mcpHub: McpHub, botOptions: Partial<AntigravityBotOptions> = {}) {
     super();
     this.store = store;
     this.mcpHub = mcpHub;
@@ -276,8 +285,14 @@ export class NimbusOrchestrator extends EventEmitter {
     this.agBot = new AntigravityBot({
       dataDir: store.dataDir,
       getSettings: () => this.store.getState().settings,
+      ...botOptions,
     });
     this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
+    this.handoffs = new Handoffs({
+      store,
+      run: async ({ prompt, projectId, threadId, note }) => handoffOutcome(await this.runPrompt({ prompt, projectId, threadId, source: 'handoff', handoff: note })),
+      posted: (threadId, assistantMsg) => this.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg }),
+    });
     this.agBot.on('usage', (u) => this.emit('antigravity:usage', u));
     this.agBot.on('approval', ({ threadKey, approval }) => {
       const what = approval.description || approval.target || approval.action;
@@ -328,7 +343,7 @@ export class NimbusOrchestrator extends EventEmitter {
   /**
    * Main entrypoint for both Studio IDE and Floating Cloud Mascot.
    */
-  async runPrompt({ prompt, threadId, projectId, source = 'studio' }: RunPromptOptions): Promise<RunPromptResult> {
+  async runPrompt({ prompt, threadId, projectId, source = 'studio', handoff }: RunPromptOptions): Promise<RunPromptResult> {
     const state = this.store.getState();
     const resolvedThreadId = threadId || state.activeThreadId;
     const thread: OrchestratorThread = state.threads.find((t) => t.id === resolvedThreadId) || state.threads[0];
@@ -352,6 +367,7 @@ export class NimbusOrchestrator extends EventEmitter {
     const userMsg = this.store.appendMessage(thread.id, {
       role: 'user',
       content: prompt,
+      ...(handoff ? { handoff } : {}),
     });
 
     const trace: OrchestrationTrace = {
@@ -379,6 +395,17 @@ export class NimbusOrchestrator extends EventEmitter {
       activeAgent: AGENT_ROSTER[0],
       activeTool: null,
     });
+
+    // "@Inbox Bot …": the mentioned bot takes this message in a thread of its own; this bot does not run
+    const handedOff = USER_SOURCES.has(source) && userMsg ? this.handoffs.fromUser({ threadId: thread.id, projectId: project.id, prompt, messageId: userMsg.id }) : null;
+    if (handedOff) {
+      trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
+      this.activeRun = null;
+      const assistantMsg = thread.messages[thread.messages.length - 1] ?? null;
+      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
+      this.setMascotState({ mood: 'success', statusText: handedOff.status === 'refused' ? 'Not handed off' : 'Handed off', activeTool: null });
+      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
+    }
 
     try {
       const allowedServers = project.enabledServerIds?.length ? project.enabledServerIds : null;
@@ -517,6 +544,7 @@ export class NimbusOrchestrator extends EventEmitter {
           instructions: project.instructions || '',
           integrations: activeIntegrations,
           scope: project.scope?.length ? project.scope : null,
+          handoffTargets: this.handoffs.targetsFor(project.id),
           historyContext,
           routing: routingModeOf(settings.model),
           title: thread.title || project.name || 'Nimbus',
@@ -578,11 +606,18 @@ export class NimbusOrchestrator extends EventEmitter {
       // Quality Guardian verification pass
       this._runQualityGuardian(trace, startedAt);
 
+      // Hand-off blocks are for Nimbus, not the user: post the reply without them, then start them
+      const { text: shownReply, requests } = extractHandoffs(finalReply);
+      finalReply = shownReply || (requests.length ? 'Passing this on.' : finalReply);
       const assistantMsg = this.store.appendMessage(thread.id, {
         role: 'assistant',
         content: finalReply,
         orchestration: trace,
       });
+      if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: project.id, requests, messageId: assistantMsg.id });
+      // The user answered a handed-off thread's approval or question here: the asking thread gets the result
+      const ag = trace.antigravity;
+      if (source !== 'handoff' && !ag?.pending && !ag?.approval && !ag?.question) this.handoffs.landed(thread.id, finalReply);
 
       this.activeRun = null;
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
@@ -651,11 +686,13 @@ export class NimbusOrchestrator extends EventEmitter {
     const state = this.store.getState();
     const thread = state.threads.find((t) => t.id === threadKey);
     if (!thread || !text) return;
+    const { text: shown, requests } = extractHandoffs(text);
+    const content = shown || 'Passing this on.';
     const last = thread.messages[thread.messages.length - 1];
-    if (last?.role === 'assistant' && last.content === text) return;
+    if (last?.role === 'assistant' && last.content === content) return;
     const assistantMsg = this.store.appendMessage(thread.id, {
       role: 'assistant',
-      content: text,
+      content,
       proactive: true,
       orchestration: {
         runId: `landed_${crypto.randomBytes(3).toString('hex')}`,
@@ -671,7 +708,9 @@ export class NimbusOrchestrator extends EventEmitter {
       },
     });
     this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
-    const preview = text.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Done';
+    if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id });
+    if (shown && !approval) this.handoffs.landed(thread.id, shown); // a bot that was handed this work finished it in the background
+    const preview = content.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Done';
     if (!this.activeRun) {
       this.setMascotState({ mood: 'success', statusText: 'Work landed', lastReplyPreview: preview.slice(0, 140) });
     }
@@ -864,4 +903,15 @@ export class NimbusOrchestrator extends EventEmitter {
       durationMs: Date.now() - startedAt,
     };
   }
+}
+
+/** How a receiving bot's run ended, for the bot that handed it the work. */
+export function handoffOutcome(res: RunPromptResult): HandoffRunResult {
+  if (!res.ok) return { kind: 'failed', error: res.assistantMsg?.content || res.error };
+  const text = res.assistantMsg?.content ?? '';
+  const ag = res.trace.antigravity;
+  if (ag?.approval) return { kind: 'waiting', on: 'approval', text };
+  if (ag?.question) return { kind: 'waiting', on: 'question', text };
+  if (ag?.pending) return { kind: 'waiting', on: 'background', text };
+  return { kind: 'reply', text };
 }

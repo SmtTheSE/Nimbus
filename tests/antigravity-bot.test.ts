@@ -155,6 +155,22 @@ const SCENARIOS: Record<string, Scenario> = {
       ],
     },
   ],
+  // Same, but the run pauses after the send, before the reply
+  slowbackground: [
+    { planner: { content: 'Started; I will send the summary when the research is done.', tools: [{ name: 'invoke_subagent', args: {} }] } },
+    { idle: true },
+    {
+      after: 300,
+      steps: [
+        { system: 'subagent finished' },
+        { planner: { content: '', tools: [{ name: 'run_command', args: { CommandLine: 'gmail mutate send --to ann@example.com --subject "Summary" --json' } }] } },
+        { tool: { content: '{"id":"18cbackground01"}' } },
+        { wait: 250 },
+        { planner: { content: "Research done. I've sent Ann the summary." } },
+        { idle: true },
+      ],
+    },
+  ],
   // The send reports an id, but reading it back finds nothing
   ghostsend: [
     {
@@ -204,6 +220,8 @@ const SCENARIOS: Record<string, Scenario> = {
       denied: [{ planner: { content: 'Not sent; kept as a draft.' } }, { idle: true }],
     },
   ],
+  // Answers in the user's preferred spelling only when the shared memory reached it
+  aboutme: (text) => [{ planner: { content: /British spelling/.test(text) ? 'Colour summary ready.' : 'Color summary ready.' } }, { idle: true }],
   remember: (text) => [{ planner: { content: text.includes('<memory>') ? 'MEMORY_SEEN' : 'NO_MEMORY' } }, { idle: true }],
   checklist: [
     {
@@ -452,6 +470,50 @@ test('the bot memory file is given to new conversations', async () => {
   const created = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === res.conversationId)!.body.items[0].text;
   assert.match(created, /Short answers/);
   assert.match(created, /\[silent\]/, 'the persona explains the silent token');
+});
+
+test('a preference saved to the shared memory by one bot is used by another bot in its next conversation', async () => {
+  const files = makeBot();
+  const first = await turn(files, 'files-1', 'tidy my downloads #scenario:aboutme', { botName: 'Files Bot' });
+  const opening = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === first.conversationId)!.body.items[0].text;
+  assert.ok(opening.includes(files.aboutMeFile), 'every bot is told where the shared memory lives');
+  assert.ok(opening.includes(files.memoryFile('Files Bot')), 'and where its own memory lives');
+  assert.match(opening, /The shared memory is empty so far/);
+
+  // "Remember: British spelling, for all bots" in the Files Bot: it writes the shared file (os_fs_write does this for real)
+  await fs.writeFile(files.aboutMeFile, '## Preferences\n- British spelling in everything I read');
+
+  const inbox = makeBot();
+  const res = await turn(inbox, 'inbox-1', 'summarise my inbox #scenario:aboutme', { botName: 'Inbox Bot' });
+  assert.equal(res.text, 'Colour summary ready.');
+  const inboxOpening = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === res.conversationId)!.body.items[0].text;
+  assert.match(inboxOpening, /<about_me>\n## Preferences\n- British spelling/);
+  assert.doesNotMatch(inboxOpening, /Files Bot/, "the Files Bot's own memory stays its own");
+});
+
+test('a conversation already open gets the shared memory once, when another bot changed it', async () => {
+  const bot = makeBot();
+  const first = await turn(bot, 'open-1', 'summarise my inbox #scenario:aboutme', { botName: 'Inbox Bot' });
+  assert.equal(first.text, 'Color summary ready.');
+  await bot.writeMemory({ kind: 'about-me' }, '- British spelling in everything I read');
+  const second = await turn(bot, 'open-1', 'again #scenario:aboutme', { botName: 'Inbox Bot' });
+  assert.equal(second.reused, true);
+  assert.equal(second.text, 'Colour summary ready.');
+  const third = await turn(bot, 'open-1', 'and again #scenario:aboutme', { botName: 'Inbox Bot' });
+  assert.equal(third.text, 'Color summary ready.', 'unchanged memory is not repeated on every message');
+  const sent = fake.callsTo('SendUserCascadeMessage').filter((c) => c.body.cascadeId === first.conversationId).map((c) => c.body.items[0].text);
+  assert.equal(sent.at(-1), 'and again #scenario:aboutme');
+});
+
+test('memory written from Studio is checked at the door and lands whole', async () => {
+  const bot = makeBot();
+  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 42), /must be text/);
+  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 'a\0b'), /plain text/);
+  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 'x'.repeat(4001)), /limited to 4000/);
+  const saved = await bot.writeMemory({ kind: 'bot', botName: 'Inbox Bot' }, '- Sign emails "S."');
+  assert.equal(saved.path, bot.memoryFile('Inbox Bot'));
+  assert.equal(await bot.readMemory('Inbox Bot'), '- Sign emails "S."');
+  assert.deepEqual((await fs.readdir(path.dirname(saved.path))).filter((f) => f.endsWith('.tmp')), [], 'no temp file left behind');
 });
 
 test('when Antigravity is not running, the error says so plainly', async () => {
@@ -706,6 +768,33 @@ test('background work delivered by the inbox is read back too', async () => {
     assert.match(ev.text, /I've sent Ann the summary\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail: looking up message 18cbackground01/);
   } finally {
     bot.stopInbox();
+    readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
+  }
+});
+
+test('background work that finishes while the inbox looks is delivered whole, with the send it made', async () => {
+  // The inbox reads the transcript, then asks whether the run is still going. If the run ends in
+  // between, what was read is missing the reply, and the send must not be split from it.
+  const bot = makeBot();
+  const landed: LandedEvent[] = [];
+  bot.on('work-landed', (e) => landed.push(e));
+  readBackAnswer = () => ({ code: 1, stdout: '', stderr: 'Error 404: Not Found' });
+  try {
+    const res = await turn(bot, 'sb1', 'research and send ann the summary #scenario:slowbackground');
+    assert.equal(res.pending, true);
+    const conv = fake.convs.get(res.conversationId!)!;
+    const sendWritten = conv.nextStep + 3; // subagent finished, the send, its result
+    fake.options.beforeRunState = async (c) => {
+      if (c !== conv || c.nextStep < sendWritten) return;
+      while (c.runState === 'RUN_STATE_RUNNING') await new Promise((r) => setTimeout(r, 5));
+    };
+    bot.startInbox();
+    const ev = await waitFor(() => landed.find((e) => e.threadKey === 'sb1'), 6000);
+    assert.match(ev.text, /I've sent Ann the summary\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail: looking up message 18cbackground01/);
+    assert.equal(landed.filter((e) => e.threadKey === 'sb1').length, 1, 'delivered once');
+  } finally {
+    bot.stopInbox();
+    fake.options.beforeRunState = undefined;
     readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
   }
 });

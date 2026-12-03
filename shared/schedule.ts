@@ -17,13 +17,17 @@ export type Schedule =
   /** Daily is all seven days; weekdays is Monday to Friday. */
   | { kind: 'weekly'; days: readonly Weekday[]; at: Clock }
   /** Runs when a new file lands in `dir` (top level only). `extensions` is lower-case without the dot; empty matches any file. */
-  | { kind: 'folder'; dir: string; extensions: readonly string[] };
+  | { kind: 'folder'; dir: string; extensions: readonly string[] }
+  /** Runs when new mail matches `query` (Gmail search syntax: from:, subject:, label:), checked every `everyMinutes`. */
+  | { kind: 'mail'; query: string; everyMinutes: number };
 
 export type ScheduleKind = Schedule['kind'];
 
 export const EVERY_DAY: readonly Weekday[] = Object.freeze([0, 1, 2, 3, 4, 5, 6]);
 export const WEEKDAYS: readonly Weekday[] = Object.freeze([1, 2, 3, 4, 5]);
 export const MANUAL: Schedule = Object.freeze({ kind: 'manual' });
+export const MAIL_DEFAULT_MINUTES = 15;
+export const MAIL_MIN_MINUTES = 5;
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -66,6 +70,14 @@ export function parseSchedule(raw: unknown): Schedule {
       const list = Array.isArray(r.extensions) ? r.extensions : [];
       const extensions = [...new Set(list.map((e) => String(e).trim().toLowerCase().replace(/^\*?\./, '')).filter(Boolean))];
       return { kind: 'folder', dir, extensions };
+    }
+    case 'mail': {
+      const query = String(r.query ?? '').trim();
+      if (!query) throw new ScheduleError('Say which mail starts it, e.g. from:billing@example.com or subject:invoice.');
+      if (query.length > 300 || /[\r\n]/.test(query)) throw new ScheduleError('The mail filter must be one line, at most 300 characters.');
+      const everyMinutes = r.everyMinutes === undefined ? MAIL_DEFAULT_MINUTES : Number(r.everyMinutes);
+      if (!Number.isInteger(everyMinutes) || everyMinutes < MAIL_MIN_MINUTES) throw new ScheduleError(`Mail is checked at most every ${MAIL_MIN_MINUTES} minutes.`);
+      return { kind: 'mail', query, everyMinutes };
     }
     default:
       throw new ScheduleError(`Unknown schedule kind "${String(r.kind)}".`);
@@ -111,6 +123,7 @@ export function isClockDue(s: Schedule, sinceMs: number, nowMs: number): boolean
       return latestSlot(s, nowMs) > sinceMs;
     case 'manual':
     case 'folder':
+    case 'mail':
       return false;
   }
 }
@@ -126,6 +139,8 @@ export function describeSchedule(s: Schedule): string {
       const when = key === EVERY_DAY.join(',') ? 'Daily' : key === WEEKDAYS.join(',') ? 'Weekdays' : s.days.map((d) => DAY_NAMES[d].slice(0, 3)).join(', ');
       return `${when} at ${s.at}`;
     }
+    case 'mail':
+      return `When mail matches ${s.query} (checked every ${s.everyMinutes}m)`;
     case 'folder':
       return `When ${s.extensions.length ? s.extensions.map((e) => `.${e}`).join('/') : 'a file'} lands in ${s.dir}`;
   }

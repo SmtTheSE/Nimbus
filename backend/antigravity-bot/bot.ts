@@ -1,6 +1,7 @@
 import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
 import { readBack, planReadBacks, execRunner, antigravityBinDir, type ReadBackDeps } from './read-back.ts';
 import { EventEmitter } from 'node:events';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -74,6 +75,12 @@ const DENY_EXPIRED =
   'Nobody approved this action within 30 minutes, so it was not run. Do not try another way. Keep anything you prepared as a draft and tell the user it is waiting for their OK.';
 
 const MEMORY_LIMIT = 6000;
+const ABOUT_ME_LIMIT = 4000;
+
+/** Which memory file: the "about me" file every bot shares, or one bot's own. */
+export type MemoryTarget = { kind: 'about-me' } | { kind: 'bot'; botName: string };
+
+const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
 
 /** Everything a BotError can be: a transcript error kind or one of the bot's own. */
 export type BotErrorKind = ErrorKind | 'not_running' | 'no_reply' | 'timeout';
@@ -121,6 +128,8 @@ export interface BotSession {
   inboxMtime?: number;
   /** Checklist for the job in progress, so a later wake-up can update it by id. */
   checklist?: ChecklistItem[];
+  /** Hash of the shared "about me" memory this conversation last saw. */
+  aboutMeHash?: string;
 }
 
 /** The bot's state file. The approval hook (scripts/approval-hook) reads it too. */
@@ -189,6 +198,8 @@ export interface TurnOptions {
   approvalDecision?: ApprovalDecision;
   /** Device actions this bot's job covers (from its template). Anything else is asked first. */
   scope?: string[] | null;
+  /** Names of the other bots this one may hand work to (empty: none). */
+  handoffTargets?: string[];
 }
 
 /** What a finished turn returns. */
@@ -382,6 +393,33 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     }
   }
 
+  /** The "about me" memory every bot reads. Outside memory/ so no bot name can slug to it. */
+  get aboutMeFile(): string {
+    return path.join(this.dataDir, 'about-me.md');
+  }
+
+  async readAboutMe(): Promise<string> {
+    try {
+      return (await fs.readFile(this.aboutMeFile, 'utf8')).slice(-ABOUT_ME_LIMIT);
+    } catch {
+      return '';
+    }
+  }
+
+  /** Replaces a memory file from Studio or the gateway. The bots write theirs with os_fs_write. */
+  async writeMemory(target: MemoryTarget, text: unknown): Promise<{ path: string; text: string }> {
+    if (typeof text !== 'string') throw new TypeError('Memory must be text.');
+    if (text.includes('\0')) throw new TypeError('Memory must be plain text.');
+    const limit = target.kind === 'about-me' ? ABOUT_ME_LIMIT : MEMORY_LIMIT;
+    if (text.length > limit) throw new RangeError(`Memory is limited to ${limit} characters (got ${text.length}).`);
+    const file = target.kind === 'about-me' ? this.aboutMeFile : this.memoryFile(target.botName);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(tmp, text, 'utf8');
+    await fs.rename(tmp, file);
+    return { path: file, text };
+  }
+
   private _load(): Promise<void> {
     this._loaded ||= (async () => {
       try {
@@ -560,6 +598,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     registerCancel,
     approvalDecision,
     scope = null,
+    handoffTargets = [],
   }: TurnOptions): Promise<TurnResult> {
     await this._load();
     this._active.add(threadKey);
@@ -614,7 +653,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
             await client.sendFollowUp(session.conversationId, buildAnswerMessage({ questions: session.pendingQuestion.questions, answer: prompt }));
             session.pendingQuestion = null;
           } else {
-            await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt }));
+            // Another bot may have changed the shared memory since this conversation last saw it
+            const aboutMe = await this.readAboutMe();
+            const changed = (session.aboutMeHash ?? hashOf('')) !== hashOf(aboutMe);
+            await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt, aboutMe: changed ? aboutMe : undefined }));
+            session.aboutMeHash = hashOf(aboutMe);
           }
           conversationId = session.conversationId;
           afterStep = before.maxStep;
@@ -625,6 +668,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       }
 
       if (!conversationId) {
+        const aboutMe = await this.readAboutMe();
         const preamble = buildPersonaPreamble({
           botName,
           persona,
@@ -632,6 +676,9 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           integrations,
           memoryFile: this.memoryFile(botName),
           memory: await this.readMemory(botName),
+          aboutMeFile: this.aboutMeFile,
+          aboutMe,
+          handoffTargets,
         });
         // Create empty, record it, then send the opening message: the very first command is already gated
         const created = await client.createConversation({
@@ -653,6 +700,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           tokens: zeroTokens(),
           escalations: decision?.escalated ? (previous?.escalations || 0) + 1 : 0,
           scope,
+          aboutMeHash: hashOf(aboutMe),
         };
         this.state.sessions[threadKey] = session;
         // Persist before the first message: the approval hook identifies bot conversations from this file
@@ -1134,7 +1182,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         if (sess.inboxMtime && mtime <= sess.inboxMtime) continue;
 
         const delivered = sess.deliveredStep ?? -1;
-        const t = await readTranscript(sess.conversationId, delivered);
+        let t = await readTranscript(sess.conversationId, delivered);
         if (t.maxStep <= delivered) {
           sess.inboxMtime = mtime;
           continue;
@@ -1168,6 +1216,18 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         }
         if (!conv && Date.now() - mtime < this.timings.inboxQuietMs) continue; // no run state: wait for the file to go quiet
         if (this._active.has(threadKey) || this._chains.has(threadKey)) continue; // a turn started meanwhile
+        if (conv) {
+          // The run may have ended after the transcript was read, so what was read can stop before the
+          // reply. Read it again now that it is settled; delivering the first read would split the
+          // reply from the sends and writes it reports, and they would never be checked.
+          try {
+            mtime = (await fs.stat(transcriptPath(sess.conversationId))).mtimeMs;
+          } catch {
+            continue;
+          }
+          t = await readTranscript(sess.conversationId, delivered);
+          if (t.waitingOnBackground && !t.pendingQuestion) continue;
+        }
 
         sess.inboxMtime = mtime;
         sess.deliveredStep = t.maxStep;
