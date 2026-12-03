@@ -1134,7 +1134,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         if (sess.inboxMtime && mtime <= sess.inboxMtime) continue;
 
         const delivered = sess.deliveredStep ?? -1;
-        const t = await readTranscript(sess.conversationId, delivered);
+        let t = await readTranscript(sess.conversationId, delivered);
         if (t.maxStep <= delivered) {
           sess.inboxMtime = mtime;
           continue;
@@ -1168,6 +1168,18 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         }
         if (!conv && Date.now() - mtime < this.timings.inboxQuietMs) continue; // no run state: wait for the file to go quiet
         if (this._active.has(threadKey) || this._chains.has(threadKey)) continue; // a turn started meanwhile
+        if (conv) {
+          // The run may have ended after the transcript was read, so what was read can stop before the
+          // reply. Read it again now that it is settled; delivering the first read would split the
+          // reply from the sends and writes it reports, and they would never be checked.
+          try {
+            mtime = (await fs.stat(transcriptPath(sess.conversationId))).mtimeMs;
+          } catch {
+            continue;
+          }
+          t = await readTranscript(sess.conversationId, delivered);
+          if (t.waitingOnBackground && !t.pendingQuestion) continue;
+        }
 
         sess.inboxMtime = mtime;
         sess.deliveredStep = t.maxStep;

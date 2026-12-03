@@ -155,6 +155,22 @@ const SCENARIOS: Record<string, Scenario> = {
       ],
     },
   ],
+  // Same, but the run pauses after the send, before the reply
+  slowbackground: [
+    { planner: { content: 'Started; I will send the summary when the research is done.', tools: [{ name: 'invoke_subagent', args: {} }] } },
+    { idle: true },
+    {
+      after: 300,
+      steps: [
+        { system: 'subagent finished' },
+        { planner: { content: '', tools: [{ name: 'run_command', args: { CommandLine: 'gmail mutate send --to ann@example.com --subject "Summary" --json' } }] } },
+        { tool: { content: '{"id":"18cbackground01"}' } },
+        { wait: 250 },
+        { planner: { content: "Research done. I've sent Ann the summary." } },
+        { idle: true },
+      ],
+    },
+  ],
   // The send reports an id, but reading it back finds nothing
   ghostsend: [
     {
@@ -706,6 +722,33 @@ test('background work delivered by the inbox is read back too', async () => {
     assert.match(ev.text, /I've sent Ann the summary\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail: looking up message 18cbackground01/);
   } finally {
     bot.stopInbox();
+    readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
+  }
+});
+
+test('background work that finishes while the inbox looks is delivered whole, with the send it made', async () => {
+  // The inbox reads the transcript, then asks whether the run is still going. If the run ends in
+  // between, what was read is missing the reply, and the send must not be split from it.
+  const bot = makeBot();
+  const landed: LandedEvent[] = [];
+  bot.on('work-landed', (e) => landed.push(e));
+  readBackAnswer = () => ({ code: 1, stdout: '', stderr: 'Error 404: Not Found' });
+  try {
+    const res = await turn(bot, 'sb1', 'research and send ann the summary #scenario:slowbackground');
+    assert.equal(res.pending, true);
+    const conv = fake.convs.get(res.conversationId!)!;
+    const sendWritten = conv.nextStep + 3; // subagent finished, the send, its result
+    fake.options.beforeRunState = async (c) => {
+      if (c !== conv || c.nextStep < sendWritten) return;
+      while (c.runState === 'RUN_STATE_RUNNING') await new Promise((r) => setTimeout(r, 5));
+    };
+    bot.startInbox();
+    const ev = await waitFor(() => landed.find((e) => e.threadKey === 'sb1'), 6000);
+    assert.match(ev.text, /I've sent Ann the summary\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail: looking up message 18cbackground01/);
+    assert.equal(landed.filter((e) => e.threadKey === 'sb1').length, 1, 'delivered once');
+  } finally {
+    bot.stopInbox();
+    fake.options.beforeRunState = undefined;
     readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
   }
 });

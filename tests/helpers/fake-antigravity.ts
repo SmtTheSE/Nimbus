@@ -82,6 +82,8 @@ export interface FakeOptions {
   failFollowUp: boolean;
   nextScenario: string | null;
   hook?: (payload: HookPayload) => Promise<HookVerdict>;
+  /** Awaited before GetConversation answers, so a test can let the run move on between two reads. */
+  beforeRunState?: (conv: FakeConversation) => Promise<void>;
 }
 
 /** A step held as WAITING until HandleCascadeUserInteraction answers it. */
@@ -278,6 +280,7 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 }: Fake
         case 'GetConversation': {
           const conv = convs.get(body.conversationId);
           if (!conv) return send(404, { error: 'not found' });
+          await options.beforeRunState?.(conv);
           return send(200, { conversation: { id: conv.id, state: { runState: conv.runState } } });
         }
         case 'UpdateConversation':
