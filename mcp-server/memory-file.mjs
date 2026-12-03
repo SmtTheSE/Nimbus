@@ -33,11 +33,25 @@ export function memoryKind(dataDir, filePath) {
   return null;
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const TRANSIENT_WIN = new Set(['EPERM', 'EACCES', 'EBUSY']);
+
+async function retryTransient(fn, attempts = 12) {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (process.platform !== 'win32' || i + 1 >= attempts || !TRANSIENT_WIN.has(e?.code)) throw e;
+      await sleep(10 + Math.min(i, 6) * 15);
+    }
+  }
+}
+
 /** The current text and its hash. A missing file reads as empty text. */
 export async function readMemoryFile(filePath) {
   let text = '';
   try {
-    text = await fs.readFile(filePath, 'utf8');
+    text = await retryTransient(() => fs.readFile(filePath, 'utf8'));
   } catch (e) {
     if (e?.code !== 'ENOENT') throw e;
   }
@@ -50,8 +64,6 @@ export function checkMemoryText(text, limit) {
   if (text.includes('\0')) throw new Error('Memory must be plain text.');
   if (text.length > limit) throw new Error(`Memory is limited to ${limit} characters (got ${text.length}).`);
 }
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function alive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -76,7 +88,7 @@ async function tryCreateLock(lockFile) {
     await fs.link(tmp, lockFile);
     return token;
   } catch (e) {
-    if (e?.code === 'EEXIST') return null;
+    if (e?.code === 'EEXIST' || (process.platform === 'win32' && TRANSIENT_WIN.has(e?.code))) return null;
     throw e;
   } finally {
     await fs.rm(tmp, { force: true });
@@ -150,7 +162,7 @@ export async function writeMemoryFile(filePath, text, { expectedHash, limit, loc
     const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     try {
       await fs.writeFile(tmp, text, 'utf8');
-      await fs.rename(tmp, filePath);
+      await retryTransient(() => fs.rename(tmp, filePath));
     } catch (e) {
       await fs.rm(tmp, { force: true });
       throw e;
