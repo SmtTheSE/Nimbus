@@ -33,6 +33,7 @@ import { SkillsPanel } from './SkillsPanel';
 import { ApprovalGateToggle } from './ApprovalGateToggle';
 import { PermissionsPanel } from './PermissionsPanel';
 import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
+import { TeamworkPanel } from './TeamworkPanel';
 
 export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain';
 
@@ -746,6 +747,7 @@ export const RightInspector: React.FC<Props> = ({
                 Automation
               </div>
               <SkillsPanel activeThreadId={activeThreadId} projectId={project?.id} />
+              <TeamworkPanel projectId={project?.id} botName={project?.name || 'This bot'} />
 
             {/* 24/7 Background Bot Routines */}
             <div className="rounded-2xl border border-hairline bg-surface p-4 space-y-3">

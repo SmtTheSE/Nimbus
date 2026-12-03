@@ -210,6 +210,50 @@ export interface ThreadMessage {
   orchestration?: OrchestrationTrace | null;
   /** Posted by the bot on its own after background work finished (proactive follow-up). */
   proactive?: boolean;
+  /** This message sends, receives or reports a handoff between bots. */
+  handoff?: HandoffNote;
+}
+
+export type HandoffEvent = 'sent' | 'received' | 'reply' | 'waiting' | 'failed' | 'refused';
+export interface HandoffNote {
+  id: string;
+  event: HandoffEvent;
+  from: string;
+  to: string;
+  otherThreadId: string | null;
+}
+export interface Handoff {
+  id: string;
+  initiator: 'user' | 'bot';
+  fromProjectId: string;
+  fromThreadId: string;
+  toProjectId: string | null;
+  toThreadId: string | null;
+  task: string;
+  chain: string[];
+  status: 'running' | 'waiting' | 'done' | 'failed' | 'refused';
+  reason: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+export interface HandoffSettings {
+  enabled: boolean;
+  maxDepth: number;
+}
+export interface BotMemory {
+  path: string;
+  text: string;
+}
+export interface Offer {
+  id: string;
+  projectId: string;
+  key: string;
+  title: string;
+  action: string;
+  why: string;
+  createdAt: string;
+  status: 'open' | 'accepted' | 'dismissed';
+  decidedAt: string | null;
 }
 
 export interface Thread {
@@ -512,6 +556,15 @@ export interface NimbusBridge {
   openExternal: (url: string) => Promise<void>;
   /** Recolours the Windows caption buttons to match the Studio theme (optional until main/preload support it). */
   setTitleBarTheme?: (theme: 'light' | 'dark') => void;
+  listHandoffs: () => Promise<Handoff[]>;
+  getHandoffSettings: () => Promise<HandoffSettings>;
+  setHandoffSettings: (patch: Partial<HandoffSettings>) => Promise<HandoffSettings>;
+  /** Omit projectId for the shared "about me" memory. */
+  getMemory: (projectId?: string) => Promise<BotMemory>;
+  setMemory: (text: string, projectId?: string) => Promise<BotMemory>;
+  listOffers: () => Promise<Offer[]>;
+  acceptOffer: (id: string) => Promise<unknown>;
+  dismissOffer: (id: string) => Promise<Offer | null>;
   onStateUpdate: (cb: (state: NimbusState) => void) => () => void;
   onMcpStatus: (cb: (snap: McpSnapshot) => void) => () => void;
   onOrchestratorEvent: (cb: (ev: any) => void) => () => void;

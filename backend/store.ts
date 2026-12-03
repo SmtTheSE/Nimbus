@@ -556,6 +556,9 @@ export class NimbusStore {
     if (projectId) this.state.activeProjectId = projectId;
     if (threadId) {
       this.state.activeThreadId = threadId;
+      // A thread alone (e.g. "open the thread this was handed to") also selects its bot
+      const owner = this.state.threads.find((t) => t.id === threadId)?.projectId;
+      if (!projectId && owner) this.state.activeProjectId = owner;
     } else if (projectId) {
       const first = this.state.threads.find((t) => t.projectId === projectId);
       if (first) this.state.activeThreadId = first.id;

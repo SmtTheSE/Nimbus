@@ -47,6 +47,7 @@ import type {
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { MarkdownLite } from './MarkdownLite';
 import { LiveThinkingStatus, OrchestrationCard } from './OrchestrationCard';
+import { HandoffChip } from './HandoffChip';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal, SettingsModal } from './Modals';
 import { BotLibraryModal } from './BotLibraryModal';
@@ -742,6 +743,7 @@ export const StudioApp: React.FC = () => {
                           }
                         />
                       ))}
+                      {msg.handoff && <HandoffChip note={msg.handoff} />}
                       {displayContent && (
                         <div className="max-w-[74%] whitespace-pre-wrap rounded-[22px] rounded-br-[8px] bg-bubble-user px-4 py-2.5 text-[15px] leading-relaxed text-fg">
                           {displayContent}
@@ -759,6 +761,7 @@ export const StudioApp: React.FC = () => {
                           }
                         />
                       ))}
+                      {msg.handoff && <HandoffChip note={msg.handoff} />}
                       <div className="max-w-[85%] min-w-0 rounded-[22px] rounded-bl-[8px] border-[0.8px] border-hairline bg-raised px-4 py-3 text-[15px] text-fg">
                         <MarkdownLite content={msg.content} />
                         {msg.orchestration && <OrchestrationCard trace={msg.orchestration} />}
