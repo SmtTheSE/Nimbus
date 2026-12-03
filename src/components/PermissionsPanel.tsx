@@ -70,18 +70,46 @@ export function PermissionsPanel() {
     }
   };
 
+  const DESKTOP_FULL_KEYS = ['files.read', 'files.change', 'shell.run', 'mail.read', 'messages.read', 'computer.see', 'computer.control'] as const;
+  const fullDesktopActive = DESKTOP_FULL_KEYS.every((k) => perms.modes[k] === 'always');
+
+  const enableFullDesktopAccess = async () => {
+    setBusy('full-desktop');
+    try {
+      const patch = Object.fromEntries(DESKTOP_FULL_KEYS.map((k) => [k, 'always' as DevicePermissionMode]));
+      const next = await window.nimbus!.setDevicePermissions(patch);
+      setPerms(next);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const recent = perms.recent.filter((e) => e.decision !== 'allow' || e.code === 'rule:allow').slice(0, 15);
 
   return (
     <div className="space-y-3.5 rounded-2xl border border-hairline bg-surface p-4">
-      <div className="space-y-1">
-        <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
-          Device Permissions
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-1">
+          <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
+            Device Permissions
+          </div>
+          <div className="text-xs font-semibold text-fg">What the bot may do on this computer</div>
+          <p className="text-[11px] leading-snug text-fg-muted">
+            Always runs without asking, Ask waits for your OK in the chat, Never blocks it and tells the bot why.
+          </p>
         </div>
-        <div className="text-xs font-semibold text-fg">What the bot may do on this computer</div>
-        <p className="text-[11px] leading-snug text-fg-muted">
-          Always runs without asking, Ask waits for your OK in the chat, Never blocks it and tells the bot why.
-        </p>
+        <button
+          type="button"
+          disabled={busy !== null || fullDesktopActive}
+          onClick={enableFullDesktopAccess}
+          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition cursor-pointer ${
+            fullDesktopActive
+              ? 'border border-hairline bg-raised text-fg-muted'
+              : 'bg-accent text-on-accent hover:opacity-90'
+          }`}
+        >
+          {busy === 'full-desktop' ? 'Saving…' : fullDesktopActive ? 'Full Desktop On' : 'Full Desktop Access'}
+        </button>
       </div>
 
       {perms.source === 'locked' && (

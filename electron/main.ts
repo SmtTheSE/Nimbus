@@ -16,6 +16,7 @@ import {
   dialog,
 } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NimbusStore } from '../backend/store.ts';
@@ -120,6 +121,12 @@ function formatAccelLabel(accel: string): string {
       .replace(/Control\+/gi, '⌃');
   }
   return accel.replace(/CommandOrControl/gi, 'Ctrl');
+}
+
+function isTempDataDir(dir: string): boolean {
+  const resolved = path.resolve(dir);
+  const tmp = path.resolve(os.tmpdir());
+  return resolved === tmp || resolved.startsWith(tmp + path.sep) || resolved.startsWith('/tmp/') || resolved.startsWith('/private/tmp/');
 }
 
 /** How the approval hook is installed: this Node (or Electron as Node) running the compiled hook script. */
@@ -1116,10 +1123,13 @@ app.whenReady().then(async () => {
 
   registerGlobalShortcuts();
 
-  // A gate installed by an older Nimbus only watched shell commands: upgrade it so permissions cover every tool
-  approvalHookStatus()
-    .then((st) => (st.installed && st.outdated ? setApprovalHook(true, approvalHookOptions()) : null))
-    .catch((err) => console.warn('[nimbus] approval hook upgrade skipped:', (err as Error).message));
+  // A gate installed by an older Nimbus only watched shell commands: upgrade it so permissions cover every tool.
+  // Never overwrite the user's global ~/.gemini/config/hooks.json when running against a temporary test data dir.
+  if (process.env.NIMBUS_ANTIGRAVITY_HOOKS_FILE || !isTempDataDir(getDataDir())) {
+    approvalHookStatus()
+      .then((st) => (st.installed && st.outdated ? setApprovalHook(true, approvalHookOptions()) : null))
+      .catch((err) => console.warn('[nimbus] approval hook upgrade skipped:', (err as Error).message));
+  }
 
   // One host runs routines and the bot inbox: take over from the background runner if it is active
   runnerLock = await takeOverLock(getDataDir(), 'app');

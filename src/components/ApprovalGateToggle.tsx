@@ -17,9 +17,24 @@ export function ApprovalGateToggle() {
   if (!status) return null;
   const userAllow = status.rules?.allow || [];
   const allowed = status.rules?.effectiveAllow || userAllow;
+  const DEV_GIT_RULES = ['command(git push)', 'command(gh pr create)', 'command(gh issue create)'] as const;
+  const gitPushAllowed = DEV_GIT_RULES.every((r) => userAllow.includes(r));
+
+  const toggleGitPushAccess = async () => {
+    setBusy(true);
+    try {
+      const nextAllow = gitPushAllowed
+        ? userAllow.filter((r) => !(DEV_GIT_RULES as readonly string[]).includes(r))
+        : [...new Set([...userAllow, ...DEV_GIT_RULES])];
+      await window.nimbus?.setApprovalRules({ allow: nextAllow });
+      setStatus(await window.nimbus!.getApprovalGate());
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
-    <div className="space-y-1.5 rounded-2xl border border-hairline bg-surface p-3.5">
+    <div className="space-y-2.5 rounded-2xl border border-hairline bg-surface p-3.5">
       <label className="flex items-start gap-2 text-[11px] leading-snug text-fg-muted">
         <input
           type="checkbox"
@@ -44,6 +59,25 @@ export function ApprovalGateToggle() {
           {status.error && <span className="block text-[10.5px] text-danger-text">{status.error}</span>}
         </span>
       </label>
+
+      {/* One-click Developer / Git full access toggle */}
+      <div className="flex items-center justify-between gap-2 pl-5 pt-1 border-t border-hairline">
+        <span className="text-[10.5px] text-fg-muted">
+          Always allow <code className="font-mono text-fg">git push</code> &amp; GitHub CLI without prompting
+        </span>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={toggleGitPushAccess}
+          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-medium transition cursor-pointer ${
+            gitPushAllowed
+              ? 'bg-accent text-on-accent'
+              : 'border border-hairline bg-raised text-fg hover:bg-hover'
+          }`}
+        >
+          {gitPushAllowed ? 'Allowed ✓' : 'Allow git push'}
+        </button>
+      </div>
       {allowed.length > 0 && (
         <div className="pl-5 text-[10.5px] text-fg-muted">
           <button type="button" onClick={() => setShowRules(!showRules)} className="underline">
