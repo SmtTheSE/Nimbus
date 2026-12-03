@@ -182,7 +182,7 @@ export const FloatingMascotApp: React.FC = () => {
 
   return (
     <div className="h-screen w-screen flex flex-col items-end justify-end p-3 pointer-events-none">
-      {/* Frosted White GrokBot-Inspired Spotlight HUD */}
+      {/* Frosted spotlight HUD */}
       {(hudOpen || approvals.length > 0) && (
         <div
           onMouseEnter={() => setInteractive(true)}

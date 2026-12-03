@@ -624,7 +624,7 @@ export const StudioApp: React.FC = () => {
                 </div>
               )}
 
-            {/* Live GrokBot-inspired thinking & streaming response bubble */}
+            {/* Live thinking & streaming response bubble */}
             {isRunning && (
               <div className="flex flex-col items-start gap-2 animate-nimbus-msg-in">
                 <div className="max-w-[85%] min-w-0 rounded-[22px] rounded-bl-[8px] border-[0.8px] border-hairline bg-raised px-4 py-3 text-[15px] text-fg space-y-2">

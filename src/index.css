@@ -277,7 +277,7 @@ dialog.nimbus-dialog::backdrop {
 }
 
 /* ============================================================
-   Nimbus Cute Cloud Mascot & GrokBot-Inspired Micro-Animations
+   Nimbus cloud mascot and micro-animations
    ============================================================ */
 
 @keyframes nimbus-float {
@@ -416,7 +416,7 @@ dialog.nimbus-dialog::backdrop {
   }
 }
 
-/* GrokBot-inspired text shimmer for Thinking / active tool status */
+/* Text shimmer for Thinking / active tool status */
 @keyframes nimbus-shimmer {
   0% {
     background-position: 200% 50%;

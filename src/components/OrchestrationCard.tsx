@@ -10,7 +10,7 @@ const STATUS_LABEL: Record<ChecklistStatus, string> = {
   cancelled: 'Dropped',
 };
 
-/** Converts raw tool names into warm, GrokBot-style human phrases. */
+/** Converts raw tool names into warm, human phrases. */
 export function humanizeToolAction(toolName: string, running = false): string {
   const raw = (toolName || '').trim();
   const lower = raw.toLowerCase();
@@ -99,7 +99,7 @@ export const ThinkingDots: React.FC<{ className?: string }> = ({ className = '' 
 );
 
 /**
- * GrokBot-inspired live thinking pill:
+ * Live thinking pill:
  * - Shimmering dynamic status text (active checklist item -> running tool -> mascot status -> gentle cycle)
  * - Subtle live elapsed counter so long reasoning never feels frozen
  * - Mini reactive mascot mood optional via caller
@@ -266,7 +266,7 @@ const StepRow: React.FC<{ step: TraceStep }> = ({ step }) => {
 };
 
 /**
- * Human-first GrokBot-inspired activity indicator:
+ * Human-first activity indicator:
  * - A long job shows its sleek checklist + progress bar.
  * - Hidden on a plain reply (no checklist, no steps) so the chat feels like talking to a person.
  * - Quiet expandable pill ("Handled N actions") on tool-using turns, with humanized step labels.
