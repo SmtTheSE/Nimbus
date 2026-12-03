@@ -86,6 +86,42 @@ test("the bot can read but never change its own permission files", () => {
   assert.equal(edit.code, 'locked:control');
 });
 
+test("Nimbus's own secrets and live state are locked like any other credential or control file", () => {
+  for (const name of ['nimbus-state.json', 'gateway-token']) {
+    const file = path.join(DATA, name);
+    for (const v of [cmd(`cat '${file}'`), decide(classifyMcpCall('nimbus-os-control', 'os_fs_read', { filePath: file }, ctx), modes())]) {
+      assert.equal(v.code, 'locked:credentials', `${name} holds API keys or the gateway token`);
+    }
+  }
+  for (const name of ['driving.json', 'nimbus-runtime-mcp.json', 'runner.lock']) {
+    const file = path.join(DATA, name);
+    assert.equal(cmd(`cat '${file}'`).decision, 'allow', `${name} can be read`);
+    assert.equal(cmd(`rm '${file}'`).code, 'locked:control', `${name} cannot be changed (a bot must not clear a take-over)`);
+  }
+});
+
+test('memory files change only through os_memory_write, which re-checks the version', () => {
+  const aboutMe = path.join(DATA, 'about-me.md');
+  const own = path.join(DATA, 'memory', 'inbox-bot.md');
+  for (const v of [
+    cmd(`echo '- likes tea' >> '${aboutMe}'`),
+    decide(classifyMcpCall('nimbus-os-control', 'os_fs_write', { filePath: own, content: 'x' }, ctx), modes()),
+    decide(classifyToolCall('write_to_file', { TargetFile: aboutMe }, ctx), modes()),
+  ]) {
+    assert.equal(v.code, 'locked:memory');
+    assert.match(v.agentReason, /os_memory_read, then write the complete new text with os_memory_write/, 'the bot is told the safe route');
+    assert.doesNotMatch(v.agentReason, /cannot be allowed/);
+  }
+  assert.equal(cmd(`cat '${aboutMe}'`).decision, 'allow', 'reading is ordinary');
+  assert.equal(decide(classifyMcpCall('nimbus-os-control', 'os_memory_write', { filePath: aboutMe, content: 'x', expectedHash: '0' }, ctx), modes()).decision, 'allow');
+  assert.equal(
+    decide(classifyMcpCall('nimbus-os-control', 'os_memory_write', { filePath: aboutMe }, ctx), modes({ 'files.change': 'never' })).code,
+    'never',
+    'Files > change on Never still covers memory'
+  );
+  assert.equal(cmd(`echo x > '${path.join(DATA, 'memory', 'notes', 'x.md')}'`).decision, 'allow', 'only the memory files themselves are special');
+});
+
 test('Windows command lines: backslash paths are paths, not escapes', () => {
   const win = (line: string) => classifyCommand(line, { ...ctx, windows: true });
   assert.deepEqual(shellWordsFor('Remove-Item C:\\Users\\me\\notes.txt'), ['Remove-Item', 'C:\\Users\\me\\notes.txt']);

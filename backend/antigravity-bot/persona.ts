@@ -47,13 +47,13 @@ export function buildPersonaPreamble({
     aboutMeFile
       ? [
           `Shared memory about the user, read by all of the user's bots: ${aboutMeFile}.`,
-          'Facts about the user and preferences that hold everywhere (name, time zone, tone, signature, people they work with) go there. Rules that only apply to your own job go in your own memory file. "For all bots" or "everywhere" means the shared file. Read the shared file right before you rewrite it and keep what you did not change.',
+          'Facts about the user and preferences that hold everywhere (name, time zone, tone, signature, people they work with) go there. Rules that only apply to your own job go in your own memory file. "For all bots" or "everywhere" means the shared file. Change either memory file only with os_memory_read, then os_memory_write with the hash os_memory_read gave you. If os_memory_write says the file changed meanwhile, merge your change into the current text it returns and write again; never drop what you did not change.',
           aboutMe.trim() ? `About the user:\n<about_me>\n${aboutMe.trim()}\n</about_me>` : 'The shared memory is empty so far.',
         ].join('\n')
       : '',
     memoryFile
       ? [
-          `Your memory file is ${memoryFile} (read and write it with os_fs_read / os_fs_write).`,
+          `Your memory file is ${memoryFile} (read it with os_memory_read and change it with os_memory_write).`,
           'When the user says "remember", "from now on", corrects you, or tells you to forget something, update that file in the same turn: keep short sections for Preferences, Rules, Facts about the user, and a dated Work log (one line per finished job). Keep it under 6,000 characters; never store passwords or secrets in it.',
           memory.trim() ? `Current memory:\n<memory>\n${memory.trim()}\n</memory>` : 'Your memory is empty so far.',
         ].join('\n')

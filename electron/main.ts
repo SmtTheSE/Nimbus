@@ -641,22 +641,19 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:handoffs:getSettings', () => orchestrator.handoffs.settings());
   ipcMain.handle('nimbus:handoffs:setSettings', (_e: IpcMainInvokeEvent, patch: unknown) => orchestrator.handoffs.setSettings(patch));
 
-  // Memory: the "about me" file every bot reads, and each bot's own file. Bots write them too (os_fs_write).
+  // Memory: the "about me" file every bot reads, and each bot's own file. Bots write them too
+  // (os_memory_write); every write is a compare-and-swap on the hash the writer loaded.
   const memoryTarget = (projectId: unknown): MemoryTarget => {
     if (projectId === undefined || projectId === null) return { kind: 'about-me' };
     const project = store.getState().projects.find((p) => p.id === projectId);
     if (!project) throw new Error('That bot no longer exists.');
     return { kind: 'bot', botName: project.name || 'Nimbus' };
   };
-  ipcMain.handle('nimbus:memory:get', async (_e: IpcMainInvokeEvent, projectId?: string | null) => {
-    const target = memoryTarget(projectId);
-    const bot = orchestrator.agBot;
-    return target.kind === 'about-me'
-      ? { path: bot.aboutMeFile, text: await bot.readAboutMe() }
-      : { path: bot.memoryFile(target.botName), text: await bot.readMemory(target.botName) };
-  });
-  ipcMain.handle('nimbus:memory:set', (_e: IpcMainInvokeEvent, { projectId, text }: { projectId?: string | null; text: unknown }) =>
-    orchestrator.agBot.writeMemory(memoryTarget(projectId), text)
+  ipcMain.handle('nimbus:memory:get', (_e: IpcMainInvokeEvent, projectId?: string | null) => orchestrator.agBot.getMemory(memoryTarget(projectId)));
+  ipcMain.handle(
+    'nimbus:memory:set',
+    (_e: IpcMainInvokeEvent, { projectId, text, expectedHash }: { projectId?: string | null; text: unknown; expectedHash: unknown }) =>
+      orchestrator.agBot.writeMemory(memoryTarget(projectId), text, expectedHash)
   );
 
   ipcMain.handle('nimbus:skills:list', () => orchestrator.agBot.skills.list());

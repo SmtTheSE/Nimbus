@@ -27,6 +27,7 @@
  * Zero dependencies, plain ESM: it runs inside the MCP server (any Node), the compiled hook and the
  * TypeScript backend. Types live in permissions.d.mts.
  */
+import { memoryKind } from './memory-file.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -249,11 +250,19 @@ export function controlPaths(dataDir = defaultDataDir(), home = os.homedir()) {
     path.join(dataDir, POLICY_FILE),
     path.join(dataDir, 'antigravity-bot.json'),
     path.join(dataDir, 'logs'),
+    path.join(dataDir, 'driving.json'),
+    path.join(dataDir, 'nimbus-runtime-mcp.json'),
+    path.join(dataDir, 'runner.lock'),
     path.join(home, '.gemini', 'config', 'hooks.json'),
     path.join(home, '.gemini', 'antigravity', 'mcp_config.json'),
     path.join(home, '.gemini', 'settings.json'),
     path.join(home, 'Library', 'LaunchAgents'),
   ];
+}
+
+/** Nimbus's own secrets: API keys and MCP server settings (state file), and the gateway token. */
+export function nimbusSecretPaths(dataDir = defaultDataDir()) {
+  return [path.join(dataDir, 'nimbus-state.json'), path.join(dataDir, 'gateway-token')];
 }
 
 const MAIL_DATA = (home) => [path.join(home, 'Library', 'Mail'), path.join(home, 'Library', 'Containers', 'com.apple.mail')];
@@ -276,11 +285,14 @@ export function classifyPath(rawPath, kind, ctx = {}) {
   const target = shortPath(requested, home);
   const any = (dirs) => candidates.some((c) => dirs.some((d) => under(c, d)));
 
-  if (any(credentialPaths(home)) || candidates.some((c) => SECRET_NAME.test(path.basename(c)))) {
+  if (any(credentialPaths(home)) || any(nimbusSecretPaths(dataDir)) || candidates.some((c) => SECRET_NAME.test(path.basename(c)))) {
     return [{ key: `files.${kind}`, target, locked: 'credentials' }];
   }
   if (kind === 'change' && any(controlPaths(dataDir, home))) {
     return [{ key: 'files.change', target, locked: 'control' }];
+  }
+  if (kind === 'change' && !ctx.memoryWrite && candidates.some((c) => memoryKind(dataDir, c))) {
+    return [{ key: 'files.change', target, locked: 'memory' }];
   }
   if (any(MAIL_DATA(home))) {
     return kind === 'read' ? [{ key: 'mail.read', target }] : [{ key: 'mail.send', target, locked: 'mailstore' }];
@@ -617,6 +629,8 @@ const OS_TOOLS = {
   os_search_files: (a, ctx) => classifyPath(a?.dirPath || a?.scope || '~', 'read', ctx),
   os_reveal_file: (a, ctx) => classifyPath(a?.targetPath || '', 'read', ctx),
   os_fs_write: (a, ctx) => classifyPath(a?.filePath || '', 'change', ctx),
+  os_memory_read: (a, ctx) => classifyPath(a?.filePath || '', 'read', ctx),
+  os_memory_write: (a, ctx) => classifyPath(a?.filePath || '', 'change', { ...ctx, memoryWrite: true }),
   os_shell_exec: (a, ctx) => classifyCommand(a?.command || '', { ...ctx, cwd: a?.cwd ? expandPath(a.cwd, { home: ctx.home }) : ctx.cwd || ctx.home || os.homedir() }),
   os_run_automation_script: (a) => {
     const script = String(a?.script || '');
@@ -653,6 +667,11 @@ const LOCKED_TEXT = {
   credentials: (verb, target) => `Nimbus never lets the bot ${verb === 'read files' ? 'read' : 'change'} ${target}: it holds passwords, keys or sign-in cookies.`,
   control: (_verb, target) => `Nimbus never lets the bot change ${target}: that file decides what the bot is allowed to do.`,
   mailstore: (_verb, target) => `Nimbus never lets the bot change ${target} directly: that is your mail or messages database.`,
+  memory: (_verb, target) => `${target} is a memory file other bots may be changing at the same moment, so it is only changed through os_memory_write.`,
+};
+/** What the bot should do instead, for locks that have a safe route. */
+const LOCKED_INSTEAD = {
+  memory: 'Read it with os_memory_read, then write the complete new text with os_memory_write and the hash you got.',
 };
 
 /**
@@ -675,7 +694,9 @@ export function decide(actions, modes = DEFAULT_MODES, extra = {}) {
     agentReason:
       decision !== 'deny'
         ? reason
-        : code.startsWith('locked:')
+        : LOCKED_INSTEAD[code.slice('locked:'.length)]
+          ? `${reason} ${LOCKED_INSTEAD[code.slice('locked:'.length)]}`
+          : code.startsWith('locked:')
           ? `${reason} This cannot be allowed. Do not try to do it another way; tell the user what you could not do.`
           : `${reason} Do not try to do this another way; if it is needed, tell the user they can change it in Nimbus Studio > Permissions.`,
   });

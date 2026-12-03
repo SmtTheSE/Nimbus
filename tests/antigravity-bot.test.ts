@@ -495,7 +495,8 @@ test('a conversation already open gets the shared memory once, when another bot 
   const bot = makeBot();
   const first = await turn(bot, 'open-1', 'summarise my inbox #scenario:aboutme', { botName: 'Inbox Bot' });
   assert.equal(first.text, 'Color summary ready.');
-  await bot.writeMemory({ kind: 'about-me' }, '- British spelling in everything I read');
+  const { hash } = await bot.getMemory({ kind: 'about-me' });
+  assert.equal((await bot.writeMemory({ kind: 'about-me' }, '- British spelling in everything I read', hash)).ok, true);
   const second = await turn(bot, 'open-1', 'again #scenario:aboutme', { botName: 'Inbox Bot' });
   assert.equal(second.reused, true);
   assert.equal(second.text, 'Colour summary ready.');
@@ -507,13 +508,31 @@ test('a conversation already open gets the shared memory once, when another bot 
 
 test('memory written from Studio is checked at the door and lands whole', async () => {
   const bot = makeBot();
-  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 42), /must be text/);
-  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 'a\0b'), /plain text/);
-  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 'x'.repeat(4001)), /limited to 4000/);
-  const saved = await bot.writeMemory({ kind: 'bot', botName: 'Inbox Bot' }, '- Sign emails "S."');
+  const { hash: empty } = await bot.getMemory({ kind: 'about-me' });
+  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 42, empty), /must be text/);
+  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 'a\0b', empty), /plain text/);
+  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 'x'.repeat(4001), empty), /limited to 4000/);
+  await assert.rejects(bot.writeMemory({ kind: 'about-me' }, 'ok', undefined), /expectedHash is required/);
+  const loaded = await bot.getMemory({ kind: 'bot', botName: 'Inbox Bot' });
+  const saved = await bot.writeMemory({ kind: 'bot', botName: 'Inbox Bot' }, '- Sign emails "S."', loaded.hash);
+  assert.equal(saved.ok, true);
   assert.equal(saved.path, bot.memoryFile('Inbox Bot'));
   assert.equal(await bot.readMemory('Inbox Bot'), '- Sign emails "S."');
-  assert.deepEqual((await fs.readdir(path.dirname(saved.path))).filter((f) => f.endsWith('.tmp')), [], 'no temp file left behind');
+  assert.deepEqual((await fs.readdir(path.dirname(saved.path))).filter((f) => f.endsWith('.tmp') || f.endsWith('.lock')), [], 'no temp or lock file left behind');
+});
+
+test('a Studio save based on an old version does not overwrite what a bot wrote meanwhile', async () => {
+  const bot = makeBot();
+  const studio = await bot.getMemory({ kind: 'about-me' }); // Studio loads the editor
+  // A bot appends a preference while the editor is open
+  const fromBot = await bot.writeMemory({ kind: 'about-me' }, '- Time zone: Asia/Saigon', studio.hash);
+  assert.equal(fromBot.ok, true);
+  const stale = await bot.writeMemory({ kind: 'about-me' }, '- Short answers', studio.hash);
+  assert.equal(stale.ok, false, 'the stale save is refused');
+  assert.equal(stale.text, '- Time zone: Asia/Saigon', 'and returns the newer version to merge');
+  assert.equal(await bot.readAboutMe(), '- Time zone: Asia/Saigon', 'nothing was lost');
+  const merged = await bot.writeMemory({ kind: 'about-me' }, '- Time zone: Asia/Saigon\n- Short answers', stale.hash);
+  assert.equal(merged.ok, true);
 });
 
 test('when Antigravity is not running, the error says so plainly', async () => {

@@ -83,6 +83,7 @@ export function expandPath(p: string, opts?: { cwd?: string; home?: string }): s
 export function shortPath(p: string, home?: string): string;
 export function credentialPaths(home?: string): string[];
 export function controlPaths(dataDir?: string, home?: string): string[];
+export function nimbusSecretPaths(dataDir?: string): string[];
 export function classifyPath(rawPath: string, kind: 'read' | 'change', ctx?: ClassifyContext): PermissionAction[];
 export function shellWords(segment: string, opts?: { windows?: boolean }): string[] | null;
 export function classifyAppleScript(script: string): PermissionAction[];

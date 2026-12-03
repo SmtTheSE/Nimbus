@@ -51,7 +51,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   setHandoffSettings: (patch: Payload) => ipcRenderer.invoke('nimbus:handoffs:setSettings', patch),
   // Memory: omit projectId for the shared "about me" memory
   getMemory: (projectId?: string) => ipcRenderer.invoke('nimbus:memory:get', projectId ?? null),
-  setMemory: (text: string, projectId?: string) => ipcRenderer.invoke('nimbus:memory:set', { projectId: projectId ?? null, text }),
+  setMemory: (text: string, expectedHash: string, projectId?: string) => ipcRenderer.invoke('nimbus:memory:set', { projectId: projectId ?? null, text, expectedHash }),
   // Initiative offers ("Want me to…?")
   listOffers: () => ipcRenderer.invoke('nimbus:offers:list'),
   acceptOffer: (id: string) => ipcRenderer.invoke('nimbus:offers:accept', id),

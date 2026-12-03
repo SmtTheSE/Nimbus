@@ -243,7 +243,11 @@ export interface HandoffSettings {
 export interface BotMemory {
   path: string;
   text: string;
+  /** Version of `text`; pass it back to setMemory so a bot's newer change is never overwritten. */
+  hash: string;
 }
+/** ok: saved. conflict: someone changed it since you loaded it; `text`/`hash` are their version. */
+export type MemorySave = BotMemory & ({ ok: true } | { ok: false; conflict: true });
 export interface Offer {
   id: string;
   projectId: string;
@@ -566,7 +570,7 @@ export interface NimbusBridge {
   setHandoffSettings: (patch: Partial<HandoffSettings>) => Promise<HandoffSettings>;
   /** Omit projectId for the shared "about me" memory. */
   getMemory: (projectId?: string) => Promise<BotMemory>;
-  setMemory: (text: string, projectId?: string) => Promise<BotMemory>;
+  setMemory: (text: string, expectedHash: string, projectId?: string) => Promise<MemorySave>;
   listOffers: () => Promise<Offer[]>;
   acceptOffer: (id: string) => Promise<unknown>;
   dismissOffer: (id: string) => Promise<Offer | null>;

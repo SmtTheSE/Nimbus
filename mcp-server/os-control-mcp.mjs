@@ -14,6 +14,7 @@ import os from 'node:os';
 import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
 import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
 import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
+import { MEMORY_LIMITS, memoryKind, readMemoryFile, writeMemoryFile } from './memory-file.mjs';
 import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW } from './computer-use.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -1010,6 +1011,56 @@ server.tool(
       const check = verifyFileContent(target, content);
       if (!check.ok) return { content: [{ type: 'text', text: `Write NOT verified: ${check.reason}. Do not report this file as saved.` }], isError: true };
       return okText({ status: 'written', verified: true, filePath: target, bytes: check.bytes });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 19b. Memory files (about-me.md and memory/<bot>.md): read with a version hash, write only
+// if nobody changed the file since (compare-and-swap), so concurrent bots never lose an update.
+const memoryTargetOf = (filePath) => {
+  const target = expandPath(filePath);
+  const kind = memoryKind(DATA_DIR, target);
+  if (!kind) throw new Error(`${filePath} is not a Nimbus memory file (${path.join(DATA_DIR, 'about-me.md')} or ${path.join(DATA_DIR, 'memory', '<bot>.md')}).`);
+  return { target, kind };
+};
+
+server.tool(
+  'os_memory_read',
+  'Read a Nimbus memory file (the shared about-me.md or a bot memory file) with its version hash. Pass the hash to os_memory_write.',
+  { filePath: z.string().describe('The memory file path from your instructions') },
+  async ({ filePath }) => {
+    try {
+      const { target } = memoryTargetOf(filePath);
+      return okText({ filePath: target, ...(await readMemoryFile(target)) });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+server.tool(
+  'os_memory_write',
+  'Replace a Nimbus memory file with new complete text, only if it still has the version you read (expectedHash from os_memory_read). If someone changed it meanwhile nothing is written and you get the current text and hash: merge your change into it and write again.',
+  {
+    filePath: z.string().describe('The memory file path from your instructions'),
+    content: z.string().describe('The complete new text of the file'),
+    expectedHash: z.string().describe('The hash os_memory_read returned for the version you edited'),
+  },
+  async ({ filePath, content, expectedHash }) => {
+    try {
+      const { target, kind } = memoryTargetOf(filePath);
+      const res = await writeMemoryFile(target, content, { expectedHash, limit: MEMORY_LIMITS[kind] });
+      if (!res.ok) {
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ status: 'conflict', message: 'The file changed since you read it. Nothing was written. Merge your change into currentText and call os_memory_write again with currentHash.', currentText: res.text, currentHash: res.hash }) }],
+          isError: true,
+        };
+      }
+      const check = verifyFileContent(target, content);
+      if (!check.ok) return { content: [{ type: 'text', text: `Write NOT verified: ${check.reason}. Do not report the memory as saved.` }], isError: true };
+      return okText({ status: 'written', verified: true, filePath: target, hash: res.hash });
     } catch (e) {
       return errText(e);
     }

@@ -1,7 +1,7 @@
+import { MEMORY_LIMITS, checkMemoryText, hashText, readMemoryFile, writeMemoryFile } from '../../mcp-server/memory-file.mjs';
 import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
 import { readBack, planReadBacks, execRunner, antigravityBinDir, type ReadBackDeps } from './read-back.ts';
 import { EventEmitter } from 'node:events';
-import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -74,13 +74,15 @@ const DENY_DEFAULT =
 const DENY_EXPIRED =
   'Nobody approved this action within 30 minutes, so it was not run. Do not try another way. Keep anything you prepared as a draft and tell the user it is waiting for their OK.';
 
-const MEMORY_LIMIT = 6000;
-const ABOUT_ME_LIMIT = 4000;
+const MEMORY_LIMIT = MEMORY_LIMITS.bot;
+const ABOUT_ME_LIMIT = MEMORY_LIMITS['about-me'];
 
 /** Which memory file: the "about me" file every bot shares, or one bot's own. */
+export type MemoryFile = { path: string; text: string; hash: string };
+export type MemorySave = ({ ok: true } | { ok: false; conflict: true }) & MemoryFile;
 export type MemoryTarget = { kind: 'about-me' } | { kind: 'bot'; botName: string };
 
-const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
+const hashOf = hashText;
 
 /** Everything a BotError can be: a transcript error kind or one of the bot's own. */
 export type BotErrorKind = ErrorKind | 'not_running' | 'no_reply' | 'timeout';
@@ -406,18 +408,28 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     }
   }
 
-  /** Replaces a memory file from Studio or the gateway. The bots write theirs with os_fs_write. */
-  async writeMemory(target: MemoryTarget, text: unknown): Promise<{ path: string; text: string }> {
-    if (typeof text !== 'string') throw new TypeError('Memory must be text.');
-    if (text.includes('\0')) throw new TypeError('Memory must be plain text.');
+  memoryPath(target: MemoryTarget): string {
+    return target.kind === 'about-me' ? this.aboutMeFile : this.memoryFile(target.botName);
+  }
+
+  /** The whole memory file and its version hash (pass the hash back to writeMemory). */
+  async getMemory(target: MemoryTarget): Promise<MemoryFile> {
+    const file = this.memoryPath(target);
+    return { path: file, ...(await readMemoryFile(file)) };
+  }
+
+  /**
+   * Replaces a memory file from Studio or the gateway, only if it still has the version
+   * `expectedHash` names (compare-and-swap under a lock, so a bot's update is never lost).
+   * Bots write theirs the same way, through os_memory_write.
+   */
+  async writeMemory(target: MemoryTarget, text: unknown, expectedHash: unknown): Promise<MemorySave> {
     const limit = target.kind === 'about-me' ? ABOUT_ME_LIMIT : MEMORY_LIMIT;
-    if (text.length > limit) throw new RangeError(`Memory is limited to ${limit} characters (got ${text.length}).`);
-    const file = target.kind === 'about-me' ? this.aboutMeFile : this.memoryFile(target.botName);
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmp, text, 'utf8');
-    await fs.rename(tmp, file);
-    return { path: file, text };
+    checkMemoryText(text, limit);
+    if (typeof expectedHash !== 'string') throw new TypeError('expectedHash is required: load the memory first.');
+    const file = this.memoryPath(target);
+    const res = await writeMemoryFile(file, text, { expectedHash, limit });
+    return res.ok ? { ok: true, path: file, text, hash: res.hash } : { ok: false, conflict: true, path: file, text: res.text, hash: res.hash };
   }
 
   private _load(): Promise<void> {

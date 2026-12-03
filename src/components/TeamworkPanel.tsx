@@ -13,6 +13,8 @@ const LIMITS = { about: 4000, bot: 6000 };
 function MemoryEditor({ projectId, label, hint, limit }: { projectId?: string; label: string; hint: string; limit: number }) {
   const id = useId();
   const [saved, setSaved] = useState('');
+  const [hash, setHash] = useState('');
+  const [newer, setNewer] = useState<string | null>(null); // a bot's version that landed while editing
   const [text, setText] = useState('');
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState('');
@@ -24,7 +26,9 @@ function MemoryEditor({ projectId, label, hint, limit }: { projectId?: string; l
       .then((m) => {
         if (!live) return;
         setSaved(m.text);
+        setHash(m.hash);
         setText(m.text);
+        setNewer(null);
       })
       .catch((err: Error) => live && setError(err.message));
     return () => {
@@ -36,8 +40,18 @@ function MemoryEditor({ projectId, label, hint, limit }: { projectId?: string; l
     setStatus('saving');
     setError('');
     try {
-      const m = await window.nimbus!.setMemory(text, projectId);
+      const m = await window.nimbus!.setMemory(text, hash, projectId);
+      setHash(m.hash);
+      if (!m.ok) {
+        // Keep the user's edit; show what changed so they can merge, then Save again to replace it
+        setSaved(m.text);
+        setNewer(m.text);
+        setError('A bot changed this while you were editing. Its version is below; merge it in, then Save again.');
+        setStatus('idle');
+        return;
+      }
       setSaved(m.text);
+      setNewer(null);
       setStatus('saved');
     } catch (err) {
       setError((err as Error).message);
@@ -63,6 +77,9 @@ function MemoryEditor({ projectId, label, hint, limit }: { projectId?: string; l
         placeholder="Nothing yet. Say “remember …” in any thread, or write it here."
         className="w-full rounded-xl border border-hairline bg-raised p-2.5 text-[12px] leading-relaxed text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
       />
+      {newer !== null && (
+        <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-xl border border-hairline bg-surface p-2 text-[11px] text-fg-muted">{newer || '(now empty)'}</pre>
+      )}
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10.5px] text-fg-faint" aria-live="polite">
           {error ? <span className="text-danger-text">{error}</span> : status === 'saved' ? 'Saved' : `${text.length.toLocaleString()} / ${limit.toLocaleString()}`}
