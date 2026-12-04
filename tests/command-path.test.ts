@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { commonToolDirs, findCommand, isMissingProgramError, mergePath, missingProgramMessage, resolveLaunch } from '../backend/command-path.ts';
 import { McpHub } from '../backend/mcp-hub.ts';
 
@@ -68,8 +69,8 @@ test('hub: a node server starts through the resolved launch, not a bare spawn', 
   const script = path.join(dir, 'server.mjs');
   const sdk = path.join(import.meta.dirname, '..', 'node_modules', '@modelcontextprotocol', 'sdk', 'dist', 'esm');
   fs.writeFileSync(script, `
-import { McpServer } from ${JSON.stringify(path.join(sdk, 'server', 'mcp.js'))};
-import { StdioServerTransport } from ${JSON.stringify(path.join(sdk, 'server', 'stdio.js'))};
+import { McpServer } from ${JSON.stringify(pathToFileURL(path.join(sdk, 'server', 'mcp.js')).href)};
+import { StdioServerTransport } from ${JSON.stringify(pathToFileURL(path.join(sdk, 'server', 'stdio.js')).href)};
 const s = new McpServer({ name: 't', version: '1' });
 s.tool('ping', 'Ping', async () => ({ content: [{ type: 'text', text: 'pong' }] }));
 await s.connect(new StdioServerTransport());
