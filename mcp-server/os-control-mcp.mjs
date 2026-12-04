@@ -16,6 +16,7 @@ import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
 import { describeToolError } from './tool-errors.mjs';
 import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
 import { MEMORY_LIMITS, memoryKind, readMemoryFile, writeMemoryFile } from './memory-file.mjs';
+import { ROADMAP_LIMIT, readRoadmapFile, writeRoadmapFile, stringifyRoadmap } from './roadmap-file.mjs';
 import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW } from './computer-use.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -1061,6 +1062,48 @@ server.tool(
       const check = verifyFileContent(target, content);
       if (!check.ok) return { content: [{ type: 'text', text: `Write NOT verified: ${check.reason}. Do not report the memory as saved.` }], isError: true };
       return okText({ status: 'written', verified: true, filePath: target, hash: res.hash });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+
+// 19c. Roadmap files (roadmap/<projectId>.json): goal, milestones and tasks, compare-and-swap like memory.
+server.tool(
+  'os_roadmap_read',
+  'Read this bot\'s goal and roadmap (milestones and tasks, each with a status and a short update) and a version hash. Pass the hash to os_roadmap_write. Use projectId from your instructions.',
+  { projectId: z.string().describe('This bot\'s project id') },
+  async ({ projectId }) => {
+    try {
+      const { file, hash, roadmap } = await readRoadmapFile(DATA_DIR, projectId);
+      return okText({ filePath: file, hash, roadmap });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+server.tool(
+  'os_roadmap_write',
+  'Replace this bot\'s goal and roadmap with a complete new JSON object, only if it still has the version you read (expectedHash from os_roadmap_read). If someone changed it meanwhile nothing is written; merge and write again with currentHash.',
+  {
+    projectId: z.string().describe('This bot\'s project id'),
+    content: z.string().describe('The complete new roadmap as JSON text (goal, milestones, tasks)'),
+    expectedHash: z.string().describe('The hash os_roadmap_read returned for the version you edited'),
+  },
+  async ({ projectId, content, expectedHash }) => {
+    try {
+      const res = await writeRoadmapFile(DATA_DIR, projectId, content, expectedHash);
+      if (!res.ok) {
+        return {
+          content: [{ type: 'text', text: JSON.stringify({ status: 'conflict', message: 'The roadmap changed since you read it. Nothing was written. Merge your change into currentText and call os_roadmap_write again with currentHash.', currentText: res.text, currentHash: res.hash, roadmap: res.roadmap }) }],
+          isError: true,
+        };
+      }
+      const check = verifyFileContent(res.file, stringifyRoadmap(res.roadmap));
+      if (!check.ok) return { content: [{ type: 'text', text: `Write NOT verified: ${check.reason}. Do not report the roadmap as saved.` }], isError: true };
+      return okText({ status: 'written', verified: true, filePath: res.file, hash: res.hash });
     } catch (e) {
       return errText(e);
     }
