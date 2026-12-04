@@ -46,7 +46,7 @@ test('every template is complete: role, scope, a first run, and routines that st
     assert.ok(!t.scope.includes('shell.run'), `${t.id}: "any command" is too wide for a template`);
     for (const r of t.routines) assert.notEqual(r.schedule.kind, 'manual', `${t.id}: routine ${r.name} has a schedule`);
   }
-  assert.deepEqual([...ids].sort(), ['chief-of-staff', 'customer-support', 'desktop-pilot', 'docs-writer', 'files-keeper', 'finance-reports', 'inbox-manager', 'marketing-content', 'meeting-prep', 'ops-bottlenecks', 'research-analyst', 'sales-follow-up']);
+  assert.deepEqual([...ids].sort(), ['brand-builder', 'chief-of-staff', 'constraint-finder', 'creative-strategist', 'customer-support', 'deal-manager', 'desktop-pilot', 'docs-writer', 'files-keeper', 'finance-reports', 'inbox-manager', 'meeting-prep', 'research-analyst']);
 });
 
 test('scope only tightens: it never allows what the settings ask or deny, and a saved "Always allow" still wins', () => {

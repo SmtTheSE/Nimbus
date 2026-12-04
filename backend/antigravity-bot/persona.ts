@@ -14,6 +14,8 @@ export interface PersonaOptions {
   aboutMe?: string;
   /** Other bots this one may hand work to (empty: hand-offs are off or there is no other bot). */
   handoffTargets?: string[];
+  /** What each hand-off target does, by name, so work goes to the bot whose job it is. */
+  handoffRoles?: Record<string, string>;
   platform?: NodeJS.Platform | string;
 }
 
@@ -33,6 +35,7 @@ export function buildPersonaPreamble({
   aboutMeFile = '',
   aboutMe = '',
   handoffTargets = [],
+  handoffRoles = {},
   platform = process.platform,
 }: PersonaOptions): string {
   const osName = platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : platform;
@@ -65,6 +68,9 @@ export function buildPersonaPreamble({
     handoffTargets.length
       ? [
           `Other bots you can hand work to: ${handoffTargets.join(', ')}.`,
+          ...(handoffTargets.some((n) => handoffRoles[n])
+            ? ['What each one does:', ...handoffTargets.filter((n) => handoffRoles[n]).map((n) => `- ${n}: ${handoffRoles[n]}`), 'Give each part to the bot whose job it is.']
+            : []),
           'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. They work in their own thread and their reply comes back to this one. Do not hand off what you can do yourself.',
         ].join('\n')
       : '',

@@ -19,6 +19,14 @@ Checksums for every file are in `SHA256SUMS.txt`.
 
 ### What is in this release
 
+New in 1.4.1:
+
+- **The Business team is now five bots that run a business.** A Chief of Staff drives four specialists: Constraint finds the one thing holding the business back and asks your leaders if they agree; Creative makes content that brings customers, proves it for free, then boosts the winners; Deal is your sales manager; Brand grows demand through reach and reputation.
+- **Bots work from your real business.** Team bots use only data from your connected apps, files and memory, and say where each number came from. They never make up figures, and when something is missing they ask one question and remember the answer.
+- **One business brief for the whole team.** What you sell, to whom, your goals, your leaders and your current constraint live in the memory every bot shares, so the team aims at the same thing. Each bot keeps a work log and learns from what worked.
+- **Smarter hand-offs.** The Chief of Staff knows what each bot does, sends each job to the right one, and checks the work before it reaches you.
+- **Back office team.** A Chief of Staff with Finance, Support and Inbox.
+
 New in 1.4.0:
 
 - **Bot teams for your business.** Add a whole team from the bot library in one click. A Chief of Staff leads: you give it one request, it hands each job to the right bot and brings back one list of what needs your OK. The Business team has Sales, Marketing, Finance, Support and Operations; the Founder's office has Inbox, Meetings, Research and Docs.

@@ -567,6 +567,7 @@ export class NimbusOrchestrator extends EventEmitter {
           integrations: activeIntegrations,
           scope: project.scope?.length ? project.scope : null,
           handoffTargets: this.handoffs.targetsFor(project.id),
+          handoffRoles: this.handoffs.rolesFor(project.id),
           historyContext,
           routing: routingModeOf(settings.model),
           title: thread.title || project.name || 'Nimbus',

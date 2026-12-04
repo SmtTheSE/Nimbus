@@ -192,3 +192,15 @@ test('opening the thread on the other side of a handoff also selects its bot', a
   assert.equal(t.store.getState().activeThreadId, h.toThreadId);
   assert.equal(t.store.getState().activeProjectId, t.inbox.project.id);
 });
+
+test('rolesFor gives each other bot its job, so the lead routes by job; nothing when hand-offs are off', async () => {
+  const t = await setup();
+  t.store.updateProject(t.inbox.project.id, { description: 'Sorts mail and drafts replies.' });
+  t.store.updateProject(t.docs.project.id, { description: '   ' });
+  const roles = t.handoffs.rolesFor(t.files.project.id);
+  assert.equal(roles['Inbox Bot'], 'Sorts mail and drafts replies.');
+  assert.ok(!('Docs Bot' in roles), 'a blank job is left out');
+  assert.ok(!('Files Bot' in roles), 'a bot never lists itself');
+  t.store.updateSettings({ handoffs: { ...DEFAULT_HANDOFFS, enabled: false } } as any);
+  assert.deepEqual(t.handoffs.rolesFor(t.files.project.id), {});
+});
