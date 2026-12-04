@@ -1641,6 +1641,7 @@ export const StudioApp: React.FC = () => {
           onRemoveRoutine={async (id) => {
             scheduleRemoveRoutine(id);
           }}
+          onOpenConnectorsDirectory={() => openSettings('mcp')}
         />
         </div>
       )}

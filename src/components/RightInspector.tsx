@@ -1,21 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
-  RefreshCw,
-  Plus,
-  Play,
   Trash2,
-  Download,
   FileCode2,
   Folder,
   Save,
   ExternalLink,
-  Check,
-  Plug,
   Clock,
 } from 'lucide-react';
-import { AntigravityMcpList } from './AntigravityMcpList';
-import { McpServerSignIn } from './McpServerSignIn';
+import { InspectorMcpView } from './InspectorMcpView';
 import type {
   AgentProfile,
   AntigravityStatus,
@@ -23,7 +16,6 @@ import type {
   GatewayInfo,
   MascotState,
   McpSnapshot,
-  McpToolInfo,
   Project,
   Routine,
 } from '../types';
@@ -37,7 +29,6 @@ import { ApprovalGateToggle } from './ApprovalGateToggle';
 import { PermissionsPanel } from './PermissionsPanel';
 import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
 import { TeamworkPanel } from './TeamworkPanel';
-import { ConnectorLogo } from './ConnectorLogo';
 
 export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain';
 
@@ -78,6 +69,8 @@ interface Props {
   onWidthChange?: (width: number) => void;
   /** titleBar:separate — when true, the inspector sits below TitleStrip and needs no window-button clearance. */
   separateTitleBar?: boolean;
+  /** Optional shortcut to open the full Connect Apps directory in Settings. */
+  onOpenConnectorsDirectory?: () => void;
 }
 
 export const RightInspector: React.FC<Props> = ({
@@ -113,6 +106,7 @@ export const RightInspector: React.FC<Props> = ({
   width = 372,
   onWidthChange,
   separateTitleBar = false,
+  onOpenConnectorsDirectory,
 }) => {
   const isMac = (platform || window.nimbus?.platform || '') === 'darwin';
   const projectLook = useMascotLook(project?.id);
@@ -138,10 +132,6 @@ export const RightInspector: React.FC<Props> = ({
   useEffect(() => {
     tabRefs.current[activeTab]?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
   }, [activeTab]);
-  const [selectedTool, setSelectedTool] = useState<McpToolInfo | null>(null);
-  const [toolArgsJson, setToolArgsJson] = useState('{}');
-  const [toolOutput, setToolOutput] = useState<string | null>(null);
-  const [toolBusy, setToolBusy] = useState(false);
 
   const [currentDir, setCurrentDir] = useState('~');
   const [dirItems, setDirItems] = useState<{ name: string; path: string; type: string; size: number }[]>([]);
@@ -212,23 +202,6 @@ export const RightInspector: React.FC<Props> = ({
     } else setFsStatus(res?.text || 'Save error');
   };
 
-  const runDirectTool = async () => {
-    if (!selectedTool) return;
-    setToolBusy(true);
-    setToolOutput(null);
-    try {
-      const parsedArgs = toolArgsJson.trim() ? JSON.parse(toolArgsJson) : {};
-      const res = await onCallTool(selectedTool.serverId, selectedTool.name, parsedArgs);
-      setToolOutput(res?.text || JSON.stringify(res, null, 2));
-    } catch (e: any) {
-      setToolOutput(`Error: ${e?.message || String(e)}`);
-    } finally {
-      setToolBusy(false);
-    }
-  };
-
-  const allTools = mcp.servers.flatMap((s) => s.tools || []);
-
   return (
     <>
       <div
@@ -238,7 +211,7 @@ export const RightInspector: React.FC<Props> = ({
       />
       <aside
         style={{ width }}
-        className="relative shrink-0 border-l border-hairline bg-rail flex flex-col h-full min-h-0 overflow-hidden max-[899px]:fixed max-[899px]:inset-y-0 max-[899px]:right-0 max-[899px]:z-40 max-[899px]:max-w-[92vw] max-[899px]:shadow-2xl"
+        className={`relative shrink-0 border-l border-hairline ${activeTab === 'mcp' ? 'bg-surface' : 'bg-rail'} flex flex-col h-full min-h-0 overflow-hidden max-[899px]:fixed max-[899px]:inset-y-0 max-[899px]:right-0 max-[899px]:z-40 max-[899px]:max-w-[92vw] max-[899px]:shadow-2xl`}
       >
         {onWidthChange && (
           <div
@@ -308,9 +281,9 @@ export const RightInspector: React.FC<Props> = ({
                 role="tab"
                 aria-selected={activeTab === t.id}
                 onClick={() => onTabChange(t.id as InspectorTab)}
-                className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                   activeTab === t.id
-                    ? 'bg-accent text-on-accent'
+                    ? 'bg-fg text-surface'
                     : 'text-fg-muted hover:text-fg hover:bg-hover'
                 }`}
               >
@@ -321,298 +294,26 @@ export const RightInspector: React.FC<Props> = ({
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3.5">
+      <div className={`flex-1 min-h-0 overflow-y-auto ${activeTab === 'mcp' ? 'px-4 py-4' : 'p-3.5 space-y-3.5'}`}>
         {activeTab === 'mcp' && (
-          <>
-            {/* Antigravity Google AI Pro Plan & Reasoning Tier Selector */}
-            <div className="rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5 shadow-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-fg">Antigravity Google AI Pro</span>
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success-text">
-                  <Check className="w-3 h-3" /> {antigravity?.ready ? 'Plan Active' : 'MCP Synced'}
-                </span>
-              </div>
-              <p className="text-[11px] text-fg-muted leading-relaxed">
-                Auto sends quick asks to Gemini Hydrogen, reasoning and code to Gemini Neon, long jobs to the Orchestrator and writing to Neon Medium. Gemini models only. A correction moves the thread to a stronger model.
-              </p>
-              <div className="grid grid-cols-3 gap-1.5">
-                {[
-                  { id: 'auto' as const, label: 'Auto', sub: 'Right model per task' },
-                  { id: 'fast' as const, label: 'Fast', sub: 'Hydrogen only' },
-                  { id: 'max' as const, label: 'Max', sub: 'Neon or better' },
-                ].map((tier) => {
-                  const sel = (activeModelTier === 'fast' || activeModelTier === 'max' ? activeModelTier : 'auto') === tier.id;
-                  return (
-                    <button
-                      key={tier.id}
-                      type="button"
-                      onClick={() => onSelectAntigravityTier(tier.id)}
-                      className={`rounded-xl border px-2 py-1.5 text-left transition ${
-                        sel
-                          ? 'border-accent bg-accent text-on-accent'
-                          : 'border-hairline bg-raised text-fg hover:border-fg-faint'
-                      }`}
-                    >
-                      <div className="text-[11px] font-semibold">{tier.label}</div>
-                      <div className={`text-[9.5px] ${sel ? 'text-on-accent/75' : 'text-fg-muted'}`}>{tier.sub}</div>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                <button
-                  type="button"
-                  onClick={onRegisterAntigravity}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-raised hover:bg-hover px-2.5 py-1 text-[11px] font-medium text-fg transition"
-                >
-                  <Plug className="w-3 h-3" />
-                  {antigravity?.mcpRegistered ? 'Re-sync OS MCP' : 'Sync OS MCP'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onImportMcp('antigravity')}
-                  className="inline-flex items-center gap-1 rounded-full border border-hairline bg-raised hover:bg-hover px-2.5 py-1 text-[11px] font-medium text-fg-muted transition"
-                >
-                  <Download className="w-3 h-3" /> Import AGY MCPs
-                </button>
-              </div>
-            </div>
-
-            <AntigravityMcpList
-              options={antigravity?.mcpOptions || []}
-              busyId={mcpBusyId}
-              dense
-              onToggle={(id, connected) => { void onSetAntigravityMcp(id, connected); }}
-            />
-
-            {antigravity?.integrations && antigravity.integrations.length > 0 && (
-              <div className="rounded-2xl border border-hairline bg-surface p-3.5 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint">
-                    Customizations for this bot ({antigravity.integrations.length})
-                  </span>
-                </div>
-                <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
-                  {antigravity.integrations.map((item) => {
-                    const disabled = (project.disabledIntegrationIds || []).includes(item.id);
-                    return (
-                      <label
-                        key={item.id}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-hairline bg-raised hover:bg-hover px-2.5 py-1.5 cursor-pointer transition"
-                      >
-                        <div className="min-w-0 flex items-center gap-2">
-                          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${item.connected && !disabled ? 'bg-success' : 'bg-fg-faint'}`} />
-                          <ConnectorLogo name={item.name} logo={item.logo} builtin={item.id === 'mcp:nimbus-os-control'} size={22} />
-                          <div className="min-w-0">
-                            <div className="text-xs font-medium text-fg truncate">{item.name}</div>
-                            <div className="text-[10px] text-fg-faint truncate">
-                              {item.category}
-                              {item.cli ? ` · ${item.cli}` : ''}
-                              {item.connected ? '' : ' · not connected'}
-                            </div>
-                          </div>
-                        </div>
-                        <input
-                          type="checkbox"
-                          checked={!disabled}
-                          onChange={(e) => {
-                            const cur = new Set(project.disabledIntegrationIds || []);
-                            if (e.target.checked) cur.delete(item.id);
-                            else cur.add(item.id);
-                            onUpdateProject({ disabledIntegrationIds: Array.from(cur) });
-                          }}
-                          className="accent-accent cursor-pointer shrink-0"
-                        />
-                      </label>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-fg-faint">
-                Servers ({mcp.servers.length})
-              </span>
-              <button
-                type="button"
-                onClick={onOpenAddMcp}
-                className="inline-flex items-center gap-1 rounded-full border border-hairline bg-surface hover:bg-hover px-2.5 py-1 text-[11px] font-medium text-fg transition"
-              >
-                <Plus className="w-3 h-3" /> Add Server
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {mcp.servers.length === 0 ? (
-                <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-hairline bg-surface px-4 py-5 text-center">
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-accent-tint text-accent-text">
-                    <Plug className="h-4 w-4" />
-                  </span>
-                  <p className="text-xs text-fg-muted">No MCP servers connected yet.</p>
-                  <button
-                    type="button"
-                    onClick={onOpenAddMcp}
-                    className="inline-flex items-center gap-1 rounded-full bg-accent px-3.5 py-1.5 text-xs font-semibold text-on-accent transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Add Server
-                  </button>
-                </div>
-              ) : (
-                mcp.servers.map((srv) => (
-                <div key={srv.id} className="rounded-xl border border-hairline bg-surface p-3 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`h-2 w-2 rounded-full shrink-0 ${
-                          srv.status === 'connected'
-                            ? 'bg-success'
-                            : srv.status === 'connecting'
-                              ? 'bg-fg-faint animate-pulse'
-                              : srv.status === 'error'
-                                ? 'bg-danger'
-                                : 'bg-fg-faint'
-                        }`}
-                      />
-                      <span className="text-xs font-semibold text-fg truncate">{srv.name}</span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => onReconnectServer(srv.id)}
-                        className="p-1 rounded hover:bg-hover text-fg-faint hover:text-fg"
-                      >
-                        <RefreshCw className="w-3 h-3" />
-                      </button>
-                      {!srv.builtin && (
-                        <button
-                          type="button"
-                          onClick={() => onRemoveServer(srv.id)}
-                          className="p-1 rounded hover:bg-danger-tint text-fg-faint hover:text-danger-text"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      )}
-                      <input
-                        type="checkbox"
-                        checked={srv.enabled}
-                        onChange={(e) => onToggleServer(srv.id, e.target.checked)}
-                        className="accent-accent cursor-pointer"
-                      />
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-fg-muted">
-                    <span className="font-mono uppercase">{srv.transport}</span>
-                    <span>
-                      {srv.status} · {srv.toolCount} tools
-                    </span>
-                  </div>
-                  {srv.error && <div className={`text-[11px] break-all ${srv.needsSignIn ? 'text-fg-muted' : 'text-danger-text font-mono'}`}>{srv.error}</div>}
-                  <McpServerSignIn server={srv} dense />
-                </div>
-              ))
-              )}
-            </div>
-
-            {/* Direct MCP Tool Console */}
-            <div className="rounded-2xl border border-hairline bg-surface p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
-                  Tool Console
-                </span>
-                <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-[10px] text-fg-muted">
-                  {allTools.length}
-                </span>
-              </div>
-              <select
-                value={selectedTool?.fullName || ''}
-                aria-label="Choose an MCP tool"
-                onChange={(e) => {
-                  const found = allTools.find((t) => t.fullName === e.target.value) || null;
-                  setSelectedTool(found);
-                  setToolArgsJson('{}');
-                  setToolOutput(null);
-                }}
-                className="w-full rounded-full border border-hairline bg-input px-3.5 py-2 font-mono text-xs text-fg transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint cursor-pointer"
-              >
-                <option value="">Choose an MCP tool…</option>
-                {allTools.map((t) => (
-                  <option key={t.fullName} value={t.fullName}>
-                    {t.name} ({t.risk})
-                  </option>
-                ))}
-              </select>
-
-              {selectedTool && (
-                <div className="space-y-2.5 pt-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-mono text-xs font-semibold text-fg">{selectedTool.name}</span>
-                    <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ${
-                        selectedTool.risk === 'guarded'
-                          ? 'bg-warning-tint text-warning-text'
-                          : 'bg-success-tint text-success-text'
-                      }`}
-                    >
-                      {selectedTool.risk}
-                    </span>
-                  </div>
-                  <p className="text-[11.5px] text-fg-muted leading-relaxed">{selectedTool.description}</p>
-                  <div className="space-y-1">
-                    <label className="block text-[10.5px] font-medium uppercase tracking-wider text-fg-muted">
-                      Arguments (JSON)
-                    </label>
-                    <textarea
-                      value={toolArgsJson}
-                      onChange={(e) => setToolArgsJson(e.target.value)}
-                      rows={3}
-                      spellCheck={false}
-                      placeholder="{}"
-                      className="w-full rounded-2xl border border-hairline bg-input p-3 font-mono text-[11.5px] leading-relaxed text-fg placeholder:text-fg-faint transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={toolBusy}
-                    onClick={runDirectTool}
-                    className="w-full inline-flex items-center justify-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-on-accent transition hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint disabled:opacity-40 cursor-pointer"
-                  >
-                    <Play className="w-3 h-3" />
-                    {toolBusy ? 'Running…' : `Run ${selectedTool.name}`}
-                  </button>
-                  {toolOutput && (
-                    <div
-                      className={`overflow-hidden rounded-2xl border ${
-                        toolOutput.startsWith('Error:')
-                          ? 'border-danger/40 bg-danger-tint'
-                          : 'border-hairline bg-raised'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between border-b border-hairline px-3 py-1.5">
-                        <span
-                          className={`text-[10.5px] font-semibold uppercase tracking-wider ${
-                            toolOutput.startsWith('Error:') ? 'text-danger-text' : 'text-fg-muted'
-                          }`}
-                        >
-                          {toolOutput.startsWith('Error:') ? 'Error Output' : 'Output'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setToolOutput(null)}
-                          className="rounded-full px-2 py-0.5 text-[10.5px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer"
-                        >
-                          Clear
-                        </button>
-                      </div>
-                      <pre className="max-h-56 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-fg whitespace-pre-wrap break-words select-text">
-                        {toolOutput}
-                      </pre>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </>
+          <InspectorMcpView
+            mcp={mcp}
+            antigravity={antigravity}
+            project={project}
+            activeModelTier={activeModelTier}
+            mcpBusyId={mcpBusyId}
+            onSelectAntigravityTier={onSelectAntigravityTier}
+            onOpenAddMcp={onOpenAddMcp}
+            onRegisterAntigravity={onRegisterAntigravity}
+            onImportMcp={onImportMcp}
+            onSetAntigravityMcp={onSetAntigravityMcp}
+            onToggleServer={onToggleServer}
+            onReconnectServer={onReconnectServer}
+            onRemoveServer={onRemoveServer}
+            onUpdateProject={onUpdateProject}
+            onCallTool={onCallTool}
+            onOpenConnectorsDirectory={onOpenConnectorsDirectory}
+          />
         )}
 
         {activeTab === 'explorer' && (
