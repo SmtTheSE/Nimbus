@@ -1172,7 +1172,6 @@ export const StudioApp: React.FC = () => {
           <div className="nimbus-message-list max-w-[720px] mx-auto pb-6">
 
             <style>{`
-              :root[data-density="compact"] .nimbus-message-list { --chat-text: 13.5px; --chat-leading: 1.42; --chat-avatar: 22px; --chat-turn-gap: 12px; --chat-radius: 10px; }
               .nimbus-chat-avatar > [data-avatar-state] { width: 100%; height: 100%; min-height: 0; margin-top: 0; }
               .nimbus-chat-avatar svg[aria-label] { width: 1em; height: 1em; }
               .nimbus-chat-avatar [data-avatar-state] > span:nth-child(-n+2) { width: 1.4em; height: 1.4em; top: -.2em; left: -.2em; }
@@ -1211,10 +1210,10 @@ export const StudioApp: React.FC = () => {
                 ag?.question ? 'Waiting for your reply' : '',
                 ag?.approval ? 'Waiting for your OK' : '',
               ].filter(Boolean);
-              const marginTop = !prev ? 0 : msg.role === 'user' ? 'var(--d-turn-gap, var(--chat-turn-gap, 20px))' : prev.role === 'user' ? 'calc(var(--d-turn-gap, var(--chat-turn-gap, 20px)) * .4)' : 'calc(var(--d-turn-gap, var(--chat-turn-gap, 20px)) * .3)';
+              const marginTop = !prev ? 0 : msg.role === 'user' ? 'var(--d-turn-gap, 20px)' : prev.role === 'user' ? 'calc(var(--d-turn-gap, 20px) * .4)' : 'calc(var(--d-turn-gap, 20px) * .3)';
 
               return (
-                <div key={msg.id} style={{ marginTop }}>
+                <div key={msg.id} className="nimbus-density-transition" style={{ marginTop }}>
                   {showDivider && (
                     <div className="my-3 text-center text-[11px] text-fg-faint">
                       {formatTimeDivider(msg.createdAt)}
@@ -1234,7 +1233,7 @@ export const StudioApp: React.FC = () => {
                       ))}
                       {msg.handoff && <HandoffChip note={msg.handoff} />}
                       {displayContent && (
-                        <div className="max-w-[75%] whitespace-pre-wrap rounded-[var(--d-radius,var(--chat-radius,14px))] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-fg" style={{ fontSize: 'var(--d-text, var(--chat-text, 15px))', lineHeight: 'min(1.5, var(--d-leading, var(--chat-leading, 1.55)))' }}>
+                        <div className="nimbus-density-transition max-w-[75%] whitespace-pre-wrap rounded-[var(--d-radius,14px)] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-fg" style={{ fontSize: 'var(--d-text, 15px)', lineHeight: 'min(1.5, var(--d-leading, 1.55))' }}>
                           {displayContent}
                         </div>
                       )}
@@ -1242,9 +1241,9 @@ export const StudioApp: React.FC = () => {
                   ) : (
                     <div className="group/msg flex items-start gap-2.5 animate-nimbus-msg-in">
                       {hideAvatar ? (
-                        <div className="shrink-0" style={{ width: 'var(--d-avatar, var(--chat-avatar, 28px))' }} aria-hidden />
+                        <div className="nimbus-density-transition shrink-0" style={{ width: 'var(--d-avatar, 28px)' }} aria-hidden />
                       ) : (
-                        <div className="nimbus-chat-avatar shrink-0" style={{ width: 'var(--d-avatar, var(--chat-avatar, 28px))', height: 'var(--d-avatar, var(--chat-avatar, 28px))', fontSize: 'var(--d-avatar, var(--chat-avatar, 28px))' }}>
+                        <div className="nimbus-chat-avatar nimbus-density-transition shrink-0" style={{ width: 'var(--d-avatar, 28px)', height: 'var(--d-avatar, 28px)', fontSize: 'var(--d-avatar, 28px)' }}>
                         <ReplyMascotAvatar
                           state="idle"
                           look={activeLook}
@@ -1254,7 +1253,7 @@ export const StudioApp: React.FC = () => {
                         />
                         </div>
                       )}
-                      <div className="min-w-0 flex-1 space-y-1.5 text-fg" style={{ fontSize: 'var(--d-text, var(--chat-text, 15px))', lineHeight: 'var(--d-leading, var(--chat-leading, 1.55))' }}>
+                      <div className="nimbus-density-transition min-w-0 flex-1 space-y-1.5 text-fg" style={{ fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.55)' }}>
                         {outputFiles.map((f, i) => (
                           <FileCard
                             key={i}
@@ -1275,12 +1274,12 @@ export const StudioApp: React.FC = () => {
                             onDecide={(d) => sendPrompt(d)}
                           />
                         )}
-                        <div className={`flex items-center gap-2 overflow-visible group-hover/msg:h-5 group-focus-within/msg:h-5 ${notes.length ? 'h-5' : 'h-0 !mt-0 group-hover/msg:!mt-1.5 group-focus-within/msg:!mt-1.5'}`}>
+                        <div className={`relative flex items-center gap-2 overflow-visible ${notes.length ? 'h-5' : 'h-0 !mt-0'}`}>
                           {notes.length > 0 && <div className="text-[11px] text-fg-faint">{notes.join(' · ')}</div>}
                           <button
                             type="button"
                             onClick={() => handleCopyMessage(msg.id, msg.content)}
-                            className="opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] text-fg-faint hover:text-fg hover:bg-hover transition"
+                            className={`opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full bg-canvas px-2 py-0.5 text-[11px] text-fg-faint hover:text-fg hover:bg-hover transition ${notes.length ? '' : 'absolute right-0 top-0 h-5'}`}
                             title="Copy reply"
                           >
                             {copiedMsgId === msg.id ? (
@@ -1310,8 +1309,8 @@ export const StudioApp: React.FC = () => {
                 messages[messages.length - 1].role === 'user' &&
                 messages[messages.length - 1].content.endsWith(optimisticUserText)
               ) && (
-                <div className="flex justify-end animate-nimbus-msg-in" style={{ marginTop: messages.length ? 'var(--d-turn-gap, var(--chat-turn-gap, 20px))' : 0 }}>
-                  <div className="max-w-[75%] whitespace-pre-wrap rounded-[var(--d-radius,var(--chat-radius,14px))] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-fg" style={{ fontSize: 'var(--d-text, var(--chat-text, 15px))', lineHeight: 'min(1.5, var(--d-leading, var(--chat-leading, 1.55)))' }}>
+                <div className="nimbus-density-transition flex justify-end animate-nimbus-msg-in" style={{ marginTop: messages.length ? 'var(--d-turn-gap, 20px)' : 0 }}>
+                  <div className="nimbus-density-transition max-w-[75%] whitespace-pre-wrap rounded-[var(--d-radius,14px)] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-fg" style={{ fontSize: 'var(--d-text, 15px)', lineHeight: 'min(1.5, var(--d-leading, 1.55))' }}>
                     {optimisticUserText}
                   </div>
                 </div>
@@ -1329,11 +1328,11 @@ export const StudioApp: React.FC = () => {
                     ? 'streaming'
                     : 'thinking';
                 return (
-                  <div className="flex items-start gap-2.5 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'calc(var(--d-turn-gap, var(--chat-turn-gap, 20px)) * .4)' : 'calc(var(--d-turn-gap, var(--chat-turn-gap, 20px)) * .3)' }}>
-                    <div className="nimbus-chat-avatar shrink-0" style={{ width: 'var(--d-avatar, var(--chat-avatar, 28px))', height: 'var(--d-avatar, var(--chat-avatar, 28px))', fontSize: 'var(--d-avatar, var(--chat-avatar, 28px))' }}>
+                  <div className="nimbus-density-transition flex items-start gap-2.5 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'calc(var(--d-turn-gap, 20px) * .4)' : 'calc(var(--d-turn-gap, 20px) * .3)' }}>
+                    <div className="nimbus-chat-avatar nimbus-density-transition shrink-0" style={{ width: 'var(--d-avatar, 28px)', height: 'var(--d-avatar, 28px)', fontSize: 'var(--d-avatar, 28px)' }}>
                       <ReplyMascotAvatar state={liveAvatarState} look={activeLook} accent={accent} />
                     </div>
-                    <div className="min-w-0 flex-1 space-y-1.5 text-fg" style={{ fontSize: 'var(--d-text, var(--chat-text, 15px))', lineHeight: 'var(--d-leading, var(--chat-leading, 1.55))' }}>
+                    <div className="nimbus-density-transition min-w-0 flex-1 space-y-1.5 text-fg" style={{ fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.55)' }}>
                       <LiveThinkingStatus
                         trace={liveTrace}
                         statusText={mascotState.statusText}
@@ -1343,7 +1342,7 @@ export const StudioApp: React.FC = () => {
                       />
                       {liveStreamText && (
                         <div className="relative text-fg">
-                          <MarkdownLite content={liveStreamText} />
+                          <MarkdownLite content={liveStreamText} streaming />
                           <span className="absolute -right-2 bottom-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
                         </div>
                       )}

@@ -177,7 +177,7 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                         const next = event.key === 'Home' ? 0 : event.key === 'End' ? shown.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length;
                         rowRefs.current.get(shown[next]?.id)?.focus();
                       }
-                    }} className={`min-w-0 min-h-[var(--d-row-h)] flex-1 rounded-[var(--d-radius)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-left disabled:opacity-50 nimbus-density-transition ${focus}`}>
+                    }} className={`flex min-w-0 min-h-[var(--d-row-h)] flex-1 flex-col justify-center rounded-[var(--d-radius)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-left disabled:opacity-50 nimbus-density-transition ${focus}`}>
                       <span className="flex items-center justify-between gap-2 min-w-0">
                         <span className="truncate text-[var(--d-ui-text)] font-medium nimbus-density-transition" title={name}>{name}</span>
                         {relTime && (
@@ -186,7 +186,7 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                           </span>
                         )}
                         {relTime && (
-                          <span className="shrink-0 text-[11px] tabular-nums text-fg-faint opacity-0 transition-opacity group-hover:opacity-100 nimbus-compact-only">
+                          <span className="shrink-0 text-[11px] tabular-nums text-fg-faint opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 nimbus-compact-only">
                             {relTime}
                           </span>
                         )}

@@ -51,15 +51,24 @@ function DensityPreview({ mode }: { mode: DensityMode }) {
         ) : (
           <>
             <div className="rounded-md bg-accent-tint p-1.5 space-y-1">
-              <div className="h-1.5 w-3/4 rounded-full bg-accent/75" />
+              <div className="flex items-center justify-between gap-1">
+                <div className="h-1.5 w-3/5 rounded-full bg-accent/75" />
+                <div className="h-1 w-3 shrink-0 rounded-full bg-accent/45" />
+              </div>
               <div className="h-1 w-full rounded-full bg-fg-faint/40" />
             </div>
             <div className="rounded-md p-1.5 space-y-1">
-              <div className="h-1.5 w-4/5 rounded-full bg-fg-muted/50" />
+              <div className="flex items-center justify-between gap-1">
+                <div className="h-1.5 w-2/3 rounded-full bg-fg-muted/50" />
+                <div className="h-1 w-3 shrink-0 rounded-full bg-fg-faint/35" />
+              </div>
               <div className="h-1 w-2/3 rounded-full bg-fg-faint/35" />
             </div>
             <div className="rounded-md p-1.5 space-y-1">
-              <div className="h-1.5 w-2/3 rounded-full bg-fg-muted/40" />
+              <div className="flex items-center justify-between gap-1">
+                <div className="h-1.5 w-1/2 rounded-full bg-fg-muted/40" />
+                <div className="h-1 w-3 shrink-0 rounded-full bg-fg-faint/30" />
+              </div>
               <div className="h-1 w-4/5 rounded-full bg-fg-faint/30" />
             </div>
           </>

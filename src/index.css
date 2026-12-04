@@ -241,10 +241,13 @@ body.mode-studio {
 .nimbus-density-transition {
   transition:
     padding 150ms ease,
+    margin 150ms ease,
     gap 150ms ease,
+    width 150ms ease,
     min-height 150ms ease,
     height 150ms ease,
     font-size 150ms ease,
+    line-height 150ms ease,
     border-radius 150ms ease,
     border-color 150ms ease,
     background-color 150ms ease;
@@ -278,55 +281,76 @@ body.mode-studio {
 
 /* Composer folds toolbar into one single row with the input in Compact mode */
 .nimbus-composer-form {
-  border-radius: calc(var(--d-radius) * 2);
-  padding: 12px;
+  border-radius: var(--d-radius);
+  padding: var(--d-pad-y) var(--d-pad-x);
   min-height: var(--d-composer-min-h);
 }
 
 .nimbus-composer-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--d-gap);
 }
 
 .nimbus-composer-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-}
-
-:root[data-density="compact"] .nimbus-composer-form {
-  border-radius: calc(var(--d-radius) * 1.4);
-  padding: 5px 6px;
+  gap: var(--d-gap);
 }
 
 :root[data-density="compact"] .nimbus-composer-body {
   flex-direction: row;
   align-items: center;
-  gap: 6px;
-}
-
-:root[data-density="compact"] .nimbus-composer-toolbar {
-  display: contents;
-}
-
-:root[data-density="compact"] .nimbus-composer-left {
-  order: 1;
+  gap: var(--d-gap);
 }
 
 :root[data-density="compact"] .nimbus-composer-input {
-  order: 2;
   flex: 1 1 0%;
   min-width: 0;
 }
 
-:root[data-density="compact"] .nimbus-composer-right {
-  order: 3;
+:root[data-density="compact"] .nimbus-composer-toolbar {
+  flex-shrink: 0;
+  gap: var(--d-gap);
+}
+
+/* Compact-mode accessible info tooltip for settings descriptions */
+.nimbus-info-tip {
+  position: relative;
+}
+
+.nimbus-info-tip-bubble {
+  pointer-events: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  width: max-content;
+  max-width: 240px;
+  transform: translateX(-50%) translateY(2px);
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  padding: 6px 8px;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--fg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
+  opacity: 0;
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.nimbus-info-tip:hover .nimbus-info-tip-bubble,
+.nimbus-info-tip:focus-visible .nimbus-info-tip-bubble {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nimbus-density-transition {
+  .nimbus-density-transition,
+  .nimbus-info-tip-bubble {
     transition: none;
   }
 }

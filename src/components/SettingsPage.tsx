@@ -419,6 +419,14 @@ export const SettingsPage: React.FC<Props> = ({
                 onPromptChange={setRtnPrompt}
                 onScheduleChange={setRtnSchedule}
                 onCreateRoutine={onCreateRoutine}
+                onUpdateRoutine={(id, patch) => {
+                  if (!window.nimbus) throw new Error('Routine editing is unavailable. Reopen Nimbus and try again.');
+                  return window.nimbus.updateRoutine(id, patch);
+                }}
+                onTestRoutine={(id) => {
+                  if (!window.nimbus) throw new Error('Routine testing is unavailable. Reopen Nimbus and try again.');
+                  return window.nimbus.testRoutine(id);
+                }}
                 onToggleRoutine={onToggleRoutine}
                 onRunRoutine={onRunRoutine}
                 onRemoveRoutine={onRemoveRoutine}

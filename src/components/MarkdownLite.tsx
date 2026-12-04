@@ -264,7 +264,7 @@ function renderProseLines(prose: string, keyPrefix: string, finalSegment = false
     const text = paragraph.join('\n');
     const leadIn = finalSegment && lines.slice(j).every((rest) => !rest.trim()) && /^\*\*[^*\n]+(?::\*\*|\*\*:)(?:\s|$)/.test(text);
     out.push(
-      <p key={`${keyPrefix}-${i}`} className={`leading-[var(--d-leading,var(--chat-leading,1.55))] ${leadIn ? 'nimbus-next-action text-[13px] text-fg-muted' : ''}`} style={leadIn ? { marginTop: 4 } : undefined}>
+      <p key={`${keyPrefix}-${i}`} className={`nimbus-density-transition leading-[var(--d-leading,1.55)] ${leadIn ? 'nimbus-next-action text-[13px] text-fg-muted' : ''}`} style={leadIn ? { marginTop: 4, marginBottom: 0 } : undefined}>
         {renderInline(text)}
       </p>
     );
@@ -295,7 +295,7 @@ function extractPreviewLinks(content: string): { url: string; host: string; isIm
   return out;
 }
 
-export const MarkdownLite: React.FC<{ content: string }> = ({ content }) => {
+export const MarkdownLite: React.FC<{ content: string; streaming?: boolean }> = ({ content, streaming = false }) => {
   const [expandedLong, setExpandedLong] = useState(false);
   const allLines = useMemo(() => content.split('\n'), [content]);
   const hasCodeFence = content.includes('```');
@@ -311,7 +311,7 @@ export const MarkdownLite: React.FC<{ content: string }> = ({ content }) => {
   for (let i = 0; i < segments.length; i += 3) {
     const prose = segments[i] || '';
     if (prose.trim()) {
-      blocks.push(...renderProseLines(prose, `p-${i}`, i === segments.length - 1 && visibleContent === content));
+      blocks.push(...renderProseLines(prose, `p-${i}`, !streaming && i === segments.length - 1 && visibleContent === content));
     }
     if (i + 2 < segments.length) {
       blocks.push(<CodeBlock key={`c-${i}`} lang={segments[i + 1]} code={segments[i + 2].replace(/\n$/, '')} />);
@@ -319,8 +319,8 @@ export const MarkdownLite: React.FC<{ content: string }> = ({ content }) => {
   }
 
   return (
-    <div className="text-fg space-y-2" style={{ fontSize: 'var(--d-text, var(--chat-text, 15px))', lineHeight: 'var(--d-leading, var(--chat-leading, 1.55))' }}>
-      <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-0">{blocks}</div>
+    <div className="nimbus-density-transition text-fg space-y-2" style={{ fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.55)' }}>
+      <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-1">{blocks}</div>
       {isVeryLongProse && (
         <button
           type="button"

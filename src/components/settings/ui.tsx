@@ -7,21 +7,32 @@ export const inputClass =
   'w-full rounded-[var(--d-radius)] border border-hairline bg-input px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-[var(--d-ui-text)] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint nimbus-density-transition';
 export const groupClass = 'nimbus-setting-group divide-y divide-hairline nimbus-density-transition';
 
+function InfoTip({ content }: { content: React.ReactNode }) {
+  const tipId = React.useId();
+  const text = typeof content === 'string' ? content : undefined;
+  return (
+    <button
+      type="button"
+      className="nimbus-compact-only nimbus-info-tip shrink-0 items-center justify-center rounded-full p-0.5 text-fg-faint hover:text-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-help"
+      title={text}
+      aria-label={text ?? 'More information'}
+      aria-describedby={tipId}
+    >
+      <Info className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+      <span id={tipId} role="tooltip" className="nimbus-info-tip-bubble text-left">
+        {content}
+      </span>
+    </button>
+  );
+}
+
 export function PaneHeader({ title, hint, children }: { title: string; hint: string; children?: React.ReactNode }) {
   return (
     <header className="flex items-start justify-between gap-4">
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
           <h2 className="text-lg font-semibold text-fg">{title}</h2>
-          {hint && (
-            <span
-              className="nimbus-compact-only items-center text-fg-faint hover:text-fg-muted cursor-help"
-              title={hint}
-              aria-label={hint}
-            >
-              <Info className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
-            </span>
-          )}
+          {hint && <InfoTip content={hint} />}
         </div>
         <p className="nimbus-comfortable-only mt-1 text-xs text-fg-muted">{hint}</p>
       </div>
@@ -41,7 +52,6 @@ export function SettingRow({
   title?: string;
   children: React.ReactNode;
 }) {
-  const hintText = typeof hint === 'string' ? hint : undefined;
   return (
     <div
       className="flex min-h-[calc(var(--d-row-h)+18px)] items-center justify-between gap-[var(--d-gap)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] nimbus-density-transition"
@@ -52,15 +62,7 @@ export function SettingRow({
           <div className="truncate text-[var(--d-ui-text)] font-medium text-fg nimbus-density-transition">
             {label}
           </div>
-          {hint && (
-            <span
-              className="nimbus-compact-only shrink-0 items-center text-fg-faint hover:text-fg-muted cursor-help"
-              title={hintText}
-              aria-label={hintText}
-            >
-              <Info className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
-            </span>
-          )}
+          {hint && <InfoTip content={hint} />}
         </div>
         {hint && <div className="nimbus-comfortable-only mt-0.5 text-xs text-fg-muted">{hint}</div>}
       </div>

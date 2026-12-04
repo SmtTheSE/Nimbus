@@ -1,4 +1,5 @@
 import React from 'react';
+import { Bot } from 'lucide-react';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { useMascotLook } from '../mascot/looks';
 
@@ -33,44 +34,47 @@ export const TitleStrip: React.FC<TitleStripProps> = ({
     <header
       aria-label="Window title bar"
       style={{
-        height: 'env(titlebar-area-height, 44px)',
+        height: 'env(titlebar-area-height, var(--d-header-h))',
         paddingLeft: isMac ? '78px' : '8px',
         paddingRight: isMac
           ? '12px'
           : 'max(140px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)))',
       }}
-      className="app-drag shrink-0 flex items-center bg-canvas text-fg select-none"
+      className="app-drag nimbus-density-transition shrink-0 flex items-center bg-canvas text-fg select-none"
     >
-      <div className="flex min-w-0 items-center gap-1.5 text-[13px]">
-        {/* Nimbus mark: 20px mascot + "Nimbus" (opens active bot's mascot popover) */}
+      <div className="flex min-w-0 items-center gap-1.5 text-[var(--d-ui-text)] nimbus-density-transition">
+        {/* Nimbus mark: mascot + "Nimbus" (icon-only in compact mode; opens active bot's mascot popover) */}
         <button
           type="button"
           onClick={onOpenMascot}
           title="Customize mascot"
           aria-label="Customize mascot"
-          className="app-no-drag inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[13px] font-medium tracking-tight text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          className="app-no-drag nimbus-density-transition inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[var(--d-ui-text)] font-medium tracking-tight text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
         >
-          <CloudMascotAvatar size={20} bare accent={botAccent} look={look} />
-          <span>Nimbus</span>
+          <span className="inline-flex h-[var(--d-icon)] w-[var(--d-icon)] shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full nimbus-density-transition">
+            <CloudMascotAvatar size={18} bare accent={botAccent} look={look} />
+          </span>
+          <span className="nimbus-comfortable-only">Nimbus</span>
         </button>
 
         <span aria-hidden className="text-fg-muted select-none">/</span>
 
-        {/* Bot name: opens Bots dialog */}
+        {/* Bot name: opens Bots dialog (icon-only in compact mode) */}
         <button
           type="button"
           onClick={onOpenBots}
-          title="Open Bots"
+          title={`Open Bots (${botName})`}
           aria-label={`Open Bots (current: ${botName})`}
-          className="app-no-drag shrink-0 rounded-full px-1.5 py-0.5 text-[13px] font-normal text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          className="app-no-drag nimbus-density-transition inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[var(--d-ui-text)] font-normal text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
         >
-          {botName}
+          <Bot aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] shrink-0 nimbus-density-transition" />
+          <span className="nimbus-comfortable-only">{botName}</span>
         </button>
 
         {chatTitle && (
           <>
             <span aria-hidden className="text-fg-muted select-none">/</span>
-            <span className="max-w-[40vw] truncate text-[13px] text-fg">{chatTitle}</span>
+            <span className="max-w-[40vw] truncate text-[var(--d-ui-text)] text-fg nimbus-density-transition">{chatTitle}</span>
           </>
         )}
       </div>
