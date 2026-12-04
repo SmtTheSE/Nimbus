@@ -1653,6 +1653,16 @@ export const StudioApp: React.FC = () => {
         initialTab={botsInitialTab}
         onClose={() => setLibraryOpen(false)}
         onScratch={() => setNewProjectOpen(true)}
+        onAddTeam={async (teamId) => {
+          const res = await window.nimbus?.addBotTeam?.(teamId);
+          if (!res) return;
+          // Open the lead's thread: the person talks to the Chief of Staff
+          if (res.threadId) setState(await window.nimbus!.setActive(res.projectId, res.threadId));
+          setPromptInput(res.firstRun);
+          const joined = res.reused.length ? ` ${res.reused.join(', ')} joined from your bots.` : '';
+          showToast(`Team ready: ${res.added.join(', ') || 'no new bots'}.${joined} Try the first request below.`);
+          setTimeout(() => composerRef.current?.focus(), 60);
+        }}
         onAdd={async (templateId) => {
           const res = await window.nimbus?.addBotFromTemplate(templateId);
           if (!res) return;

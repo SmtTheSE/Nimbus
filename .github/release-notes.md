@@ -19,6 +19,12 @@ Checksums for every file are in `SHA256SUMS.txt`.
 
 ### What is in this release
 
+New in 1.4.0:
+
+- **Bot teams for your business.** Add a whole team from the bot library in one click. A Chief of Staff leads: you give it one request, it hands each job to the right bot and brings back one list of what needs your OK. The Business team has Sales, Marketing, Finance, Support and Operations; the Founder's office has Inbox, Meetings, Research and Docs.
+- **You approve what goes out.** Team bots draft emails, posts, replies and reports for you to read first, and never pay or send money. Their suggested routines are added switched off until you turn them on.
+- **Bots you already have join the team.** A bot you added from the library before is reused, not duplicated.
+
 New in 1.3.1:
 
 - **MCP servers start from the Dock and Start menu.** Servers that run `node`, `dart`, `npx` or `uvx` no longer fail with "spawn … ENOENT" when Nimbus is opened from the Dock, Finder or the Start menu. Nimbus finds the programs the way your terminal does, runs Node servers on its own built-in Node when Node isn't installed, and otherwise says which program to install.

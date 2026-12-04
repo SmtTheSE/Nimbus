@@ -26,7 +26,7 @@ import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
 import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
-import { addBotFromTemplate } from '../backend/bot-library.ts';
+import { addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
@@ -1106,6 +1106,15 @@ function registerIpc(): void {
     const added = addBotFromTemplate(templateId, { store, routines, integrations });
     broadcast('nimbus:state:updated', store.getState());
     return { project: added.project, thread: added.thread, routines: added.routines, firstRun: added.template.firstRun };
+  });
+
+  ipcMain.handle('nimbus:library:addTeam', async (_e: IpcMainInvokeEvent, { teamId }: { teamId: string }) => {
+    const integrations = await discoverAntigravityCustomizations().catch(() => []);
+    const team = addTeamFromTemplate(String(teamId), { store, routines, integrations });
+    // A lead that was already there gets a fresh thread for the team's first request
+    const thread = team.lead.thread || store.createThread(team.lead.project.id, 'Team kickoff');
+    broadcast('nimbus:state:updated', store.getState());
+    return { projectId: team.lead.project.id, threadId: thread?.id || null, added: team.added, reused: team.reused, firstRun: team.firstRun };
   });
 
   ipcMain.handle('nimbus:project:update', (_e: IpcMainInvokeEvent, { projectId, patch }: { projectId: string; patch: any }) => {

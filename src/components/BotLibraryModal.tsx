@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { BOT_TEMPLATES, type BotTemplate } from '../../shared/bot-templates.ts';
+import { BOT_TEAMS, teamTemplates } from '../../shared/bot-teams.ts';
 import { describeSchedule } from '../../shared/schedule.ts';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { tint } from './BotAvatar';
@@ -33,6 +34,8 @@ interface Props {
   onClose: () => void;
   /** Adds the bot; resolves when it exists. */
   onAdd: (templateId: string) => Promise<void>;
+  /** Adds a whole team (a lead plus specialists); resolves when they exist. */
+  onAddTeam?: (teamId: string) => Promise<void>;
   onScratch: () => void;
   /** Optional Manage tab body; receives a callback to switch back to Library / Add. */
   renderManage?: (openLibrary: () => void) => React.ReactNode;
@@ -46,6 +49,7 @@ export function BotLibraryModal({
   open,
   onClose,
   onAdd,
+  onAddTeam,
   onScratch,
   renderManage,
   renderMascot,
@@ -162,7 +166,61 @@ export function BotLibraryModal({
             role={hasTabs ? 'tabpanel' : undefined}
             aria-labelledby={hasTabs ? `${baseId}-tab-library` : undefined}
           >
-            <div className="grid max-h-[58vh] grid-cols-1 gap-2.5 overflow-y-auto pr-0.5 sm:grid-cols-2">
+            <div className="max-h-[58vh] space-y-4 overflow-y-auto pr-0.5">
+            {onAddTeam && (
+              <section aria-label="Bot teams" className="space-y-2">
+                <div>
+                  <div className="text-[12px] font-semibold uppercase tracking-wider text-fg-muted">Teams for your business</div>
+                  <p className="text-[11.5px] text-fg-muted">You talk to the Chief of Staff. It hands each job to the right bot and reports back. Bots draft; you approve anything that goes out.</p>
+                </div>
+                {BOT_TEAMS.map((team) => {
+                  const bots = teamTemplates(team);
+                  const id = `team:${team.id}`;
+                  return (
+                    <div key={team.id} className="rounded-2xl border-[0.8px] border-hairline bg-raised p-3.5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[13.5px] font-semibold text-fg">{team.name}</div>
+                          <div className="text-[11.5px] leading-snug text-fg-muted">{team.tagline}</div>
+                          <div className="mt-1 text-[11px] text-fg-faint">{team.forWho}</div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={adding !== null}
+                          onClick={async () => {
+                            setAdding(id);
+                            try {
+                              await onAddTeam(team.id);
+                              onClose();
+                            } finally {
+                              setAdding(null);
+                            }
+                          }}
+                          className="shrink-0 rounded-full bg-accent px-3.5 py-1.5 text-[12px] font-semibold text-on-accent transition hover:opacity-90 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 cursor-pointer"
+                        >
+                          {adding === id ? 'Adding team…' : 'Add team'}
+                        </button>
+                      </div>
+                      {/* The layers: the lead on top, specialists below it */}
+                      <div className="mt-3 flex flex-col items-start gap-1.5">
+                        <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold" style={{ backgroundColor: tint(bots[0].accent, 0.14) }}>
+                          <CloudMascotAvatar size={16} accent={bots[0].accent} /> {bots[0].name} <span className="font-normal text-fg-muted">· leads</span>
+                        </span>
+                        <div className="ml-3 flex flex-wrap gap-1.5 border-l border-hairline pl-3">
+                          {bots.slice(1).map((b) => (
+                            <span key={b.id} title={b.tagline} className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-fg" style={{ backgroundColor: tint(b.accent, 0.12) }}>
+                              <CloudMascotAvatar size={14} accent={b.accent} /> {b.name}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+                <div className="pt-1 text-[12px] font-semibold uppercase tracking-wider text-fg-muted">Or add one bot</div>
+              </section>
+            )}
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {BOT_TEMPLATES.map((t) => (
                 <div key={t.id} className="flex flex-col rounded-2xl border-[0.8px] border-hairline bg-raised p-3.5">
                   <div className="mb-2 flex items-center gap-2.5">
@@ -208,6 +266,7 @@ export function BotLibraryModal({
                   </button>
                 </div>
               ))}
+            </div>
             </div>
 
             <div className="mt-4 flex items-center justify-between border-t border-hairline pt-3.5">

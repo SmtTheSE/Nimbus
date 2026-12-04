@@ -555,6 +555,7 @@ export interface NimbusBridge {
   setActive: (projectId?: string, threadId?: string) => Promise<NimbusState>;
   /** Adds a bot from the library; its routines start switched off. Returns the suggested first request. */
   addBotFromTemplate: (templateId: string) => Promise<{ project: Project; thread: Thread; routines: Routine[]; firstRun: string }>;
+  addBotTeam?: (teamId: string) => Promise<{ projectId: string; threadId: string | null; added: string[]; reused: string[]; firstRun: string }>;
   createProject: (payload: {
     name: string;
     emoji?: string;
