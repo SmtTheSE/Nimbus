@@ -19,6 +19,11 @@ Checksums for every file are in `SHA256SUMS.txt`.
 
 ### What is in this release
 
+New in 1.6.0:
+
+- **Share a report with a link.** In a report, click Share and choose Anyone with the link. Nimbus copies a link anyone can open, on any device, with no account. Choose Only you again and the link stops working.
+- **Private by default.** Reports stay on your computer until you share one. Shared pages are kept out of search engines, each link has random letters so it can't be guessed, and every page is isolated from the others.
+
 New in 1.5.0:
 
 - **Reports your bots draw.** Ask any bot to research something or make a report, and it answers with a short finding and a report page: a hand-sketched look with handwriting, dotted paper, drawn boxes, bar charts and tabs, like a quick whiteboard talk.
