@@ -18,6 +18,7 @@ import {
 } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import os from 'node:os';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NimbusStore } from '../backend/store.ts';
@@ -1107,6 +1108,52 @@ function registerIpc(): void {
     broadcast('nimbus:state:updated', store.getState());
     return { project: added.project, thread: added.thread, routines: added.routines, firstRun: added.template.firstRun };
   });
+
+  // Reports a bot drew: read, open in the browser, save as a page or a PDF, delete
+  const reportFileName = (title: string, ext: string) => `${(title || 'Report').replace(/[\\/:*?"<>|\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Report'}.${ext}`;
+  ipcMain.handle('nimbus:reports:list', () => orchestrator.reports.list());
+  ipcMain.handle('nimbus:reports:get', (_e: IpcMainInvokeEvent, id: string) => {
+    const report = orchestrator.reports.get(String(id));
+    if (!report) return null;
+    return { id: report.id, title: report.title, createdAt: report.createdAt, html: orchestrator.reports.html(report.id) || '' };
+  });
+  ipcMain.handle('nimbus:reports:openInBrowser', async (_e: IpcMainInvokeEvent, id: string) => {
+    const file = orchestrator.reports.htmlPath(String(id));
+    if (!file) return { ok: false, error: 'This report is gone.' };
+    const error = await shell.openPath(file);
+    return error ? { ok: false, error } : { ok: true };
+  });
+  ipcMain.handle('nimbus:reports:save', async (e: IpcMainInvokeEvent, { id, format }: { id: string; format: 'html' | 'pdf' }) => {
+    const report = orchestrator.reports.get(String(id));
+    const file = orchestrator.reports.htmlPath(String(id));
+    if (!report || !file) return { ok: false, error: 'This report is gone.' };
+    const ext = format === 'pdf' ? 'pdf' : 'html';
+    const owner = BrowserWindow.fromWebContents(e.sender) || undefined;
+    const options = {
+      title: format === 'pdf' ? 'Save report as PDF' : 'Save report as a web page',
+      defaultPath: path.join(app.getPath('documents'), reportFileName(report.title, ext)),
+      filters: [format === 'pdf' ? { name: 'PDF', extensions: ['pdf'] } : { name: 'Web page', extensions: ['html'] }],
+    };
+    const choice = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+    if (choice.canceled || !choice.filePath) return { ok: false, canceled: true };
+    if (format !== 'pdf') {
+      fs.copyFileSync(file, choice.filePath);
+      return { ok: true, path: choice.filePath };
+    }
+    const printer = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    try {
+      await printer.loadFile(file);
+      const pdf = await printer.webContents.printToPDF({ printBackground: true, pageSize: 'A4', margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 } });
+      fs.writeFileSync(choice.filePath, pdf);
+      return { ok: true, path: choice.filePath };
+    } finally {
+      printer.destroy();
+    }
+  });
+  ipcMain.handle('nimbus:reports:showInFolder', (_e: IpcMainInvokeEvent, filePath: string) => {
+    if (typeof filePath === 'string' && filePath) shell.showItemInFolder(filePath);
+  });
+  ipcMain.handle('nimbus:reports:remove', (_e: IpcMainInvokeEvent, id: string) => orchestrator.reports.remove(String(id)));
 
   ipcMain.handle('nimbus:library:addTeam', async (_e: IpcMainInvokeEvent, { teamId }: { teamId: string }) => {
     const integrations = await discoverAntigravityCustomizations().catch(() => []);

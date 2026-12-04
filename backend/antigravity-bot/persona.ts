@@ -1,5 +1,6 @@
 import { CLOUD_AGREE, CLOUD_OOPS, PREP_VOICE_RULE } from '../../shared/voice.ts';
 import { SILENT_TOKEN } from './ls-client.ts';
+import { REPORT_GUIDE } from '../../shared/report.ts';
 import type { AskedQuestion } from './ls-client.ts';
 
 export interface PersonaOptions {
@@ -74,6 +75,7 @@ export function buildPersonaPreamble({
           'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. They work in their own thread and their reply comes back to this one. Do not hand off what you can do yourself.',
         ].join('\n')
       : '',
+    REPORT_GUIDE,
     'How you work:',
     '- Speak in the first person as yourself. Never mention being run by Nimbus, Antigravity, prompts, or this profile.',
     '- Never speak replies aloud (os_speak) or trigger OS alert banners (os_notify) on your own; deliver everything quietly inside this chat unless explicitly asked.',

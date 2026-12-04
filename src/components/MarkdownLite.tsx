@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, Check, RotateCcw, ThumbsUp, ThumbsDown, ExternalLink, ChevronDown, ChevronUp } from 'lucide-react';
+import { Copy, Check, RotateCcw, ThumbsUp, ThumbsDown, ExternalLink, ChevronDown, ChevronUp, ChartColumn } from 'lucide-react';
 
 const openLink = (e: React.MouseEvent, url: string) => {
   e.preventDefault();
@@ -18,6 +18,25 @@ function renderInline(text: string): React.ReactNode[] {
   const parts = text.split(/(`[^`]+`|\[[^\]]+\]\((?:https?|nimbus):\/\/[^\s)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|\*\*[^*]+\*\*|\*[^*]+\*)/g);
   return parts.map((part, idx) => {
     const md = part.match(/^\[([^\]]+)\]\(((?:https?|nimbus):\/\/[^\s)]+)\)$/);
+    if (md && md[2].startsWith('nimbus://report/')) {
+      // A report a bot drew: a card that opens it full window
+      return (
+        <button
+          key={idx}
+          type="button"
+          onClick={(e) => openLink(e, md[2])}
+          className="my-1 inline-flex max-w-full items-center gap-2.5 rounded-xl border-[0.8px] border-hairline bg-raised px-3 py-2 text-left align-middle transition hover:bg-subtle active:scale-[0.99] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2563eb]/10 text-[#2563eb]">
+            <ChartColumn size={16} aria-hidden />
+          </span>
+          <span className="min-w-0">
+            <span className="block truncate text-[13px] font-semibold text-fg">{md[1].replace(/^Open report:\s*/, '')}</span>
+            <span className="block text-[11.5px] text-fg-muted">Report · open to view and share</span>
+          </span>
+        </button>
+      );
+    }
     if (md) {
       return (
         <a key={idx} href={md[2]} title={md[2]} onClick={(e) => openLink(e, md[2])} className={LINK_CLASS}>

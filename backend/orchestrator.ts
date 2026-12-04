@@ -25,6 +25,7 @@ import { getDataDir } from './store.ts';
 import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs } from './handoffs.ts';
+import { ReportStore } from './reports.ts';
 import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
 import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
 import { describeToolStep } from '../shared/humanize-tool.ts';
@@ -273,6 +274,7 @@ export class NimbusOrchestrator extends EventEmitter {
   mascotState: MascotState;
   agBot: AntigravityBot;
   handoffs: Handoffs;
+  reports: ReportStore;
 
   /** `botOptions` adjusts the Antigravity Bot (tests pass fast timings). */
   constructor(store: NimbusStore, mcpHub: McpHub, botOptions: Partial<AntigravityBotOptions> = {}) {
@@ -296,6 +298,7 @@ export class NimbusOrchestrator extends EventEmitter {
       ...botOptions,
     });
     this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
+    this.reports = new ReportStore(store.dataDir);
     this.handoffs = new Handoffs({
       store,
       run: async ({ prompt, projectId, threadId, note }) => handoffOutcome(await this.runPrompt({ prompt, projectId, threadId, source: 'handoff', handoff: note })),
@@ -691,6 +694,8 @@ export class NimbusOrchestrator extends EventEmitter {
       // Hand-off blocks are for Nimbus, not the user: post the reply without them, then start them
       const { text: shownReply, requests } = extractHandoffs(finalReply);
       finalReply = shownReply || (requests.length ? 'Passing this on.' : finalReply);
+      // Report blocks become stored pages with an "Open report" link
+      finalReply = this._publishReports(finalReply, project.id, thread.id);
       const assistantMsg = this.store.appendMessage(thread.id, {
         role: 'assistant',
         content: finalReply,
@@ -762,7 +767,7 @@ export class NimbusOrchestrator extends EventEmitter {
     const thread = state.threads.find((t) => t.id === threadKey);
     if (!thread || !text) return;
     const { text: shown, requests } = extractHandoffs(text);
-    const content = shown || 'Passing this on.';
+    const content = this._publishReports(shown, thread.projectId, thread.id) || 'Passing this on.';
     const last = thread.messages[thread.messages.length - 1];
     if (last?.role === 'assistant' && last.content === content) return;
     const assistantMsg = this.store.appendMessage(thread.id, {
@@ -790,6 +795,16 @@ export class NimbusOrchestrator extends EventEmitter {
       this.setMascotState({ mood: 'success', statusText: 'Yayyyyyy', lastReplyPreview: preview.slice(0, 140) });
     }
     if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180) }); // approvals notify on their own
+  }
+
+  /** Stores the report blocks in a reply and puts "Open report" links in their place. Never breaks a reply. */
+  _publishReports(text: string, projectId: string | null, threadId: string): string {
+    try {
+      return this.reports.publishFromReply(text, { projectId, threadId }).text;
+    } catch (err) {
+      console.warn('[reports] could not store a report:', (err as Error).message);
+      return text;
+    }
   }
 
   /**

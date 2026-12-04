@@ -19,6 +19,12 @@ Checksums for every file are in `SHA256SUMS.txt`.
 
 ### What is in this release
 
+New in 1.5.0:
+
+- **Reports your bots draw.** Ask any bot to research something or make a report, and it answers with a short finding and a report page: a hand-sketched look with handwriting, dotted paper, drawn boxes, bar charts and tabs, like a quick whiteboard talk.
+- **Built from real numbers.** A report with numbers has to say where they came from, and lists its sources at the bottom. A report that can't be drawn says why instead of disappearing.
+- **Open and share.** The report opens full window in Nimbus. Share saves it as a PDF or a web page you can send to anyone (it opens offline), or opens it in your browser.
+
 New in 1.4.1:
 
 - **The Business team is now five bots that run a business.** A Chief of Staff drives four specialists: Constraint finds the one thing holding the business back and asks your leaders if they agree; Creative makes content that brings customers, proves it for free, then boosts the winners; Deal is your sales manager; Brand grows demand through reach and reputation.
