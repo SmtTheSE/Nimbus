@@ -52,6 +52,10 @@ export function buildAgentPlist({ nodePath, runnerScript, dataDir, logFile, env 
 <plist version="1.0">
 <dict>
   <key>Label</key><string>${AGENT_LABEL}</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <array>
+    <string>io.github.smtthese.nimbus</string>
+  </array>
   <key>ProgramArguments</key>
   <array>
     <string>${xml(nodePath)}</string>
@@ -97,7 +101,29 @@ export async function setBackgroundRunner(
   }
   await fs.mkdir(path.dirname(plist), { recursive: true });
   await fs.mkdir(logDir, { recursive: true });
-  await fs.writeFile(plist, buildAgentPlist({ nodePath, runnerScript, dataDir, env, logFile: path.join(logDir, 'background-runner.log') }), 'utf8');
+
+  // Prefer the installed /Applications/Nimbus.app binary over dev Electron so macOS Login Items shows "Nimbus", not "Electron".
+  let effectiveNodePath = nodePath;
+  let effectiveRunnerScript = runnerScript;
+  let effectiveEnv = { ...env };
+  const officialNimbusBin = '/Applications/Nimbus.app/Contents/MacOS/Nimbus';
+  const officialRunnerScript = '/Applications/Nimbus.app/Contents/Resources/app/dist-node/scripts/nimbus-runner.js';
+  if (/\/Contents\/MacOS\/Electron$/.test(nodePath)) {
+    const hasOfficial = await fs.access(officialNimbusBin).then(() => true, () => false);
+    if (hasOfficial) {
+      effectiveNodePath = officialNimbusBin;
+      effectiveEnv = { ...effectiveEnv, ELECTRON_RUN_AS_NODE: '1' };
+      if (await fs.access(officialRunnerScript).then(() => true, () => false)) {
+        effectiveRunnerScript = officialRunnerScript;
+      }
+    }
+  }
+
+  await fs.writeFile(
+    plist,
+    buildAgentPlist({ nodePath: effectiveNodePath, runnerScript: effectiveRunnerScript, dataDir, env: effectiveEnv, logFile: path.join(logDir, 'background-runner.log') }),
+    'utf8'
+  );
   const res = await launchctl(['bootstrap', domain, plist]);
   return { ...(await backgroundRunnerStatus()), loaded: res.ok, detail: res.ok ? '' : res.out };
 }

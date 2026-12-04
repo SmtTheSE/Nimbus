@@ -159,7 +159,7 @@ async function repairBackgroundRunner(): Promise<void> {
   const st = await backgroundRunnerStatus();
   if (!st.installed || !st.plist) return;
   const plist = await readFile(st.plist, 'utf8');
-  if (plist.includes(process.execPath)) return;
+  if (plist.includes(process.execPath) && plist.includes('AssociatedBundleIdentifiers') && !plist.includes('/Contents/MacOS/Electron')) return;
   await setBackgroundRunner(true, backgroundRunnerOptions());
 }
 
