@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChartColumn, ExternalLink, FileDown, Globe, Lock, X } from 'lucide-react';
+import { ChartColumn, Copy, ExternalLink, FileDown, Globe, Link2, Lock, X } from 'lucide-react';
 
 interface ReportPage {
   id: string;
   title: string;
   createdAt: string;
   html: string;
+  sharedUrl: string | null;
+  canShare: boolean;
 }
 
 /**
@@ -43,6 +45,37 @@ export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: ()
       window.removeEventListener('mousedown', onDown);
     };
   }, [shareOpen, onClose]);
+
+  const setAccess = async (anyone: boolean) => {
+    if (!report || anyone === !!report.sharedUrl) return;
+    setBusy('link');
+    try {
+      if (anyone) {
+        const res = await window.nimbus?.shareReport?.(id);
+        if (res?.ok) {
+          setReport({ ...report, sharedUrl: res.url });
+          await copy(res.url);
+        } else onToast((res && 'error' in res && res.error) || 'Could not make a link.');
+      } else {
+        const res = await window.nimbus?.unshareReport?.(id);
+        if (res?.ok) {
+          setReport({ ...report, sharedUrl: null });
+          onToast('Link turned off. Anyone who opens it now sees that it is gone.');
+        } else onToast(res?.error || 'Could not turn the link off.');
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const copy = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      onToast('Link copied. Anyone with it can view this report.');
+    } catch {
+      onToast(url);
+    }
+  };
 
   const save = async (format: 'pdf' | 'html') => {
     setBusy(format);
@@ -94,15 +127,51 @@ export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: ()
                   <span className="flex-1 text-[13px]">You</span>
                   <span className="text-[12px] text-fg-muted">Owner</span>
                 </div>
-                <div className="mt-3 flex items-start gap-3">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-muted">
-                    <Lock size={14} aria-hidden />
-                  </span>
-                  <div className="text-[12.5px] leading-snug">
-                    <div className="font-medium">Only on this computer</div>
-                    <div className="text-fg-muted">To share it, save the PDF or the page and send the file. It opens anywhere, even offline.</div>
+                {report.canShare ? (
+                  <div className="mt-3 flex items-center gap-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-muted">
+                      {report.sharedUrl ? <Globe size={14} aria-hidden /> : <Lock size={14} aria-hidden />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <select
+                        aria-label="Who can view this report"
+                        value={report.sharedUrl ? 'anyone' : 'me'}
+                        disabled={busy !== null}
+                        onChange={(e) => setAccess(e.target.value === 'anyone')}
+                        className="w-full cursor-pointer rounded-lg bg-transparent py-1 text-[13px] font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+                      >
+                        <option value="me">Only you</option>
+                        <option value="anyone">Anyone with the link</option>
+                      </select>
+                      <div className="text-[11.5px] text-fg-muted">
+                        {busy === 'link' ? 'Working on it…' : report.sharedUrl ? 'Anyone with the link can view it. It stays out of search engines.' : 'Only you can see it, on this computer.'}
+                      </div>
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div className="mt-3 flex items-start gap-3">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-muted">
+                      <Lock size={14} aria-hidden />
+                    </span>
+                    <div className="text-[12.5px] leading-snug">
+                      <div className="font-medium">Only on this computer</div>
+                      <div className="text-fg-muted">To share it, save the PDF or the page and send the file. It opens anywhere, even offline.</div>
+                    </div>
+                  </div>
+                )}
+                {report.sharedUrl && (
+                  <div className="mt-3 flex items-center gap-2 rounded-xl border-[0.8px] border-hairline bg-subtle px-3 py-2">
+                    <Link2 size={14} className="shrink-0 text-fg-muted" aria-hidden />
+                    <span className="min-w-0 flex-1 truncate text-[12px] text-fg-muted" title={report.sharedUrl}>
+                      {report.sharedUrl.replace(/^https:\/\//, '')}
+                    </span>
+                  </div>
+                )}
+                {report.sharedUrl && (
+                  <button type="button" className={`${action} mt-2 w-full`} onClick={() => copy(report.sharedUrl!)}>
+                    <Copy size={14} aria-hidden /> Copy link
+                  </button>
+                )}
                 <div className="mt-4 flex gap-2">
                   <button type="button" className={action} disabled={busy !== null} onClick={() => save('pdf')}>
                     <FileDown size={14} aria-hidden /> {busy === 'pdf' ? 'Saving…' : 'Save PDF'}

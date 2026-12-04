@@ -29,6 +29,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   saveReport: (id: string, format: 'html' | 'pdf') => ipcRenderer.invoke('nimbus:reports:save', { id, format }),
   showReportFile: (filePath: string) => ipcRenderer.invoke('nimbus:reports:showInFolder', filePath),
   removeReport: (id: string) => ipcRenderer.invoke('nimbus:reports:remove', id),
+  shareReport: (id: string) => ipcRenderer.invoke('nimbus:reports:share', id),
+  unshareReport: (id: string) => ipcRenderer.invoke('nimbus:reports:unshare', id),
   updateProject: (projectId: string, patch: Payload) => ipcRenderer.invoke('nimbus:project:update', { projectId, patch }),
   deleteProject: (projectId: string) => ipcRenderer.invoke('nimbus:project:delete', projectId),
   createThread: (projectId: string, title?: string) => ipcRenderer.invoke('nimbus:thread:create', { projectId, title }),

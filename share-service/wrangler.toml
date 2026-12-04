@@ -1,0 +1,19 @@
+# Nimbus share service: a free Cloudflare Worker with a free D1 database.
+# Keep the Cloudflare account on the Free plan with no payment method: it then cannot be billed, and
+# going over the free limits pauses sharing until the next day instead of charging.
+name = "nimbus-share"
+main = "src/worker.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "nimbus-share"
+# Filled in by `npx wrangler d1 create nimbus-share` (see README.md, step 3)
+database_id = "REPLACE_WITH_DATABASE_ID"
+
+[vars]
+# Shares allowed per Nimbus install and per network per day, and the largest page in bytes
+MAX_PER_INSTALL_PER_DAY = "50"
+MAX_PER_IP_PER_DAY = "100"
+MAX_PAGE_BYTES = "1000000"

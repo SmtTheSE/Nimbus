@@ -18,6 +18,7 @@ import {
 } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import os from 'node:os';
+import { ReportSharing } from '../backend/report-share.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -340,6 +341,7 @@ function toggleStudioWindow(): void {
 const store = new NimbusStore();
 const mcpHub = new McpHub(store);
 const orchestrator = new NimbusOrchestrator(store, mcpHub);
+const reportSharing = new ReportSharing(orchestrator.reports, store.dataDir);
 const ask = antigravityAsk(orchestrator.agBot, () => store.getState().projects);
 const routines = new RoutineScheduler(store, orchestrator, {
   mail: defaultMailSource(ask),
@@ -1115,8 +1117,10 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:reports:get', (_e: IpcMainInvokeEvent, id: string) => {
     const report = orchestrator.reports.get(String(id));
     if (!report) return null;
-    return { id: report.id, title: report.title, createdAt: report.createdAt, html: orchestrator.reports.html(report.id) || '' };
+    return { id: report.id, title: report.title, createdAt: report.createdAt, html: orchestrator.reports.html(report.id) || '', sharedUrl: report.share?.url || null, canShare: reportSharing.available() };
   });
+  ipcMain.handle('nimbus:reports:share', (_e: IpcMainInvokeEvent, id: string) => reportSharing.share(String(id)));
+  ipcMain.handle('nimbus:reports:unshare', (_e: IpcMainInvokeEvent, id: string) => reportSharing.unshare(String(id)));
   ipcMain.handle('nimbus:reports:openInBrowser', async (_e: IpcMainInvokeEvent, id: string) => {
     const file = orchestrator.reports.htmlPath(String(id));
     if (!file) return { ok: false, error: 'This report is gone.' };

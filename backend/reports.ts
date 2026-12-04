@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseReportSpec, renderReportHtml, reportLink, extractReports } from '../shared/report.ts';
 import type { ReportSpec } from '../shared/report.ts';
+import type { ReportShare } from './report-share.ts';
 
 export interface ReportMeta {
   id: string;
@@ -19,6 +20,8 @@ export interface ReportMeta {
 
 export interface StoredReport extends ReportMeta {
   spec: ReportSpec;
+  /** Set while "Anyone with the link" is on. */
+  share?: ReportShare | null;
 }
 
 const ID = /^rep_[a-z0-9]{12}$/;
@@ -54,6 +57,15 @@ export class ReportStore {
     }
   }
 
+  /** Records the public link (or its removal) with the report. */
+  setShare(id: string, share: ReportShare | null): void {
+    const report = this.get(id);
+    if (!report) throw new Error('No such report.');
+    const next: StoredReport = { ...report, share };
+    if (!share) delete next.share;
+    fs.writeFileSync(path.join(this.folder(id), 'report.json'), JSON.stringify(next, null, 2), { mode: 0o600 });
+  }
+
   /** The page file, for opening in a browser or copying out. */
   htmlPath(id: string): string | null {
     try {
@@ -79,7 +91,7 @@ export class ReportStore {
     return names
       .map((n) => this.get(n))
       .filter((r): r is StoredReport => !!r)
-      .map(({ spec: _spec, ...meta }) => meta)
+      .map(({ spec: _spec, share: _share, ...meta }) => meta)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 

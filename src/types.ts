@@ -556,7 +556,9 @@ export interface NimbusBridge {
   /** Adds a bot from the library; its routines start switched off. Returns the suggested first request. */
   addBotFromTemplate: (templateId: string) => Promise<{ project: Project; thread: Thread; routines: Routine[]; firstRun: string }>;
   listReports?: () => Promise<{ id: string; title: string; createdAt: string; projectId: string | null; threadId: string | null }[]>;
-  getReport?: (id: string) => Promise<{ id: string; title: string; createdAt: string; html: string } | null>;
+  getReport?: (id: string) => Promise<{ id: string; title: string; createdAt: string; html: string; sharedUrl: string | null; canShare: boolean } | null>;
+  shareReport?: (id: string) => Promise<{ ok: true; url: string } | { ok: false; error: string }>;
+  unshareReport?: (id: string) => Promise<{ ok: boolean; error?: string }>;
   openReportInBrowser?: (id: string) => Promise<{ ok: boolean; error?: string }>;
   saveReport?: (id: string, format: 'html' | 'pdf') => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
   showReportFile?: (filePath: string) => Promise<void>;

@@ -1,0 +1,3 @@
+.dev-share.sqlite*
+node_modules/
+.wrangler/
