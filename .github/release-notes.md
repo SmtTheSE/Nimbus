@@ -19,7 +19,14 @@ Checksums for every file are in `SHA256SUMS.txt`.
 
 ### What is in this release
 
-New in 1.2.0, including the setup push that landed just before this one:
+New in 1.3.0 (this also ships the 1.2.0 changes, which never had their own release):
+
+- **MCP servers set up in Nimbus only.** Add any MCP server in Tools & MCP and your bots can use it right away, with nothing to set up in Antigravity. Nimbus passes it to the bots itself, and your approval cards and permissions still apply.
+- **Sign in from Nimbus.** Servers like Supabase, Postman and Figma get a Sign in button that logs in with your browser, or you can paste a token. Nimbus keeps the sign-in and renews it.
+- **Tells you what to connect.** Ask for an email, a spreadsheet or a Slack post before that app is connected, and Nimbus says so with a link to connect it, instead of failing.
+- **The mascot stays where you drop it.** No jump or snap when you let go, and it can sit right up at the top of the screen.
+- **A real app in the Dock and taskbar.** Nimbus shows its own name and mascot icon, and the icon follows your bot's custom mascot.
+- **Easier add-server form.** A token field for web servers, environment variables for local ones, and plain messages when something is missing.
 
 - **Setup wizard.** Six steps: welcome, connect Antigravity, permissions (or the Windows check), pick a bot, floating-cloud tour, all set. Closing the window no longer marks setup finished. The connection check follows the live Antigravity service, a wait that runs long shows troubleshooting, and the first prompt runs on the bot you picked. `npm run dev` sets its env on Windows too.
 - **Talks like a person.** When you hand Nimbus a job it answers On it, Got it, Yes on it, or I'm in, then comes back with the result. No help-desk filler and no tool narration.

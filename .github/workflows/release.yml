@@ -1,9 +1,13 @@
 name: Release
 
-# Push a tag like v1.0.0 to build the macOS and Windows installers and publish them as a GitHub Release.
+# Publishes the macOS and Windows installers as a GitHub Release, which the landing page always links to.
+# Runs when a push to main changes the version in package.json (release v<version> from that commit),
+# when a tag like v1.0.0 is pushed, or by hand for an existing tag.
 on:
   push:
     tags: ['v*']
+    branches: [main]
+    paths: [package.json]
   workflow_dispatch:
     inputs:
       tag:
@@ -18,7 +22,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Which tag and commit to release, and whether there is anything to do.
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.pick.outputs.tag }}
+      ref: ${{ steps.pick.outputs.ref }}
+      go: ${{ steps.pick.outputs.go }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+          fetch-depth: 0
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          if [ -n "${{ inputs.tag }}" ]; then
+            tag="${{ inputs.tag }}"; ref="${{ inputs.tag }}"; go=true
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"; ref="${{ github.sha }}"; go=true
+          else
+            # A push to main: release only when this version has no release yet.
+            tag="$version"; ref="${{ github.sha }}"; go=true
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "::notice::$tag is already released; nothing to do."; go=false
+            elif git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [ "$(git rev-list -n1 "$tag")" != "${{ github.sha }}" ]; then
+              echo "::error::Tag $tag already points at another commit. Bump the version in package.json to release this one."; exit 1
+            fi
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "Release $tag from $ref: $go"
+
   build:
+    needs: prepare
+    if: needs.prepare.outputs.go == 'true'
+    timeout-minutes: 45
     strategy:
       fail-fast: true
       matrix:
@@ -33,12 +76,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.prepare.outputs.ref }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - name: Install dependencies
+        # A stuck registry connection once hung this step for 15 minutes and cancelled a release.
+        timeout-minutes: 20
+        env:
+          npm_config_fetch_timeout: '60000'
+          npm_config_fetch_retries: '5'
         shell: bash
         run: |
           for attempt in 1 2 3; do
@@ -56,7 +104,7 @@ jobs:
       - name: Check the tag matches package.json
         shell: bash
         run: |
-          tag="${{ inputs.tag || github.ref_name }}"
+          tag="${{ needs.prepare.outputs.tag }}"
           version="v$(node -p "require('./package.json').version")"
           if [ "$tag" != "$version" ]; then echo "Tag $tag does not match package.json $version"; exit 1; fi
       # Signing is optional. With the certificate secrets set, the build is signed (and on macOS
@@ -117,12 +165,12 @@ jobs:
             release/latest*.yml
 
   publish:
-    needs: build
+    needs: [prepare, build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.prepare.outputs.ref }}
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -132,11 +180,13 @@ jobs:
       - name: Create or update the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          REF: ${{ needs.prepare.outputs.ref }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/*.dmg out/*.zip out/*.exe out/SHA256SUMS.txt --clobber
           else
+            # A version bump on main has no tag yet: the release creates it on the commit that was built.
             gh release create "$TAG" out/*.dmg out/*.zip out/*.exe out/SHA256SUMS.txt \
-              --title "Nimbus $TAG" --notes-file .github/release-notes.md --verify-tag
+              --title "Nimbus $TAG" --notes-file .github/release-notes.md --target "$(git rev-parse HEAD)" --latest
           fi

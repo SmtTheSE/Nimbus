@@ -16,7 +16,7 @@ All files and SHA-256 checksums are on the [latest release](https://github.com/S
 
 Until the release job has Apple and Windows signing certificates, builds are not notarized or code-signed, so the first launch asks once. On macOS, right-click Nimbus in Applications and choose **Open** (or use System Settings > Privacy & Security > **Open Anyway**). On Windows, choose **More info**, then **Run anyway** in SmartScreen.
 
-To build the installers yourself: `npm ci && npm run dist` (macOS builds the dmg and zip, Windows builds the setup exe, into `release/`). Pushing a `v*` tag builds both on CI and attaches them to a GitHub Release ([release.yml](.github/workflows/release.yml)). If the repository has the signing secrets below, the same job signs (and on macOS notarizes) with `electron-builder.signed.yml`; without them it builds as before, and says so in the log.
+To build the installers yourself: `npm ci && npm run dist` (macOS builds the dmg and zip, Windows builds the setup exe, into `release/`). To ship a new version, bump `version` in `package.json` and push to main: CI builds both and publishes them as the `v<version>` release, which the download links above and the landing page always point to ([release.yml](.github/workflows/release.yml)). Pushing a `v*` tag does the same. If the repository has the signing secrets below, the same job signs (and on macOS notarizes) with `electron-builder.signed.yml`; without them it builds as before, and says so in the log.
 
 Installed apps check the latest release daily and in Studio's inspector (**Updates**): see [Channels, reach and updates](#channels-reach-and-updates).
 
