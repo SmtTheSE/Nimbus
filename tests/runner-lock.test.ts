@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { acquireLock, readLock, takeOverLock, lockFile } from '../backend/runner-lock.ts';
-import { buildAgentPlist } from '../backend/background-runner.ts';
+import { buildAgentPlist, buildWindowsTaskXml, buildWindowsVbs } from '../backend/background-runner.ts';
 
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'lock-'));
 
@@ -44,6 +44,27 @@ test('the app takes over from a running background runner', async () => {
 test('the login agent re-checks every 5 minutes and passes the data dir', () => {
   const plist = buildAgentPlist({ nodePath: '/usr/local/bin/node', runnerScript: '/x/scripts/nimbus-runner.mjs', dataDir: '/d & e', logFile: '/l.log' });
   assert.match(plist, /<key>StartInterval<\/key><integer>300<\/integer>/);
+  assert.match(plist, /<key>AssociatedBundleIdentifiers<\/key>/);
+  assert.match(plist, /io\.github\.smtthese\.nimbus/);
   assert.match(plist, /<string>\/d &amp; e<\/string>/);
   assert.match(plist, /nimbus-runner\.mjs/);
+});
+
+test('the Windows background runner task runs hidden every 5 minutes without a console window', () => {
+  const vbs = buildWindowsVbs({
+    nodePath: 'C:\\Users\\me\\AppData\\Local\\Programs\\Nimbus\\Nimbus.exe',
+    runnerScript: 'C:\\Users\\me\\AppData\\Local\\Programs\\Nimbus\\resources\\app\\dist-node\\scripts\\nimbus-runner.js',
+    dataDir: 'C:\\Users\\me\\AppData\\Roaming\\NimbusOrchestrator',
+    env: { ELECTRON_RUN_AS_NODE: '1' },
+  });
+  assert.match(vbs, /ELECTRON_RUN_AS_NODE/);
+  assert.match(vbs, /NIMBUS_DATA_DIR/);
+  assert.match(vbs, /Nimbus\.exe/);
+  assert.match(vbs, /, 0, False/);
+
+  const xml = buildWindowsTaskXml('C:\\Users\\me\\AppData\\Roaming\\NimbusOrchestrator\\nimbus-runner-bg.vbs');
+  assert.match(xml, /<Interval>PT5M<\/Interval>/);
+  assert.match(xml, /<Hidden>true<\/Hidden>/);
+  assert.match(xml, /wscript\.exe/);
+  assert.match(xml, /nimbus-runner-bg\.vbs/);
 });

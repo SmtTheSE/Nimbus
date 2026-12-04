@@ -3,7 +3,7 @@
  * Cross-platform CLI installer for Nimbus (macOS ~/Applications/Nimbus.app + Windows Start Menu/Desktop).
  * Run with: npm run install:app
  */
-import { installNativeApp } from '../backend/installer.ts';
+import { getOfficialWindowsExe, getOfficialWindowsInstallDir, installNativeApp } from '../backend/installer.ts';
 import { registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
 import { backgroundRunnerStatus, setBackgroundRunner } from '../backend/background-runner.ts';
 import { getDataDir } from '../backend/store.ts';
@@ -18,10 +18,14 @@ async function main(): Promise<void> {
   console.log(`    App: ${appRes.appPath}`);
   console.log(`    CLI: ${appRes.cliPath}`);
 
-  const packagedMcp = path.join(appRes.appPath, 'Contents', 'Resources', 'app', 'mcp-server', 'os-control-mcp.mjs');
-  const mcpPath = fs.existsSync(packagedMcp)
-    ? packagedMcp
-    : path.resolve(projectRoot(), 'mcp-server', 'os-control-mcp.mjs');
+  const packagedMacMcp = path.join(appRes.appPath, 'Contents', 'Resources', 'app', 'mcp-server', 'os-control-mcp.mjs');
+  const packagedWinMcp = path.join(getOfficialWindowsInstallDir(), 'resources', 'app', 'mcp-server', 'os-control-mcp.mjs');
+  const mcpPath =
+    process.platform === 'darwin' && fs.existsSync(packagedMacMcp)
+      ? packagedMacMcp
+      : process.platform === 'win32' && fs.existsSync(packagedWinMcp)
+        ? packagedWinMcp
+        : path.resolve(projectRoot(), 'mcp-server', 'os-control-mcp.mjs');
 
   try {
     const mcpRes = await registerNimbusMcpInAntigravity(mcpPath);
@@ -30,8 +34,8 @@ async function main(): Promise<void> {
     console.warn(`  ! Skipped Antigravity MCP registration: ${(err as Error).message}`);
   }
 
-  // If the macOS background runner LaunchAgent is already installed, re-point it at the real Nimbus.app binary
-  // (instead of dev Electron) so macOS Login Items displays "Nimbus" with the Nimbus icon.
+  // If the background runner is already installed, re-point it at the real Nimbus binary (macOS or Windows)
+  // so OS Login Items / Task Scheduler show "Nimbus", never "Electron".
   if (process.platform === 'darwin') {
     const runner = await backgroundRunnerStatus().catch(() => ({ supported: false, installed: false }));
     const realBin = path.join(appRes.appPath, 'Contents', 'MacOS', 'Nimbus');
@@ -46,6 +50,21 @@ async function main(): Promise<void> {
         env: { ELECTRON_RUN_AS_NODE: '1' },
       }).catch(() => {});
       console.log('  ✓ Updated macOS background runner LaunchAgent to use /Applications/Nimbus.app');
+    }
+  } else if (process.platform === 'win32') {
+    const runner = await backgroundRunnerStatus().catch(() => ({ supported: false, installed: false }));
+    const realBin = getOfficialWindowsExe();
+    const realScript = path.join(getOfficialWindowsInstallDir(), 'resources', 'app', 'dist-node', 'scripts', 'nimbus-runner.js');
+    if (runner.installed && fs.existsSync(realBin) && fs.existsSync(realScript)) {
+      const dataDir = getDataDir();
+      await setBackgroundRunner(true, {
+        nodePath: realBin,
+        runnerScript: realScript,
+        dataDir,
+        logDir: path.join(dataDir, 'logs'),
+        env: { ELECTRON_RUN_AS_NODE: '1' },
+      }).catch(() => {});
+      console.log('  ✓ Updated Windows background runner task to use Nimbus.exe');
     }
   }
 

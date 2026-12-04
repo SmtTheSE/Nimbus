@@ -28,7 +28,7 @@ import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNi
 import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
 import { addBotFromTemplate } from '../backend/bot-library.ts';
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
-import { getInstallStatus, installNativeApp } from '../backend/installer.ts';
+import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { parseSchedule } from '../shared/schedule.ts';
 import { checkForUpdate, downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
@@ -40,8 +40,9 @@ import { defaultMailSource } from '../backend/mail-source.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { backgroundRunnerStatus, setBackgroundRunner } from '../backend/background-runner.ts';
+import { backgroundRunnerStatus, setBackgroundRunner, windowsVbsPath } from '../backend/background-runner.ts';
 import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/approval-hook-install.ts';
 import type { MemoryTarget } from '../backend/antigravity-bot/bot.ts';
 import { getDataDir } from '../backend/store.ts';
@@ -154,13 +155,21 @@ function backgroundRunnerOptions() {
   };
 }
 
-/** If Nimbus moved (an update, or the dev bundle renamed to Nimbus.app), point the login agent at where it is now. */
+/** If Nimbus moved (an update, or switching from dev Electron to official Nimbus), point the background runner at where it is now. */
 async function repairBackgroundRunner(): Promise<void> {
   const st = await backgroundRunnerStatus();
-  if (!st.installed || !st.plist) return;
-  const plist = await readFile(st.plist, 'utf8');
-  if (plist.includes(process.execPath) && plist.includes('AssociatedBundleIdentifiers') && !plist.includes('/Contents/MacOS/Electron')) return;
-  await setBackgroundRunner(true, backgroundRunnerOptions());
+  if (!st.installed) return;
+  if (process.platform === 'darwin' && st.plist) {
+    const plist = await readFile(st.plist, 'utf8');
+    if (plist.includes(process.execPath) && plist.includes('AssociatedBundleIdentifiers') && !plist.includes('/Contents/MacOS/Electron')) return;
+    await setBackgroundRunner(true, backgroundRunnerOptions());
+    return;
+  }
+  if (process.platform === 'win32') {
+    const vbs = await readFile(windowsVbsPath(getDataDir()), 'utf8').catch(() => '');
+    if (vbs && vbs.includes(process.execPath) && !/electron\.exe/i.test(vbs)) return;
+    await setBackgroundRunner(true, backgroundRunnerOptions());
+  }
 }
 
 /** How the approval hook is installed: this Node (or Electron as Node) running the compiled hook script. */
@@ -970,14 +979,24 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('nimbus:loginItem:set', (_e: IpcMainInvokeEvent, enabled: unknown) => {
+    const openAtLogin = Boolean(enabled);
     try {
-      app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
+      if (process.platform === 'win32') {
+        const officialExe = getOfficialWindowsExe();
+        if (existsSync(officialExe)) {
+          app.setLoginItemSettings({ openAtLogin, path: officialExe, args: [] });
+        } else {
+          app.setLoginItemSettings({ openAtLogin });
+        }
+      } else {
+        app.setLoginItemSettings({ openAtLogin });
+      }
     } catch (err) {
       console.warn('[nimbus] setLoginItemSettings warning:', err);
     }
-    store.updateSettings({ launchAtLogin: Boolean(enabled) });
+    store.updateSettings({ launchAtLogin: openAtLogin });
     broadcast('nimbus:state:updated', store.getState());
-    return { openAtLogin: Boolean(enabled) };
+    return { openAtLogin };
   });
 
   ipcMain.handle('nimbus:antigravity:status', () => {
@@ -1327,6 +1346,7 @@ orchestrator.on('bot:notify', ({ threadId, title, body }: BotNotifyEvent) => {
 let stopDrivingOverlay: (() => void) | null = null;
 
 // Windows groups the taskbar button, pins and notifications under this id (the installer's appId).
+app.setName('Nimbus');
 if (process.platform === 'win32') app.setAppUserModelId('io.github.smtthese.nimbus');
 
 // A second launch focuses the app that is already open, instead of a second iconless copy.

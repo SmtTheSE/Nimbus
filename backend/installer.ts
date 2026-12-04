@@ -35,6 +35,15 @@ function canWriteDirSync(dir: string): boolean {
   }
 }
 
+export function getOfficialWindowsInstallDir(): string {
+  const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+  return path.join(localAppData, 'Programs', 'Nimbus');
+}
+
+export function getOfficialWindowsExe(): string {
+  return path.join(getOfficialWindowsInstallDir(), 'Nimbus.exe');
+}
+
 export function getInstallTargets(): InstallTargets {
   if (process.platform === 'darwin') {
     const officialApp = '/Applications/Nimbus.app';
@@ -247,22 +256,61 @@ nohup "${electronBin}" "${APP_ROOT}" "$@" >/dev/null 2>&1 &
   if (process.platform === 'win32') {
     const startMenuPath = targets.appPath;
     const desktopPath = path.join(os.homedir(), 'Desktop', 'Nimbus.lnk');
+    const installDir = getOfficialWindowsInstallDir();
+    const officialExe = getOfficialWindowsExe();
     const escapePS = (s: unknown): string => String(s).replace(/'/g, "''");
 
-    const iconPath = path.join(APP_ROOT, 'build', 'icon.ico');
+    // Package a real Nimbus.exe Windows app via electron-builder (--win dir) so Task Manager,
+    // Start Menu, Startup Apps, and Installed Apps recognize "Nimbus" instead of dev "Electron".
+    const ebBin = path.join(APP_ROOT, 'node_modules', '.bin', 'electron-builder.cmd');
+    const unpackedDir = path.join(APP_ROOT, 'release', 'win-unpacked');
+    let targetExe = electronBin;
+    let targetArgs = `"${APP_ROOT}"`;
+    let targetWorkDir = APP_ROOT;
+    let displayIcon = path.join(APP_ROOT, 'build', 'icon.ico');
+    let installedRealExe = false;
+
+    if (await exists(ebBin)) {
+      try {
+        await execFileAsync('cmd.exe', ['/c', ebBin, '--win', 'dir', '--publish', 'never'], {
+          cwd: APP_ROOT,
+          timeout: 240_000,
+          maxBuffer: 16 * 1024 * 1024,
+          windowsHide: true,
+        });
+        if (await exists(path.join(unpackedDir, 'Nimbus.exe'))) {
+          await fs.mkdir(path.dirname(installDir), { recursive: true });
+          await fs.rm(installDir, { recursive: true, force: true });
+          await fs.cp(unpackedDir, installDir, { recursive: true, force: true });
+          if (await exists(officialExe)) {
+            targetExe = officialExe;
+            targetArgs = '';
+            targetWorkDir = installDir;
+            displayIcon = `${officialExe},0`;
+            installedRealExe = true;
+          }
+        }
+      } catch (err) {
+        console.warn('[installer] Windows electron-builder dir failed, falling back:', (err as Error).message);
+      }
+    }
+
     const uninstallKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Nimbus';
+    const removeTargets = installedRealExe
+      ? `'${escapePS(startMenuPath)}','${escapePS(desktopPath)}','${escapePS(targets.cliPath)}','${escapePS(installDir)}'`
+      : `'${escapePS(startMenuPath)}','${escapePS(desktopPath)}','${escapePS(targets.cliPath)}'`;
     const ps = `
       $wsh = New-Object -ComObject WScript.Shell
-      $icon = '${escapePS(iconPath)}'
+      $icon = '${escapePS(displayIcon)}'
       foreach ($lnkPath in @('${escapePS(startMenuPath)}', '${escapePS(desktopPath)}')) {
         $dir = Split-Path $lnkPath
         if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
         $s = $wsh.CreateShortcut($lnkPath)
-        $s.TargetPath = '${escapePS(electronBin)}'
-        $s.Arguments = '"${escapePS(APP_ROOT)}"'
-        $s.WorkingDirectory = '${escapePS(APP_ROOT)}'
+        $s.TargetPath = '${escapePS(targetExe)}'
+        $s.Arguments = '${escapePS(targetArgs)}'
+        $s.WorkingDirectory = '${escapePS(targetWorkDir)}'
         $s.Description = 'Nimbus'
-        if (Test-Path $icon) { $s.IconLocation = "$icon,0" }
+        if ($icon) { $s.IconLocation = $icon }
         $s.Save()
       }
       $k = '${uninstallKey}'
@@ -270,22 +318,27 @@ nohup "${electronBin}" "${APP_ROOT}" "$@" >/dev/null 2>&1 &
       Set-ItemProperty -Path $k -Name DisplayName -Value 'Nimbus'
       Set-ItemProperty -Path $k -Name DisplayVersion -Value '${escapePS(version)}'
       Set-ItemProperty -Path $k -Name Publisher -Value 'Nimbus contributors'
-      Set-ItemProperty -Path $k -Name InstallLocation -Value '${escapePS(APP_ROOT)}'
-      if (Test-Path $icon) { Set-ItemProperty -Path $k -Name DisplayIcon -Value $icon }
+      Set-ItemProperty -Path $k -Name InstallLocation -Value '${escapePS(targetWorkDir)}'
+      if ($icon) { Set-ItemProperty -Path $k -Name DisplayIcon -Value $icon }
       Set-ItemProperty -Path $k -Name NoModify -Type DWord -Value 1
       Set-ItemProperty -Path $k -Name NoRepair -Type DWord -Value 1
-      $remove = "Remove-Item -Force -ErrorAction SilentlyContinue '${escapePS(startMenuPath)}','${escapePS(desktopPath)}','${escapePS(targets.cliPath)}'; Remove-Item -Force -Recurse -ErrorAction SilentlyContinue '${uninstallKey}'"
+      $remove = "Remove-Item -Force -Recurse -ErrorAction SilentlyContinue ${removeTargets}; Remove-Item -Force -Recurse -ErrorAction SilentlyContinue '${uninstallKey}'"
       Set-ItemProperty -Path $k -Name UninstallString -Value ('powershell.exe -NoProfile -NonInteractive -Command "' + $remove + '"')
     `;
     await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true });
 
     await fs.mkdir(path.dirname(targets.cliPath), { recursive: true });
-    await fs.writeFile(targets.cliPath, `@echo off\r\nstart "" "${electronBin}" "${APP_ROOT}" %*\r\n`, 'utf8');
+    const cliBody = installedRealExe
+      ? `@echo off\r\nstart "" "${officialExe}" %*\r\n`
+      : `@echo off\r\nstart "" "${electronBin}" "${APP_ROOT}" %*\r\n`;
+    await fs.writeFile(targets.cliPath, cliBody, 'utf8');
 
     return {
       ok: true,
       ...(await getInstallStatus()),
-      message: 'Installed Nimbus in the Start menu, on the Desktop, and in Installed apps.',
+      message: installedRealExe
+        ? `Installed official Nimbus.exe in ${installDir}, Start menu, Desktop, and Installed apps.`
+        : 'Installed Nimbus in the Start menu, on the Desktop, and in Installed apps.',
     };
   }
 

@@ -131,16 +131,35 @@ function pidAlive(pid: number | null | undefined): boolean {
   }
 }
 
-/** Locate Antigravity's own headless CLI/hub binary (`~/.gemini/bin/agy`) when installed. */
+/** Locate Antigravity's own headless CLI/hub binary (`~/.gemini/bin/agy`, or Windows install paths / PATH). */
 export async function findHeadlessAgyBinary(): Promise<string | null> {
   const exe = process.platform === 'win32' ? 'agy.exe' : 'agy';
-  const homeBin = path.join(os.homedir(), '.gemini', 'bin', exe);
-  try {
-    await fs.access(homeBin);
-    return homeBin;
-  } catch {
-    return null;
+  const candidates = [path.join(os.homedir(), '.gemini', 'bin', exe)];
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    candidates.push(
+      path.join(localAppData, 'Programs', 'Antigravity', 'resources', 'app', 'bin', exe),
+      path.join(localAppData, 'Antigravity', 'resources', 'app', 'bin', exe),
+    );
   }
+  for (const cand of candidates) {
+    try {
+      await fs.access(cand);
+      return cand;
+    } catch {
+      // try next
+    }
+  }
+  if (process.platform === 'win32') {
+    try {
+      const { stdout } = await execFileAsync('where', ['agy'], { timeout: 2500, windowsHide: true });
+      const found = stdout.trim().split(/\r?\n/)[0];
+      if (found) return found;
+    } catch {
+      // not on PATH
+    }
+  }
+  return null;
 }
 
 /** Check whether a PID belongs to the headless `agy --hub` daemon rather than the GUI app. */
@@ -395,13 +414,36 @@ export async function launchAntigravityApp(): Promise<boolean> {
       // Fall through to hidden app launch on macOS
     }
   }
-  if (process.platform !== 'darwin') return false;
-  try {
-    await execFileAsync('open', ['-g', '-j', '-a', 'Antigravity'], { timeout: 8000 });
-    return true;
-  } catch {
-    return false;
+  if (process.platform === 'darwin') {
+    try {
+      await execFileAsync('open', ['-g', '-j', '-a', 'Antigravity'], { timeout: 8000 });
+      return true;
+    } catch {
+      return false;
+    }
   }
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const winApps = [
+      path.join(localAppData, 'Programs', 'Antigravity', 'Antigravity.exe'),
+      path.join(localAppData, 'Antigravity', 'Antigravity.exe'),
+    ];
+    for (const appExe of winApps) {
+      try {
+        await fs.access(appExe);
+        const child = spawn(appExe, [], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        child.unref();
+        return true;
+      } catch {
+        // try next
+      }
+    }
+  }
+  return false;
 }
 
 export function transcriptPath(conversationId: string): string {

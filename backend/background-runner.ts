@@ -3,14 +3,17 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { compiledScript } from '../shared/paths.ts';
+import { getOfficialWindowsExe, getOfficialWindowsInstallDir } from './installer.ts';
 
 /**
- * Optional macOS login agent that keeps the bot working when the Nimbus app is closed:
- * launchd starts the compiled `scripts/nimbus-runner` (dist-node) at login and re-checks every 5 minutes. The
- * runner exits right away while the app is open (the app holds the runner lock), so there is
+ * Optional OS login agent that keeps the bot working when the Nimbus app is closed:
+ * - macOS: launchd LaunchAgent (`com.nimbus.background-runner`) re-checks every 5 minutes.
+ * - Windows: Task Scheduler task (`NimbusBackgroundRunner`) running a hidden WScript launcher every 5 minutes.
+ * The runner exits right away while the app is open (the app holds the runner lock), so there is
  * never more than one host running routines.
  */
 export const AGENT_LABEL = 'com.nimbus.background-runner';
+export const WINDOWS_TASK_NAME = 'NimbusBackgroundRunner';
 
 export interface AgentPlistOptions {
   nodePath: string;
@@ -80,17 +83,122 @@ export function buildAgentPlist({ nodePath, runnerScript, dataDir, logFile, env 
 const launchctl = (args: string[]): Promise<{ ok: boolean; out: string }> =>
   new Promise((resolve) => execFile('launchctl', args, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}`.trim() })));
 
-export async function backgroundRunnerStatus(): Promise<BackgroundRunnerStatus> {
-  if (process.platform !== 'darwin') return { supported: false, installed: false };
-  const installed = await fs.access(agentPlistPath()).then(() => true, () => false);
-  return { supported: true, installed, plist: agentPlistPath() };
+const schtasks = (args: string[]): Promise<{ ok: boolean; out: string }> =>
+  new Promise((resolve) =>
+    execFile('schtasks.exe', args, { windowsHide: true }, (err, stdout, stderr) =>
+      resolve({ ok: !err, out: `${stdout}${stderr}`.trim() })
+    )
+  );
+
+const vbsQuote = (s: unknown): string => String(s).replace(/"/g, '""');
+
+export function windowsVbsPath(dataDir: string): string {
+  return path.join(dataDir, 'nimbus-runner-bg.vbs');
 }
 
-/** Installs (or with enabled=false removes) the login agent. Only on the user's explicit request. */
+/** Hidden VBScript wrapper so Windows Task Scheduler never flashes a console window every 5 minutes. */
+export function buildWindowsVbs({ nodePath, runnerScript, dataDir, env = {} }: Omit<AgentPlistOptions, 'logFile'>): string {
+  const envEntries: Array<[string, string]> = [['NIMBUS_DATA_DIR', dataDir], ...Object.entries(env)];
+  const setLines = envEntries
+    .map(([k, v]) => `env("${vbsQuote(k)}") = "${vbsQuote(v)}"`)
+    .join('\r\n');
+  const cmd = `"""${vbsQuote(nodePath)}"" ""${vbsQuote(runnerScript)}"""`;
+  return [
+    'Set sh = CreateObject("WScript.Shell")',
+    'Set env = sh.Environment("PROCESS")',
+    setLines,
+    `sh.Run ${cmd}, 0, False`,
+    '',
+  ].join('\r\n');
+}
+
+/** Windows Task Scheduler XML: runs at logon and repeats every 5 minutes, completely hidden. */
+export function buildWindowsTaskXml(vbsPath: string): string {
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>Keeps Nimbus routines and background work running every 5 minutes while Nimbus is closed.</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <Repetition>
+        <Interval>PT5M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+    </LogonTrigger>
+  </Triggers>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+    <Hidden>true</Hidden>
+    <Enabled>true</Enabled>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>wscript.exe</Command>
+      <Arguments>//B //Nologo "${xml(vbsPath)}"</Arguments>
+    </Exec>
+  </Actions>
+</Task>
+`;
+}
+
+export async function backgroundRunnerStatus(): Promise<BackgroundRunnerStatus> {
+  if (process.platform === 'darwin') {
+    const installed = await fs.access(agentPlistPath()).then(() => true, () => false);
+    return { supported: true, installed, plist: agentPlistPath() };
+  }
+  if (process.platform === 'win32') {
+    const res = await schtasks(['/Query', '/TN', WINDOWS_TASK_NAME]);
+    return { supported: true, installed: res.ok };
+  }
+  return { supported: false, installed: false };
+}
+
+/** Installs (or with enabled=false removes) the OS background runner. Only on the user's explicit request. */
 export async function setBackgroundRunner(
   enabled: boolean,
   { nodePath = process.execPath, runnerScript = compiledScript('nimbus-runner'), dataDir, logDir, env = {} }: SetBackgroundRunnerOptions
 ): Promise<BackgroundRunnerStatus> {
+  if (process.platform === 'win32') {
+    const vbsPath = windowsVbsPath(dataDir);
+    if (!enabled) {
+      await schtasks(['/Delete', '/TN', WINDOWS_TASK_NAME, '/F']);
+      await fs.rm(vbsPath, { force: true }).catch(() => {});
+      return backgroundRunnerStatus();
+    }
+    await fs.mkdir(dataDir, { recursive: true });
+    await fs.mkdir(logDir, { recursive: true });
+
+    let effectiveNodePath = nodePath;
+    let effectiveRunnerScript = runnerScript;
+    let effectiveEnv = { ...env };
+    const officialWinExe = getOfficialWindowsExe();
+    const officialWinScript = path.join(getOfficialWindowsInstallDir(), 'resources', 'app', 'dist-node', 'scripts', 'nimbus-runner.js');
+    if (/electron(\.exe)?$/i.test(path.basename(nodePath))) {
+      const hasOfficial = await fs.access(officialWinExe).then(() => true, () => false);
+      if (hasOfficial) {
+        effectiveNodePath = officialWinExe;
+        effectiveEnv = { ...effectiveEnv, ELECTRON_RUN_AS_NODE: '1' };
+        if (await fs.access(officialWinScript).then(() => true, () => false)) {
+          effectiveRunnerScript = officialWinScript;
+        }
+      }
+    }
+
+    await fs.writeFile(vbsPath, buildWindowsVbs({ nodePath: effectiveNodePath, runnerScript: effectiveRunnerScript, dataDir, env: effectiveEnv }), 'utf8');
+    const xmlPath = path.join(dataDir, 'nimbus-runner-task.xml');
+    await fs.writeFile(xmlPath, `\ufeff${buildWindowsTaskXml(vbsPath)}`, 'utf16le');
+    const res = await schtasks(['/Create', '/TN', WINDOWS_TASK_NAME, '/XML', xmlPath, '/F']);
+    await fs.rm(xmlPath, { force: true }).catch(() => {});
+    return { ...(await backgroundRunnerStatus()), loaded: res.ok, detail: res.ok ? '' : res.out };
+  }
+
   if (process.platform !== 'darwin') return { supported: false, installed: false };
   const plist = agentPlistPath();
   const domain = `gui/${process.getuid!()}`;
