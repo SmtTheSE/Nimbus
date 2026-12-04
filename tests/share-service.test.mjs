@@ -47,6 +47,7 @@ test('share a report, open the link, turn it off', async () => {
   assert.equal(open.status, 200);
   assert.equal(await open.text(), HTML);
   assert.match(open.headers.get('Content-Security-Policy'), /^sandbox allow-scripts;/, 'each page runs in its own opaque origin');
+  assert.match(open.headers.get('Content-Security-Policy'), /font-src data:;?$/, 'the report\'s own handwriting font may load, from inside the page only');
   assert.equal(open.headers.get('X-Robots-Tag'), 'noindex, nofollow');
   assert.equal(open.headers.get('X-Frame-Options'), 'DENY');
 
