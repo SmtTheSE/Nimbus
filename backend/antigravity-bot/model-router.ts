@@ -120,7 +120,7 @@ const MAX_ESCALATIONS = 2;
 const t = (re: RegExp) => (s: string) => re.test(s);
 
 /** Explicit asks win over everything (English + Vietnamese, since users write both). */
-const ASK_DEEP = t(/(^|\s)\/(deep|think|max)\b|think (hard|carefully|deeply|it through)|take your time|be thorough|step[- ]by[- ]step|suy nghĩ kỹ|phân tích kỹ/i);
+const ASK_DEEP = t(/(^|\s)\/(deep|think|max|fanout)\b|think (hard|carefully|deeply|it through)|take your time|be thorough|step[- ]by[- ]step|suy nghĩ kỹ|phân tích kỹ/i);
 const ASK_FAST = t(/(^|\s)\/(fast|quick)\b|quick(ly)? (question|answer)|just (tell|give) me|in one (word|line|sentence)|nhanh thôi|trả lời nhanh/i);
 
 const CORRECTION = t(

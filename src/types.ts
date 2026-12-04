@@ -598,6 +598,11 @@ export interface NimbusBridge {
   removeSkill: (name: string) => Promise<boolean>;
   captureSkill: (threadId: string, hint?: string) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
   promoteSkill: (payload: { name: string; title?: string; projectId?: string; schedule: Schedule }) => Promise<Routine>;
+  getRecorderStatus?: () => Promise<{ active: boolean; title: string; startedAt: string | null; stepCount: number }>;
+  startRecording?: (title?: string) => Promise<{ active: boolean; title: string; startedAt: string | null; stepCount: number }>;
+  stopRecording?: (opts?: { title?: string; description?: string; save?: boolean }) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
+  cancelRecording?: () => Promise<{ active: boolean; title: string; startedAt: string | null; stepCount: number }>;
+  draftSkillFromThread?: (threadId: string, opts?: { title?: string; save?: boolean }) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
   getConnectorCatalog?: () => Promise<ConnectorCatalogEntry[]>;
   connectConnector?: (id: string) => Promise<{ ok: boolean; error?: string; needsRestart?: boolean }>;
   disconnectConnector?: (id: string) => Promise<{ ok: boolean; error?: string }>;

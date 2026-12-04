@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { EVERY_DAY, MANUAL, WEEKDAYS, parseClock, type Schedule, type Weekday } from '../../shared/schedule.ts';
 
-type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'folder';
+type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'folder' | 'webhook';
 
 const MODES: { value: Mode; label: string; title: string }[] = [
   { value: 'daily', label: 'Daily', title: 'Daily at a set time' },
   { value: 'weekdays', label: 'Weekdays', title: 'Monday to Friday at a set time' },
   { value: 'weekly', label: 'A day', title: 'Once a week on a chosen day' },
   { value: 'folder', label: 'Folder', title: 'When a file lands in a folder' },
+  { value: 'webhook', label: 'Webhook', title: 'When a webhook fires (GitHub, Linear, custom JSON)' },
   { value: 'every15', label: '15m', title: 'Every 15 minutes' },
   { value: 'every30', label: '30m', title: 'Every 30 minutes' },
   { value: 'every60', label: '1h', title: 'Every hour' },
@@ -30,6 +31,8 @@ interface Draft {
   day: Weekday;
   dir: string;
   extensions: string;
+  webhookEvent: string;
+  webhookSecret: string;
 }
 
 /** The schedule a draft describes, or null while it is incomplete (no time, no folder). */
@@ -55,6 +58,12 @@ function toSchedule(d: Draft): Schedule | null {
       const extensions = d.extensions.split(/[\s,]+/).map((e) => e.replace(/^\*?\./, '').toLowerCase()).filter(Boolean);
       return dir ? { kind: 'folder', dir, extensions } : null;
     }
+    case 'webhook': {
+      const event = d.webhookEvent.trim();
+      const secret = d.webhookSecret.trim();
+      if (secret && secret.length < 8) return null;
+      return secret ? { kind: 'webhook', event, secret } : { kind: 'webhook', event };
+    }
   }
 }
 
@@ -63,7 +72,7 @@ const inputCls =
 
 /** Picks when a routine runs. Reports null while the choice is incomplete. */
 export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMode?: Mode; onChange: (s: Schedule | null) => void }) {
-  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf' });
+  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', webhookEvent: '', webhookSecret: '' });
   useEffect(() => onChange(toSchedule(d)), [d, onChange]);
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }));
   const timed = d.mode === 'daily' || d.mode === 'weekdays' || d.mode === 'weekly';
@@ -74,7 +83,7 @@ export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMod
       <div
         role="radiogroup"
         aria-label="Routine schedule"
-        className="grid grid-cols-4 gap-0.5 rounded-2xl border border-hairline bg-raised p-1"
+        className="grid grid-cols-3 gap-0.5 rounded-2xl border border-hairline bg-raised p-1"
       >
         {MODES.map((m) => {
           const selected = d.mode === m.value;
@@ -159,6 +168,33 @@ export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMod
             title="File types, blank for any file"
             className={`${inputCls} w-28 font-mono text-[11px]`}
           />
+        </div>
+      )}
+
+      {/* Webhook event filter & optional signing secret */}
+      {d.mode === 'webhook' && (
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              aria-label="Webhook event filter"
+              value={d.webhookEvent}
+              onChange={(e) => set({ webhookEvent: e.target.value })}
+              placeholder="Event (e.g. push, blank for any)"
+              className={`${inputCls} min-w-[150px] flex-1 font-mono text-[11px]`}
+            />
+            <input
+              type="password"
+              aria-label="Webhook secret"
+              value={d.webhookSecret}
+              onChange={(e) => set({ webhookSecret: e.target.value })}
+              placeholder="Secret (optional, 8+ chars)"
+              title="Optional HMAC-SHA256 / shared secret for verifying incoming deliveries"
+              className={`${inputCls} w-40 font-mono text-[11px]`}
+            />
+          </div>
+          {d.webhookSecret.trim().length > 0 && d.webhookSecret.trim().length < 8 && (
+            <div className="pl-1 text-[10.5px] text-warning-text">Secret must be at least 8 characters (or leave blank).</div>
+          )}
         </div>
       )}
     </div>

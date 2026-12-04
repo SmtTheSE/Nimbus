@@ -19,7 +19,9 @@ export type Schedule =
   /** Runs when a new file lands in `dir` (top level only). `extensions` is lower-case without the dot; empty matches any file. */
   | { kind: 'folder'; dir: string; extensions: readonly string[] }
   /** Runs when new mail matches `query` (Gmail search syntax: from:, subject:, label:), checked every `everyMinutes`. */
-  | { kind: 'mail'; query: string; everyMinutes: number };
+  | { kind: 'mail'; query: string; everyMinutes: number }
+  /** Runs when an external webhook (GitHub, Linear, custom JSON) hits `/api/webhooks/<routineId>`. */
+  | { kind: 'webhook'; event: string; secret?: string };
 
 export type ScheduleKind = Schedule['kind'];
 
@@ -79,6 +81,15 @@ export function parseSchedule(raw: unknown): Schedule {
       if (!Number.isInteger(everyMinutes) || everyMinutes < MAIL_MIN_MINUTES) throw new ScheduleError(`Mail is checked at most every ${MAIL_MIN_MINUTES} minutes.`);
       return { kind: 'mail', query, everyMinutes };
     }
+    case 'webhook': {
+      const event = String(r.event ?? '').trim();
+      if (event.length > 80 || /[\r\n]/.test(event)) throw new ScheduleError('The webhook event filter must be one line, at most 80 characters.');
+      const rawSecret = r.secret === undefined || r.secret === null ? '' : String(r.secret).trim();
+      if (rawSecret && (rawSecret.length < 8 || rawSecret.length > 128 || /[\r\n]/.test(rawSecret))) {
+        throw new ScheduleError('A webhook secret must be 8 to 128 characters on one line.');
+      }
+      return rawSecret ? { kind: 'webhook', event, secret: rawSecret } : { kind: 'webhook', event };
+    }
     default:
       throw new ScheduleError(`Unknown schedule kind "${String(r.kind)}".`);
   }
@@ -124,6 +135,7 @@ export function isClockDue(s: Schedule, sinceMs: number, nowMs: number): boolean
     case 'manual':
     case 'folder':
     case 'mail':
+    case 'webhook':
       return false;
   }
 }
@@ -141,6 +153,8 @@ export function describeSchedule(s: Schedule): string {
     }
     case 'mail':
       return `When mail matches ${s.query} (checked every ${s.everyMinutes}m)`;
+    case 'webhook':
+      return s.event ? `When webhook fires (${s.event})` : 'When webhook fires';
     case 'folder':
       return `When ${s.extensions.length ? s.extensions.map((e) => `.${e}`).join('/') : 'a file'} lands in ${s.dir}`;
   }

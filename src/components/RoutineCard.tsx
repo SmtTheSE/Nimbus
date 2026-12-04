@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Play, Trash2, FlaskConical, ChevronDown, ChevronRight } from 'lucide-react';
+import { Play, Trash2, FlaskConical, ChevronDown, ChevronRight, Copy, Check } from 'lucide-react';
 import type { Routine, RoutineRun, RoutineRunStatus } from '../types';
 import { describeSchedule } from '../../shared/schedule.ts';
 
@@ -63,8 +63,10 @@ export function RoutineCardSkeleton() {
 /** One routine: schedule, latest outcome, why it paused, and its run history. */
 export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: Props) {
   const [open, setOpen] = useState(false);
+  const [copiedHook, setCopiedHook] = useState(false);
   const history = r.history || [];
   const schedule = describeSchedule(r.schedule);
+  const webhookPath = r.schedule.kind === 'webhook' ? `/api/webhooks/${r.id}` : null;
 
   return (
     <div className="space-y-2 rounded-2xl border border-hairline bg-raised p-3">
@@ -111,6 +113,24 @@ export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: P
         {r.lastRunAt && <span>· last {when(r.lastRunAt)}</span>}
         <StatusBadge status={r.lastStatus} />
       </div>
+      {webhookPath && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-hairline bg-surface px-2 py-1 text-[10.5px] text-fg-muted">
+          <span className="truncate font-mono" title={`POST ${webhookPath}`}>POST {webhookPath}</span>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(webhookPath).catch(() => {});
+              setCopiedHook(true);
+              setTimeout(() => setCopiedHook(false), 1800);
+            }}
+            title="Copy webhook path"
+            className="flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium text-fg hover:bg-hover cursor-pointer"
+          >
+            {copiedHook ? <Check className="h-2.5 w-2.5 text-success-text" /> : <Copy className="h-2.5 w-2.5" />}
+            {copiedHook ? 'Copied' : 'Copy'}
+          </button>
+        </div>
+      )}
       {r.pausedReason && (
         <div className="flex items-start justify-between gap-2 rounded-lg bg-warning-tint px-2 py-1.5 text-[10.5px] leading-snug text-warning-text">
           <span>{r.pausedReason}</span>

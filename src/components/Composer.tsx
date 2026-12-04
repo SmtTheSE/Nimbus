@@ -1,7 +1,8 @@
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, Paperclip, Plus, Square, X } from 'lucide-react';
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Check, ChevronDown, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton } from './DictateButton';
-import type { FileAttachment, ModelOption } from '../types';
+import type { BotSkill, FileAttachment, ModelOption } from '../types';
+import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
 
 interface Props {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -76,6 +77,37 @@ function ModelPicker({ model, models, onModelChange, running, modelBusy }: Pick<
 
 export function Composer({ inputRef, value, onChange, botName, files, onFiles, onRemoveFile, running, dragging, onSend, onStop, model, models, onModelChange, modelBusy }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const [skills, setSkills] = useState<Pick<BotSkill, 'name' | 'description'>[]>([]);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+
+  useEffect(() => {
+    window.nimbus?.listSkills?.().then((list) => Array.isArray(list) && setSkills(list)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (/^\/[a-z0-9_-]*$/i.test(value)) {
+      setSlashDismissed(false);
+      if (value === '/') {
+        window.nimbus?.listSkills?.().then((list) => Array.isArray(list) && setSkills(list)).catch(() => {});
+      }
+    }
+  }, [value]);
+
+  const slashSuggestions = useMemo(
+    () => (running || slashDismissed ? [] : matchSlashSuggestions(value, skills)),
+    [running, slashDismissed, value, skills],
+  );
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slashSuggestions.length, value]);
+
+  const applySlash = (command: string) => {
+    onChange(`${command} `);
+    setSlashDismissed(true);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input) return;
@@ -94,7 +126,26 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
     return () => observer.disconnect();
   }, [value, inputRef]);
 
-  return <form aria-label="Message composer" onSubmit={(event) => { event.preventDefault(); if (!running && !modelBusy && (value.trim() || files.length)) onSend(); }} className={`nimbus-composer-form nimbus-density-transition border bg-input transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint ${dragging ? 'border-accent ring-2 ring-accent-tint' : 'border-hairline'}`}>
+  return <form aria-label="Message composer" onSubmit={(event) => { event.preventDefault(); if (!running && !modelBusy && (value.trim() || files.length)) onSend(); }} className={`nimbus-composer-form nimbus-density-transition relative border bg-input transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint ${dragging ? 'border-accent ring-2 ring-accent-tint' : 'border-hairline'}`}>
+    {slashSuggestions.length > 0 && (
+      <div role="listbox" aria-label="Slash skills and commands" className="nimbus-rollout absolute bottom-full left-0 right-0 z-50 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
+        {slashSuggestions.map((item, idx) => (
+          <button
+            key={item.command}
+            type="button"
+            role="option"
+            aria-selected={idx === slashIndex}
+            onMouseEnter={() => setSlashIndex(idx)}
+            onMouseDown={(e) => { e.preventDefault(); applySlash(item.command); }}
+            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition cursor-pointer ${idx === slashIndex ? 'bg-accent-tint text-fg' : 'text-fg hover:bg-hover'}`}
+          >
+            <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
+            <span className="font-mono font-semibold text-accent-text">{item.command}</span>
+            <span className="min-w-0 flex-1 truncate text-fg-muted">{item.description}</span>
+          </button>
+        ))}
+      </div>
+    )}
     <input ref={fileRef} type="file" multiple className="hidden" onChange={(event) => { onFiles(event.target.files); event.target.value = ''; }} />
     {files.length > 0 && <ul aria-label="Attachments" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
       {files.map((file, index) => <li key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1.5 rounded-full border border-hairline bg-raised py-1 pl-2.5 pr-1 text-xs text-fg">
@@ -104,7 +155,29 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
     </ul>}
     {dragging && <p role="status" className="mb-2 px-2 text-sm text-accent-text">Drop files to attach</p>}
     <div className="nimbus-composer-body">
-      <textarea ref={inputRef} rows={1} value={value} onChange={(event) => onChange(event.target.value)} aria-label={`Message ${botName}`} placeholder={`Message ${botName}`} title="Enter to send · Shift+Enter for a new line" onKeyDown={(event) => {
+      <textarea ref={inputRef} rows={1} value={value} onChange={(event) => onChange(event.target.value)} aria-label={`Message ${botName}`} placeholder={`Message ${botName} (or type / for skills)`} title="Enter to send · Shift+Enter for a new line · / for skills" onKeyDown={(event) => {
+        if (slashSuggestions.length > 0 && !event.nativeEvent.isComposing) {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            setSlashIndex((i) => (i + 1) % slashSuggestions.length);
+            return;
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            setSlashIndex((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
+            return;
+          }
+          if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+            event.preventDefault();
+            applySlash(slashSuggestions[slashIndex]?.command || slashSuggestions[0].command);
+            return;
+          }
+          if (event.key === 'Escape') {
+            event.preventDefault();
+            setSlashDismissed(true);
+            return;
+          }
+        }
         if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !running) {
           event.preventDefault();
           if (!modelBusy && (value.trim() || files.length)) onSend();

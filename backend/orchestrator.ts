@@ -27,6 +27,9 @@ import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs } from './handoffs.ts';
 import { ReportStore } from './reports.ts';
 import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
+import { parseSlashSkill } from '../shared/skill-slash.ts';
+import { parseFanoutCommand, runFanout } from './fanout.ts';
+import { WorkflowRecorder } from './workflow-recorder.ts';
 import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
 import { describeToolStep } from '../shared/humanize-tool.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
@@ -275,6 +278,7 @@ export class NimbusOrchestrator extends EventEmitter {
   agBot: AntigravityBot;
   handoffs: Handoffs;
   reports: ReportStore;
+  recorder: WorkflowRecorder;
 
   /** `botOptions` adjusts the Antigravity Bot (tests pass fast timings). */
   constructor(store: NimbusStore, mcpHub: McpHub, botOptions: Partial<AntigravityBotOptions> = {}) {
@@ -299,6 +303,7 @@ export class NimbusOrchestrator extends EventEmitter {
     });
     this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
     this.reports = new ReportStore(store.dataDir);
+    this.recorder = new WorkflowRecorder();
     this.handoffs = new Handoffs({
       store,
       run: async ({ prompt, projectId, threadId, note }) => handoffOutcome(await this.runPrompt({ prompt, projectId, threadId, source: 'handoff', handoff: note })),
@@ -437,17 +442,118 @@ export class NimbusOrchestrator extends EventEmitter {
         this.emit('orchestrator:event', { type: 'stream', threadId: thread.id, text: partialText, trace });
       };
 
+      // Resolve `/skill-name [args]` against saved nimbus-* skills (keeping the user's raw message in chat)
+      const slashSkill = instantReply === null ? parseSlashSkill(prompt, await this.agBot.skills.list().catch(() => [])) : null;
+      const effectivePrompt = slashSkill ? slashSkill.expandedPrompt : prompt;
+      const bareFanout = instantReply === null && !slashSkill && /^\/fanout\s*$/i.test(prompt.trim());
+      const fanoutCmd = instantReply === null && !slashSkill && !bareFanout ? parseFanoutCommand(prompt) : null;
+
       // A job the person typed for an app that is not connected (Gmail, Sheets, Slack…): say so with a
       // connect link. Hand-offs and routines run as they are; their own errors say what failed.
-      const missing = instantReply === null && USER_SOURCES.has(source)
-        ? await this._connectedNames(project).then((names) => findMissingConnector(prompt, names)).catch(() => null)
+      const missing = instantReply === null && !bareFanout && !fanoutCmd && USER_SOURCES.has(source)
+        ? await this._connectedNames(project).then((names) => findMissingConnector(effectivePrompt, names)).catch(() => null)
         : null;
 
       if (instantReply !== null) {
         finalReply = instantReply;
+      } else if (bareFanout) {
+        finalReply = `${pickCloudLine('agree', 12)}. Try \`/fanout <topic>\` or \`/fanout task 1; task 2; task 3\` (up to 4 parallel read-only tracks).`;
       } else if (missing) {
         finalReply = missing.reply;
         this.setMascotState({ mood: 'idle', statusText: `Connect ${missing.service.label}`, activeTool: null });
+      } else if (fanoutCmd) {
+        // Optional parallel read-only fan-out: runs up to MAX_FANOUT isolated read-only workers concurrently
+        // and merges their findings while keeping Nimbus's human checkpoint before any outward write.
+        this.setMascotState({
+          mood: 'orchestrating',
+          statusText: `Fanning out ${fanoutCmd.tasks.length} read-only tracks…`,
+          activeAgent: AGENT_ROSTER[0],
+        });
+        const items: ChecklistItem[] = fanoutCmd.tasks.map((t) => ({ id: t.id, content: t.label, status: 'in_progress' }));
+        trace.checklist = items;
+        this.emit('orchestrator:event', { type: 'checklist', threadId: thread.id, trace });
+
+        let cancelled = false;
+        const cancelFns: Array<() => void> = [];
+        this._cancelActive = () => {
+          cancelled = true;
+          for (const fn of cancelFns) {
+            try { fn(); } catch { /* ignore */ }
+          }
+        };
+
+        const activeIntegrations =
+          settings.provider === 'antigravity-pro'
+            ? (await discoverAntigravityCustomizations())
+                .filter((i) => i.connected && !new Set(project.disabledIntegrationIds || []).has(i.id))
+                .map((i) => (i.cli ? `${i.name} (${i.cli})` : i.name))
+            : [];
+        const mcpConfigPath = String(settings.provider || '').startsWith('cli-')
+          ? await writeRuntimeMcpConfig(this.store.dataDir, this.store, this.mcpHub.getBuiltinMcpPath())
+          : '';
+        const readOnlyTools = availableTools.filter((t) => t.risk === 'safe');
+        const hasLlmKey =
+          settings.provider === 'ollama' ||
+          (settings.provider !== 'local' && Boolean((settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider]));
+
+        try {
+          const summary = await runFanout({
+            topic: fanoutCmd.topic,
+            tasks: fanoutCmd.tasks,
+            runWorker: async (task, workerPrompt) => {
+              if (cancelled) throw new Error('Cancelled by user.');
+              if (settings.provider === 'antigravity-pro') {
+                const res = await this.agBot.runTurn({
+                  threadKey: `fanout:${runId}:${task.id}`,
+                  prompt: workerPrompt,
+                  botName: `${project.name || 'Nimbus'} (${task.label})`,
+                  persona: settings.mascotPersona || '',
+                  instructions: `${project.instructions || ''}\nRead-only fan-out worker: inspect and analyze only; do not write files or perform outward actions.`.trim(),
+                  integrations: activeIntegrations,
+                  scope: ['read-only research and inspection'],
+                  routing: routingModeOf(settings.model),
+                  title: `Fan-out · ${task.label}`,
+                });
+                return res.text;
+              }
+              if (String(settings.provider || '').startsWith('cli-')) {
+                const res = await runNativeCliAgent({
+                  engineId: settings.provider,
+                  prompt: workerPrompt,
+                  systemInstructions: `${project.instructions || ''}\nRead-only fan-out worker: inspect and analyze only; do not write files or run destructive commands.`.trim(),
+                  safetyMode: 'strict',
+                  sessionId: null,
+                  mcpConfigPath,
+                  model: settings.model || 'default',
+                  registerCancel: (fn) => cancelFns.push(fn),
+                });
+                return res.text;
+              }
+              if (hasLlmKey) {
+                return this._runAutonomousLlmLoop({
+                  prompt: workerPrompt,
+                  thread,
+                  project,
+                  settings,
+                  availableTools: readOnlyTools,
+                  trace,
+                  onPartialText: () => {},
+                });
+              }
+              throw new Error('Connect Antigravity Pro, a CLI engine, or an LLM provider in Settings to run /fanout.');
+            },
+            onWorkerDone: (res) => {
+              const item = items.find((c) => c.id === res.id);
+              if (item) item.status = res.status === 'done' ? 'completed' : 'cancelled';
+              trace.checklist = [...items];
+              this.emit('orchestrator:event', { type: 'checklist', threadId: thread.id, trace });
+            },
+          });
+          const lead = pickCloudLine(summary.succeeded > 0 ? 'agree' : 'oops', summary.markdown.length);
+          finalReply = `${lead}. ${summary.markdown}`;
+        } finally {
+          this._cancelActive = null;
+        }
       } else if (String(settings.provider || '').startsWith('cli-')) {
         // Native Signed-In Streaming CLI Bot (Antigravity agy / Gemini / Grok / Claude Code)
         // Runs 100% INSIDE Nimbus with live streaming text, live MCP tool trace, and per-thread --resume!
@@ -474,7 +580,7 @@ export class NimbusOrchestrator extends EventEmitter {
         const prepNote = await this._prepNote(project, thread, availableTools);
         const cliRes = await runNativeCliAgent({
           engineId: settings.provider,
-          prompt,
+          prompt: effectivePrompt,
           systemInstructions: project.instructions || '',
           prepNote,
           safetyMode: settings.safetyMode || 'smart',
@@ -529,6 +635,7 @@ export class NimbusOrchestrator extends EventEmitter {
               step.durationMs = step._startedAt ? Date.now() - step._startedAt : 0;
               step.outputPreview = String(res.output || '').slice(0, 2000);
               delete step._startedAt;
+              if (step.status === 'done') this.recorder.record({ toolName: step.toolName, label: step.label, args: step.args, risk: step.risk });
               this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step });
             }
           },
@@ -563,7 +670,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
         const agyRes = await this.agBot.runTurn({
           threadKey: thread.id,
-          prompt,
+          prompt: effectivePrompt,
           botName: project.name || 'Nimbus',
           persona: settings.mascotPersona || '',
           instructions: project.instructions || '',
@@ -630,6 +737,7 @@ export class NimbusOrchestrator extends EventEmitter {
             running.durationMs = running._startedAt ? Date.now() - running._startedAt : 0;
             running.outputPreview = String(tr.error || tr.output || '').slice(0, 1200);
             delete running._startedAt;
+            if (running.status === 'done') this.recorder.record({ toolName: running.toolName, label: running.label, args: running.args, risk: running.risk });
             this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step: running });
           },
           onChecklist: (items) => {
@@ -674,7 +782,7 @@ export class NimbusOrchestrator extends EventEmitter {
         if (hasLlmKey) {
           const prepNote = await this._prepNote(project, thread, availableTools);
           finalReply = await this._runAutonomousLlmLoop({
-            prompt,
+            prompt: effectivePrompt,
             thread,
             project,
             settings,
@@ -986,6 +1094,9 @@ export class NimbusOrchestrator extends EventEmitter {
         step.outputPreview = JSON.stringify(rest, null, 2);
       } else {
         step.outputPreview = (res.text || '').slice(0, 2400);
+      }
+      if (step.status === 'done') {
+        this.recorder.record({ toolName: step.toolName, label: step.label, args: step.args, risk: step.risk });
       }
       this.emit('orchestrator:event', { type: 'step_complete', threadId, trace, step });
       return res;
