@@ -154,6 +154,8 @@ export const SettingsPage: React.FC<Props> = ({
   const [safetyMode, setSafetyMode] = useState<SafetyMode>(settings.safetyMode);
   const [mascotVoice, setMascotVoice] = useState(settings.mascotVoice);
   const [mascotPersona, setMascotPersona] = useState(settings.mascotPersona);
+  const [silentAntigravity, setSilentAntigravity] = useState(settings.silentAntigravity !== false);
+  const [desktopNotifications, setDesktopNotifications] = useState(settings.desktopNotifications === true);
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState(settings.ollamaBaseUrl);
   const [lsAddress, setLsAddress] = useState(settings.antigravityLsAddress || '');
   const [csrfToken, setCsrfToken] = useState(settings.antigravityCsrfToken || '');
@@ -233,6 +235,8 @@ export const SettingsPage: React.FC<Props> = ({
         antigravityLsAddress: lsAddress.trim(),
         antigravityCsrfToken: csrfToken.trim(),
         apiKeys,
+        silentAntigravity,
+        desktopNotifications,
         ...override,
       });
     } finally {
@@ -337,12 +341,16 @@ export const SettingsPage: React.FC<Props> = ({
                 csrfToken={csrfToken}
                 ollamaBaseUrl={ollamaBaseUrl}
                 apiKeys={apiKeys}
+                silentAntigravity={silentAntigravity}
+                desktopNotifications={desktopNotifications}
                 onProviderChange={handleProviderChange}
                 onModelChange={setModel}
                 onLsAddressChange={setLsAddress}
                 onCsrfTokenChange={setCsrfToken}
                 onOllamaBaseUrlChange={setOllamaBaseUrl}
                 onApiKeyChange={(p, next) => setApiKeys({ ...apiKeys, [p]: next })}
+                onSilentAntigravityChange={setSilentAntigravity}
+                onDesktopNotificationsChange={setDesktopNotifications}
                 onPersistSettings={(override) => {
                   const nextProvider = override?.provider;
                   const firstModel = nextProvider && !override?.model ? modelCatalog[nextProvider]?.[0]?.id : undefined;

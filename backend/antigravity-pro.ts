@@ -61,6 +61,8 @@ export interface AntigravityProStatus {
   /** Every Antigravity MCP server, connected and not. */
   mcpOptions: AntigravityMcpOption[];
   builtinMcpPath: string;
+  /** External Stop hooks in ~/.gemini/config/hooks.json (e.g. "pillr") that may independently trigger macOS notifications. */
+  externalStopHooks?: string[];
   ready: boolean;
 }
 
@@ -168,6 +170,43 @@ export async function discoverAntigravityCustomizations(): Promise<AntigravityIn
   return integrations;
 }
 
+/** Inspect ~/.gemini/config/hooks.json for third-party Stop hooks (e.g. Pillr) that fire alerts independently. */
+export async function detectExternalStopHooks(): Promise<string[]> {
+  const hooksPath = path.join(os.homedir(), '.gemini', 'config', 'hooks.json');
+  const raw = await readJsonFile(hooksPath);
+  if (!raw || typeof raw !== 'object') return [];
+  const names: string[] = [];
+  for (const [key, val] of Object.entries(raw)) {
+    if (key === 'nimbus-approval-gate' || !val || typeof val !== 'object') continue;
+    const obj = val as Record<string, unknown>;
+    if (obj.enabled === false) continue;
+    if (Array.isArray(obj.Stop) && obj.Stop.length > 0) names.push(key);
+  }
+  return names;
+}
+
+/**
+ * Syncs Antigravity's official CLI notification setting (`~/.gemini/antigravity-cli/settings.json` -> `notifications: false`)
+ * when Nimbus's Silent Antigravity Mode is active, so background work stays quiet without OS banners.
+ * Only writes when `~/.gemini` already exists on this machine; never touches unrelated keys or hooks.
+ */
+export async function syncSilentAntigravityConfig(silent: boolean): Promise<{ changed: boolean; path: string }> {
+  const geminiDir = path.join(os.homedir(), '.gemini');
+  const settingsPath = path.join(geminiDir, 'antigravity-cli', 'settings.json');
+  try {
+    await fs.access(geminiDir);
+  } catch {
+    return { changed: false, path: settingsPath };
+  }
+  const existing = (await readJsonFile(settingsPath)) || {};
+  const target = !silent;
+  if (existing.notifications === target) return { changed: false, path: settingsPath };
+  await fs.mkdir(path.dirname(settingsPath), { recursive: true });
+  const next = { ...existing, notifications: target };
+  await fs.writeFile(settingsPath, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  return { changed: true, path: settingsPath };
+}
+
 export async function detectAntigravityProStatus(builtinMcpPath: string, overrides: LsOverrides = {}): Promise<AntigravityProStatus> {
   let agyPath: string | null = null;
   try {
@@ -204,6 +243,7 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
 
   const integrations = await discoverAntigravityCustomizations();
   const mcpOptions = await discoverAntigravityMcpOptions().catch(() => []);
+  const externalStopHooks = await detectExternalStopHooks().catch(() => []);
   return {
     agyInstalled: Boolean(agyPath),
     agyPath,
@@ -218,6 +258,7 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
     integrations,
     mcpOptions,
     builtinMcpPath,
+    externalStopHooks,
     ready: Boolean(conversationServiceReady || agyPath),
   };
 }

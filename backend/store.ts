@@ -33,6 +33,10 @@ export interface Settings {
   studioShortcut: string;
   launchAtLogin: boolean;
   onboardingCompleted: boolean;
+  /** Keep Antigravity running headlessly/archived with notifications off so everything flows silently through Nimbus (default true). */
+  silentAntigravity?: boolean;
+  /** Show OS desktop notification banners when background work lands (default false — stay quiet inside Nimbus). */
+  desktopNotifications?: boolean;
   /** Scheduled routines pause after this many days without user activity (default 7, 0 = never). */
   routinePauseAfterDays?: number;
   antigravityBotModel?: string;
@@ -255,6 +259,8 @@ export function createDefaultState(): AppState {
       studioShortcut: 'CommandOrControl+Shift+I',
       launchAtLogin: false,
       onboardingCompleted: false,
+      silentAntigravity: true,
+      desktopNotifications: false,
     },
     mcpServers: [
       {

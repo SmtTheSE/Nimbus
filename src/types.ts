@@ -395,6 +395,7 @@ export interface AntigravityStatus {
   integrations?: AntigravityIntegration[];
   mcpOptions?: AntigravityMcpOption[];
   builtinMcpPath: string;
+  externalStopHooks?: string[];
   ready: boolean;
 }
 
@@ -421,6 +422,8 @@ export interface NimbusSettings {
   studioShortcut?: string;
   launchAtLogin?: boolean;
   onboardingCompleted?: boolean;
+  silentAntigravity?: boolean;
+  desktopNotifications?: boolean;
 }
 
 export interface InstallStatus {

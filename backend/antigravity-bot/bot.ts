@@ -720,6 +720,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
             await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt, aboutMe: changed ? aboutMe : undefined, prep }));
             session.aboutMeHash = hashOf(aboutMe);
           }
+          // Keep backing Nimbus conversations archived in Antigravity so they stay silent behind Nimbus
+          void client.updateConversation(session.conversationId, { archived: true }).catch(() => {});
           conversationId = session.conversationId;
           afterStep = before.maxStep;
           reused = true;

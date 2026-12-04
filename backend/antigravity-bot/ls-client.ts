@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -131,10 +131,34 @@ function pidAlive(pid: number | null | undefined): boolean {
   }
 }
 
-/** Candidates from the persistent hub daemon discovery files (`daemon/hub_<port>.json`). */
+/** Locate Antigravity's own headless CLI/hub binary (`~/.gemini/bin/agy`) when installed. */
+export async function findHeadlessAgyBinary(): Promise<string | null> {
+  const exe = process.platform === 'win32' ? 'agy.exe' : 'agy';
+  const homeBin = path.join(os.homedir(), '.gemini', 'bin', exe);
+  try {
+    await fs.access(homeBin);
+    return homeBin;
+  } catch {
+    return null;
+  }
+}
+
+/** Check whether a PID belongs to the headless `agy --hub` daemon rather than the GUI app. */
+async function isHeadlessHubPid(pid: number | null | undefined): Promise<boolean> {
+  if (!pid || process.platform === 'win32') return false;
+  try {
+    const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'command='], { timeout: 1500 });
+    return /\bagy\b/.test(stdout) && /--hub\b/.test(stdout);
+  } catch {
+    return false;
+  }
+}
+
+/** Candidates from the persistent hub daemon discovery files (`daemon/hub_<port>.json`).
+ *  Prefers a headless `agy --hub` daemon over a GUI Antigravity window when both are live. */
 async function hubFileCandidates(): Promise<LsCandidate[]> {
   const names = await fs.readdir(daemonDir()).catch((): string[] => []);
-  const out: (LsCandidate & { mtime: number })[] = [];
+  const out: (LsCandidate & { mtime: number; headless: boolean })[] = [];
   for (const name of names) {
     if (!/^hub_\d+\.json$/.test(name)) continue;
     try {
@@ -142,6 +166,7 @@ async function hubFileCandidates(): Promise<LsCandidate[]> {
       const json = JSON.parse(await fs.readFile(full, 'utf8')) as { httpPort?: number; csrfToken?: string; pid?: number; lsVersion?: string };
       const stat = await fs.stat(full);
       if (!json.httpPort || !json.csrfToken || !pidAlive(json.pid)) continue;
+      const headless = !process.env.NIMBUS_ANTIGRAVITY_HOME && (await isHeadlessHubPid(json.pid));
       out.push({
         source: 'hub-daemon',
         address: `127.0.0.1:${json.httpPort}`,
@@ -149,12 +174,13 @@ async function hubFileCandidates(): Promise<LsCandidate[]> {
         pid: json.pid,
         lsVersion: json.lsVersion || null,
         mtime: stat.mtimeMs,
+        headless,
       });
     } catch {
       // ignore malformed file
     }
   }
-  return out.sort((a, b) => b.mtime - a.mtime);
+  return out.sort((a, b) => Number(b.headless) - Number(a.headless) || b.mtime - a.mtime);
 }
 
 /** Candidates from a running `language_server` launched by the Antigravity desktop app. */
@@ -342,8 +368,33 @@ export async function discoverLanguageServer({ address = '', csrfToken = '' }: {
 /** What the last failed discovery tried, for error details. */
 discoverLanguageServer.lastTried = [] as string[];
 
-/** Opens Antigravity.app silently and hidden in the background so its language server comes up without alerting the user (macOS). */
+/**
+ * Starts Antigravity silently so Nimbus can talk to its language server with zero windows or notifications:
+ *   1. Prefers Antigravity's own headless hub daemon (`~/.gemini/bin/agy --hub --app_data_dir=antigravity`)
+ *      so Antigravity.app never has to open a GUI or fire desktop alerts.
+ *   2. Falls back to `open -g -j -a Antigravity` on macOS only if the headless binary is unavailable.
+ */
 export async function launchAntigravityApp(): Promise<boolean> {
+  const agyBin = await findHeadlessAgyBinary();
+  if (agyBin) {
+    try {
+      const child = spawn(agyBin, ['--hub', '--app_data_dir=antigravity'], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      child.unref();
+      // Give the headless hub up to 3s to publish daemon/hub_<port>.json and answer ping()
+      for (let i = 0; i < 10; i++) {
+        await new Promise((r) => setTimeout(r, 300));
+        const live = await discoverLanguageServer().catch(() => null);
+        if (live) return true;
+      }
+      return true;
+    } catch {
+      // Fall through to hidden app launch on macOS
+    }
+  }
   if (process.platform !== 'darwin') return false;
   try {
     await execFileAsync('open', ['-g', '-j', '-a', 'Antigravity'], { timeout: 8000 });

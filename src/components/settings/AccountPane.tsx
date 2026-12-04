@@ -17,7 +17,7 @@ import type {
 import type { PlanUsage } from '../../../shared/plan-usage.ts';
 import { CloudMascotAvatar } from '../CloudMascotAvatar';
 import { PlanUsagePanel } from '../PlanUsageMeter';
-import { PaneHeader, SettingRow, groupClass } from './ui';
+import { PaneHeader, SettingRow, Switch, groupClass } from './ui';
 
 export interface SetupChecklistItem {
   label: string;
@@ -36,12 +36,16 @@ export interface AccountPaneProps {
   csrfToken: string;
   ollamaBaseUrl: string;
   apiKeys: Record<string, string>;
+  silentAntigravity: boolean;
+  desktopNotifications: boolean;
   onProviderChange: (next: ProviderId) => void;
   onModelChange: (next: string) => void;
   onLsAddressChange: (next: string) => void;
   onCsrfTokenChange: (next: string) => void;
   onOllamaBaseUrlChange: (next: string) => void;
   onApiKeyChange: (provider: string, next: string) => void;
+  onSilentAntigravityChange: (next: boolean) => void;
+  onDesktopNotificationsChange: (next: boolean) => void;
   onPersistSettings: (override?: Partial<NimbusSettings>) => Promise<void>;
   onRegisterAntigravity: () => Promise<void>;
   onLaunchAntigravity: () => Promise<void>;
@@ -83,12 +87,16 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
   csrfToken,
   ollamaBaseUrl,
   apiKeys,
+  silentAntigravity,
+  desktopNotifications,
   onProviderChange,
   onModelChange,
   onLsAddressChange,
   onCsrfTokenChange,
   onOllamaBaseUrlChange,
   onApiKeyChange,
+  onSilentAntigravityChange,
+  onDesktopNotificationsChange,
   onPersistSettings,
   onRegisterAntigravity,
   onLaunchAntigravity,
@@ -359,6 +367,39 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
             />
           </SettingRow>
         )}
+
+        {/* Silent background execution & OS notifications */}
+        <SettingRow
+          label="Silent Antigravity mode"
+          hint={
+            antigravity?.externalStopHooks && antigravity.externalStopHooks.length > 0
+              ? `Runs headlessly and archives bot chats with notifications off. Note: ${antigravity.externalStopHooks.join(', ')} also has a Stop hook in hooks.json — mute it there if it chimes.`
+              : 'Runs Antigravity headlessly and keeps its notifications off so everything flows silently through Nimbus.'
+          }
+        >
+          <Switch
+            checked={silentAntigravity}
+            label="Silent Antigravity mode"
+            onChange={(next) => {
+              onSilentAntigravityChange(next);
+              void saveImmediately({ silentAntigravity: next });
+            }}
+          />
+        </SettingRow>
+
+        <SettingRow
+          label="OS notification banners"
+          hint="Off by default — results stay quietly inside Nimbus without popping system alerts."
+        >
+          <Switch
+            checked={desktopNotifications}
+            label="OS notification banners"
+            onChange={(next) => {
+              onDesktopNotificationsChange(next);
+              void saveImmediately({ desktopNotifications: next });
+            }}
+          />
+        </SettingRow>
 
         {/* Collapsed Advanced disclosure row */}
         <div>

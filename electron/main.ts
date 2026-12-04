@@ -23,7 +23,7 @@ import { NimbusStore } from '../backend/store.ts';
 import { McpHub } from '../backend/mcp-hub.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
-import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
+import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
 import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
 import { addBotFromTemplate } from '../backend/bot-library.ts';
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
@@ -774,9 +774,13 @@ function registerIpc(): void {
     broadcast('nimbus:state:updated', store.getState());
     return project;
   });
+  const desktopNotifsEnabled = () => store.getState().settings.desktopNotifications === true;
+
   initiative.on('offers', (made: { title: string }[]) => {
     broadcast('nimbus:state:updated', store.getState());
-    if (Notification.isSupported()) new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200), silent: true }).show();
+    if (desktopNotifsEnabled() && Notification.isSupported()) {
+      new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200), silent: true }).show();
+    }
   });
 
   // Updates from GitHub Releases: a daily check, and a download that is opened only after its checksum matches.
@@ -785,7 +789,7 @@ function registerIpc(): void {
   const runUpdateCheck = async (notify: boolean) => {
     const before = updateStatus;
     updateStatus = await checkForUpdate(app.getVersion());
-    if (notify && updateStatus.state === 'available' && !(before?.state === 'available' && before.latest === updateStatus.latest) && Notification.isSupported()) {
+    if (notify && desktopNotifsEnabled() && updateStatus.state === 'available' && !(before?.state === 'available' && before.latest === updateStatus.latest) && Notification.isSupported()) {
       new Notification({ title: 'Nimbus update available', body: `Version ${updateStatus.latest} is ready to download.`, silent: true }).show();
     }
     return updateStatus;
@@ -1003,6 +1007,9 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:settings:update', (_e: IpcMainInvokeEvent, patch: any) => {
     const next = store.updateSettings(patch);
+    if (patch && typeof patch === 'object' && 'silentAntigravity' in patch) {
+      syncSilentAntigravityConfig(next.silentAntigravity !== false).catch(() => {});
+    }
     broadcast('nimbus:state:updated', store.getState());
     return next;
   });
@@ -1276,10 +1283,11 @@ orchestrator.on('orchestrator:event', (ev: OrchestratorEvent) => {
 orchestrator.on('mascot:state', (ms: unknown) => broadcast('nimbus:mascot:state', ms));
 orchestrator.on('antigravity:usage', (u: unknown) => broadcast('nimbus:antigravity:usage', u));
 
-// Proactive follow-up: when background work lands, ping the user like a colleague would.
-// Presence-aware: skip the OS notification if the user is already looking at that thread in Studio.
+// Proactive follow-up: when background work lands, deliver quietly inside Nimbus by default.
+// Only pops an OS banner if the user explicitly turned on "OS notification banners" in Settings.
 orchestrator.on('bot:notify', ({ threadId, title, body }: BotNotifyEvent) => {
   const state = store.getState();
+  if (state.settings.desktopNotifications !== true) return;
   const studioFocused = Boolean(studioWindow && !studioWindow.isDestroyed() && studioWindow.isFocused());
   const idleSeconds = powerMonitor.getSystemIdleTime();
   if (studioFocused && state.activeThreadId === threadId && idleSeconds < 60) return;
@@ -1368,6 +1376,11 @@ app.whenReady().then(async () => {
     .then((r) => { if (r.changed) console.log('[mcpHub] Nimbus Hub registered in', r.configPath); })
     .catch((err) => console.warn('[mcpHub] could not register Nimbus Hub:', (err as Error).message));
 
+  // Keep Antigravity's CLI notification flag synced with Nimbus's Silent Antigravity Mode (default ON).
+  if (store.getState().settings.silentAntigravity !== false) {
+    syncSilentAntigravityConfig(true).catch(() => {});
+  }
+
   // Boot built-in OS MCP, saved servers, then every Antigravity MCP that is enabled on this machine.
   mcpHub.connectAllEnabled()
     .catch((err) => console.error('[mcpHub] connect error:', err))
@@ -1382,7 +1395,9 @@ app.whenReady().then(async () => {
     dataDir: getDataDir(),
     cancelRun: () => orchestrator.cancelActiveRun(),
     notify: (title, body) => {
-      if (Notification.isSupported()) new Notification({ title, body, silent: true }).show();
+      if (store.getState().settings.desktopNotifications === true && Notification.isSupported()) {
+        new Notification({ title, body, silent: true }).show();
+      }
     },
     formatAccel: formatAccelLabel,
   });

@@ -17,7 +17,7 @@ import { BotAvatar } from './BotAvatar';
 import { botStatus } from '../lib/botStatus';
 import { useRunningThreads } from '../lib/useRunningThreads';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
-import { LiveThinkingStatus, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
+import { LiveThinkingStatus, OrchestrationCard, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
 import { useFollowSavedTheme } from '../theme';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 
@@ -608,13 +608,16 @@ export const FloatingMascotApp: React.FC = () => {
     reportMeasuredCloudRect();
   }, [anchor.h, anchor.v, showWhisper]);
   const statusWord = approvals.length > 0 ? 'waiting' : isWorkingMood ? 'working' : 'idle';
-  const runningStep = [...(liveTrace?.steps || [])].reverse().find((s) => s.status === 'running');
-  const currentStepLabel = runningStep
-    ? humanizeToolAction(runningStep.toolName, true)
-    : mascotState.statusText && !/^ready/i.test(mascotState.statusText)
-      ? mascotState.statusText
-      : '';
   const checklistItems = liveTrace?.checklist || [];
+  const activeChecklistItem = checklistItems.find((i) => i.status === 'in_progress');
+  const runningStep = [...(liveTrace?.steps || [])].reverse().find((s) => s.status === 'running');
+  const currentStepLabel = activeChecklistItem
+    ? activeChecklistItem.content
+    : runningStep
+      ? humanizeToolAction(runningStep.toolName, true)
+      : mascotState.statusText && !/^ready/i.test(mascotState.statusText)
+        ? mascotState.statusText
+        : '';
   const determinateRatio =
     checklistItems.length > 0
       ? checklistItems.filter((i) => i.status === 'completed').length / checklistItems.length
@@ -653,7 +656,7 @@ export const FloatingMascotApp: React.FC = () => {
               {isWorkingMood ? (
                 <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-accent-text truncate">
                   <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse shrink-0" />
-                  <span className="truncate">{mascotState.statusText || 'Thinking'}</span>
+                  <span className="truncate">{currentStepLabel || 'Looking into it'}</span>
                 </span>
               ) : (
                 <span className="rounded-full bg-subtle px-2 py-0.5 text-[10px] font-mono text-fg-muted">
@@ -758,13 +761,26 @@ export const FloatingMascotApp: React.FC = () => {
                 {(isWorkingMood || replyText) && (
                   <div className="rounded-2xl border border-hairline bg-surface px-3.5 py-2.5 text-xs text-fg leading-relaxed space-y-1.5">
                     {isWorkingMood && (
-                      <LiveThinkingStatus
-                        trace={liveTrace}
-                        statusText={mascotState.statusText}
-                        mood={mascotState.mood}
-                        startedAt={runStartedAt}
-                        compact
-                      />
+                      <>
+                        <LiveThinkingStatus
+                          trace={liveTrace}
+                          statusText={mascotState.statusText}
+                          mood={mascotState.mood}
+                          startedAt={runStartedAt}
+                          compact
+                        />
+                        {liveTrace && (
+                          <OrchestrationCard
+                            trace={liveTrace}
+                            live
+                            startedAt={runStartedAt}
+                            compact
+                            onStop={() => {
+                              window.nimbus?.cancelRun?.().catch(() => {});
+                            }}
+                          />
+                        )}
+                      </>
                     )}
                     {replyText && (
                       <div className="text-[12.5px] text-fg leading-relaxed whitespace-pre-wrap break-words">
@@ -873,10 +889,13 @@ export const FloatingMascotApp: React.FC = () => {
           {isWorkingMood ? (
             <div className="flex items-center gap-2">
               <span className="nimbus-shimmer-text text-[11.5px] font-medium truncate">
-                {mascotState.statusText && !/^ready/i.test(mascotState.statusText)
-                  ? mascotState.statusText
-                  : 'Thinking'}
+                {currentStepLabel || 'Looking into it'}
               </span>
+              {checklistItems.length > 0 && (
+                <span className="text-[10px] font-mono tabular-nums text-fg-faint shrink-0">
+                  {checklistItems.filter((i) => i.status === 'completed').length}/{checklistItems.length}
+                </span>
+              )}
               <ThinkingDots />
             </div>
           ) : (

@@ -1337,7 +1337,16 @@ export const StudioApp: React.FC = () => {
                           <span className="absolute -right-2 bottom-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
                         </div>
                       )}
-                      {liveTrace && <OrchestrationCard trace={liveTrace} live startedAt={runStartedAt} />}
+                      {liveTrace && (
+                        <OrchestrationCard
+                          trace={liveTrace}
+                          live
+                          startedAt={runStartedAt}
+                          onStop={() => {
+                            window.nimbus?.cancelRun().catch(() => showActionError('Could not stop the reply.'));
+                          }}
+                        />
+                      )}
                     </div>
                   </div>
                 );
