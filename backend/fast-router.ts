@@ -1,4 +1,12 @@
 import os from 'node:os';
+import { pickCloudLine } from '../shared/voice.ts';
+
+/** One cute sound, then the result. The same text keeps the same sound. */
+function cloud(kind: 'agree' | 'oops', text: string): string {
+  const body = text.trim();
+  if (/^(Woopie|Doopie|Yayyyyyy|Yippee|Ops|Oopsie)\b/.test(body)) return body;
+  return `${pickCloudLine(kind, body.length)}. ${body}`;
+}
 
 /**
  * Result of a traced MCP tool call (see NimbusOrchestrator._executeTracedTool).
@@ -66,17 +74,17 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
 
   // 1. Instant conversational greetings & help (<5ms)
   if (/^(hi|hey|hy|hello|yo|sup|nimbus|ping|test)[!?. ]*$/i.test(raw)) {
-    return `I'm in. What do you want handled?`;
+    return cloud('agree', 'What do you want handled?');
   }
 
   if (/^(help|commands|\/help|what can you do\??)$/i.test(raw)) {
-    return `Got it. Say it plain: tidy a folder, open an app, snap windows, a screenshot, dark mode, a timer, find a file.`;
+    return cloud('agree', 'Say it plain: tidy a folder, open an app, snap windows, a screenshot, dark mode, a timer, find a file.');
   }
 
   // 2. Instant Time / Date / Network / Uptime
   if (/^(what('?s| is) the )?(time|date|day)(\s+now)?\??$/i.test(raw)) {
     const now = new Date();
-    return `**${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}** — ${now.toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}`;
+    return cloud('agree', `**${now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}** — ${now.toLocaleDateString([], { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}`);
   }
 
   // 3. Instant Desktop Timer -> fires real native OS notification!
@@ -91,28 +99,28 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
         .callTool('nimbus-os-control', 'os_notify', { title: 'Nimbus Timer', message: label }, { skipApproval: true })
         .catch(() => {});
     }, ms);
-    return `Timer set for **${amount} ${unit}** — I'll notify you: *"${label}"*.`;
+    return cloud('agree', `Timer set for **${amount} ${unit}** — I'll notify you: *"${label}"*.`);
   }
 
   // 4. Safety mode quick toggles
   if (lower === '/auto' || lower === 'auto mode' || lower.includes('full auto') || lower.includes('god mode')) {
     store.updateSettings({ safetyMode: 'auto' });
-    return 'Guard switched to **Full Auto** (instant execution, no confirmation prompts).';
+    return cloud('agree', 'Guard switched to **Full Auto** (instant execution, no confirmation prompts).');
   }
   if (lower === '/smart' || lower === 'smart guard') {
     store.updateSettings({ safetyMode: 'smart' });
-    return 'Guard switched to **Smart Guard** (auto-runs read tools, confirms writes/shell).';
+    return cloud('agree', 'Guard switched to **Smart Guard** (auto-runs read tools, confirms writes/shell).');
   }
   if (lower === '/strict' || lower === 'strict mode') {
     store.updateSettings({ safetyMode: 'strict' });
-    return 'Guard switched to **Strict** (confirms every MCP tool call).';
+    return cloud('agree', 'Guard switched to **Strict** (confirms every MCP tool call).');
   }
 
   // 5. MCP Hub status
   if (lower === '/mcp' || /^(list|show)\s+mcp/i.test(raw) || lower === 'mcp status' || lower === 'tools') {
     const snap = mcpHub.getSnapshot();
     const lines = snap.servers.map((s) => `- **${s.name}** (\`${s.status}\`) — ${s.toolCount} tools`);
-    return `**MCP Hub (${snap.totalTools} live tools)**\n${lines.join('\n')}`;
+    return cloud('agree', `**MCP Hub (${snap.totalTools} live tools)**\n${lines.join('\n')}`);
   }
 
   // 6. System telemetry
@@ -123,9 +131,9 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const res = await execTool('nimbus-os-control', 'os_system_info', {});
     const d = res.parsed;
     if (d) {
-      return `Your ${d.osFamily} is running smoothly — **${d.memoryGB.free} GB** of ${d.memoryGB.total} GB RAM free, Dark Mode is **${d.darkMode ? 'on' : 'off'}**, front app is **${d.frontmostApp || 'Desktop'}**, and battery is ${d.battery}.`;
+      return cloud('agree', `Your ${d.osFamily} is running smoothly — **${d.memoryGB.free} GB** of ${d.memoryGB.total} GB RAM free, Dark Mode is **${d.darkMode ? 'on' : 'off'}**, front app is **${d.frontmostApp || 'Desktop'}**, and battery is ${d.battery}.`);
     }
-    return res.text;
+    return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   // 7. Running apps
@@ -138,9 +146,9 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const d = res.parsed;
     if (d?.apps) {
       const names = d.apps.map((a: { name: string; frontmost?: boolean }) => (a.frontmost ? `**${a.name}** (active)` : a.name)).join(', ');
-      return `You have **${d.count} apps** open right now: ${names}.`;
+      return cloud('agree', `You have **${d.count} apps** open right now: ${names}.`);
     }
-    return res.text;
+    return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   // 8. Open windows
@@ -148,40 +156,40 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const res = await execTool('nimbus-os-control', 'os_list_windows', {});
     const d = res.parsed;
     if (d?.windows) {
-      return `Here are your **${d.count} open windows**:\n${d.windows.slice(0, 15).map((w: { app: string; title?: string }) => `- **${w.app}** — ${w.title || 'Untitled'}`).join('\n')}`;
+      return cloud('agree', `Here are your **${d.count} open windows**:\n${d.windows.slice(0, 15).map((w: { app: string; title?: string }) => `- **${w.app}** — ${w.title || 'Untitled'}`).join('\n')}`);
     }
-    return res.text;
+    return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   // 9. Screenshot
   if (lower === '/snap' || /^(take\s+a\s+)?(screenshot|capture\s+screen|snap\s+screen|screen\s*shot)$/i.test(raw)) {
     const res = await execTool('nimbus-os-control', 'os_screenshot', { includeBase64: true });
-    return res.parsed?.filePath ? `Got it. Here's the screenshot.` : res.text;
+    return res.parsed?.filePath ? cloud('agree', "Here's the screenshot.") : cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   // 10. Dark / Light mode
   if (lower === '/dark' || /^(toggle\s+)?(dark|light)\s*mode$/i.test(raw) || /^(enable|turn on|switch to)\s+(dark|light)\s*mode$/i.test(raw)) {
     const mode = lower.includes('light') ? 'light' : lower.includes('enable') || lower.includes('turn on') || lower.includes('switch to dark') ? 'dark' : 'toggle';
     const res = await execTool('nimbus-os-control', 'os_dark_mode', { mode });
-    return `On it. Switched to **${res.parsed?.darkMode ? 'Dark Mode' : 'Light Mode'}**.`;
+    return cloud(res.isError ? 'oops' : 'agree', `Switched to **${res.parsed?.darkMode ? 'Dark Mode' : 'Light Mode'}**.`);
   }
 
   // 11. Clipboard
   if (/^(read\s+)?clipboard$/i.test(raw) || lower === 'what did i copy' || lower === 'paste') {
     const res = await execTool('nimbus-os-control', 'os_clipboard_read', {});
-    return `**Clipboard (${res.parsed?.length ?? 0} chars):**\n\`\`\`\n${(res.parsed?.content || '').slice(0, 1200)}\n\`\`\``;
+    return cloud(res.isError ? 'oops' : 'agree', `**Clipboard (${res.parsed?.length ?? 0} chars):**\n\`\`\`\n${(res.parsed?.content || '').slice(0, 1200)}\n\`\`\``);
   }
   const copyMatch = raw.match(/^(?:copy|set clipboard(?: to)?)\s+(.+)/i);
   if (copyMatch) {
     await execTool('nimbus-os-control', 'os_clipboard_write', { text: copyMatch[1].trim() });
-    return `Got it. Copied \`${copyMatch[1].trim().slice(0, 90)}\` to the clipboard.`;
+    return cloud('agree', `Copied \`${copyMatch[1].trim().slice(0, 90)}\` to the clipboard.`);
   }
 
   // 12. Active browser tab
   if (/^(active\s+tab|browser\s+tab|what\s+tab(\s+am\s+i\s+on)?|current\s+url)\??$/i.test(raw)) {
     const res = await execTool('nimbus-os-control', 'os_browser_active_tab', { browser: 'auto' });
     const d = res.parsed;
-    return d?.browser ? `**${d.browser}** — ${d.title}\n${d.url || ''}` : d?.message || res.text;
+    return cloud(res.isError ? 'oops' : 'agree', d?.browser ? `**${d.browser}** — ${d.title}\n${d.url || ''}` : d?.message || res.text);
   }
 
   // 13. Volume / Mute
@@ -191,19 +199,19 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
       ? { volume: Math.min(100, Math.max(0, Number(volMatch[1]))) }
       : { muted: !lower.includes('unmute') };
     const res = await execTool('nimbus-os-control', 'os_volume_set', args);
-    return `Audio → ${res.parsed?.muted ? 'Muted' : `${res.parsed?.volume ?? args.volume ?? ''}%`}`;
+    return cloud(res.isError ? 'oops' : 'agree', `Audio → ${res.parsed?.muted ? 'Muted' : `${res.parsed?.volume ?? args.volume ?? ''}%`}`);
   }
 
   // 14. Speak / Notify
   const sayMatch = raw.match(/^(?:say|speak)\s+(.+)/i);
   if (sayMatch) {
     await execTool('nimbus-os-control', 'os_speak', { text: sayMatch[1].trim() });
-    return `Speaking: *"${sayMatch[1].trim()}"*`;
+    return cloud('agree', `Speaking: *"${sayMatch[1].trim()}"*`);
   }
   const notifyMatch = raw.match(/^notify\s+(.+)/i);
   if (notifyMatch) {
     await execTool('nimbus-os-control', 'os_notify', { title: 'Nimbus', message: notifyMatch[1].trim() });
-    return `Notification sent: **${notifyMatch[1].trim()}**`;
+    return cloud('agree', `Notification sent: **${notifyMatch[1].trim()}**`);
   }
 
   // 15. Quick web search (`google ...`, `youtube ...`)
@@ -211,20 +219,20 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
   if (googleMatch) {
     const url = `https://www.google.com/search?q=${encodeURIComponent(googleMatch[1].trim())}`;
     await execTool('nimbus-os-control', 'os_open_url', { url });
-    return `Searching Google for **${googleMatch[1].trim()}**.`;
+    return cloud('agree', `Searching Google for **${googleMatch[1].trim()}**.`);
   }
   const ytMatch = raw.match(/^(?:youtube|yt)\s+(.+)/i);
   if (ytMatch) {
     const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(ytMatch[1].trim())}`;
     await execTool('nimbus-os-control', 'os_open_url', { url });
-    return `Searching YouTube for **${ytMatch[1].trim()}**.`;
+    return cloud('agree', `Searching YouTube for **${ytMatch[1].trim()}**.`);
   }
 
   // 16. Open URL / Quick site / Desktop App
   const urlMatch = raw.match(/(https?:\/\/[^\s]+)/i);
   if (urlMatch && /^(open|go to|visit|browse)\b/i.test(raw)) {
     await execTool('nimbus-os-control', 'os_open_url', { url: urlMatch[1] });
-    return `Opened ${urlMatch[1]}.`;
+    return cloud('agree', `Opened ${urlMatch[1]}.`);
   }
   const openMatch = raw.match(/^(?:open|launch|focus|switch to)\s+(.+)/i);
   if (openMatch) {
@@ -232,15 +240,15 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const siteKey = target.toLowerCase();
     if (QUICK_SITES[siteKey]) {
       await execTool('nimbus-os-control', 'os_open_url', { url: QUICK_SITES[siteKey] });
-      return `Opened **${target}** (${QUICK_SITES[siteKey]}).`;
+      return cloud('agree', `Opened **${target}** (${QUICK_SITES[siteKey]}).`);
     }
     if (/^[a-z0-9-]+\.(com|org|io|dev|ai|app|net|co)(\/.*)?$/i.test(target)) {
       const fullUrl = `https://${target}`;
       await execTool('nimbus-os-control', 'os_open_url', { url: fullUrl });
-      return `Opened ${fullUrl}.`;
+      return cloud('agree', `Opened ${fullUrl}.`);
     }
     const res = await execTool('nimbus-os-control', 'os_open_app', { appName: target });
-    return res.isError ? `Could not open **${target}**: ${res.text}` : `Opened **${target}**.`;
+    return res.isError ? cloud('oops', `Could not open **${target}**: ${res.text}`) : cloud('agree', `Opened **${target}**.`);
   }
 
   // 17. Quit / Close app
@@ -248,8 +256,8 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
   if (quitMatch) {
     const appName = quitMatch[1].trim();
     const res = await execTool('nimbus-os-control', 'os_quit_app', { appName });
-    if (res.denied) return res.text;
-    return res.isError ? res.text : `Requested quit for **${appName}**.`;
+    if (res.denied) return cloud('oops', res.text);
+    return res.isError ? cloud('oops', res.text) : cloud('agree', `Requested quit for **${appName}**.`);
   }
 
   // 18. Window snapping
@@ -258,7 +266,7 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const token = winMatch[1] || (lower.includes('max') ? 'maximize' : 'center');
     const preset = token === 'max' ? 'maximize' : token;
     const res = await execTool('nimbus-os-control', 'os_window_manage', { preset });
-    return res.isError ? res.text : `Window snapped → **${preset}**.`;
+    return res.isError ? cloud('oops', res.text) : cloud('agree', `Window snapped → **${preset}**.`);
   }
 
   // 19. Workspace-free Files & Code (`ls`, `read`, `find`, `grep`, `reveal`, `git status`, `run`)
@@ -269,9 +277,9 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const d = res.parsed;
     if (d?.items) {
       const list = d.items.slice(0, 28).map((i: { name: string; type: string }) => `- \`${i.name}${i.type === 'directory' ? '/' : ''}\``).join('\n');
-      return `**${d.path}** (${d.count} items)\n${list}`;
+      return cloud('agree', `**${d.path}** (${d.count} items)\n${list}`);
     }
-    return res.text;
+    return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   const readMatch = raw.match(/^(?:read|cat|view)\s+([^\s]+)$/i);
@@ -279,15 +287,15 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const res = await execTool('nimbus-os-control', 'os_fs_read', { filePath: readMatch[1], startLine: 1, endLine: 120 });
     const d = res.parsed;
     if (d?.content !== undefined) {
-      return `**${d.filePath}** (lines ${d.range[0]}–${d.range[1]} of ${d.totalLines})\n\`\`\`\n${d.content.slice(0, 4000)}\n\`\`\``;
+      return cloud('agree', `**${d.filePath}** (lines ${d.range[0]}–${d.range[1]} of ${d.totalLines})\n\`\`\`\n${d.content.slice(0, 4000)}\n\`\`\``);
     }
-    return res.text;
+    return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   const revealMatch = raw.match(/^(?:reveal|show\s+in\s+finder|show\s+in\s+explorer)\s+(.+)/i);
   if (revealMatch) {
     const res = await execTool('nimbus-os-control', 'os_reveal_file', { targetPath: revealMatch[1].trim() });
-    return res.isError ? res.text : `Revealed \`${res.parsed?.path || revealMatch[1].trim()}\`.`;
+    return res.isError ? cloud('oops', res.text) : cloud('agree', `Revealed \`${res.parsed?.path || revealMatch[1].trim()}\`.`);
   }
 
   const grepMatch = raw.match(/^grep\s+([^\s]+)(?:\s+in\s+(.+))?$/i);
@@ -299,9 +307,9 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     });
     const d = res.parsed;
     if (d?.matches) {
-      return `**Search "${d.pattern}" in ${d.dirPath} (${d.count})**\n\`\`\`\n${d.matches.join('\n') || '(no matches)'}\n\`\`\``;
+      return cloud('agree', `**Search "${d.pattern}" in ${d.dirPath} (${d.count})**\n\`\`\`\n${d.matches.join('\n') || '(no matches)'}\n\`\`\``);
     }
-    return res.text;
+    return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   const findMatch = raw.match(/^(?:find|search)\s+(?:files?\s+)?(?:for\s+)?(.+)/i);
@@ -309,9 +317,9 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const res = await execTool('nimbus-os-control', 'os_search_files', { query: findMatch[1].trim(), limit: 15 });
     const d = res.parsed;
     if (d?.files) {
-      return `**Files matching "${d.query}" (${d.count})**\n${d.files.map((f: string) => `- \`${f}\``).join('\n') || '_No matches._'}`;
+      return cloud('agree', `**Files matching "${d.query}" (${d.count})**\n${d.files.map((f: string) => `- \`${f}\``).join('\n') || '_No matches._'}`);
     }
-    return res.text;
+    return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   const gitMatch = raw.match(/^git\s+(status|log|branch|diff)(?:\s+(?:in\s+)?(.+))?$/i);
@@ -320,19 +328,21 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const cwd = (gitMatch[2] || os.homedir()).trim();
     const cmd = sub === 'log' ? 'git log -n 8 --oneline' : `git ${sub}`;
     const res = await execTool('nimbus-os-control', 'os_shell_exec', { command: cmd, cwd });
-    if (res.denied) return res.text;
+    if (res.denied) return cloud('oops', res.text);
     const d = res.parsed;
-    return d ? `**\`${cmd}\`** (\`${d.cwd}\`)\n\`\`\`\n${d.stdout || d.stderr || '(clean)'}\n\`\`\`` : res.text;
+    return d
+      ? cloud(res.isError ? 'oops' : 'agree', `**\`${cmd}\`** (\`${d.cwd}\`)\n\`\`\`\n${d.stdout || d.stderr || '(clean)'}\n\`\`\``)
+      : cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   const runMatch = raw.match(/^(?:run|exec|shell|\$)\s+`?([^`]+)`?$/i);
   if (runMatch) {
     const res = await execTool('nimbus-os-control', 'os_shell_exec', { command: runMatch[1].trim() });
-    if (res.denied) return res.text;
+    if (res.denied) return cloud('oops', res.text);
     const d = res.parsed;
     return d
-      ? `**Shell** (\`${d.cwd}\`)\n\`\`\`\n${d.stdout || d.stderr || '(no output)'}\n\`\`\``
-      : res.text;
+      ? cloud(res.isError ? 'oops' : 'agree', `**Shell** (\`${d.cwd}\`)\n\`\`\`\n${d.stdout || d.stderr || '(no output)'}\n\`\`\``)
+      : cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   // 20. Quick QC Health Sweep
@@ -342,7 +352,7 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
       execTool('nimbus-os-control', 'os_list_apps', {}),
     ]);
     const snap = mcpHub.getSnapshot();
-    return `**Quality Control Sweep**\n- **OS Control MCP**: Connected (${snap.totalTools} live tools across ${snap.servers.length} server)\n- **System**: ${sysRes.parsed?.osVersion || process.platform} · ${sysRes.parsed?.memoryGB?.free ?? '?'} GB RAM free\n- **Running Apps**: ${appsRes.parsed?.count ?? 0} · **Guard**: \`${store.getState().settings.safetyMode}\``;
+    return cloud('agree', `**Quality Control Sweep**\n- **OS Control MCP**: Connected (${snap.totalTools} live tools across ${snap.servers.length} server)\n- **System**: ${sysRes.parsed?.osVersion || process.platform} · ${sysRes.parsed?.memoryGB?.free ?? '?'} GB RAM free\n- **Running Apps**: ${appsRes.parsed?.count ?? 0} · **Guard**: \`${store.getState().settings.safetyMode}\``);
   }
 
   return null;

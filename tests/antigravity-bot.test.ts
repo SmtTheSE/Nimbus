@@ -470,10 +470,13 @@ test('the bot memory file is given to new conversations', async () => {
   const created = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === res.conversationId)!.body.items[0].text;
   assert.match(created, /Short answers/);
   assert.match(created, /\[silent\]/, 'the persona explains the silent token');
-  assert.match(created, /On it/);
-  assert.match(created, /Got it/);
-  assert.match(created, /Yes, on it/);
-  assert.match(created, /I'm in/);
+  assert.match(created, /Woopie/);
+  assert.match(created, /Doopie/);
+  assert.match(created, /Yayyyyyy/);
+  assert.match(created, /Yippee/);
+  assert.match(created, /Ops/);
+  assert.match(created, /<prep>/);
+  assert.match(created, /verify: open/);
 });
 
 test('a preference saved to the shared memory by one bot is used by another bot in its next conversation', async () => {
@@ -507,7 +510,10 @@ test('a conversation already open gets the shared memory once, when another bot 
   const third = await turn(bot, 'open-1', 'and again #scenario:aboutme', { botName: 'Inbox Bot' });
   assert.equal(third.text, 'Color summary ready.', 'unchanged memory is not repeated on every message');
   const sent = fake.callsTo('SendUserCascadeMessage').filter((c) => c.body.cascadeId === first.conversationId).map((c) => c.body.items[0].text);
-  assert.equal(sent.at(-1), 'and again #scenario:aboutme');
+  const last = sent.at(-1) || '';
+  assert.match(last, /and again #scenario:aboutme/);
+  assert.match(last, /<prep>/, 'every turn reminds the bot which prep is done');
+  assert.doesNotMatch(last, /British spelling/, 'unchanged memory is not repeated on every message');
 });
 
 test('memory written from Studio is checked at the door and lands whole', async () => {

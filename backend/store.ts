@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { legacySchedule, parseSchedule, ScheduleError } from '../shared/schedule.ts';
+import { DEFAULT_CLOUD_JOB, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import type { MailCost } from './mail-source.ts';
 import type { InitiativeSettings, InitiativeState, Offer } from './initiative.ts';
@@ -249,7 +250,7 @@ export function createDefaultState(): AppState {
       sessionApprovedTools: [],
       mascotVisible: true,
       mascotVoice: false,
-      mascotPersona: "Talks like a person already on the job: On it, Got it, I'm in. Then the result. No corporate filler.",
+      mascotPersona: DEFAULT_CLOUD_PERSONA,
       globalShortcut: 'CommandOrControl+I',
       studioShortcut: 'CommandOrControl+Shift+I',
       launchAtLogin: false,
@@ -275,8 +276,7 @@ export function createDefaultState(): AppState {
         emoji: 'N',
         accent: '#0284c7',
         description: 'Autonomous personal desktop assistant for macOS & Windows.',
-        instructions:
-          "You are Nimbus. Talk like a person: On it, Got it, Yes on it, I'm in. Then do the job and give the result. Short, warm, no corporate filler.",
+        instructions: DEFAULT_CLOUD_JOB,
         knowledgeNotes: [],
         pinnedPaths: [],
         enabledServerIds: ['nimbus-os-control'],
@@ -414,19 +414,22 @@ export class NimbusStore {
       };
       // Replace the old built-in persona text (only if the user never customised it)
       const oldPersona = this.state.settings.mascotPersona || '';
-      if (
-        /^Nimbus — snappy, \S+-style coding & everyday task cloud agent/.test(oldPersona) ||
-        oldPersona === 'Nimbus — snappy, human-like coding & everyday task agent with smooth quality control.'
-      ) {
+      const retiredPersonas = new Set([
+        'Nimbus — snappy, human-like coding & everyday task agent with smooth quality control.',
+        "Talks like a person already on the job: On it, Got it, I'm in. Then the result. No corporate filler.",
+      ]);
+      if (retiredPersonas.has(oldPersona) || /^Nimbus — snappy, \S+-style coding & everyday task cloud agent/.test(oldPersona)) {
         this.state.settings.mascotPersona = defaults.settings.mascotPersona;
         this.scheduleSave();
       }
-      const oldNimbusJob =
-        'You are Nimbus, an autonomous human-like personal desktop assistant. Handle tasks directly on the user machine and reply in clear, warm, plain English.';
+      const retiredJobs = new Set([
+        'You are Nimbus, an autonomous human-like personal desktop assistant. Handle tasks directly on the user machine and reply in clear, warm, plain English.',
+        "You are Nimbus. Talk like a person: On it, Got it, Yes on it, I'm in. Then do the job and give the result. Short, warm, no corporate filler.",
+      ]);
       const freshNimbusJob = defaults.projects.find((p) => p.name === 'nimbus')?.instructions;
       if (freshNimbusJob) {
         for (const project of this.state.projects) {
-          if (project.instructions === oldNimbusJob) {
+          if (retiredJobs.has(project.instructions || '')) {
             project.instructions = freshNimbusJob;
             this.scheduleSave();
           }

@@ -25,7 +25,8 @@ import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs } from './handoffs.ts';
 import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
-import { pickHumanAck } from '../shared/voice.ts';
+import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
+import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
 
 /** Messages the user typed; only these can @mention another bot. */
 const USER_SOURCES = new Set(['studio', 'mascot']);
@@ -176,6 +177,7 @@ interface LlmLoopOptions {
   availableTools: HubTool[];
   trace: OrchestrationTrace;
   onPartialText: (text: string) => void;
+  prepNote?: string;
 }
 
 
@@ -230,7 +232,7 @@ function assignAgentForTool(serverId: string, toolName: string): AgentInfo {
   return AGENT_ROSTER[1]; // OS Operator
 }
 
-function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[]): string {
+function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[], prepNote = ''): string {
   const notesText = (project.knowledgeNotes || [])
     .map((n) => `### Note: ${n.title}\n${n.content}`)
     .join('\n\n');
@@ -241,8 +243,9 @@ function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[
   const toolSummary = tools.map((t) => `- ${t.fullName}: ${t.description || t.name}`).join('\n');
 
   return [
-    `You are Nimbus, a sharp personal desktop agent on ${process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : process.platform}. Talk like a person who already took the job: open with one short ack (On it, Got it, Yes, on it, I'm in), then the result. No help-desk filler, no tool narration.`,
-    `Persona: ${settings.mascotPersona || 'On it, then the result. Short, human, no corporate filler.'}`,
+    `You are Nimbus, a small cloudy mascot on ${process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : process.platform}. ${CLOUD_VOICE_RULE} ${PREP_VOICE_RULE}`,
+    `Persona: ${settings.mascotPersona || DEFAULT_CLOUD_PERSONA}`,
+    prepNote,
     `Active Project: "${project.name}"`,
     project.instructions ? `Project Instructions:\n${project.instructions}` : '',
     notesText ? `Project Knowledge:\n${notesText}` : '',
@@ -452,10 +455,12 @@ export class NimbusOrchestrator extends EventEmitter {
         const existingSessionId = thread.cliSessions?.[settings.provider] || null;
         const stepByToolId = new Map<string, TraceStep>();
 
+        const prepNote = await this._prepNote(project, thread, availableTools);
         const cliRes = await runNativeCliAgent({
           engineId: settings.provider,
           prompt,
           systemInstructions: project.instructions || '',
+          prepNote,
           safetyMode: settings.safetyMode || 'smart',
           sessionId: existingSessionId,
           mcpConfigPath,
@@ -590,6 +595,7 @@ export class NimbusOrchestrator extends EventEmitter {
           (settings.provider !== 'local' && Boolean((settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider]));
 
         if (hasLlmKey) {
+          const prepNote = await this._prepNote(project, thread, availableTools);
           finalReply = await this._runAutonomousLlmLoop({
             prompt,
             thread,
@@ -597,6 +603,7 @@ export class NimbusOrchestrator extends EventEmitter {
             settings,
             availableTools,
             trace,
+            prepNote,
             onPartialText: emitStream,
           });
         } else {
@@ -623,10 +630,10 @@ export class NimbusOrchestrator extends EventEmitter {
       this.activeRun = null;
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
 
-      const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Done!';
+      const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Yayyyyyy';
       this.setMascotState({
         mood: trace.qc.status === 'warn' ? 'speaking' : 'success',
-        statusText: 'Done',
+        statusText: pickCloudLine('agree', startedAt),
         activeAgent: AGENT_ROSTER[4],
         activeTool: null,
         lastReplyPreview: shortPreview.slice(0, 140),
@@ -655,7 +662,7 @@ export class NimbusOrchestrator extends EventEmitter {
       const content =
         err instanceof BotError
           ? err.message
-          : `I hit a snag while orchestrating that task:\n\n> ${errorMessage}\n\nCheck your API key / model in **Settings**, or switch to **Nimbus Instant OS Router** for zero-key desktop control.`;
+          : `Ops. I hit a snag while orchestrating that task:\n\n> ${errorMessage}\n\nCheck your API key / model in **Settings**, or switch to **Nimbus Instant OS Router** for zero-key desktop control.`;
       const assistantMsg = this.store.appendMessage(thread.id, {
         role: 'assistant',
         content,
@@ -665,7 +672,7 @@ export class NimbusOrchestrator extends EventEmitter {
       this.emit('orchestrator:event', { type: 'run_error', threadId: thread.id, trace, assistantMsg, error: errorMessage });
       this.setMascotState({
         mood: 'error',
-        statusText: 'Hit an error',
+        statusText: 'Ops',
         lastReplyPreview: errorMessage.slice(0, 120),
       });
       return { ok: false, error: errorMessage, threadId: thread.id, userMsg, assistantMsg, trace };
@@ -704,11 +711,41 @@ export class NimbusOrchestrator extends EventEmitter {
     this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
     if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id });
     if (shown && !approval) this.handoffs.landed(thread.id, shown); // a bot that was handed this work finished it in the background
-    const preview = content.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Done';
+    const preview = content.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Yayyyyyy';
     if (!this.activeRun) {
-      this.setMascotState({ mood: 'success', statusText: 'Work landed', lastReplyPreview: preview.slice(0, 140) });
+      this.setMascotState({ mood: 'success', statusText: 'Yayyyyyy', lastReplyPreview: preview.slice(0, 140) });
     }
     if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180) }); // approvals notify on their own
+  }
+
+  /**
+   * The prep note for a Grok (or other CLI / API) turn: which important prep is done, which is still open.
+   * Antigravity builds its own fuller note inside the bot. A missing memory file just leaves those lines open.
+   */
+  private async _prepNote(project: Project, thread: Thread, tools: HubTool[]): Promise<string> {
+    const botName = project.name || 'Nimbus';
+    const [memory, aboutMe] = await Promise.all([
+      this.agBot.readMemory(botName).catch(() => ''),
+      this.agBot.readAboutMe().catch(() => ''),
+    ]);
+    let lastList: ReturnType<typeof checklistFrom> = undefined;
+    for (const message of [...(thread.messages || [])].reverse()) {
+      const rows = checklistFrom(message.orchestration);
+      if (rows?.length) {
+        lastList = rows;
+        break;
+      }
+    }
+    const continuing = (thread.messages || []).some((m) => m.role === 'assistant');
+    return formatPrepReminder(
+      buildPrep({
+        memory,
+        aboutMe,
+        integrations: tools.slice(0, 8).map((t) => t.name),
+        checklist: lastList,
+      }),
+      { compact: true, continuing },
+    );
   }
 
   async resetAntigravityThread(threadId: string): Promise<void> {
@@ -727,8 +764,8 @@ export class NimbusOrchestrator extends EventEmitter {
     return this.agBot.status();
   }
 
-  async _runAutonomousLlmLoop({ thread, project, settings, availableTools, trace, onPartialText }: LlmLoopOptions): Promise<string> {
-    const systemPrompt = buildSystemPrompt(project, settings, availableTools);
+  async _runAutonomousLlmLoop({ thread, project, settings, availableTools, trace, onPartialText, prepNote = '' }: LlmLoopOptions): Promise<string> {
+    const systemPrompt = buildSystemPrompt(project, settings, availableTools, prepNote);
     // Use recent conversation history (last 14 messages)
     // Stored messages are user/assistant turns; tool turns only exist inside this loop.
     const convMessages: LlmMessage[] = thread.messages.slice(-14).map((m) => ({

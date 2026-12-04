@@ -3,14 +3,16 @@ import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import type { ThemePreference } from '../../theme';
 import type { DensityMode, TitleBarMode } from '../../layoutPrefs';
 import { PaneHeader, SettingRow, Switch, Segmented, controlClass, groupClass, inputClass } from './ui';
+import { DEFAULT_CLOUD_PERSONA } from '../../../shared/voice.ts';
 
 // Matches the existing Nimbus default; callers can supply a different default without changing the pane.
-export const DEFAULT_PERSONA = "Talks like a person already on the job: On it, Got it, I'm in. Then the result. No corporate filler.";
+export const DEFAULT_PERSONA = DEFAULT_CLOUD_PERSONA;
 const PRESETS = {
-  Friendly: 'Be warm and approachable. Use plain language, offer a helpful next step, and keep replies clear.',
-  Concise: 'Lead with the result. Use short, direct sentences and include only what I need to act.',
-  Formal: 'Use professional, precise language. State the outcome clearly and keep a respectful, measured tone.',
-  Playful: 'Be lighthearted and curious. Add a little wit when it fits, while keeping the result useful and clear.',
+  Cloudy: DEFAULT_CLOUD_PERSONA,
+  Friendly: 'Be a warm little cloud. Plain language, one helpful next step, and a clear result.',
+  Concise: 'One cute word, then only what I need to act.',
+  Formal: 'Keep the one cute word, then professional, precise language and a measured tone.',
+  Playful: 'Extra bouncy. Woopie when it works, Ops when it does not, and a little wonder in the result.',
 };
 
 const DENSITY_CARDS: Array<{ value: DensityMode; title: string; subtitle: string }> = [

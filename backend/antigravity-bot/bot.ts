@@ -23,6 +23,7 @@ import type {
   TranscriptToolResult,
 } from './ls-client.ts';
 import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage } from './persona.ts';
+import { buildPrep, formatPrepReminder } from './prep.ts';
 import { BotLogger } from './logger.ts';
 import { SkillStore, buildSkillCaptureMessage, extractSkillFromReply } from './skills.ts';
 import type { Skill } from './skills.ts';
@@ -313,15 +314,15 @@ export class BotError extends Error {
 }
 
 export const FRIENDLY: Record<BotErrorKind, string> = {
-  quota: "I've used up your Antigravity plan's model quota for now. It resets on Google's schedule; try again after it does, or switch to a lighter model tier.",
-  auth: 'Antigravity says you are signed out. Open the Antigravity app, sign in with your Google AI Pro account, then send this again.',
-  overloaded: "Google's model servers are overloaded right now and I couldn't finish. Please try again in a minute.",
-  network: "I lost the connection to Google's model servers partway through. Check your internet connection and send it again.",
-  model_access: "Your Antigravity account doesn't have access to that model tier. Pick another model in Settings.",
-  model: 'The model hit an error and stopped. Send it again, or rephrase the request.',
-  not_running: "Antigravity isn't running. Open the Antigravity app (signed in to your Google AI Pro account) and try again.",
-  no_reply: 'Antigravity finished without a reply. Check the Antigravity window in case it is waiting for a confirmation.',
-  timeout: 'This is taking longer than usual. I will keep working on it and message you here when it is done.',
+  quota: "Ops. I've used up your Antigravity plan's model quota for now. It resets on Google's schedule; try again after it does, or switch to a lighter model tier.",
+  auth: 'Ops. Antigravity says you are signed out. Open the Antigravity app, sign in with your Google AI Pro account, then send this again.',
+  overloaded: "Ops. Google's model servers are overloaded right now and I couldn't finish. Please try again in a minute.",
+  network: "Ops. I lost the connection to Google's model servers partway through. Check your internet connection and send it again.",
+  model_access: "Ops. Your Antigravity account doesn't have access to that model tier. Pick another model in Settings.",
+  model: 'Ops. The model hit an error and stopped. Send it again, or rephrase the request.',
+  not_running: "Ops. Antigravity isn't running. Open the Antigravity app (signed in to your Google AI Pro account) and try again.",
+  no_reply: 'Ops. Antigravity finished without a reply. Check the Antigravity window in case it is waiting for a confirmation.',
+  timeout: 'Oopsie. This is taking longer than usual. I will keep working on it and message you here when it is done.',
 };
 
 /**
@@ -669,6 +670,26 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       let afterStep = -1;
       let reused = false;
 
+      // Done-or-open prep for this turn. The model reads it; the user does not see the list.
+      const prepFor = async (continuing: boolean, held: BotSession | null) => {
+        const [memory, aboutMe] = await Promise.all([this.readMemory(botName), this.readAboutMe()]);
+        return {
+          memory,
+          aboutMe,
+          prep: formatPrepReminder(
+            buildPrep({
+              memory,
+              aboutMe,
+              integrations,
+              checklist: held?.checklist,
+              pendingApproval: Boolean(held?.pendingApproval),
+              pendingQuestion: Boolean(held?.pendingQuestion),
+            }),
+            { continuing },
+          ),
+        };
+      };
+
       if (session?.conversationId && session.model === modelTier) {
         if (JSON.stringify(session.scope || null) !== JSON.stringify(scope)) {
           session.scope = scope;
@@ -694,9 +715,9 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
             session.pendingQuestion = null;
           } else {
             // Another bot may have changed the shared memory since this conversation last saw it
-            const aboutMe = await this.readAboutMe();
+            const { aboutMe, prep } = await prepFor(true, session);
             const changed = (session.aboutMeHash ?? hashOf('')) !== hashOf(aboutMe);
-            await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt, aboutMe: changed ? aboutMe : undefined }));
+            await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt, aboutMe: changed ? aboutMe : undefined, prep }));
             session.aboutMeHash = hashOf(aboutMe);
           }
           conversationId = session.conversationId;
@@ -708,14 +729,15 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       }
 
       if (!conversationId) {
-        const aboutMe = await this.readAboutMe();
+        const loaded = await prepFor(false, null);
+        const aboutMe = loaded.aboutMe;
         const preamble = buildPersonaPreamble({
           botName,
           persona,
           instructions,
           integrations,
           memoryFile: this.memoryFile(botName),
-          memory: await this.readMemory(botName),
+          memory: loaded.memory,
           aboutMeFile: this.aboutMeFile,
           aboutMe,
           handoffTargets,
@@ -727,7 +749,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           tags: ['nimbus-bot', `bot:${slug(botName)}`.slice(0, 40)],
         });
         const createdId: string | undefined = created?.conversation?.id || created?.id;
-        if (!createdId) throw new BotError('model', 'Antigravity did not start a conversation. Try again in a moment.');
+        if (!createdId) throw new BotError('model', 'Ops. Antigravity did not start a conversation. Try again in a moment.');
 
         conversationId = createdId;
         // Archive Nimbus's backing conversation immediately so it runs silently behind Nimbus without cluttering or alerting in Antigravity
@@ -747,7 +769,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         this.state.sessions[threadKey] = session;
         // Persist before the first message: the approval hook identifies bot conversations from this file
         await this.flush();
-        await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext, prompt }));
+        await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext, prompt, prep: loaded.prep }));
       }
       // Both are set on every path that reaches here (reused session or a fresh one)
       const sess: BotSession = session as BotSession;
@@ -881,7 +903,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     await this._load();
     const session = this.state.sessions[threadKey];
     if (!session?.conversationId) {
-      throw new BotError('no_reply', 'There is nothing to learn from in this thread yet. Do the task with me once, then save it as a skill.');
+      throw new BotError('no_reply', 'Ops. There is nothing to learn from in this thread yet. Do the task with me once, then save it as a skill.');
     }
     const res = await this.runTurn({
       turnTimeoutMs: 3 * 60 * 1000,
@@ -892,7 +914,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       prompt: buildSkillCaptureMessage({ hint }),
     });
     const draft = extractSkillFromReply(res.text);
-    if (!draft) throw new BotError('model', "I couldn't write that skill in the right format. Try again, and say in a few words what the skill is for.");
+    if (!draft) throw new BotError('model', "Ops. I couldn't write that skill in the right format. Try again, and say in a few words what the skill is for.");
     const skill = await this.skills.save(draft);
     this.log.info('skill saved', { threadKey, skill: skill.name });
     this.emit('skill-saved', { threadKey, skill });

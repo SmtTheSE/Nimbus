@@ -1,13 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HUMAN_ACKS, pickHumanAck, releaseTagLabel } from '../shared/voice.ts';
+import { CLOUD_AGREE, CLOUD_OOPS, HUMAN_ACKS, pickCloudLine, pickHumanAck, releaseTagLabel } from '../shared/voice.ts';
 
-test('each run keeps one human ack', () => {
-  assert.equal(pickHumanAck(0), HUMAN_ACKS[0]);
-  assert.equal(pickHumanAck(1), HUMAN_ACKS[1]);
-  assert.equal(pickHumanAck(4), HUMAN_ACKS[0]);
-  assert.equal(pickHumanAck(Number.NaN), HUMAN_ACKS[0]);
+test('each run keeps one cloudy agree-sound', () => {
+  assert.equal(pickHumanAck(0), CLOUD_AGREE[0]);
+  assert.equal(pickHumanAck(1), CLOUD_AGREE[1]);
+  assert.equal(pickHumanAck(4), CLOUD_AGREE[0]);
+  assert.equal(pickHumanAck(Number.NaN), CLOUD_AGREE[0]);
   assert.ok(HUMAN_ACKS.includes(pickHumanAck(Date.now())));
+});
+
+test('a wrong turn opens with Ops or Oopsie', () => {
+  assert.equal(pickCloudLine('oops', 0), 'Ops');
+  assert.equal(pickCloudLine('oops', 1), 'Oopsie');
+  assert.equal(pickCloudLine('oops', 2), 'Ops');
+  assert.ok(CLOUD_OOPS.includes(pickCloudLine('oops', 9) as (typeof CLOUD_OOPS)[number]));
 });
 
 test('only a stable release tag is a landing-page version', () => {

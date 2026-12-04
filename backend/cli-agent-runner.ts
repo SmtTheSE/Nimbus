@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { nodeRuntime } from '../shared/paths.ts';
+import { CLOUD_VOICE_RULE, PREP_VOICE_RULE } from '../shared/voice.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -61,6 +62,8 @@ export interface CliRunOptions {
   engineId: string;
   prompt: string;
   systemInstructions?: string;
+  /** Done-or-open prep for this turn. Grok and the other CLI bots read it before they act. */
+  prepNote?: string;
   safetyMode?: string;
   sessionId?: string | null;
   mcpConfigPath?: string | null;
@@ -82,6 +85,7 @@ interface CliInvocationOptions {
   binPath: string;
   prompt: string;
   systemInstructions?: string;
+  prepNote?: string;
   safetyMode?: string;
   sessionId?: string | null;
   mcpConfigPath?: string | null;
@@ -274,13 +278,21 @@ export async function ensureGrokCliMcpRegistered(builtinMcpPath: string): Promis
 }
 
 const HUMAN_ASSISTANT_RULE =
-  'You are Nimbus, a fast personal desktop agent. ' +
-  'Talk like a person who already took the job: open with one short ack (On it, Got it, Yes, on it, I\'m in), then the result. ' +
-  'No help-desk filler, no emoji, no tool narration. ' +
+  `You are Nimbus, a fast personal desktop agent. ${CLOUD_VOICE_RULE} ${PREP_VOICE_RULE} ` +
   'Act autonomously using your tools without asking confirmation on normal tasks. ' +
   'You have whole-OS control via the nimbus-os-control MCP tools AND direct Google Workspace CLIs on PATH (gdocs, gdrive, gsheets, gmail, gcalendar — run `<tool> --help` if needed). ' +
   'Be fast: avoid scanning large directories blindly. ' +
   'No raw shell dumps or developer logs unless asked.';
+
+/** Voice and prep stay whole. The job text fills whatever room is left under the CLI rules cap. */
+function mergeCliRules(systemInstructions?: string, prepNote?: string): string {
+  const head = `${HUMAN_ASSISTANT_RULE}${prepNote ? ` ${prepNote}` : ''}`;
+  const job = systemInstructions ? ` ${systemInstructions}` : '';
+  const merged = `${head}${job}`;
+  if (merged.length <= 1800) return merged;
+  const keptHead = head.slice(0, 1500);
+  return `${keptHead}${job}`.slice(0, 1800);
+}
 
 async function getLightweightCwd(): Promise<string> {
   const dir = path.join(os.tmpdir(), 'nimbus-agent-cwd');
@@ -296,6 +308,7 @@ async function buildCliInvocation({
   binPath,
   prompt,
   systemInstructions,
+  prepNote,
   safetyMode,
   sessionId,
   mcpConfigPath,
@@ -303,7 +316,7 @@ async function buildCliInvocation({
 }: CliInvocationOptions): Promise<CliInvocation> {
   // Never pass ~ as cwd (prevents CLI agents from indexing the entire home folder!)
   const cwd = await getLightweightCwd();
-  const mergedRules = `${HUMAN_ASSISTANT_RULE}${systemInstructions ? ` ${systemInstructions}` : ''}`.slice(0, 1800);
+  const mergedRules = mergeCliRules(systemInstructions, prepNote);
 
   if (engineId === 'cli-grok') {
     const perm = safetyMode === 'strict' ? 'default' : safetyMode === 'smart' ? 'acceptEdits' : 'bypassPermissions';
@@ -509,6 +522,7 @@ export async function runNativeCliAgent({
   engineId,
   prompt,
   systemInstructions,
+  prepNote,
   safetyMode = 'smart',
   sessionId = null,
   mcpConfigPath = null,
@@ -530,6 +544,7 @@ export async function runNativeCliAgent({
     binPath,
     prompt,
     systemInstructions,
+    prepNote,
     safetyMode,
     sessionId,
     mcpConfigPath,

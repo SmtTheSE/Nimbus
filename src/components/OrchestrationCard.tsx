@@ -302,7 +302,7 @@ export const LiveThinkingStatus: React.FC<{
       ? statusText
       : '';
 
-  let label = 'On it';
+  let label = 'Woopie';
   if (activeChecklist) {
     label = activeChecklist.content;
   } else if (cleanStatus) {
@@ -310,7 +310,7 @@ export const LiveThinkingStatus: React.FC<{
   } else if (runningStep) {
     label = humanizeToolAction(runningStep.toolName, true);
   } else if (elapsedSec >= 8) {
-    label = 'Still on it';
+    label = 'Still puffing';
   }
 
   const elapsedLabel = formatElapsed(elapsedSec);

@@ -63,10 +63,10 @@ const BOTS: Bot[] = [
     thread: [
       { from: 'bot', text: 'Morning. Went through your inbox: 41 newsletters archived, 3 replies drafted. Maya moved the design review to 3:00 and left comments on the Q4 launch doc.' },
       { from: 'you', text: 'nice. can you send Alex the updated pricing PDF?' },
-      { from: 'bot', text: "On it. Exported q4-pricing.xlsx to a one-page PDF and wrote the email. It goes outside your team, so it's waiting on you." },
+      { from: 'bot', text: "Woopie. Exported q4-pricing.xlsx to a one-page PDF and wrote the email. It goes outside your team, so it's waiting on you." },
     ],
     approval: { title: 'Email to alex@acme.com', detail: 'Updated Q4 pricing · q4-pricing.pdf attached', action: 'Send it' },
-    working: 'On it',
+    working: 'Woopie',
   },
   {
     id: 'docs',
@@ -78,9 +78,9 @@ const BOTS: Bot[] = [
     time: 'Today 10:12 AM',
     thread: [
       { from: 'you', text: 'turn my notes from this week into a launch brief for the team' },
-      { from: 'bot', text: 'Got it. Read your notes plus the launch thread and wrote a two-page brief: goals, timeline, owners, open risks. Two dates disagreed, so I used the later one and flagged it.' },
+      { from: 'bot', text: 'Doopie. Read your notes plus the launch thread and wrote a two-page brief: goals, timeline, owners, open risks. Two dates disagreed, so I used the later one and flagged it.' },
     ],
-    working: 'Got it',
+    working: 'Doopie',
   },
   {
     id: 'files',
@@ -92,9 +92,9 @@ const BOTS: Bot[] = [
     time: 'Yesterday',
     thread: [
       { from: 'you', text: 'my downloads folder is a mess' },
-      { from: 'bot', text: "Yes, on it. Sorted 214 files into Invoices, Screenshots, Installers and Docs. 12 installers were older than 90 days, so they went to the Trash. You can still get them back." },
+      { from: 'bot', text: 'Yayyyyyy. Sorted 214 files into Invoices, Screenshots, Installers and Docs. 12 installers were older than 90 days, so they went to the Trash. You can still get them back.' },
     ],
-    working: "Yes, on it",
+    working: 'Yayyyyyy',
   },
   {
     id: 'desk',
@@ -106,9 +106,9 @@ const BOTS: Bot[] = [
     time: 'Mon',
     thread: [
       { from: 'you', text: 'set me up for writing' },
-      { from: 'bot', text: "I'm in. Chrome on the left, Notes on the right, notifications muted for an hour." },
+      { from: 'bot', text: 'Yippee. Chrome on the left, Notes on the right, notifications muted for an hour.' },
     ],
-    working: "I'm in",
+    working: 'Yippee',
   },
   {
     id: 'research',
@@ -120,9 +120,9 @@ const BOTS: Bot[] = [
     time: 'Mon',
     thread: [
       { from: 'you', text: 'find three venues for a 20 person offsite in May, under $8k' },
-      { from: 'bot', text: 'Got it. Three venues under $8k, in a Sheet with prices and what is included. The cheapest one has no projector. Noted.' },
+      { from: 'bot', text: 'Woopie. Three venues under $8k, in a Sheet with prices and what is included. The cheapest one has no projector. Noted.' },
     ],
-    working: 'On it',
+    working: 'Woopie',
   },
 ];
 
@@ -1038,7 +1038,7 @@ export const WebInstallPage: React.FC = () => {
                 <div className="self-end rounded-2xl bg-white px-3.5 py-2 text-[13.5px] shadow-sm">FYI, Alex only reads PDFs.</div>
                 <div className="flex items-center gap-2 text-[13px] text-zinc-500">
                   <CloudMascotAvatar mood="thinking" size={28} />
-                  Got it. I'll attach PDFs for Alex from now on.
+                  Doopie. I'll attach PDFs for Alex from now on.
                 </div>
               </div>
             </Card>
