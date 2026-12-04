@@ -34,6 +34,7 @@ import {
   Check,
   Copy,
   RotateCcw,
+  RotateCw,
   Minimize2,
   Maximize2,
   Settings,
@@ -1111,20 +1112,21 @@ export const StudioApp: React.FC = () => {
         {/* Header bot label and Setup */}
         {/* titleBar:separate */}
         <div className={`z-30 h-[var(--d-header-h)] nimbus-density-transition shrink-0 relative flex items-center justify-between gap-2 pl-4 ${separateTitleBar || isMac || drawerTab ? 'pr-4' : 'pr-36'} ${separateTitleBar ? '' : 'app-drag'}`}>
+          <div className="w-2 shrink-0" aria-hidden />
           <div
             tabIndex={0}
             role="img"
             aria-label={`${botDisplayName}, ${activeStatus.label}`}
-            className="group relative min-w-0 flex items-center gap-2 px-1 text-fg select-none app-no-drag rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="group absolute left-1/2 -translate-x-1/2 inline-flex max-w-[50%] items-center gap-1.5 rounded-full border border-hairline bg-surface py-1 pl-1.5 pr-3 text-[13.5px] font-medium text-fg shadow-sm select-none app-no-drag focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
-            <BotAvatar botId={activeBot.id} accent={accent} status={activeStatus.status} size={26} header />
-            <span className="truncate text-[var(--d-ui-text)] font-semibold leading-none text-fg nimbus-density-transition">{botDisplayName}</span>
-            <span role="tooltip" className="pointer-events-none absolute left-0 top-full z-50 mt-2 whitespace-nowrap rounded-md border border-hairline bg-surface px-2 py-1 text-xs text-fg opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100">
+            <BotAvatar botId={activeBot.id} accent={accent} status={activeStatus.status} size={22} header />
+            <span className="truncate leading-none text-fg">{botDisplayName}</span>
+            <span role="tooltip" className="pointer-events-none absolute left-1/2 top-full z-50 mt-2 -translate-x-1/2 whitespace-nowrap rounded-md border border-hairline bg-surface px-2 py-1 text-xs text-fg opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100">
               {activeStatus.label}
             </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 app-no-drag">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 app-no-drag">
             <PlanUsageChip usage={planUsage} connected={planConnected} />
             <button
               type="button"
@@ -1240,6 +1242,7 @@ export const StudioApp: React.FC = () => {
                 ag?.approval ? 'Waiting for your OK' : '',
               ].filter(Boolean);
               const isLatestFinished = !isRunning && idx === latestVisibleAssistantIdx;
+              const isLatestUser = msg.role === 'user' && !messages.slice(idx + 1).some((m) => m.role === 'user');
               let prevUserPrompt = '';
               if (msg.role === 'assistant') {
                 for (let k = idx - 1; k >= 0; k -= 1) {
@@ -1251,18 +1254,20 @@ export const StudioApp: React.FC = () => {
               }
               const relTime = formatRelativeTime(msg.createdAt);
               const rewriteDisabled = !buildReplyRewriteRequest(messages, msg.id, 'shorter', isRunning || modelBusy);
+              const pendingReply = messages.at(-1)?.orchestration?.antigravity;
+              const userActionsDisabled = !displayContent.trim() || isRunning || modelBusy || Boolean(pendingReply?.pending || pendingReply?.approval || pendingReply?.question);
               const marginTop = !prev ? 0 : msg.role === 'user' ? 'var(--d-turn-gap, 20px)' : prev.role === 'user' ? 'calc(var(--d-turn-gap, 20px) * .4)' : 'calc(var(--d-turn-gap, 20px) * .3)';
 
               return (
                 <div key={msg.id} className="nimbus-density-transition" style={{ marginTop }}>
                   {showDivider && (
-                    <div className="my-3 text-center text-[11px] text-fg-faint">
+                    <div className="my-3 text-center text-[12.5px] text-fg-muted">
                       {formatTimeDivider(msg.createdAt)}
                     </div>
                   )}
 
                   {msg.role === 'user' ? (
-                    <div className="flex flex-col items-end gap-1.5 animate-nimbus-msg-in">
+                    <div className="group/msg flex flex-col items-end gap-1 animate-nimbus-msg-in">
                       {attachedCards.map((f, i) => (
                         <FileCard
                           key={i}
@@ -1274,27 +1279,88 @@ export const StudioApp: React.FC = () => {
                       ))}
                       {msg.handoff && <HandoffChip note={msg.handoff} />}
                       {displayContent && (
-                        <div className="nimbus-density-transition max-w-[75%] whitespace-pre-wrap rounded-[var(--d-radius,14px)] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-fg" style={{ fontSize: 'var(--d-text, 15px)', lineHeight: 'min(1.5, var(--d-leading, 1.55))' }}>
+                        <div
+                          className="nimbus-density-transition max-w-[560px] whitespace-pre-wrap rounded-[20px] px-4 py-2.5"
+                          style={{
+                            background: 'var(--bubble-user-bg)',
+                            color: 'var(--bubble-user-fg)',
+                            fontSize: 'var(--d-text, 15.5px)',
+                            lineHeight: 'var(--d-leading, 1.5)',
+                          }}
+                        >
                           {displayContent}
                         </div>
                       )}
+                      <div
+                        role="toolbar"
+                        aria-label="Message actions"
+                        className={`nimbus-user-actions ${
+                          isLatestUser
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus-within:opacity-100'
+                        }`}
+                      >
+                        {relTime && (
+                          <span className="mr-1 text-[11px] text-fg-muted select-none">
+                            {relTime}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleCopyMessage(msg.id, msg.content)}
+                          title={copiedMsgId === msg.id ? 'Copied' : 'Copy'}
+                          aria-label={copiedMsgId === msg.id ? 'Copied' : 'Copy message'}
+                          className={`nimbus-reply-action-btn ${copiedMsgId === msg.id ? 'nimbus-reply-action-btn--copied' : ''}`}
+                        >
+                          {copiedMsgId === msg.id ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <Copy className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={userActionsDisabled}
+                          onClick={() => {
+                            if (userActionsDisabled || runningRef.current) return;
+                            setPromptInput(displayContent);
+                            composerRef.current?.focus();
+                          }}
+                          title="Edit"
+                          aria-label="Edit"
+                          className="nimbus-reply-action-btn"
+                        >
+                          <Pencil className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={userActionsDisabled}
+                          onClick={() => {
+                            if (userActionsDisabled || runningRef.current) return;
+                            void sendPrompt(displayContent, { preserveDraft: true });
+                          }}
+                          title="Resend"
+                          aria-label="Resend"
+                          className="nimbus-reply-action-btn"
+                        >
+                          <RotateCw className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+                        </button>
+                      </div>
                     </div>
                   ) : (
-                    <div className="group/msg flex items-start gap-2.5 animate-nimbus-msg-in">
-                      {hideAvatar ? (
-                        <div className="nimbus-density-transition shrink-0" style={{ width: 'var(--d-avatar, 28px)' }} aria-hidden />
-                      ) : (
-                        <div className="nimbus-chat-avatar nimbus-density-transition shrink-0" style={{ width: 'var(--d-avatar, 28px)', height: 'var(--d-avatar, 28px)', fontSize: 'var(--d-avatar, 28px)' }}>
-                        <ReplyMascotAvatar
-                          state="idle"
-                          look={activeLook}
-                          accent={accent}
-                          alive={!isRunning && idx === latestVisibleAssistantIdx}
-                          justFinished={msg.id === justFinishedMsgId}
-                        />
-                        </div>
-                      )}
-                      <div className="nimbus-density-transition min-w-0 flex-1 space-y-1.5 text-fg" style={{ fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.55)' }}>
+                    <div className="group/msg flex flex-col items-start animate-nimbus-msg-in">
+                      <div
+                        className="nimbus-density-transition max-w-[700px] space-y-2 rounded-[22px] px-5 py-3.5"
+                        style={{
+                          background: 'var(--bubble-reply-bg)',
+                          color: 'var(--bubble-reply-fg)',
+                          fontSize: 'var(--d-text, 16px)',
+                          lineHeight: 'var(--d-leading, 1.52)',
+                        }}
+                      >
                         {outputFiles.map((f, i) => (
                           <FileCard
                             key={i}
@@ -1315,67 +1381,67 @@ export const StudioApp: React.FC = () => {
                             onDecide={(d) => sendPrompt(d)}
                           />
                         )}
-                        <div
-                          role="toolbar"
-                          aria-label="Reply actions"
-                          className={`nimbus-reply-actions ${
-                            isLatestFinished
-                              ? 'opacity-100'
-                              : 'opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus-within:opacity-100'
-                          }`}
+                      </div>
+                      <div
+                        role="toolbar"
+                        aria-label="Reply actions"
+                        className={`nimbus-reply-actions ${
+                          isLatestFinished
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus-within:opacity-100'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleCopyMessage(msg.id, msg.content)}
+                          title={copiedMsgId === msg.id ? 'Copied' : 'Copy'}
+                          aria-label={copiedMsgId === msg.id ? 'Copied' : 'Copy reply'}
+                          className={`nimbus-reply-action-btn ${copiedMsgId === msg.id ? 'nimbus-reply-action-btn--copied' : ''}`}
                         >
-                          <button
-                            type="button"
-                            onClick={() => handleCopyMessage(msg.id, msg.content)}
-                            title={copiedMsgId === msg.id ? 'Copied' : 'Copy'}
-                            aria-label={copiedMsgId === msg.id ? 'Copied' : 'Copy reply'}
-                            className={`nimbus-reply-action-btn ${copiedMsgId === msg.id ? 'nimbus-reply-action-btn--copied' : ''}`}
-                          >
-                            {copiedMsgId === msg.id ? (
-                              <>
-                                <Check className="h-4 w-4 stroke-[1.75]" aria-hidden />
-                                <span>Copied</span>
-                              </>
-                            ) : (
-                              <Copy className="h-4 w-4 stroke-[1.75]" aria-hidden />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isRunning || !prevUserPrompt}
-                            onClick={() => prevUserPrompt && void sendPrompt(prevUserPrompt)}
-                            title="Retry"
-                            aria-label="Retry"
-                            className="nimbus-reply-action-btn"
-                          >
-                            <RotateCcw className="h-4 w-4 stroke-[1.75]" aria-hidden />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={rewriteDisabled}
-                            onClick={() => rewriteReply(msg.id, 'shorter')}
-                            title="Shorter"
-                            aria-label="Make this reply shorter"
-                            className="nimbus-reply-action-btn"
-                          >
-                            <Minimize2 className="h-4 w-4 stroke-[1.75]" aria-hidden />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={rewriteDisabled}
-                            onClick={() => rewriteReply(msg.id, 'detail')}
-                            title="More detail"
-                            aria-label="Explain this reply in more detail"
-                            className="nimbus-reply-action-btn"
-                          >
-                            <Maximize2 className="h-4 w-4 stroke-[1.75]" aria-hidden />
-                          </button>
-                          {(relTime || notes.length > 0) && (
-                            <span className="ml-1.5 text-[11px] text-fg-faint select-none">
-                              {[relTime, ...notes].filter(Boolean).join(' · ')}
-                            </span>
+                          {copiedMsgId === msg.id ? (
+                            <>
+                              <Check className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <Copy className="h-4 w-4 stroke-[1.75]" aria-hidden />
                           )}
-                        </div>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isRunning || !prevUserPrompt}
+                          onClick={() => prevUserPrompt && void sendPrompt(prevUserPrompt)}
+                          title="Retry"
+                          aria-label="Retry"
+                          className="nimbus-reply-action-btn"
+                        >
+                          <RotateCcw className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={rewriteDisabled}
+                          onClick={() => rewriteReply(msg.id, 'shorter')}
+                          title="Shorter"
+                          aria-label="Make this reply shorter"
+                          className="nimbus-reply-action-btn"
+                        >
+                          <Minimize2 className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={rewriteDisabled}
+                          onClick={() => rewriteReply(msg.id, 'detail')}
+                          title="More detail"
+                          aria-label="Explain this reply in more detail"
+                          className="nimbus-reply-action-btn"
+                        >
+                          <Maximize2 className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                        </button>
+                        {(relTime || notes.length > 0) && (
+                          <span className="ml-1.5 text-[11px] text-fg-faint select-none">
+                            {[relTime, ...notes].filter(Boolean).join(' · ')}
+                          </span>
+                        )}
                       </div>
                     </div>
                   )}
@@ -1391,29 +1457,49 @@ export const StudioApp: React.FC = () => {
                 messages[messages.length - 1].content.endsWith(optimisticUserText)
               ) && (
                 <div className="nimbus-density-transition flex justify-end animate-nimbus-msg-in" style={{ marginTop: messages.length ? 'var(--d-turn-gap, 20px)' : 0 }}>
-                  <div className="nimbus-density-transition max-w-[75%] whitespace-pre-wrap rounded-[var(--d-radius,14px)] border-[0.8px] border-hairline bg-raised px-3 py-1.5 text-fg" style={{ fontSize: 'var(--d-text, 15px)', lineHeight: 'min(1.5, var(--d-leading, 1.55))' }}>
+                  <div
+                    className="nimbus-density-transition max-w-[560px] whitespace-pre-wrap rounded-[20px] px-4 py-2.5"
+                    style={{
+                      background: 'var(--bubble-user-bg)',
+                      color: 'var(--bubble-user-fg)',
+                      fontSize: 'var(--d-text, 15.5px)',
+                      lineHeight: 'var(--d-leading, 1.5)',
+                    }}
+                  >
                     {optimisticUserText}
                   </div>
                 </div>
               )}
 
-            {/* Live thinking, working, & streaming response (same density-aware avatar slot as finished replies) */}
+            {/* Live thinking, working, & streaming response */}
             {isRunning &&
               (() => {
                 const liveWorking =
                   Boolean(liveTrace?.steps.some((s) => s.status === 'running')) ||
                   Boolean(liveTrace?.checklist?.some((i) => i.status === 'in_progress'));
-                const liveAvatarState: ReplyAvatarState = liveWorking
-                  ? 'working'
+                const liveMascotMood: MascotState['mood'] = liveWorking
+                  ? 'orchestrating'
                   : liveStreamText
-                    ? 'streaming'
+                    ? 'speaking'
                     : 'thinking';
                 return (
-                  <div className="nimbus-density-transition flex items-start gap-2.5 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'calc(var(--d-turn-gap, 20px) * .4)' : 'calc(var(--d-turn-gap, 20px) * .3)' }}>
-                    <div className="nimbus-chat-avatar nimbus-density-transition shrink-0" style={{ width: 'var(--d-avatar, 28px)', height: 'var(--d-avatar, 28px)', fontSize: 'var(--d-avatar, 28px)' }}>
-                      <ReplyMascotAvatar state={liveAvatarState} look={activeLook} accent={accent} />
-                    </div>
-                    <div className="nimbus-density-transition min-w-0 flex-1 space-y-1.5 text-fg" style={{ fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.55)' }}>
+                  <div className="nimbus-density-transition flex flex-col items-start gap-2 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'calc(var(--d-turn-gap, 20px) * .4)' : 'calc(var(--d-turn-gap, 20px) * .3)' }}>
+                    {liveStreamText && (
+                      <div
+                        className="nimbus-density-transition relative max-w-[700px] rounded-[22px] px-5 py-3.5"
+                        style={{
+                          background: 'var(--bubble-reply-bg)',
+                          color: 'var(--bubble-reply-fg)',
+                          fontSize: 'var(--d-text, 16px)',
+                          lineHeight: 'var(--d-leading, 1.52)',
+                        }}
+                      >
+                        <MarkdownLite content={liveStreamText} streaming />
+                        <span className="absolute -right-2 bottom-2 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 text-[13px] text-fg-muted">
+                      <CloudMascotAvatar size={26} mood={liveMascotMood} look={activeLook} accent={accent} />
                       <LiveThinkingStatus
                         trace={liveTrace}
                         statusText={mascotState.statusText}
@@ -1421,13 +1507,9 @@ export const StudioApp: React.FC = () => {
                         startedAt={runStartedAt}
                         visible={!liveStreamText || liveWorking}
                       />
-                      {liveStreamText && (
-                        <div className="relative text-fg">
-                          <MarkdownLite content={liveStreamText} streaming />
-                          <span className="absolute -right-2 bottom-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
-                        </div>
-                      )}
-                      {liveTrace && (
+                    </div>
+                    {liveTrace && (
+                      <div className="w-full max-w-[700px]">
                         <OrchestrationCard
                           trace={liveTrace}
                           live
@@ -1436,8 +1518,8 @@ export const StudioApp: React.FC = () => {
                             window.nimbus?.cancelRun().catch(() => showActionError('Could not stop the reply.'));
                           }}
                         />
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </div>
                 );
               })()}

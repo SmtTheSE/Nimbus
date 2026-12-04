@@ -319,7 +319,7 @@ export const MarkdownLite: React.FC<{ content: string; streaming?: boolean }> = 
   }
 
   return (
-    <div className="nimbus-density-transition text-fg space-y-2" style={{ fontFamily: 'var(--d-chat-font)', fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.55)' }}>
+    <div className="nimbus-density-transition space-y-2" style={{ fontFamily: 'var(--d-chat-font)', fontSize: 'var(--d-text, 16px)', lineHeight: 'var(--d-leading, 1.52)', color: 'inherit' }}>
       <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-1">{blocks}</div>
       {isVeryLongProse && (
         <button

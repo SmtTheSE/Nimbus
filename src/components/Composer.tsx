@@ -94,7 +94,7 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
     return () => observer.disconnect();
   }, [value, inputRef]);
 
-  return <form aria-label="Message composer" onSubmit={(event) => { event.preventDefault(); if (!running && !modelBusy && (value.trim() || files.length)) onSend(); }} className={`nimbus-composer-form nimbus-density-transition border bg-input transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint ${dragging ? 'border-accent ring-2 ring-accent-tint' : 'border-hairline'}`}>
+  return <form aria-label="Message composer" onSubmit={(event) => { event.preventDefault(); if (!running && !modelBusy && (value.trim() || files.length)) onSend(); }} className={`nimbus-composer-form nimbus-density-transition rounded-[24px] border bg-surface shadow-[0_2px_10px_rgba(15,23,42,0.05)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint ${dragging ? 'border-accent ring-2 ring-accent-tint' : 'border-hairline'}`}>
     <input ref={fileRef} type="file" multiple className="hidden" onChange={(event) => { onFiles(event.target.files); event.target.value = ''; }} />
     {files.length > 0 && <ul aria-label="Attachments" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
       {files.map((file, index) => <li key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1.5 rounded-full border border-hairline bg-raised py-1 pl-2.5 pr-1 text-xs text-fg">
@@ -112,12 +112,12 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
       }} className="nimbus-composer-input nimbus-density-transition block min-h-7 max-h-40 w-full resize-none bg-transparent px-2 py-1 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none" />
       <div className="nimbus-composer-toolbar">
         <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
-          <button type="button" onClick={() => fileRef.current?.click()} aria-label="Attach file" title="Attach files" className={`${iconButton} bg-subtle text-fg`}><Plus aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)]" /></button>
+          <button type="button" onClick={() => fileRef.current?.click()} aria-label="Attach file" title="Attach files" className={`${iconButton} border border-hairline bg-surface text-fg-muted hover:text-fg`}><Plus aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)]" /></button>
           <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
         </div>
         <div className="nimbus-composer-right relative flex shrink-0 items-center gap-1">
           <DictateButton inputRef={inputRef} className={`${iconButton} text-fg-muted hover:text-fg`} />
-          {running ? <button type="button" onClick={onStop} aria-label="Stop" title="Stop reply" className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full nimbus-brand-running nimbus-density-transition text-on-accent shadow-xs transition hover:opacity-90 active:scale-95 ${focus}`}><Square aria-hidden className="h-3.5 w-3.5 fill-current" /></button> : <button type="submit" disabled={modelBusy || (!value.trim() && !files.length)} aria-label="Send" title="Send message" className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-accent nimbus-density-transition text-on-accent transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 ${focus}`}><ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" /></button>}
+          {running ? <button type="button" onClick={onStop} aria-label="Stop" title="Stop reply" className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full nimbus-brand-running nimbus-density-transition text-on-accent shadow-xs transition hover:opacity-90 active:scale-95 ${focus}`}><Square aria-hidden className="h-3.5 w-3.5 fill-current" /></button> : <button type="submit" disabled={modelBusy || (!value.trim() && !files.length)} aria-label="Send" title="Send message" className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-fg text-canvas nimbus-density-transition transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 ${focus}`}><ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" /></button>}
         </div>
       </div>
     </div>

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import type { ThemePreference } from '../../theme';
-import { useFontPreset, type DensityMode, type FontPreset, type TitleBarMode } from '../../layoutPrefs';
+import type { DensityMode, TitleBarMode } from '../../layoutPrefs';
 import { PaneHeader, SettingRow, Switch, Segmented, controlClass, groupClass, inputClass } from './ui';
 import { DEFAULT_CLOUD_PERSONA } from '../../../shared/voice.ts';
 
@@ -18,12 +18,6 @@ const PRESETS = {
 const DENSITY_CARDS: Array<{ value: DensityMode; title: string; subtitle: string }> = [
   { value: 'comfortable', title: 'Comfortable', subtitle: 'Roomy spacing and chat previews' },
   { value: 'compact', title: 'Compact', subtitle: 'Single-line list, inline composer' },
-];
-
-const FONT_OPTIONS: Array<{ value: FontPreset; label: string; fontFamily: string }> = [
-  { value: 'clean', label: 'Clean', fontFamily: '"Inter", system-ui, -apple-system, "Segoe UI", sans-serif' },
-  { value: 'reading', label: 'Reading', fontFamily: 'Georgia, "Iowan Old Style", "Palatino Linotype", serif' },
-  { value: 'system', label: 'System', fontFamily: 'system-ui, -apple-system, "Segoe UI", sans-serif' },
 ];
 
 /** Miniature mock Nimbus window showing Comfortable vs Compact side by side (D3). */
@@ -154,7 +148,6 @@ export function AppearancePane({
 }: AppearancePaneProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const { font, setFont } = useFontPreset();
   const pending = busy || saving;
 
   return (
@@ -173,49 +166,6 @@ export function AppearancePane({
               { value: 'dark', label: 'Dark', Icon: Moon },
             ]}
           />
-        </SettingRow>
-        <SettingRow label="Font" hint="Typeface used for Nimbus's replies.">
-          <div role="radiogroup" aria-label="Font preference" className="inline-flex rounded-full bg-subtle p-0.5">
-            {FONT_OPTIONS.map((option, index) => {
-              const selected = font === option.value;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  tabIndex={selected ? 0 : -1}
-                  style={{ fontFamily: option.fontFamily }}
-                  onClick={() => setFont(option.value)}
-                  onKeyDown={(event) => {
-                    const offset =
-                      event.key === 'ArrowRight' || event.key === 'ArrowDown'
-                        ? 1
-                        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-                          ? -1
-                          : 0;
-                    if (!offset && event.key !== 'Home' && event.key !== 'End') return;
-                    event.preventDefault();
-                    const next =
-                      event.key === 'Home'
-                        ? 0
-                        : event.key === 'End'
-                          ? FONT_OPTIONS.length - 1
-                          : (index + offset + FONT_OPTIONS.length) % FONT_OPTIONS.length;
-                    setFont(FONT_OPTIONS[next].value);
-                    event.currentTarget.parentElement
-                      ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
-                      [next]?.focus();
-                  }}
-                  className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-                    selected ? 'bg-raised text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
-                  }`}
-                >
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
         </SettingRow>
         <SettingRow label="Separate title bar" hint="Window controls get their own strip at the top.">
           <Switch
