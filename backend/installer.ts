@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFile } from 'node:child_process';
@@ -25,9 +26,20 @@ export interface InstallResult extends InstallStatus {
   message: string;
 }
 
+function canWriteDirSync(dir: string): boolean {
+  try {
+    fsSync.accessSync(dir, fsSync.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function getInstallTargets(): InstallTargets {
   if (process.platform === 'darwin') {
-    const appDir = path.join(os.homedir(), 'Applications', 'Nimbus.app');
+    const officialApp = '/Applications/Nimbus.app';
+    const userApp = path.join(os.homedir(), 'Applications', 'Nimbus.app');
+    const appDir = fsSync.existsSync(officialApp) || canWriteDirSync('/Applications') ? officialApp : userApp;
     const cliPath = path.join(os.homedir(), '.local', 'bin', 'nimbus');
     return { platform: 'darwin', appPath: appDir, cliPath };
   }
@@ -101,6 +113,67 @@ export async function installNativeApp(): Promise<InstallResult> {
 
   if (process.platform === 'darwin') {
     const appBundle = targets.appPath;
+    const archFlag = process.arch === 'arm64' ? '--arm64' : '--x64';
+    const unpackedCandidates = [
+      path.join(APP_ROOT, 'release', process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'Nimbus.app'),
+      path.join(APP_ROOT, 'release', 'mac-arm64', 'Nimbus.app'),
+      path.join(APP_ROOT, 'release', 'mac', 'Nimbus.app'),
+    ];
+    const ebBin = path.join(APP_ROOT, 'node_modules', '.bin', 'electron-builder');
+
+    // Build a real, signed (ad-hoc) macOS .app bundle so macOS /Applications, Login Items,
+    // Accessibility, and Screen Recording (TCC) recognize Nimbus as an official native app
+    // instead of dev Electron.app.
+    let builtBundle: string | null = null;
+    if (await exists(ebBin)) {
+      try {
+        await execFileAsync(ebBin, ['--mac', 'dir', archFlag, '--publish', 'never'], {
+          cwd: APP_ROOT,
+          timeout: 180_000,
+          maxBuffer: 16 * 1024 * 1024,
+        });
+        for (const cand of unpackedCandidates) {
+          if (await exists(path.join(cand, 'Contents', 'MacOS', 'Nimbus'))) {
+            builtBundle = cand;
+            break;
+          }
+        }
+      } catch (err) {
+        console.warn('[installer] electron-builder dir failed, falling back:', (err as Error).message);
+      }
+    }
+
+    if (builtBundle) {
+      await fs.mkdir(path.dirname(appBundle), { recursive: true });
+      await fs.rm(appBundle, { recursive: true, force: true });
+      await execFileAsync('ditto', [builtBundle, appBundle], { timeout: 60_000 });
+
+      // Remove any stale duplicate ~/Applications/Nimbus.app shell wrapper so Spotlight &
+      // System Settings Privacy panes only ever show the one official /Applications/Nimbus.app.
+      const userApp = path.join(os.homedir(), 'Applications', 'Nimbus.app');
+      if (appBundle !== userApp && (await exists(userApp))) {
+        await fs.rm(userApp, { recursive: true, force: true }).catch(() => {});
+      }
+
+      // Register with LaunchServices so Spotlight, Launchpad, and System Settings see it immediately.
+      const lsregister = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
+      await execFileAsync(lsregister, ['-f', appBundle], { timeout: 10_000 }).catch(() => {});
+
+      await fs.mkdir(path.dirname(targets.cliPath), { recursive: true });
+      const cliScript = `#!/bin/zsh
+open -a "${appBundle}" --args "$@"
+`;
+      await fs.writeFile(targets.cliPath, cliScript, { mode: 0o755 });
+      await fs.chmod(targets.cliPath, 0o755);
+
+      return {
+        ok: true,
+        ...(await getInstallStatus()),
+        message: `Installed official Nimbus.app in ${path.dirname(appBundle)}. Spotlight, Launchpad, and System Settings recognize it as Nimbus.`,
+      };
+    }
+
+    // Fallback: lightweight launcher bundle if electron-builder is unavailable
     const contentsDir = path.join(appBundle, 'Contents');
     const macosDir = path.join(contentsDir, 'MacOS');
     const resDir = path.join(contentsDir, 'Resources');
@@ -108,7 +181,6 @@ export async function installNativeApp(): Promise<InstallResult> {
     await fs.mkdir(macosDir, { recursive: true });
     await fs.mkdir(resDir, { recursive: true });
 
-    // Write Info.plist so macOS Spotlight, Launchpad, and Dock recognize Nimbus.app
     const plist = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -118,7 +190,7 @@ export async function installNativeApp(): Promise<InstallResult> {
   <key>CFBundleDisplayName</key>
   <string>Nimbus</string>
   <key>CFBundleIdentifier</key>
-  <string>com.nimbus.orchestrator</string>
+  <string>io.github.smtthese.nimbus</string>
   <key>CFBundleVersion</key>
   <string>${version}</string>
   <key>CFBundleShortVersionString</key>
@@ -137,7 +209,6 @@ export async function installNativeApp(): Promise<InstallResult> {
 </plist>
 `;
     await fs.writeFile(path.join(contentsDir, 'Info.plist'), plist, 'utf8');
-    // A 32px tray PNG is what Launchpad was showing. The bundle icon has to be the same mascot as the Dock.
     const iconPng = (await Promise.all(
       ['build/icon.png', 'assets/icon.png'].map(async (name) => {
         const file = path.join(APP_ROOT, name);
@@ -149,7 +220,6 @@ export async function installNativeApp(): Promise<InstallResult> {
     }
     await fs.rm(path.join(resDir, 'AppIcon.png'), { force: true });
 
-    // Launcher script inside Nimbus.app/Contents/MacOS/Nimbus
     const launcher = `#!/bin/zsh
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 cd "${APP_ROOT}"
@@ -159,7 +229,6 @@ exec "${electronBin}" "${APP_ROOT}" "$@"
     await fs.writeFile(execPath, launcher, { mode: 0o755 });
     await fs.chmod(execPath, 0o755);
 
-    // Also install `nimbus` CLI into ~/.local/bin/nimbus
     await fs.mkdir(path.dirname(targets.cliPath), { recursive: true });
     const cliScript = `#!/bin/zsh
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -171,7 +240,7 @@ nohup "${electronBin}" "${APP_ROOT}" "$@" >/dev/null 2>&1 &
     return {
       ok: true,
       ...(await getInstallStatus()),
-      message: 'Installed Nimbus in Applications. Spotlight and Launchpad list it as Nimbus.',
+      message: `Installed Nimbus in ${path.dirname(appBundle)}. Spotlight and Launchpad list it as Nimbus.`,
     };
   }
 

@@ -99,6 +99,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   installNativeApp: () => ipcRenderer.invoke('nimbus:install:run'),
   getPermissionsStatus: () => ipcRenderer.invoke('nimbus:permissions:status'),
   openPrivacyPane: (pane: string) => ipcRenderer.invoke('nimbus:permissions:open', pane),
+  relaunchApp: () => ipcRenderer.invoke('nimbus:app:relaunch'),
   getGatewayToken: () => ipcRenderer.invoke('nimbus:gateway:token'),
   updateHotkeys: (payload: Payload) => ipcRenderer.invoke('nimbus:hotkeys:update', payload),
   setLaunchAtLogin: (enabled: boolean) => ipcRenderer.invoke('nimbus:loginItem:set', enabled),

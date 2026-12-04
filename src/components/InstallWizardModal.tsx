@@ -270,6 +270,7 @@ export const InstallWizardModal: React.FC<Props> = ({
 
   // Step 3 (Permissions / system check) state
   const [permPollKey, setPermPollKey] = useState(0);
+  const [openedScreenPrivacy, setOpenedScreenPrivacy] = useState(false);
   const [installingApp, setInstallingApp] = useState(false);
   const [loginItemEnabled, setLoginItemEnabled] = useState(Boolean(settings.launchAtLogin));
   const [togglingLogin, setTogglingLogin] = useState(false);
@@ -367,15 +368,20 @@ export const InstallWizardModal: React.FC<Props> = ({
   useEffect(() => {
     if (!open || !isMac || step !== 2) return;
     if (permissions?.accessibility && permissions?.screenRecording) return;
-    const id = window.setInterval(() => {
+    const refreshNow = () => {
       onRefreshPermissions().catch(() => {});
-    }, 3000);
-    const stop = window.setTimeout(() => {
-      window.clearInterval(id);
-    }, CONNECT_WAIT_MS);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshNow();
+    };
+    refreshNow();
+    const id = window.setInterval(refreshNow, 1500);
+    window.addEventListener('focus', refreshNow);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearInterval(id);
-      window.clearTimeout(stop);
+      window.removeEventListener('focus', refreshNow);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, isMac, step, permissions?.accessibility, permissions?.screenRecording, permPollKey]);
@@ -1011,42 +1017,63 @@ export const InstallWizardModal: React.FC<Props> = ({
                       </div>
 
                       {/* macOS Screen Recording */}
-                      <div className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                              permissions?.screenRecording
-                                ? 'bg-success-tint text-success-text'
-                                : 'bg-surface border border-hairline text-fg-muted'
-                            }`}
-                          >
-                            {permissions?.screenRecording ? (
-                              <Check className="h-4 w-4 stroke-[2.25]" />
-                            ) : (
-                              <Monitor className="h-4 w-4 stroke-[1.75]" />
-                            )}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="text-sm font-semibold text-fg">Screen Recording</div>
-                            <div className="text-xs text-fg-muted">
-                              {permissions?.screenRecording
-                                ? 'Granted'
-                                : 'Lets Nimbus see what is on your screen when requested.'}
+                      <div className="rounded-2xl border border-hairline bg-raised px-4 py-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                                permissions?.screenRecording
+                                  ? 'bg-success-tint text-success-text'
+                                  : 'bg-surface border border-hairline text-fg-muted'
+                              }`}
+                            >
+                              {permissions?.screenRecording ? (
+                                <Check className="h-4 w-4 stroke-[2.25]" />
+                              ) : (
+                                <Monitor className="h-4 w-4 stroke-[1.75]" />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold text-fg">Screen Recording</div>
+                              <div className="text-xs text-fg-muted">
+                                {permissions?.screenRecording
+                                  ? 'Granted'
+                                  : 'Lets Nimbus see what is on your screen when requested.'}
+                              </div>
                             </div>
                           </div>
+                          {permissions?.screenRecording ? (
+                            <span className="rounded-full bg-success-tint px-3 py-1 text-xs font-semibold text-success-text">
+                              Granted
+                            </span>
+                          ) : (
+                            <div className="flex shrink-0 items-center gap-2">
+                              {openedScreenPrivacy && window.nimbus?.relaunchApp && (
+                                <button
+                                  type="button"
+                                  onClick={() => void window.nimbus?.relaunchApp?.()}
+                                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent px-3.5 py-2 text-xs font-semibold text-on-accent hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                                >
+                                  Restart to apply
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenedScreenPrivacy(true);
+                                  void onOpenPrivacy('screen');
+                                }}
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                              >
+                                Grant
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        {permissions?.screenRecording ? (
-                          <span className="rounded-full bg-success-tint px-3 py-1 text-xs font-semibold text-success-text">
-                            Granted
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => void onOpenPrivacy('screen')}
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
-                          >
-                            Grant
-                          </button>
+                        {!permissions?.screenRecording && openedScreenPrivacy && (
+                          <p className="text-[11.5px] leading-snug text-fg-muted pl-12">
+                            Toggle <span className="font-semibold text-fg">Nimbus</span> ON in System Settings → Privacy &amp; Security → Screen Recording, then click <span className="font-semibold text-fg">Restart to apply</span> (macOS requires a quick reopen to activate Screen Recording).
+                          </p>
                         )}
                       </div>
 

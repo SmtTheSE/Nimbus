@@ -14,6 +14,7 @@ import {
   powerSaveBlocker,
   nativeTheme,
   dialog,
+  desktopCapturer,
 } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import os from 'node:os';
@@ -925,15 +926,37 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:permissions:status', () => getPermissionsStatus());
   // The local gateway's token, for Studio to show or copy (Shortcuts and curl read the 0600 token file instead)
   ipcMain.handle('nimbus:gateway:token', () => ({ token: gateway.getToken(), tokenFile: gateway.tokenFile }));
-  ipcMain.handle('nimbus:permissions:open', (_e: IpcMainInvokeEvent, pane: string) => {
+  ipcMain.handle('nimbus:permissions:open', async (_e: IpcMainInvokeEvent, pane: string) => {
     if (process.platform === 'darwin') {
+      // Trigger macOS TCC registration first so "Nimbus" immediately appears in the System Settings list!
+      if (pane === 'screen') {
+        try {
+          await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } });
+        } catch {
+          // Expected when Screen Recording is not yet granted; calling it registers Nimbus in TCC.
+        }
+      } else {
+        try {
+          systemPreferences.isTrustedAccessibilityClient(true);
+        } catch {
+          // ignore
+        }
+      }
       const url =
         pane === 'screen'
           ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
           : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
-      return shell.openExternal(url);
+      await shell.openExternal(url);
+      return true;
     }
     return false;
+  });
+
+  ipcMain.handle('nimbus:app:relaunch', () => {
+    isQuitting = true;
+    app.relaunch();
+    app.exit(0);
+    return true;
   });
 
   ipcMain.handle('nimbus:hotkeys:update', (_e: IpcMainInvokeEvent, { globalShortcut: gs, studioShortcut: ss }: { globalShortcut?: string; studioShortcut?: string }) => {

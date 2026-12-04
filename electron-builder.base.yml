@@ -35,6 +35,7 @@ mac:
     NSDesktopFolderUsageDescription: Nimbus reads and organizes files on your Desktop when you ask it to.
     NSDocumentsFolderUsageDescription: Nimbus reads and edits files in Documents when you ask it to.
     NSDownloadsFolderUsageDescription: Nimbus reads and organizes files in Downloads when you ask it to.
+    NSScreenCaptureUsageDescription: Nimbus captures your screen only when you ask it to look at something.
 dmg:
   title: Nimbus ${version}
 win:

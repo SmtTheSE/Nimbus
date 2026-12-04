@@ -5,10 +5,9 @@
  */
 import { installNativeApp } from '../backend/installer.ts';
 import { registerNimbusMcpInAntigravity } from '../backend/antigravity-pro.ts';
+import fs from 'node:fs';
 import path from 'node:path';
 import { projectRoot } from '../shared/paths.ts';
-
-const mcpPath = path.resolve(projectRoot(), 'mcp-server', 'os-control-mcp.mjs');
 
 async function main(): Promise<void> {
   console.log('Installing Nimbus native desktop app...');
@@ -16,6 +15,11 @@ async function main(): Promise<void> {
   console.log(`  ✓ ${appRes.message}`);
   console.log(`    App: ${appRes.appPath}`);
   console.log(`    CLI: ${appRes.cliPath}`);
+
+  const packagedMcp = path.join(appRes.appPath, 'Contents', 'Resources', 'app', 'mcp-server', 'os-control-mcp.mjs');
+  const mcpPath = fs.existsSync(packagedMcp)
+    ? packagedMcp
+    : path.resolve(projectRoot(), 'mcp-server', 'os-control-mcp.mjs');
 
   try {
     const mcpRes = await registerNimbusMcpInAntigravity(mcpPath);

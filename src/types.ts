@@ -618,6 +618,7 @@ export interface NimbusBridge {
   getPermissionsStatus: () => Promise<PermissionsStatus>;
   getGatewayToken: () => Promise<{ token: string; tokenFile: string }>;
   openPrivacyPane: (pane: 'accessibility' | 'screen') => Promise<boolean>;
+  relaunchApp?: () => Promise<boolean>;
   updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string }) => Promise<HotkeyStatus>;
   setLaunchAtLogin: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;
   toggleMascot: (visible?: boolean) => Promise<boolean>;
