@@ -197,6 +197,7 @@ export interface TurnOptions {
   turnTimeoutMs?: number;
   onText?: (text: string) => void;
   onToolCall?: (call: TranscriptToolCall) => void;
+  onToolResult?: (result: TranscriptToolResult) => void;
   /** The job checklist, each time it changes. This is the progress the user sees. */
   onChecklist?: (items: ChecklistItem[]) => void;
   /** Receives a function that stops the running turn. */
@@ -242,6 +243,7 @@ interface FollowOptions {
   timeoutMs: number;
   onText?: (text: string) => void;
   onToolCall?: (call: TranscriptToolCall) => void;
+  onToolResult?: (result: TranscriptToolResult) => void;
   onChecklist?: (items: ChecklistItem[]) => void;
   /** Checklist already shown earlier in this turn (a retry only sees the newer steps). */
   checklist?: ChecklistItem[];
@@ -635,6 +637,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     turnTimeoutMs,
     onText,
     onToolCall,
+    onToolResult,
     onChecklist,
     registerCancel,
     approvalDecision,
@@ -796,6 +799,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           timeoutMs,
           onText,
           onToolCall,
+          onToolResult,
           onChecklist,
           checklist: carriedChecklist,
           isCancelled: () => cancelled,
@@ -1099,10 +1103,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   }
 
   /** Follows a running turn in the transcript + run state until it settles, times out, or is cancelled. */
-  private async _follow({ conversationId, afterStep, timeoutMs, onText, onToolCall, onChecklist, checklist: carried = [], isCancelled }: FollowOptions): Promise<FollowResult> {
+  private async _follow({ conversationId, afterStep, timeoutMs, onText, onToolCall, onToolResult, onChecklist, checklist: carried = [], isCancelled }: FollowOptions): Promise<FollowResult> {
     const { pollMs, settleTicks, startGraceMs, backgroundIdleTicks } = this.timings;
     const started = Date.now();
     const seenTools = new Set<string>();
+    const seenResults = new Set<string>();
     let lastText = '';
     let lastChecklistKey: string | null = null;
     let sawRunning = false;
@@ -1132,6 +1137,13 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         if (seenTools.has(tc.id)) continue;
         seenTools.add(tc.id);
         if (tc.name !== 'ask_question') onToolCall?.(tc);
+      }
+      for (const tr of t.toolResults) {
+        if (tr.status === 'running') continue;
+        const rKey = `${tr.step}:${tr.status}`;
+        if (seenResults.has(rKey)) continue;
+        seenResults.add(rKey);
+        onToolResult?.(tr);
       }
       const checklist = foldChecklist(t.plannerTexts, carried);
       const key = checklistKey(checklist);

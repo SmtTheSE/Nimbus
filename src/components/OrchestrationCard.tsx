@@ -3,6 +3,7 @@ import { Check, ChevronDown, ChevronRight, ShieldCheck, Square } from 'lucide-re
 import type { ChecklistItem, ChecklistStatus, MascotMood, OrchestrationTrace, TraceStep } from '../types';
 import type { MascotLook } from '../mascot/looks';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { describeToolStep, isBareCloudAck } from '../../shared/humanize-tool';
 
 const STATUS_LABEL: Record<ChecklistStatus, string> = {
   pending: 'Waiting',
@@ -11,70 +12,9 @@ const STATUS_LABEL: Record<ChecklistStatus, string> = {
   cancelled: 'Dropped',
 };
 
-/** Converts raw tool names into warm, human phrases. */
-export function humanizeToolAction(toolName: string, running = false): string {
-  const raw = (toolName || '').trim();
-  const lower = raw.toLowerCase();
-
-  const known: Record<string, [string, string]> = {
-    os_screenshot: ['Taking a look at your screen', 'Checked your screen'],
-    os_system_info: ['Checking system status', 'Checked system status'],
-    os_list_apps: ['Checking open apps', 'Checked open apps'],
-    os_open_app: ['Opening app', 'Opened app'],
-    os_quit_app: ['Closing app', 'Closed app'],
-    os_list_windows: ['Checking open windows', 'Checked open windows'],
-    os_window_manage: ['Arranging window', 'Arranged window'],
-    os_clipboard_read: ['Reading clipboard', 'Read clipboard'],
-    os_clipboard_write: ['Updating clipboard', 'Updated clipboard'],
-    os_notify: ['Sending notification', 'Sent notification'],
-    os_speak: ['Speaking response', 'Spoke response'],
-    os_volume_set: ['Adjusting volume', 'Adjusted volume'],
-    os_dark_mode: ['Switching appearance', 'Switched appearance'],
-    os_open_url: ['Opening link', 'Opened link'],
-    os_browser_active_tab: ['Checking active browser tab', 'Checked browser tab'],
-    os_search_files: ['Searching your files', 'Searched files'],
-    os_fs_list: ['Browsing folder', 'Browsed folder'],
-    os_fs_read: ['Reading file', 'Read file'],
-    os_fs_write: ['Writing file', 'Wrote file'],
-    os_fs_search: ['Searching inside files', 'Searched files'],
-    os_reveal_file: ['Revealing in Finder', 'Revealed file'],
-    os_run_automation_script: ['Running automation', 'Ran automation'],
-    os_ui_type: ['Typing into app', 'Typed into app'],
-    os_shell_exec: ['Running command', 'Ran command'],
-    run_command: ['Running command', 'Ran command'],
-    search_web: ['Searching the web', 'Searched the web'],
-    read_file: ['Reading file', 'Read file'],
-    write_file: ['Writing file', 'Wrote file'],
-    edit_file: ['Editing file', 'Edited file'],
-    invoke_subagent: ['Working on a subtask', 'Completed subtask'],
-  };
-
-  if (known[lower]) {
-    return running ? known[lower][0] : known[lower][1];
-  }
-  if (lower.includes('gdoc') || lower.includes('google_doc')) {
-    return running ? 'Working in Google Docs' : 'Updated Google Docs';
-  }
-  if (lower.includes('gsheet') || lower.includes('spreadsheet')) {
-    return running ? 'Working in Google Sheets' : 'Updated Google Sheets';
-  }
-  if (lower.includes('gmail') || lower.includes('email')) {
-    return running ? 'Checking Gmail' : 'Checked Gmail';
-  }
-  if (lower.includes('gcal') || lower.includes('calendar')) {
-    return running ? 'Checking Google Calendar' : 'Checked Calendar';
-  }
-  if (lower.includes('gdrive') || lower.includes('drive')) {
-    return running ? 'Checking Google Drive' : 'Checked Google Drive';
-  }
-
-  const pretty = raw
-    .replace(/^os_/, '')
-    .replace(/[_-]+/g, ' ')
-    .trim();
-  if (!pretty) return running ? 'Working on it' : 'Action completed';
-  const titled = pretty.charAt(0).toUpperCase() + pretty.slice(1);
-  return running ? `${titled}…` : titled;
+/** Converts raw tool names (+ optional args) into warm, human phrases. */
+export function humanizeToolAction(toolName: string, running = false, args?: Record<string, unknown>): string {
+  return describeToolStep(toolName, args, running);
 }
 
 function formatDuration(ms?: number): string {
@@ -300,20 +240,19 @@ export const LiveThinkingStatus: React.FC<{
   const checklistItems = trace?.checklist || [];
   const doneChecklist = checklistItems.filter((i) => i.status === 'completed').length;
   const doneSteps = (trace?.steps || []).filter((s) => s.status === 'done').length;
-  const cleanStatus =
-    statusText && !/^ready/i.test(statusText) && statusText !== 'Thinking…' && statusText !== 'Thinking'
-      ? statusText
-      : '';
+  const cleanStatus = statusText && !isBareCloudAck(statusText) ? statusText : '';
 
-  // GrokBot / Lauren Tan style: acknowledge immediately with action-oriented phrasing (never vague filler)
+  // GrokBot / Lauren Tan style: acknowledge immediately with action-oriented phrasing (never bare "Yippee")
   let label = 'Looking into it';
   if (activeChecklist) {
     label = activeChecklist.content;
   } else if (runningStep) {
-    label = humanizeToolAction(runningStep.toolName, true);
+    label = runningStep.label || humanizeToolAction(runningStep.toolName, true, runningStep.args);
   } else if (cleanStatus) {
     label = cleanStatus;
-  } else if (elapsedSec >= 8) {
+  } else if (elapsedSec >= 25) {
+    label = 'Still working on this…';
+  } else if (elapsedSec >= 10) {
     label = 'Working through the details';
   } else if (elapsedSec >= 3) {
     label = 'Planning the steps';
@@ -471,7 +410,9 @@ const StepRow: React.FC<{ step: TraceStep; defaultOpen?: boolean }> = ({ step, d
               <span className={`h-1.5 w-1.5 rounded-full ${isRunning ? 'bg-accent animate-pulse' : 'bg-danger'}`} />
             )}
           </span>
-          <span className="font-medium text-fg truncate">{humanizeToolAction(step.toolName, isRunning)}</span>
+          <span className="font-medium text-fg truncate">
+            {step.label || humanizeToolAction(step.toolName, isRunning, step.args)}
+          </span>
         </div>
         <span className="inline-flex items-center gap-1 text-xs tabular-nums text-fg-muted shrink-0">
           <span>{isRunning ? 'Working…' : dur || (isDone ? 'Done' : 'Issue')}</span>
@@ -564,7 +505,7 @@ export const OrchestrationCard: React.FC<{
             >
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent animate-pulse" />
               <span className="truncate">
-                {activeStep ? humanizeToolAction(activeStep.toolName, true) : 'Doing steps'}
+                {activeStep ? activeStep.label || humanizeToolAction(activeStep.toolName, true, activeStep.args) : 'Doing steps'}
               </span>
               <span className="text-fg-faint tabular-nums shrink-0">
                 · {doneCount}/{trace.steps.length}

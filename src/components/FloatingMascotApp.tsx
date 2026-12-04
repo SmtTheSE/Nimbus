@@ -18,6 +18,7 @@ import { botStatus } from '../lib/botStatus';
 import { useRunningThreads } from '../lib/useRunningThreads';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { LiveThinkingStatus, OrchestrationCard, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
+import { isBareCloudAck } from '../../shared/humanize-tool';
 import { useFollowSavedTheme } from '../theme';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 
@@ -323,7 +324,13 @@ export const FloatingMascotApp: React.FC = () => {
         if (ev.type === 'run_start' || ev.type === 'step_start' || ev.type === 'step_complete' || ev.type === 'checklist') {
           setBusy(true);
           if (ev.type === 'run_start') setRunStartedAt(Date.now());
-          if (ev.trace) setLiveTrace({ ...ev.trace });
+          if (ev.trace) {
+            setLiveTrace({
+              ...ev.trace,
+              steps: [...(ev.trace.steps || [])],
+              checklist: ev.trace.checklist?.map((item: { id: string; content: string; status: 'pending' | 'in_progress' | 'completed' | 'cancelled' }) => ({ ...item })),
+            });
+          }
         } else if (ev.type === 'stream' && ev.text) {
           setBusy(true);
           setReplyText(ev.text.slice(-260));
@@ -614,8 +621,8 @@ export const FloatingMascotApp: React.FC = () => {
   const currentStepLabel = activeChecklistItem
     ? activeChecklistItem.content
     : runningStep
-      ? humanizeToolAction(runningStep.toolName, true)
-      : mascotState.statusText && !/^ready/i.test(mascotState.statusText)
+      ? runningStep.label || humanizeToolAction(runningStep.toolName, true, runningStep.args)
+      : mascotState.statusText && !isBareCloudAck(mascotState.statusText)
         ? mascotState.statusText
         : '';
   const determinateRatio =

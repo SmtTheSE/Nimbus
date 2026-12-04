@@ -82,6 +82,7 @@ export interface TraceStep {
   agentColor: string;
   serverId: string;
   toolName: string;
+  label?: string;
   risk: 'safe' | 'guarded';
   args: Record<string, unknown>;
   status: 'running' | 'done' | 'error' | 'denied';

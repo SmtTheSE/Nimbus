@@ -26,6 +26,7 @@ import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs } from './handoffs.ts';
 import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
 import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
+import { describeToolStep } from '../shared/humanize-tool.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
 
 /** Messages the user typed; only these can @mention another bot. */
@@ -67,6 +68,8 @@ export interface TraceStep {
   agentColor: string;
   serverId: string;
   toolName: string;
+  /** Human-readable action description (e.g. "Drafting email in Gmail", "Reading brief.md"). */
+  label?: string;
   risk: ToolRisk;
   args: Record<string, unknown>;
   status: StepStatus;
@@ -396,7 +399,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this.emit('orchestrator:event', { type: 'run_start', threadId: thread.id, trace, userMsg });
     this.setMascotState({
       mood: 'thinking',
-      statusText: ack,
+      statusText: 'Looking into it',
       activeAgent: AGENT_ROSTER[0],
       activeTool: null,
     });
@@ -437,7 +440,7 @@ export class NimbusOrchestrator extends EventEmitter {
         // Runs 100% INSIDE Nimbus with live streaming text, live MCP tool trace, and per-thread --resume!
         this.setMascotState({
           mood: 'orchestrating',
-          statusText: ack,
+          statusText: 'Looking into it',
           activeAgent: AGENT_ROSTER[0],
         });
 
@@ -469,13 +472,14 @@ export class NimbusOrchestrator extends EventEmitter {
             emitStream(txt);
             this.setMascotState({
               mood: 'speaking',
-              statusText: ack,
+              statusText: 'Writing reply…',
               lastReplyPreview: txt.slice(-140),
             });
           },
           onToolStart: (tool: CliToolStart) => {
             const agent = assignAgentForTool('nimbus-os-control', tool.name);
             if (!trace.agentsUsed.includes(agent.id)) trace.agentsUsed.push(agent.id);
+            const label = describeToolStep(tool.name, tool.args || {}, true);
             const step: TraceStep = {
               id: tool.id || `step_${crypto.randomBytes(3).toString('hex')}`,
               agentId: agent.id,
@@ -484,6 +488,7 @@ export class NimbusOrchestrator extends EventEmitter {
               agentColor: agent.color,
               serverId: settings.provider,
               toolName: tool.name,
+              label,
               risk: classifyToolRisk(tool.name),
               args: tool.args || {},
               status: 'running',
@@ -496,7 +501,7 @@ export class NimbusOrchestrator extends EventEmitter {
             this.emit('orchestrator:event', { type: 'step_start', threadId: thread.id, trace, step });
             this.setMascotState({
               mood: 'orchestrating',
-              statusText: ack,
+              statusText: label,
               activeAgent: agent,
               activeTool: tool.name,
             });
@@ -507,6 +512,7 @@ export class NimbusOrchestrator extends EventEmitter {
               trace.steps.slice().reverse().find((s) => s.status === 'running');
             if (step) {
               step.status = res.status || 'done';
+              step.label = describeToolStep(step.toolName, step.args, false);
               step.durationMs = step._startedAt ? Date.now() - step._startedAt : 0;
               step.outputPreview = String(res.output || '').slice(0, 2000);
               delete step._startedAt;
@@ -527,7 +533,7 @@ export class NimbusOrchestrator extends EventEmitter {
       } else if (settings.provider === 'antigravity-pro') {
         this.setMascotState({
           mood: 'orchestrating',
-          statusText: ack,
+          statusText: 'Looking into it',
           activeAgent: AGENT_ROSTER[0],
         });
         const allCustomizations = await discoverAntigravityCustomizations();
@@ -558,11 +564,60 @@ export class NimbusOrchestrator extends EventEmitter {
             emitStream(txt);
             this.setMascotState({
               mood: 'speaking',
-              statusText: ack,
+              statusText: 'Writing reply…',
               lastReplyPreview: txt.slice(-140),
             });
           },
-          // The user sees the checklist, not each tool call.
+          onToolCall: (tc) => {
+            // Mark any prior running step done as soon as Antigravity advances to the next action
+            for (const prev of trace.steps) {
+              if (prev.status === 'running') {
+                prev.status = 'done';
+                prev.label = describeToolStep(prev.toolName, prev.args, false);
+                prev.durationMs = prev._startedAt ? Date.now() - prev._startedAt : prev.durationMs;
+                delete prev._startedAt;
+                this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step: prev });
+              }
+            }
+            const agent = assignAgentForTool('antigravity-pro', tc.name);
+            if (!trace.agentsUsed.includes(agent.id)) trace.agentsUsed.push(agent.id);
+            const label = describeToolStep(tc.name, tc.args || {}, true);
+            const step: TraceStep = {
+              id: tc.id || `ag_${crypto.randomBytes(3).toString('hex')}`,
+              agentId: agent.id,
+              agentName: agent.name,
+              agentEmoji: '',
+              agentColor: agent.color,
+              serverId: 'antigravity-pro',
+              toolName: tc.name,
+              label,
+              risk: classifyToolRisk(tc.name),
+              args: tc.args || {},
+              status: 'running',
+              durationMs: 0,
+              outputPreview: '',
+              _startedAt: Date.now(),
+            };
+            trace.steps.push(step);
+            this.emit('orchestrator:event', { type: 'step_start', threadId: thread.id, trace, step });
+            const activeChecklistLine = trace.checklist?.length ? milestoneLine(trace.checklist) : '';
+            this.setMascotState({
+              mood: 'orchestrating',
+              statusText: activeChecklistLine || label,
+              activeAgent: agent,
+              activeTool: tc.name,
+            });
+          },
+          onToolResult: (tr) => {
+            const running = trace.steps.find((s) => s.status === 'running');
+            if (!running) return;
+            running.status = tr.status === 'error' ? 'error' : 'done';
+            running.label = describeToolStep(running.toolName, running.args, false);
+            running.durationMs = running._startedAt ? Date.now() - running._startedAt : 0;
+            running.outputPreview = String(tr.error || tr.output || '').slice(0, 1200);
+            delete running._startedAt;
+            this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step: running });
+          },
           onChecklist: (items) => {
             trace.checklist = items;
             this.emit('orchestrator:event', { type: 'checklist', threadId: thread.id, trace });
@@ -576,6 +631,14 @@ export class NimbusOrchestrator extends EventEmitter {
           },
         });
         this._cancelActive = null;
+        for (const s of trace.steps) {
+          if (s.status === 'running') {
+            s.status = 'done';
+            s.label = describeToolStep(s.toolName, s.args, false);
+            s.durationMs = s._startedAt ? Date.now() - s._startedAt : s.durationMs;
+            delete s._startedAt;
+          }
+        }
         if (agyRes.checklist.length) trace.checklist = agyRes.checklist;
         finalReply = agyRes.silent ? 'Checked: nothing needs your attention.' : agyRes.text;
         trace.antigravity = {
