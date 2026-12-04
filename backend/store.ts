@@ -37,6 +37,8 @@ export interface Settings {
   silentAntigravity?: boolean;
   /** Show OS desktop notification banners when background work lands (default false — stay quiet inside Nimbus). */
   desktopNotifications?: boolean;
+  /** Remember which macOS permissions were granted before so we can detect stale post-update TCC entries. */
+  grantedPermissions?: { accessibility?: boolean; screenRecording?: boolean };
   /** Scheduled routines pause after this many days without user activity (default 7, 0 = never). */
   routinePauseAfterDays?: number;
   antigravityBotModel?: string;

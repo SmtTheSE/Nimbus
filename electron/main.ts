@@ -42,7 +42,11 @@ import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { backgroundRunnerStatus, setBackgroundRunner, windowsVbsPath } from '../backend/background-runner.ts';
+
+const execFileAsync = promisify(execFile);
 import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/approval-hook-install.ts';
 import type { MemoryTarget } from '../backend/antigravity-bot/bot.ts';
 import { getDataDir } from '../backend/store.ts';
@@ -69,6 +73,7 @@ export interface PermissionsStatus {
   accessibility: boolean;
   screenRecording: boolean;
   screenRecordingStatus: string;
+  previouslyGranted?: { accessibility: boolean; screenRecording: boolean };
 }
 
 /** Fired by the orchestrator when background work lands and the user should hear about it. */
@@ -209,11 +214,25 @@ function getPermissionsStatus(): PermissionsStatus {
     } catch {
       screenRecording = 'unknown';
     }
+    const screenGranted = screenRecording === 'granted';
+    const prev = store.getState().settings.grantedPermissions || {};
+    if ((accessibility && !prev.accessibility) || (screenGranted && !prev.screenRecording)) {
+      store.updateSettings({
+        grantedPermissions: {
+          accessibility: Boolean(prev.accessibility || accessibility),
+          screenRecording: Boolean(prev.screenRecording || screenGranted),
+        },
+      });
+    }
     return {
       platform: 'darwin',
       accessibility,
-      screenRecording: screenRecording === 'granted',
+      screenRecording: screenGranted,
       screenRecordingStatus: screenRecording,
+      previouslyGranted: {
+        accessibility: Boolean(prev.accessibility),
+        screenRecording: Boolean(prev.screenRecording),
+      },
     };
   }
   return {
@@ -221,6 +240,7 @@ function getPermissionsStatus(): PermissionsStatus {
     accessibility: true,
     screenRecording: true,
     screenRecordingStatus: 'granted',
+    previouslyGranted: { accessibility: true, screenRecording: true },
   };
 }
 
@@ -935,30 +955,43 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:permissions:status', () => getPermissionsStatus());
   // The local gateway's token, for Studio to show or copy (Shortcuts and curl read the 0600 token file instead)
   ipcMain.handle('nimbus:gateway:token', () => ({ token: gateway.getToken(), tokenFile: gateway.tokenFile }));
-  ipcMain.handle('nimbus:permissions:open', async (_e: IpcMainInvokeEvent, pane: string) => {
-    if (process.platform === 'darwin') {
-      // Trigger macOS TCC registration first so "Nimbus" immediately appears in the System Settings list!
-      if (pane === 'screen') {
-        try {
-          await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } });
-        } catch {
-          // Expected when Screen Recording is not yet granted; calling it registers Nimbus in TCC.
-        }
-      } else {
-        try {
-          systemPreferences.isTrustedAccessibilityClient(true);
-        } catch {
-          // ignore
-        }
+  const openPrivacyWithTccRegistration = async (pane: string): Promise<boolean> => {
+    if (process.platform !== 'darwin') return false;
+    // Trigger macOS TCC registration first so "Nimbus" immediately appears in the System Settings list!
+    if (pane === 'screen') {
+      try {
+        await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } });
+      } catch {
+        // Expected when Screen Recording is not yet granted; calling it registers Nimbus in TCC.
       }
-      const url =
-        pane === 'screen'
-          ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
-          : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
-      await shell.openExternal(url);
-      return true;
+    } else {
+      try {
+        systemPreferences.isTrustedAccessibilityClient(true);
+      } catch {
+        // ignore
+      }
     }
-    return false;
+    const url =
+      pane === 'screen'
+        ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
+        : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
+    await shell.openExternal(url);
+    return true;
+  };
+
+  ipcMain.handle('nimbus:permissions:open', (_e: IpcMainInvokeEvent, pane: string) =>
+    openPrivacyWithTccRegistration(pane)
+  );
+
+  // Sanctioned recovery when macOS keeps a stale signature entry after an app update:
+  // resets ONLY Nimbus's own bundle ID entry via Apple's `tccutil` CLI, then re-triggers the native prompt.
+  ipcMain.handle('nimbus:permissions:reset', async (_e: IpcMainInvokeEvent, pane: string) => {
+    if (process.platform !== 'darwin') return false;
+    const service = pane === 'screen' ? 'ScreenCapture' : 'Accessibility';
+    for (const bundleId of ['io.github.smtthese.nimbus', 'com.nimbus.orchestrator']) {
+      await execFileAsync('tccutil', ['reset', service, bundleId], { timeout: 5000 }).catch(() => {});
+    }
+    return openPrivacyWithTccRegistration(pane);
   });
 
   ipcMain.handle('nimbus:app:relaunch', () => {

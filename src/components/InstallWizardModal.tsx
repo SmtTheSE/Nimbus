@@ -270,7 +270,9 @@ export const InstallWizardModal: React.FC<Props> = ({
 
   // Step 3 (Permissions / system check) state
   const [permPollKey, setPermPollKey] = useState(0);
+  const [openedAccessibilityPrivacy, setOpenedAccessibilityPrivacy] = useState(false);
   const [openedScreenPrivacy, setOpenedScreenPrivacy] = useState(false);
+  const [resettingPane, setResettingPane] = useState<'accessibility' | 'screen' | null>(null);
   const [installingApp, setInstallingApp] = useState(false);
   const [loginItemEnabled, setLoginItemEnabled] = useState(Boolean(settings.launchAtLogin));
   const [togglingLogin, setTogglingLogin] = useState(false);
@@ -977,42 +979,75 @@ export const InstallWizardModal: React.FC<Props> = ({
                   {isMac ? (
                     <>
                       {/* macOS Accessibility */}
-                      <div className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-raised px-4 py-3.5">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-                              permissions?.accessibility
-                                ? 'bg-success-tint text-success-text'
-                                : 'bg-surface border border-hairline text-fg-muted'
-                            }`}
-                          >
-                            {permissions?.accessibility ? (
-                              <Check className="h-4 w-4 stroke-[2.25]" />
-                            ) : (
-                              <ShieldCheck className="h-4 w-4 stroke-[1.75]" />
-                            )}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="text-sm font-semibold text-fg">Accessibility</div>
-                            <div className="text-xs text-fg-muted">
-                              {permissions?.accessibility
-                                ? 'Granted'
-                                : 'Lets Nimbus interact with windows when you ask.'}
+                      <div className="rounded-2xl border border-hairline bg-raised px-4 py-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                                permissions?.accessibility
+                                  ? 'bg-success-tint text-success-text'
+                                  : 'bg-surface border border-hairline text-fg-muted'
+                              }`}
+                            >
+                              {permissions?.accessibility ? (
+                                <Check className="h-4 w-4 stroke-[2.25]" />
+                              ) : (
+                                <ShieldCheck className="h-4 w-4 stroke-[1.75]" />
+                              )}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-sm font-semibold text-fg">Accessibility</div>
+                              <div className="text-xs text-fg-muted">
+                                {permissions?.accessibility
+                                  ? 'Granted'
+                                  : permissions?.previouslyGranted?.accessibility
+                                    ? 'Previously allowed — macOS needs a quick refresh after the update.'
+                                    : 'Lets Nimbus interact with windows when you ask.'}
+                              </div>
                             </div>
                           </div>
+                          {permissions?.accessibility ? (
+                            <span className="rounded-full bg-success-tint px-3 py-1 text-xs font-semibold text-success-text">
+                              Granted
+                            </span>
+                          ) : (
+                            <div className="flex shrink-0 items-center gap-2">
+                              {(permissions?.previouslyGranted?.accessibility || openedAccessibilityPrivacy) &&
+                                window.nimbus?.resetPrivacyPermission && (
+                                  <button
+                                    type="button"
+                                    disabled={resettingPane === 'accessibility'}
+                                    onClick={async () => {
+                                      setResettingPane('accessibility');
+                                      setOpenedAccessibilityPrivacy(true);
+                                      try {
+                                        await window.nimbus?.resetPrivacyPermission?.('accessibility');
+                                      } finally {
+                                        setResettingPane(null);
+                                      }
+                                    }}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-hairline bg-surface px-3 py-2 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer disabled:opacity-60"
+                                  >
+                                    {resettingPane === 'accessibility' ? 'Resetting…' : 'Reset stale entry'}
+                                  </button>
+                                )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenedAccessibilityPrivacy(true);
+                                  void onOpenPrivacy('accessibility');
+                                }}
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+                              >
+                                Grant
+                              </button>
+                            </div>
+                          )}
                         </div>
-                        {permissions?.accessibility ? (
-                          <span className="rounded-full bg-success-tint px-3 py-1 text-xs font-semibold text-success-text">
-                            Granted
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => void onOpenPrivacy('accessibility')}
-                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
-                          >
-                            Grant
-                          </button>
+                        {!permissions?.accessibility && (permissions?.previouslyGranted?.accessibility || openedAccessibilityPrivacy) && (
+                          <p className="text-[11.5px] leading-snug text-fg-muted pl-12">
+                            If <span className="font-semibold text-fg">Nimbus</span> already looks toggled ON in System Settings after an update, click <span className="font-semibold text-fg">Reset stale entry</span> to clear the old signature and re-enable it cleanly.
+                          </p>
                         )}
                       </div>
 
@@ -1038,7 +1073,9 @@ export const InstallWizardModal: React.FC<Props> = ({
                               <div className="text-xs text-fg-muted">
                                 {permissions?.screenRecording
                                   ? 'Granted'
-                                  : 'Lets Nimbus see what is on your screen when requested.'}
+                                  : permissions?.previouslyGranted?.screenRecording
+                                    ? 'Previously allowed — macOS needs a quick refresh after the update.'
+                                    : 'Lets Nimbus see what is on your screen when requested.'}
                               </div>
                             </div>
                           </div>
@@ -1048,6 +1085,25 @@ export const InstallWizardModal: React.FC<Props> = ({
                             </span>
                           ) : (
                             <div className="flex shrink-0 items-center gap-2">
+                              {(permissions?.previouslyGranted?.screenRecording || openedScreenPrivacy) &&
+                                window.nimbus?.resetPrivacyPermission && (
+                                  <button
+                                    type="button"
+                                    disabled={resettingPane === 'screen'}
+                                    onClick={async () => {
+                                      setResettingPane('screen');
+                                      setOpenedScreenPrivacy(true);
+                                      try {
+                                        await window.nimbus?.resetPrivacyPermission?.('screen');
+                                      } finally {
+                                        setResettingPane(null);
+                                      }
+                                    }}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-full border border-hairline bg-surface px-3 py-2 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer disabled:opacity-60"
+                                  >
+                                    {resettingPane === 'screen' ? 'Resetting…' : 'Reset stale entry'}
+                                  </button>
+                                )}
                               {openedScreenPrivacy && window.nimbus?.relaunchApp && (
                                 <button
                                   type="button"
@@ -1070,9 +1126,9 @@ export const InstallWizardModal: React.FC<Props> = ({
                             </div>
                           )}
                         </div>
-                        {!permissions?.screenRecording && openedScreenPrivacy && (
+                        {!permissions?.screenRecording && (permissions?.previouslyGranted?.screenRecording || openedScreenPrivacy) && (
                           <p className="text-[11.5px] leading-snug text-fg-muted pl-12">
-                            Toggle <span className="font-semibold text-fg">Nimbus</span> ON in System Settings → Privacy &amp; Security → Screen Recording, then click <span className="font-semibold text-fg">Restart to apply</span> (macOS requires a quick reopen to activate Screen Recording).
+                            Toggle <span className="font-semibold text-fg">Nimbus</span> ON in System Settings → Screen Recording (use <span className="font-semibold text-fg">Reset stale entry</span> if it already looks ON from an older build), then click <span className="font-semibold text-fg">Restart to apply</span>.
                           </p>
                         )}
                       </div>

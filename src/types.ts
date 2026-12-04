@@ -442,6 +442,8 @@ export interface PermissionsStatus {
   accessibility: boolean;
   screenRecording: boolean;
   screenRecordingStatus: string;
+  /** True when the user had previously granted this permission (helps spot stale macOS entries after an update). */
+  previouslyGranted?: { accessibility: boolean; screenRecording: boolean };
 }
 
 export interface HotkeyStatus {
@@ -619,6 +621,7 @@ export interface NimbusBridge {
   getPermissionsStatus: () => Promise<PermissionsStatus>;
   getGatewayToken: () => Promise<{ token: string; tokenFile: string }>;
   openPrivacyPane: (pane: 'accessibility' | 'screen') => Promise<boolean>;
+  resetPrivacyPermission?: (pane: 'accessibility' | 'screen') => Promise<boolean>;
   relaunchApp?: () => Promise<boolean>;
   updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string }) => Promise<HotkeyStatus>;
   setLaunchAtLogin: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;

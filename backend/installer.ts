@@ -109,6 +109,34 @@ export async function getInstallStatus(): Promise<InstallStatus> {
  * Installs Nimbus as a native Spotlight/Launchpad macOS app (`~/Applications/Nimbus.app`)
  * or Windows Start Menu + Desktop shortcut (`Nimbus.lnk`), plus a `nimbus` CLI command.
  */
+/**
+ * Look for a real stable macOS signing identity (Developer ID Application or Apple Development) in the
+ * login keychain so macOS TCC ties Accessibility & Screen Recording to a stable Designated Requirement
+ * instead of an ad-hoc CDHash that breaks after every app rebuild/update.
+ */
+async function findStableMacSignIdentity(): Promise<{ hash: string; label: string } | null> {
+  if (process.env.NIMBUS_SIGN_IDENTITY?.trim()) {
+    const v = process.env.NIMBUS_SIGN_IDENTITY.trim();
+    return { hash: v, label: v };
+  }
+  try {
+    const { stdout } = await execFileAsync('security', ['find-identity', '-v', '-p', 'codesigning'], { timeout: 5000 });
+    const entries: Array<{ hash: string; label: string; rank: number }> = [];
+    for (const line of stdout.split(/\r?\n/)) {
+      const m = line.match(/^\s*\d+\)\s+([0-9A-F]{40})\s+"([^"]+)"/);
+      if (!m) continue;
+      const [, hash, label] = m;
+      if (/Developer ID Application/i.test(label)) entries.push({ hash, label, rank: 0 });
+      else if (/Apple Development/i.test(label) && !/Created via API/i.test(label)) entries.push({ hash, label, rank: 1 });
+      else if (/Apple Development/i.test(label)) entries.push({ hash, label, rank: 2 });
+    }
+    entries.sort((a, b) => a.rank - b.rank);
+    return entries[0] ? { hash: entries[0].hash, label: entries[0].label } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function installNativeApp(): Promise<InstallResult> {
   const targets = getInstallTargets();
   const version = await appVersion();
@@ -130,17 +158,25 @@ export async function installNativeApp(): Promise<InstallResult> {
     ];
     const ebBin = path.join(APP_ROOT, 'node_modules', '.bin', 'electron-builder');
 
-    // Build a real, signed (ad-hoc) macOS .app bundle so macOS /Applications, Login Items,
-    // Accessibility, and Screen Recording (TCC) recognize Nimbus as an official native app
-    // instead of dev Electron.app.
+    // Build a real, signed macOS .app bundle so macOS /Applications, Login Items, Accessibility,
+    // and Screen Recording (TCC) recognize Nimbus as an official native app instead of dev Electron.app.
+    // Prefer a stable keychain certificate (Developer ID / Apple Development) over ad-hoc '-' so
+    // macOS TCC permissions survive future app updates without needing to be re-granted!
     let builtBundle: string | null = null;
+    let signedWithLabel: string | null = null;
     if (await exists(ebBin)) {
       try {
-        await execFileAsync(ebBin, ['--mac', 'dir', archFlag, '--publish', 'never'], {
+        const stableId = await findStableMacSignIdentity();
+        const ebArgs = ['--mac', 'dir', archFlag, '--publish', 'never'];
+        if (stableId) {
+          ebArgs.push(`-c.mac.identity=${stableId.hash}`);
+        }
+        await execFileAsync(ebBin, ebArgs, {
           cwd: APP_ROOT,
-          timeout: 180_000,
+          timeout: 300_000,
           maxBuffer: 16 * 1024 * 1024,
         });
+        if (stableId) signedWithLabel = stableId.label;
         for (const cand of unpackedCandidates) {
           if (await exists(path.join(cand, 'Contents', 'MacOS', 'Nimbus'))) {
             builtBundle = cand;
@@ -148,7 +184,22 @@ export async function installNativeApp(): Promise<InstallResult> {
           }
         }
       } catch (err) {
-        console.warn('[installer] electron-builder dir failed, falling back:', (err as Error).message);
+        console.warn('[installer] electron-builder dir with stable identity failed, retrying ad-hoc:', (err as Error).message);
+        try {
+          await execFileAsync(ebBin, ['--mac', 'dir', archFlag, '--publish', 'never'], {
+            cwd: APP_ROOT,
+            timeout: 180_000,
+            maxBuffer: 16 * 1024 * 1024,
+          });
+          for (const cand of unpackedCandidates) {
+            if (await exists(path.join(cand, 'Contents', 'MacOS', 'Nimbus'))) {
+              builtBundle = cand;
+              break;
+            }
+          }
+        } catch (err2) {
+          console.warn('[installer] electron-builder dir failed, falling back:', (err2 as Error).message);
+        }
       }
     }
 
@@ -178,7 +229,9 @@ open -a "${appBundle}" --args "$@"
       return {
         ok: true,
         ...(await getInstallStatus()),
-        message: `Installed official Nimbus.app in ${path.dirname(appBundle)}. Spotlight, Launchpad, and System Settings recognize it as Nimbus.`,
+        message: signedWithLabel
+          ? `Installed signed Nimbus.app in ${path.dirname(appBundle)} (${signedWithLabel}) — macOS permissions persist across updates.`
+          : `Installed official Nimbus.app in ${path.dirname(appBundle)}. Spotlight, Launchpad, and System Settings recognize it as Nimbus.`,
       };
     }
 
