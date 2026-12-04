@@ -17,6 +17,22 @@ import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from '.
 import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
 import { McpCredentialVault, NimbusOAuthProvider, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
 import type { SignInResult } from './mcp-auth.ts';
+import { isMissingProgramError, missingProgramMessage, resolveLaunch } from './command-path.ts';
+
+/** Nimbus's own Node: the app binary run as Node under Electron, or this Node otherwise. Always present. */
+function bundledNode(): { command: string; env: Record<string, string> } {
+  return process.versions.electron ? { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } } : { command: process.execPath, env: {} };
+}
+
+/** Child env with one PATH key (Windows spells it Path; two keys would hide ours). */
+function launchEnv(parts: Array<Record<string, string | undefined>>): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const part of parts) for (const [k, v] of Object.entries(part)) if (typeof v === 'string') env[k] = v;
+  const pathValue = parts.map((p) => p.PATH).filter(Boolean).pop();
+  for (const key of Object.keys(env)) if (key.toUpperCase() === 'PATH') delete env[key];
+  if (pathValue) env.PATH = pathValue;
+  return env;
+}
 
 export type ToolRisk = 'safe' | 'guarded';
 type ToolAnnotations = Tool['annotations'];
@@ -230,13 +246,21 @@ export class McpHub extends EventEmitter {
           a === '__BUILTIN_OS_MCP__' ? BUILTIN_OS_MCP_PATH : a
         );
         // The built-in server always runs on Nimbus's own runtime, whatever command an older state file saved.
+        // Other servers: find the program on the terminal's PATH, since an app opened from the Dock or
+        // Start menu does not get it; a missing `node` runs on Nimbus's own.
         const runtime = nodeRuntime();
-        const cmd = serverConfig.builtin ? runtime.command : serverConfig.command || 'node';
+        const found = resolveLaunch(serverConfig.builtin ? runtime.command : serverConfig.command || 'node', serverConfig.name || serverConfig.id, { bundledNode: bundledNode() });
+        const launch = serverConfig.builtin ? { ...found, env: { ...runtime.env, ...found.env } } : found;
+        if (launch.missing) {
+          this.connections.set(serverConfig.id, { client: null, transport: null, status: 'error', error: launch.missing, tools: [] });
+          this.emit('status', this.getSnapshot());
+          return { ok: false, error: launch.missing };
+        }
         transport = new StdioClientTransport({
-          command: cmd,
+          command: launch.command,
           args: resolvedArgs,
           cwd: serverConfig.cwd || undefined,
-          env: { ...process.env, ...(serverConfig.builtin ? runtime.env : {}), ...(serverConfig.env || {}) } as Record<string, string>,
+          env: launchEnv([process.env as Record<string, string | undefined>, launch.env, serverConfig.env || {}]),
           stderr: 'pipe',
         });
       }
@@ -262,7 +286,11 @@ export class McpHub extends EventEmitter {
     } catch (err) {
       const message = (err as Error | undefined)?.message || String(err);
       const needsSignIn = serverConfig.transport === 'http' && (err instanceof SignInNeededError || (err as Error)?.name === 'UnauthorizedError' || isUnauthorizedMessage(message));
-      const error = needsSignIn && err instanceof SignInNeededError ? message : explainMcpConnectError(message, serverConfig.name);
+      const error = needsSignIn && err instanceof SignInNeededError
+        ? message
+        : serverConfig.transport !== 'http' && isMissingProgramError(message)
+          ? missingProgramMessage(serverConfig.name || serverConfig.id, serverConfig.command || 'node')
+          : explainMcpConnectError(message, serverConfig.name);
       this.connections.set(serverConfig.id, {
         client: null,
         transport: null,

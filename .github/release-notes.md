@@ -19,6 +19,10 @@ Checksums for every file are in `SHA256SUMS.txt`.
 
 ### What is in this release
 
+New in 1.3.1:
+
+- **MCP servers start from the Dock and Start menu.** Servers that run `node`, `dart`, `npx` or `uvx` no longer fail with "spawn … ENOENT" when Nimbus is opened from the Dock, Finder or the Start menu. Nimbus finds the programs the way your terminal does, runs Node servers on its own built-in Node when Node isn't installed, and otherwise says which program to install.
+
 New in 1.3.0 (this also ships the 1.2.0 changes, which never had their own release):
 
 - **MCP servers set up in Nimbus only.** Add any MCP server in Tools & MCP and your bots can use it right away, with nothing to set up in Antigravity. Nimbus passes it to the bots itself, and your approval cards and permissions still apply.
