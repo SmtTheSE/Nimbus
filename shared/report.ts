@@ -270,6 +270,18 @@ function barsSvg(s: Extract<ReportSection, { type: 'bars' }>, seed: string): str
   return `<figure class="chart">${s.title ? `<figcaption>${esc(s.title)}</figcaption>` : ''}<div class="chart-scroll"><svg viewBox="0 0 ${r1(width)} ${height}" width="${r1(width)}" height="${height}" role="img" aria-label="${esc(s.title || 'Bar chart')}">${bars}${base}</svg></div></figure>`;
 }
 
+function longestWord(text: string): number {
+  return text.split(/\s+/).reduce((m, w) => Math.max(m, w.length), 0);
+}
+
+function statsTier(items: { value: string }[]): '' | ' stats-med' | ' stats-wide' {
+  const maxLen = items.reduce((m, i) => Math.max(m, i.value.length), 0);
+  const maxWord = items.reduce((m, i) => Math.max(m, longestWord(i.value)), 0);
+  if (maxLen > 16 || maxWord > 10) return ' stats-wide';
+  if (maxLen > 9 || maxWord > 8) return ' stats-med';
+  return '';
+}
+
 function sectionHtml(s: ReportSection, seed: string): string {
   const rand = rng(seed);
   switch (s.type) {
@@ -282,7 +294,7 @@ function sectionHtml(s: ReportSection, seed: string): string {
     case 'bullets':
       return `<ul>${s.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>`;
     case 'stats':
-      return `<div class="stats">${s.items
+      return `<div class="stats${statsTier(s.items)}">${s.items
         .map((i, k) => `<div class="stat" style="--tilt:${r1((rand() - 0.5) * 1.6)}deg"><div class="stat-value">${esc(i.value)}</div><div class="stat-label">${esc(i.label)}</div>${i.hint ? `<div class="stat-hint">${esc(i.hint)}</div>` : ''}<svg class="box" preserveAspectRatio="none" viewBox="0 0 200 100" aria-hidden="true"><path d="${roughRect(3, 3, 194, 94, rng(seed + k), 2)}"/></svg></div>`)
         .join('')}</div>`;
     case 'table':
@@ -322,10 +334,10 @@ body { margin: 0; color: var(--ink); font-family: var(--hand); font-size: 19px; 
   background-color: var(--paper); background-image: radial-gradient(var(--dot) 1.1px, transparent 1.2px); background-size: 22px 22px; }
 main { max-width: 920px; margin: 0 auto; padding: 56px 40px 72px; }
 .doodle { width: 26px; height: 26px; background: var(--blue); border-radius: 5px 7px 4px 8px; transform: rotate(-4deg); margin-bottom: 26px; box-shadow: 1px 1px 0 var(--ink); }
-h1 { font-size: 40px; line-height: 1.2; margin: 0 0 6px; font-weight: 700; letter-spacing: 0.2px; }
+h1 { font-size: 40px; line-height: 1.2; margin: 0 0 6px; font-weight: 700; letter-spacing: 0.2px; overflow-wrap: break-word; }
 h1 span { background: linear-gradient(104deg, transparent 0.6%, var(--marker) 2.4%, var(--marker) 96%, transparent 98%); background-size: 100% 46%; background-position: 0 88%; background-repeat: no-repeat; padding: 0 4px; }
 .subtitle { color: var(--muted); font-size: 21px; margin: 4px 0 30px; }
-h2 { position: relative; display: inline-block; font-size: 28px; margin: 38px 0 10px; font-weight: 700; }
+h2 { position: relative; display: inline-block; max-width: 100%; font-size: 28px; margin: 38px 0 10px; font-weight: 700; overflow-wrap: break-word; }
 h2 .squiggle { position: absolute; left: -2px; right: -6px; bottom: -8px; width: calc(100% + 8px); height: 12px; }
 h2 .squiggle path { fill: none; stroke: var(--blue); stroke-width: 2.4; stroke-linecap: round; }
 p { margin: 10px 0; max-width: 46em; }
@@ -333,18 +345,22 @@ p { margin: 10px 0; max-width: 46em; }
 ul { list-style: none; padding: 0; margin: 12px 0; }
 li { position: relative; padding-left: 1.3em; margin: 7px 0; max-width: 44em; }
 li::before { content: ""; position: absolute; left: 0.25em; top: 0.68em; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 18px; margin: 18px 0 8px; }
-.stat { position: relative; padding: 16px 18px 14px; transform: rotate(var(--tilt)); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 18px; margin: 18px 0 8px; }
+.stats.stats-med { grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+.stats.stats-wide { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+.stat { position: relative; min-width: 0; padding: 16px 18px 14px; transform: rotate(var(--tilt)); }
 .stat .box { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .stat .box path { fill: #fff; fill-opacity: 0.75; stroke: var(--ink); stroke-width: 1.7; vector-effect: non-scaling-stroke; }
-.stat > div { position: relative; z-index: 1; }
-.stat-value { font-size: 34px; font-weight: 700; line-height: 1.1; }
-.stat-label { font-size: 17px; }
-.stat-hint { font-size: 15px; color: var(--muted); }
+.stat > div { position: relative; z-index: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.stat-value { font-size: 34px; font-weight: 700; line-height: 1.12; margin-bottom: 4px; hyphens: auto; }
+.stats.stats-med .stat-value { font-size: 25px; line-height: 1.18; }
+.stats.stats-wide .stat-value { font-size: 22px; line-height: 1.22; }
+.stat-label { font-size: 17px; font-weight: 600; line-height: 1.25; }
+.stat-hint { font-size: 15px; line-height: 1.35; color: var(--muted); margin-top: 4px; }
 .table-wrap { overflow-x: auto; margin: 16px 0; border: 1.8px solid var(--ink); border-radius: 14px 6px 12px 5px / 6px 12px 5px 14px; background: rgba(255,255,255,0.7); }
 table { border-collapse: collapse; width: 100%; font-size: 17.5px; }
 th { text-align: left; font-weight: 700; padding: 10px 14px; border-bottom: 1.8px solid var(--ink); white-space: nowrap; }
-td { padding: 9px 14px; border-bottom: 1.4px dashed #cbc7bd; vertical-align: top; }
+td { padding: 9px 14px; border-bottom: 1.4px dashed #cbc7bd; vertical-align: top; overflow-wrap: break-word; }
 tr:last-child td { border-bottom: 0; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chart { margin: 20px 0 10px; }

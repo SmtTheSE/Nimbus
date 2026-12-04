@@ -110,3 +110,25 @@ test('a trailing comma (a common model slip) does not lose the report', () => {
   assert.deepEqual(errors, []);
   assert.equal(reports.length, 1);
 });
+
+test('stat cards adapt grid width, font size and wrapping for long text values', () => {
+  const renderStats = (values: string[]) =>
+    renderReportHtml(
+      parseReportSpec({
+        title: 'Stats test',
+        sources: ['Measured'],
+        sections: [{ type: 'stats', items: values.map((v, i) => ({ label: `Metric ${i + 1}`, value: v })) }],
+      }),
+    );
+
+  const shortHtml = renderStats(['5', '1,154', '86%']);
+  assert.match(shortHtml, /<div class="stats">/);
+  assert.match(shortHtml, /\.stat \{[^}]*min-width: 0;/);
+  assert.match(shortHtml, /\.stat > div \{[^}]*overflow-wrap: anywhere;/);
+
+  const medHtml = renderStats(['5', '4 agents', '50 / 300hr']);
+  assert.match(medHtml, /<div class="stats stats-med">/);
+
+  const longHtml = renderStats(['Cloud vs. Local', 'Auto vs. Checkpointed', 'AI vs. Deterministic']);
+  assert.match(longHtml, /<div class="stats stats-wide">/);
+});
