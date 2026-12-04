@@ -19,6 +19,30 @@ Checksums for every file are in `SHA256SUMS.txt`.
 
 ### What is in this release
 
+New in 1.5.0:
+
+- **Reports your bots draw.** Ask any bot to research something or make a report, and it answers with a short finding and a report page: a hand-sketched look with handwriting, dotted paper, drawn boxes, bar charts and tabs, like a quick whiteboard talk.
+- **Built from real numbers.** A report with numbers has to say where they came from, and lists its sources at the bottom. A report that can't be drawn says why instead of disappearing.
+- **Open and share.** The report opens full window in Nimbus. Share saves it as a PDF or a web page you can send to anyone (it opens offline), or opens it in your browser.
+
+New in 1.4.1:
+
+- **The Business team is now five bots that run a business.** A Chief of Staff drives four specialists: Constraint finds the one thing holding the business back and asks your leaders if they agree; Creative makes content that brings customers, proves it for free, then boosts the winners; Deal is your sales manager; Brand grows demand through reach and reputation.
+- **Bots work from your real business.** Team bots use only data from your connected apps, files and memory, and say where each number came from. They never make up figures, and when something is missing they ask one question and remember the answer.
+- **One business brief for the whole team.** What you sell, to whom, your goals, your leaders and your current constraint live in the memory every bot shares, so the team aims at the same thing. Each bot keeps a work log and learns from what worked.
+- **Smarter hand-offs.** The Chief of Staff knows what each bot does, sends each job to the right one, and checks the work before it reaches you.
+- **Back office team.** A Chief of Staff with Finance, Support and Inbox.
+
+New in 1.4.0:
+
+- **Bot teams for your business.** Add a whole team from the bot library in one click. A Chief of Staff leads: you give it one request, it hands each job to the right bot and brings back one list of what needs your OK. The Business team has Sales, Marketing, Finance, Support and Operations; the Founder's office has Inbox, Meetings, Research and Docs.
+- **You approve what goes out.** Team bots draft emails, posts, replies and reports for you to read first, and never pay or send money. Their suggested routines are added switched off until you turn them on.
+- **Bots you already have join the team.** A bot you added from the library before is reused, not duplicated.
+
+New in 1.3.1:
+
+- **MCP servers start from the Dock and Start menu.** Servers that run `node`, `dart`, `npx` or `uvx` no longer fail with "spawn … ENOENT" when Nimbus is opened from the Dock, Finder or the Start menu. Nimbus finds the programs the way your terminal does, runs Node servers on its own built-in Node when Node isn't installed, and otherwise says which program to install.
+
 New in 1.3.0 (this also ships the 1.2.0 changes, which never had their own release):
 
 - **MCP servers set up in Nimbus only.** Add any MCP server in Tools & MCP and your bots can use it right away, with nothing to set up in Antigravity. Nimbus passes it to the bots itself, and your approval cards and permissions still apply.

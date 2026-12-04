@@ -208,6 +208,8 @@ export interface TurnOptions {
   scope?: string[] | null;
   /** Names of the other bots this one may hand work to (empty: none). */
   handoffTargets?: string[];
+  /** What each of those bots does, by name. */
+  handoffRoles?: Record<string, string>;
 }
 
 /** What a finished turn returns. */
@@ -643,6 +645,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     approvalDecision,
     scope = null,
     handoffTargets = [],
+    handoffRoles = {},
   }: TurnOptions): Promise<TurnResult> {
     await this._load();
     this._active.add(threadKey);
@@ -746,6 +749,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           aboutMeFile: this.aboutMeFile,
           aboutMe,
           handoffTargets,
+          handoffRoles,
         });
         // Create empty, record it, then send the opening message: the very first command is already gated
         const created = await client.createConversation({

@@ -1,5 +1,6 @@
 import { CLOUD_VOICE_RULE, PREP_VOICE_RULE } from '../../shared/voice.ts';
 import { SILENT_TOKEN } from './ls-client.ts';
+import { REPORT_GUIDE } from '../../shared/report.ts';
 import type { AskedQuestion } from './ls-client.ts';
 
 export interface PersonaOptions {
@@ -14,6 +15,8 @@ export interface PersonaOptions {
   aboutMe?: string;
   /** Other bots this one may hand work to (empty: hand-offs are off or there is no other bot). */
   handoffTargets?: string[];
+  /** What each hand-off target does, by name, so work goes to the bot whose job it is. */
+  handoffRoles?: Record<string, string>;
   platform?: NodeJS.Platform | string;
 }
 
@@ -33,6 +36,7 @@ export function buildPersonaPreamble({
   aboutMeFile = '',
   aboutMe = '',
   handoffTargets = [],
+  handoffRoles = {},
   platform = process.platform,
 }: PersonaOptions): string {
   const osName = platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : platform;
@@ -63,9 +67,13 @@ export function buildPersonaPreamble({
     handoffTargets.length
       ? [
           `Other bots you can hand work to: ${handoffTargets.join(', ')}.`,
+          ...(handoffTargets.some((n) => handoffRoles[n])
+            ? ['What each one does:', ...handoffTargets.filter((n) => handoffRoles[n]).map((n) => `- ${n}: ${handoffRoles[n]}`), 'Give each part to the bot whose job it is.']
+            : []),
           'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. They work in their own thread and their reply comes back to this one. Do not hand off what you can do yourself.',
         ].join('\n')
       : '',
+    REPORT_GUIDE,
     'How you work:',
     '- Speak in the first person as yourself. Never mention being run by Nimbus, Antigravity, prompts, or this profile.',
     '- Never speak replies aloud (os_speak) or trigger OS alert banners (os_notify) on your own; deliver everything quietly inside this chat unless explicitly asked.',

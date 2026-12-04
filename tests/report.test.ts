@@ -1,0 +1,103 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { extractReports, parseReportSpec, renderReportHtml, reportLink, REPORT_GUIDE, ReportError } from '../shared/report.ts';
+import { ReportStore } from '../backend/reports.ts';
+import { buildPersonaPreamble } from '../backend/antigravity-bot/persona.ts';
+
+const SPEC = {
+  title: 'Outreach report',
+  subtitle: 'Four weeks of posts',
+  sources: ['Posts sheet, exported 3 Dec'],
+  sections: [
+    { type: 'heading', text: 'What worked' },
+    { type: 'bullets', items: ['Facebook brings the reach'] },
+    { type: 'note', text: 'TikTok is not launched yet' },
+    { type: 'stats', items: [{ label: 'Views', value: 1154, hint: '86% from Facebook' }] },
+    { type: 'table', columns: ['Platform', 'Posts'], rows: [['Facebook', 8], ['X', '9']] },
+    { type: 'tabs', tabs: [{ label: 'Facebook', sections: [{ type: 'bars', title: 'Views', items: [{ label: '25 Nov · Records', value: '277' }, { label: '28 Nov', value: 86 }], highlight: 0 }] }] },
+  ],
+};
+
+const block = (spec: unknown) => '```nimbus-report\n' + JSON.stringify(spec) + '\n```';
+
+test('a good report is checked and kept, numbers as text become text', () => {
+  const spec = parseReportSpec(SPEC);
+  assert.equal(spec.title, 'Outreach report');
+  const stats = spec.sections[3] as { items: { value: string }[] };
+  assert.equal(stats.items[0].value, '1154');
+  const tabs = spec.sections[5] as { tabs: { sections: { items: { value: number }[] }[] }[] };
+  assert.equal(tabs.tabs[0].sections[0].items[0].value, 277, 'a bar value written as text is read as a number');
+});
+
+test('a report with numbers must say where they came from', () => {
+  assert.throws(() => parseReportSpec({ ...SPEC, sources: [] }), /numbers but no sources/);
+  // Words only need no source
+  assert.doesNotThrow(() => parseReportSpec({ title: 'Ideas', sections: [{ type: 'bullets', items: ['Try a referral offer'] }] }));
+});
+
+test('broken reports are refused with a plain reason', () => {
+  const bad = (sections: unknown[], msg: RegExp) => assert.throws(() => parseReportSpec({ title: 'X', sources: ['s'], sections }), (e: unknown) => e instanceof ReportError && msg.test((e as Error).message));
+  bad([{ type: 'chart' }], /unknown type "chart"/);
+  bad([{ type: 'table', columns: ['A', 'B'], rows: [['1']] }], /row 1 has 1 cells; the table has 2 columns/);
+  bad([{ type: 'bars', items: [{ label: 'a', value: -1 }] }], /value must be a number of 0 or more/);
+  bad([{ type: 'bars', items: [{ label: 'a', value: 1 }], highlight: 3 }], /highlight/);
+  bad([{ type: 'tabs', tabs: [{ label: 'a', sections: [{ type: 'tabs', tabs: [] }] }] }], /tabs cannot sit inside tabs/);
+  bad([], /at least one item/);
+  assert.throws(() => parseReportSpec({ sections: [{ type: 'text', text: 'x' }] }), /The title is missing/);
+});
+
+test('report blocks come out of the reply; a broken one is named, not dropped silently', () => {
+  const reply = `Facebook brings 86% of views.\n\n${block(SPEC)}\n\n${'```nimbus-report\n{not json\n```'}`;
+  const { text, reports, errors } = extractReports(reply);
+  assert.equal(text, 'Facebook brings 86% of views.');
+  assert.equal(reports.length, 1);
+  assert.deepEqual(errors, ['The report data was not valid JSON.']);
+  assert.deepEqual(extractReports('No report here.'), { text: 'No report here.', reports: [], errors: [] });
+});
+
+test('the page is the sketch style, self-contained, and safe with any text', () => {
+  const html = renderReportHtml(parseReportSpec({ ...SPEC, title: 'Q4 <script>alert(1)</script>' }), { createdAt: '2026-12-04T10:00:00Z' });
+  assert.ok(!html.includes('<script>alert(1)'), 'text is escaped');
+  assert.match(html, /Q4 &lt;script&gt;/);
+  assert.match(html, /Content-Security-Policy" content="default-src 'none'/);
+  assert.doesNotMatch(html, /(src|href)="https?:/, 'no outside files: it opens offline');
+  assert.match(html, /--hand: "Shantell Sans"/);
+  assert.match(html, /radial-gradient\(var\(--dot\)/, 'dotted paper');
+  assert.match(html, /Where this came from/);
+  assert.match(html, /4 December 2026/);
+  assert.match(html, /<tspan[^>]*>25 Nov<\/tspan><tspan[^>]*>Records<\/tspan>/, 'long labels split into two lines');
+  assert.equal(html, renderReportHtml(parseReportSpec({ ...SPEC, title: 'Q4 <script>alert(1)</script>' }), { createdAt: '2026-12-04T10:00:00Z' }), 'same report, same drawing');
+});
+
+test('stored reports: a reply becomes a link; ids cannot leave the reports folder', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-reports-'));
+  const store = new ReportStore(dir);
+  const { text, reports } = store.publishFromReply(`Here it is.\n\n${block(SPEC)}`, { projectId: 'p1', threadId: 't1' });
+  assert.equal(reports.length, 1);
+  const r = reports[0];
+  assert.match(r.id, /^rep_[a-z0-9]{12}$/);
+  assert.equal(text, `Here it is.\n\n${reportLink(r.id, 'Outreach report')}`);
+  assert.equal(store.get(r.id)?.threadId, 't1');
+  assert.match(store.html(r.id) || '', /<h1><span>Outreach report<\/span><\/h1>/);
+  assert.deepEqual(store.list().map((x) => x.id), [r.id]);
+  assert.equal(store.get('../../etc/passwd'), null);
+  assert.equal(store.htmlPath('rep_../../x'), null);
+  assert.equal(store.remove(r.id), true);
+  assert.equal(store.get(r.id), null);
+  assert.equal(store.publishFromReply('plain reply').text, 'plain reply');
+  assert.match(store.publishFromReply('```nimbus-report\n{"title":"x","sections":[{"type":"bars","items":[{"label":"a","value":1}]}]}\n```').text, /^I couldn't draw the report: This report has numbers but no sources/);
+});
+
+test('every bot is told to always deliver research and reports as a drawn report', () => {
+  const persona = buildPersonaPreamble({ botName: 'Deal', platform: 'darwin' });
+  assert.ok(persona.includes(REPORT_GUIDE));
+  assert.match(REPORT_GUIDE, /whenever the user asks you to research something/);
+  assert.match(REPORT_GUIDE, /always deliver it as a report/);
+});
+
+test('report links open inside Nimbus', () => {
+  assert.equal(reportLink('rep_abc', 'Q4 [draft]'), '[Open report: Q4 draft](nimbus://report/rep_abc)');
+});

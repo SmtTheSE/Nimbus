@@ -25,6 +25,7 @@ import { getDataDir } from './store.ts';
 import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs } from './handoffs.ts';
+import { ReportStore } from './reports.ts';
 import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
 import { CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
@@ -275,6 +276,7 @@ export class NimbusOrchestrator extends EventEmitter {
   mascotState: MascotState;
   agBot: AntigravityBot;
   handoffs: Handoffs;
+  reports: ReportStore;
 
   /** `botOptions` adjusts the Antigravity Bot (tests pass fast timings). */
   constructor(store: NimbusStore, mcpHub: McpHub, botOptions: Partial<AntigravityBotOptions> = {}) {
@@ -298,6 +300,7 @@ export class NimbusOrchestrator extends EventEmitter {
       ...botOptions,
     });
     this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
+    this.reports = new ReportStore(store.dataDir);
     this.handoffs = new Handoffs({
       store,
       run: async ({ prompt, projectId, threadId, note }) => handoffOutcome(await this.runPrompt({ prompt, projectId, threadId, source: 'handoff', handoff: note })),
@@ -569,6 +572,7 @@ export class NimbusOrchestrator extends EventEmitter {
           integrations: activeIntegrations,
           scope: project.scope?.length ? project.scope : null,
           handoffTargets: rewriteOnly ? [] : this.handoffs.targetsFor(project.id),
+          handoffRoles: rewriteOnly ? {} : this.handoffs.rolesFor(project.id),
           historyContext,
           routing: routingModeOf(settings.model),
           title: thread.title || project.name || 'Nimbus',
@@ -692,6 +696,8 @@ export class NimbusOrchestrator extends EventEmitter {
       // Hand-off blocks are for Nimbus, not the user: post the reply without them, then start them
       const { text: shownReply, requests } = rewriteOnly ? { text: finalReply, requests: [] } : extractHandoffs(finalReply);
       finalReply = shownReply || (requests.length ? 'Passing this on.' : finalReply);
+      // Report blocks become stored pages with an "Open report" link
+      finalReply = this._publishReports(finalReply, project.id, thread.id);
       const assistantMsg = this.store.appendMessage(thread.id, {
         role: 'assistant',
         content: finalReply,
@@ -768,7 +774,7 @@ export class NimbusOrchestrator extends EventEmitter {
     const request = thread.messages.slice(0, originIndex < 0 ? undefined : originIndex).findLast((message) => message.role === 'user');
     const rewriteOnly = (origin?.orchestration as OrchestrationTrace | null | undefined)?.source === 'reply-rewrite' || isReplyRewritePrompt(request?.content || '');
     const { text: shown, requests } = rewriteOnly ? { text, requests: [] } : extractHandoffs(text);
-    const content = shown || 'Passing this on.';
+    const content = (rewriteOnly ? shown : this._publishReports(shown, thread.projectId, thread.id)) || 'Passing this on.';
     const last = thread.messages[thread.messages.length - 1];
     if (last?.role === 'assistant' && last.content === content) return;
     const assistantMsg = this.store.appendMessage(thread.id, {
@@ -796,6 +802,16 @@ export class NimbusOrchestrator extends EventEmitter {
       this.setMascotState({ mood: 'success', statusText: 'Done', lastReplyPreview: preview.slice(0, 140) });
     }
     if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180) }); // approvals notify on their own
+  }
+
+  /** Stores the report blocks in a reply and puts "Open report" links in their place. Never breaks a reply. */
+  _publishReports(text: string, projectId: string | null, threadId: string): string {
+    try {
+      return this.reports.publishFromReply(text, { projectId, threadId }).text;
+    } catch (err) {
+      console.warn('[reports] could not store a report:', (err as Error).message);
+      return text;
+    }
   }
 
   /**

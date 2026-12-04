@@ -18,6 +18,8 @@ import {
 } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import os from 'node:os';
+import { ReportSharing } from '../backend/report-share.ts';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NimbusStore } from '../backend/store.ts';
@@ -26,7 +28,7 @@ import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
 import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
-import { addBotFromTemplate } from '../backend/bot-library.ts';
+import { addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
@@ -339,6 +341,7 @@ function toggleStudioWindow(): void {
 const store = new NimbusStore();
 const mcpHub = new McpHub(store);
 const orchestrator = new NimbusOrchestrator(store, mcpHub);
+const reportSharing = new ReportSharing(orchestrator.reports, store.dataDir);
 const ask = antigravityAsk(orchestrator.agBot, () => store.getState().projects);
 const routines = new RoutineScheduler(store, orchestrator, {
   mail: defaultMailSource(ask),
@@ -1106,6 +1109,63 @@ function registerIpc(): void {
     const added = addBotFromTemplate(templateId, { store, routines, integrations });
     broadcast('nimbus:state:updated', store.getState());
     return { project: added.project, thread: added.thread, routines: added.routines, firstRun: added.template.firstRun };
+  });
+
+  // Reports a bot drew: read, open in the browser, save as a page or a PDF, delete
+  const reportFileName = (title: string, ext: string) => `${(title || 'Report').replace(/[\\/:*?"<>|\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Report'}.${ext}`;
+  ipcMain.handle('nimbus:reports:list', () => orchestrator.reports.list());
+  ipcMain.handle('nimbus:reports:get', (_e: IpcMainInvokeEvent, id: string) => {
+    const report = orchestrator.reports.get(String(id));
+    if (!report) return null;
+    return { id: report.id, title: report.title, createdAt: report.createdAt, html: orchestrator.reports.html(report.id) || '', sharedUrl: report.share?.url || null, canShare: reportSharing.available() };
+  });
+  ipcMain.handle('nimbus:reports:share', (_e: IpcMainInvokeEvent, id: string) => reportSharing.share(String(id)));
+  ipcMain.handle('nimbus:reports:unshare', (_e: IpcMainInvokeEvent, id: string) => reportSharing.unshare(String(id)));
+  ipcMain.handle('nimbus:reports:openInBrowser', async (_e: IpcMainInvokeEvent, id: string) => {
+    const file = orchestrator.reports.htmlPath(String(id));
+    if (!file) return { ok: false, error: 'This report is gone.' };
+    const error = await shell.openPath(file);
+    return error ? { ok: false, error } : { ok: true };
+  });
+  ipcMain.handle('nimbus:reports:save', async (e: IpcMainInvokeEvent, { id, format }: { id: string; format: 'html' | 'pdf' }) => {
+    const report = orchestrator.reports.get(String(id));
+    const file = orchestrator.reports.htmlPath(String(id));
+    if (!report || !file) return { ok: false, error: 'This report is gone.' };
+    const ext = format === 'pdf' ? 'pdf' : 'html';
+    const owner = BrowserWindow.fromWebContents(e.sender) || undefined;
+    const options = {
+      title: format === 'pdf' ? 'Save report as PDF' : 'Save report as a web page',
+      defaultPath: path.join(app.getPath('documents'), reportFileName(report.title, ext)),
+      filters: [format === 'pdf' ? { name: 'PDF', extensions: ['pdf'] } : { name: 'Web page', extensions: ['html'] }],
+    };
+    const choice = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+    if (choice.canceled || !choice.filePath) return { ok: false, canceled: true };
+    if (format !== 'pdf') {
+      fs.copyFileSync(file, choice.filePath);
+      return { ok: true, path: choice.filePath };
+    }
+    const printer = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    try {
+      await printer.loadFile(file);
+      const pdf = await printer.webContents.printToPDF({ printBackground: true, pageSize: 'A4', margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 } });
+      fs.writeFileSync(choice.filePath, pdf);
+      return { ok: true, path: choice.filePath };
+    } finally {
+      printer.destroy();
+    }
+  });
+  ipcMain.handle('nimbus:reports:showInFolder', (_e: IpcMainInvokeEvent, filePath: string) => {
+    if (typeof filePath === 'string' && filePath) shell.showItemInFolder(filePath);
+  });
+  ipcMain.handle('nimbus:reports:remove', (_e: IpcMainInvokeEvent, id: string) => orchestrator.reports.remove(String(id)));
+
+  ipcMain.handle('nimbus:library:addTeam', async (_e: IpcMainInvokeEvent, { teamId }: { teamId: string }) => {
+    const integrations = await discoverAntigravityCustomizations().catch(() => []);
+    const team = addTeamFromTemplate(String(teamId), { store, routines, integrations });
+    // A lead that was already there gets a fresh thread for the team's first request
+    const thread = team.lead.thread || store.createThread(team.lead.project.id, 'Team kickoff');
+    broadcast('nimbus:state:updated', store.getState());
+    return { projectId: team.lead.project.id, threadId: thread?.id || null, added: team.added, reused: team.reused, firstRun: team.firstRun };
   });
 
   ipcMain.handle('nimbus:project:update', (_e: IpcMainInvokeEvent, { projectId, patch }: { projectId: string; patch: any }) => {

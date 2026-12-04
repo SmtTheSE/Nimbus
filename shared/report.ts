@@ -1,0 +1,404 @@
+/**
+ * Reports: a bot writes a report as data, Nimbus draws it as a page.
+ *
+ * A bot ends its reply with a fenced block:
+ *
+ *   ```nimbus-report
+ *   { "title": "...", "sources": ["..."], "sections": [ { "type": "bars", ... } ] }
+ *   ```
+ *
+ *   parseReportSpec    checks the data; a report with numbers must say where they came from
+ *   extractReports     takes the blocks out of a reply, valid ones and the errors of broken ones
+ *   renderReportHtml   one self-contained HTML page in the sketch style: handwriting, dotted paper,
+ *                      wobbly boxes and bars, like a quick whiteboard talk. No network, no outside files.
+ *
+ * Pure: no fs, no Electron. backend/reports.ts stores them; Studio shows them.
+ */
+
+export type ReportSection =
+  | { type: 'heading'; text: string }
+  | { type: 'text'; text: string }
+  | { type: 'bullets'; items: string[] }
+  | { type: 'note'; text: string }
+  | { type: 'stats'; items: { label: string; value: string; hint?: string }[] }
+  | { type: 'table'; columns: string[]; rows: string[][] }
+  | { type: 'bars'; title?: string; items: { label: string; value: number }[]; highlight?: number; unit?: string }
+  | { type: 'tabs'; tabs: { label: string; sections: ReportSection[] }[] };
+
+export interface ReportSpec {
+  title: string;
+  subtitle?: string;
+  /** Where the facts and numbers came from: a sheet, an email, a file, a page. */
+  sources: string[];
+  sections: ReportSection[];
+}
+
+export const REPORT_FENCE = 'nimbus-report';
+const MAX_TEXT = 4000;
+const MAX_SECTIONS = 60;
+const MAX_ITEMS = 40;
+const MAX_ROWS = 200;
+const MAX_COLUMNS = 12;
+
+export class ReportError extends Error {}
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+
+function str(v: unknown, where: string, { max = MAX_TEXT, optional = false } = {}): string | undefined {
+  if (v === undefined || v === null || v === '') {
+    if (optional) return undefined;
+    throw new ReportError(`${where} is missing.`);
+  }
+  if (typeof v === 'number' && Number.isFinite(v)) v = String(v);
+  if (typeof v !== 'string') throw new ReportError(`${where} must be text.`);
+  const s = v.trim();
+  if (!s && !optional) throw new ReportError(`${where} is empty.`);
+  if (s.length > max) throw new ReportError(`${where} is longer than ${max} characters.`);
+  return s || undefined;
+}
+
+function list(v: unknown, where: string, max: number): unknown[] {
+  if (!Array.isArray(v) || !v.length) throw new ReportError(`${where} needs at least one item.`);
+  if (v.length > max) throw new ReportError(`${where} has more than ${max} items.`);
+  return v;
+}
+
+function section(raw: unknown, where: string, depth: number): ReportSection {
+  if (!isObj(raw)) throw new ReportError(`${where} must be an object.`);
+  const type = raw.type;
+  switch (type) {
+    case 'heading':
+      return { type, text: str(raw.text, `${where} text`, { max: 200 })! };
+    case 'text':
+    case 'note':
+      return { type, text: str(raw.text, `${where} text`)! };
+    case 'bullets':
+      return { type, items: list(raw.items, `${where} items`, MAX_ITEMS).map((x, i) => str(x, `${where} item ${i + 1}`, { max: 600 })!) };
+    case 'stats':
+      return {
+        type,
+        items: list(raw.items, `${where} items`, 12).map((x, i) => {
+          if (!isObj(x)) throw new ReportError(`${where} item ${i + 1} must be an object.`);
+          return {
+            label: str(x.label, `${where} item ${i + 1} label`, { max: 80 })!,
+            value: str(x.value, `${where} item ${i + 1} value`, { max: 40 })!,
+            hint: str(x.hint, `${where} item ${i + 1} hint`, { max: 120, optional: true }),
+          };
+        }),
+      };
+    case 'table': {
+      const columns = list(raw.columns, `${where} columns`, MAX_COLUMNS).map((c, i) => str(c, `${where} column ${i + 1}`, { max: 80 })!);
+      const rows = list(raw.rows, `${where} rows`, MAX_ROWS).map((r, i) => {
+        if (!Array.isArray(r)) throw new ReportError(`${where} row ${i + 1} must be a list.`);
+        if (r.length !== columns.length) throw new ReportError(`${where} row ${i + 1} has ${r.length} cells; the table has ${columns.length} columns.`);
+        return r.map((c, j) => (c === null || c === undefined || c === '' ? '' : str(c, `${where} row ${i + 1} cell ${j + 1}`, { max: 400 })!));
+      });
+      return { type, columns, rows };
+    }
+    case 'bars': {
+      const items = list(raw.items, `${where} items`, MAX_ITEMS).map((x, i) => {
+        if (!isObj(x)) throw new ReportError(`${where} item ${i + 1} must be an object.`);
+        const value = typeof x.value === 'string' ? Number(x.value.replace(/[,\s]/g, '')) : x.value;
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new ReportError(`${where} item ${i + 1} value must be a number of 0 or more.`);
+        return { label: str(x.label, `${where} item ${i + 1} label`, { max: 60 })!, value };
+      });
+      let highlight: number | undefined;
+      if (raw.highlight !== undefined && raw.highlight !== null) {
+        if (!Number.isInteger(raw.highlight) || (raw.highlight as number) < 0 || (raw.highlight as number) >= items.length) throw new ReportError(`${where} highlight must be the number of one bar, from 0.`);
+        highlight = raw.highlight as number;
+      }
+      return { type, title: str(raw.title, `${where} title`, { max: 120, optional: true }), items, highlight, unit: str(raw.unit, `${where} unit`, { max: 20, optional: true }) };
+    }
+    case 'tabs': {
+      if (depth > 0) throw new ReportError(`${where}: tabs cannot sit inside tabs.`);
+      return {
+        type,
+        tabs: list(raw.tabs, `${where} tabs`, 8).map((t, i) => {
+          if (!isObj(t)) throw new ReportError(`${where} tab ${i + 1} must be an object.`);
+          return {
+            label: str(t.label, `${where} tab ${i + 1} label`, { max: 40 })!,
+            sections: list(t.sections, `${where} tab ${i + 1} sections`, MAX_SECTIONS).map((s, j) => section(s, `${where} tab ${i + 1} section ${j + 1}`, depth + 1)),
+          };
+        }),
+      };
+    }
+    default:
+      throw new ReportError(`${where} has an unknown type "${String(type)}". Use heading, text, bullets, note, stats, table, bars or tabs.`);
+  }
+}
+
+function hasNumbers(sections: ReportSection[]): boolean {
+  return sections.some((s) => s.type === 'stats' || s.type === 'table' || s.type === 'bars' || (s.type === 'tabs' && s.tabs.some((t) => hasNumbers(t.sections))));
+}
+
+/** The checked report, or a ReportError saying in plain words what is wrong. */
+export function parseReportSpec(raw: unknown): ReportSpec {
+  if (!isObj(raw)) throw new ReportError('A report must be an object with a title and sections.');
+  const title = str(raw.title, 'The title', { max: 120 })!;
+  const subtitle = str(raw.subtitle, 'The subtitle', { max: 300, optional: true });
+  const sections = list(raw.sections, 'The report', MAX_SECTIONS).map((s, i) => section(s, `Section ${i + 1}`, 0));
+  const sources = raw.sources === undefined ? [] : Array.isArray(raw.sources) ? raw.sources.map((s, i) => str(s, `Source ${i + 1}`, { max: 300 })!) : (() => { throw new ReportError('Sources must be a list.'); })();
+  if (sources.length > 30) throw new ReportError('A report has at most 30 sources.');
+  // Work from reality: numbers without a source are not shown as facts
+  if (hasNumbers(sections) && !sources.length) throw new ReportError('This report has numbers but no sources. Say where each number came from (the sheet, email, file or page).');
+  return { title, subtitle, sources, sections };
+}
+
+/** Reply text with each report block taken out, the reports found, and why any broken block was skipped. */
+export function extractReports(reply: string): { text: string; reports: ReportSpec[]; errors: string[] } {
+  const reports: ReportSpec[] = [];
+  const errors: string[] = [];
+  const block = new RegExp('```' + REPORT_FENCE + '[^\\n]*\\n([\\s\\S]*?)\\n?```', 'g');
+  const text = reply.replace(block, (_m, body: string) => {
+    try {
+      reports.push(parseReportSpec(JSON.parse(body)));
+    } catch (err) {
+      errors.push(err instanceof SyntaxError ? 'The report data was not valid JSON.' : (err as Error).message);
+    }
+    return '';
+  });
+  return { text: text.replace(/\n{3,}/g, '\n\n').trim(), reports, errors };
+}
+
+/** The chat line that opens a stored report inside Nimbus. */
+export function reportLink(id: string, title: string): string {
+  return `[Open report: ${title.replace(/[[\]]/g, '')}](nimbus://report/${encodeURIComponent(id)})`;
+}
+
+// ---------------------------------------------------------------- the sketch page
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+/** Same seed, same wobble: the page looks hand-drawn but renders the same every time. */
+function rng(seedText: string): () => number {
+  let h = 2166136261;
+  for (let i = 0; i < seedText.length; i++) h = Math.imul(h ^ seedText.charCodeAt(i), 16777619);
+  let a = h >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const r1 = (n: number) => Math.round(n * 10) / 10;
+
+/** A rectangle drawn by hand: each side bows a little, and the corners overshoot. */
+function roughRect(x: number, y: number, w: number, h: number, rand: () => number, j = 1.6): string {
+  const o = () => (rand() - 0.5) * 2 * j;
+  const pts = [
+    [x + o(), y + o()],
+    [x + w + o(), y + o()],
+    [x + w + o(), y + h + o()],
+    [x + o(), y + h + o()],
+  ];
+  let d = `M${r1(pts[0][0] - 1.5)} ${r1(pts[0][1])}`;
+  for (let i = 1; i <= 4; i++) {
+    const [px, py] = pts[i - 1];
+    const [nx, ny] = pts[i % 4];
+    const cx = (px + nx) / 2 + o();
+    const cy = (py + ny) / 2 + o();
+    d += ` Q${r1(cx)} ${r1(cy)} ${r1(nx + (i === 4 ? 1.5 : 0))} ${r1(ny)}`;
+  }
+  return d;
+}
+
+/** A hand-drawn underline under a heading. */
+function squiggle(width: number, rand: () => number): string {
+  let d = `M2 ${r1(5 + rand() * 2)}`;
+  const steps = Math.max(3, Math.round(width / 40));
+  for (let i = 1; i <= steps; i++) d += ` T${r1((width / steps) * i)} ${r1(4 + rand() * 4)}`;
+  return d;
+}
+
+function niceMax(v: number): number {
+  if (v <= 0) return 1;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+const fmt = (n: number) => (Number.isInteger(n) ? n.toLocaleString('en-US') : n.toLocaleString('en-US', { maximumFractionDigits: 2 }));
+
+function barsSvg(s: Extract<ReportSection, { type: 'bars' }>, seed: string): string {
+  const rand = rng(seed);
+  const n = s.items.length;
+  const slot = Math.max(46, Math.min(110, 760 / n));
+  const width = Math.max(320, slot * n + 20);
+  const chartH = 220;
+  const top = 34;
+  // Long labels split on " · " into two lines; still too wide for the slot, they tilt
+  const lines = s.items.map((it) => it.label.split(/\s+·\s+/).slice(0, 2));
+  const widest = Math.max(...lines.flat().map((l) => l.length)) * 7.4;
+  const tilt = widest > slot - 6;
+  const twoLine = !tilt && lines.some((l) => l.length > 1);
+  const height = top + chartH + (tilt ? Math.min(120, widest * 0.6 + 30) : twoLine ? 62 : 44);
+  const max = niceMax(Math.max(...s.items.map((i) => i.value)));
+  const unit = s.unit ? ` ${s.unit}` : '';
+  const bars = s.items
+    .map((it, i) => {
+      const h = Math.max(3, (it.value / max) * chartH);
+      const bw = slot * 0.5;
+      const x = 10 + i * slot + (slot - bw) / 2;
+      const y = top + chartH - h;
+      const hot = s.highlight === i;
+      const fill = hot ? '#2563eb' : '#93c5fd';
+      const lx = 10 + i * slot + slot / 2;
+      const ly = top + chartH + 22;
+      const label = tilt
+        ? `<text x="${r1(lx)}" y="${ly}" class="lbl${hot ? ' hot' : ''}" transform="rotate(-32 ${r1(lx)} ${ly})" text-anchor="end">${esc(it.label)}</text>`
+        : `<text x="${r1(lx)}" y="${ly}" class="lbl${hot ? ' hot' : ''}" text-anchor="middle">${lines[i].map((l, k) => `<tspan x="${r1(lx)}" dy="${k ? 17 : 0}">${esc(l)}</tspan>`).join('')}</text>`;
+      return `<g><path d="${roughRect(x, y, bw, h, rand, 1.2)}" fill="${fill}" stroke="#1f2937" stroke-width="1.6" stroke-linejoin="round"/><path d="${roughRect(x, y, bw, h, rand, 1.8)}" fill="none" stroke="#1f2937" stroke-width="0.8" opacity="0.55"/><text x="${r1(lx)}" y="${r1(y - 9)}" class="val${hot ? ' hot' : ''}" text-anchor="middle">${esc(fmt(it.value) + unit)}</text>${label}</g>`;
+    })
+    .join('');
+  const base = `<path d="M4 ${top + chartH + 1} Q${r1(width / 2)} ${r1(top + chartH + 2 + rand() * 2)} ${width - 4} ${top + chartH}" stroke="#1f2937" stroke-width="1.6" fill="none" stroke-linecap="round"/>`;
+  return `<figure class="chart">${s.title ? `<figcaption>${esc(s.title)}</figcaption>` : ''}<div class="chart-scroll"><svg viewBox="0 0 ${r1(width)} ${height}" width="${r1(width)}" height="${height}" role="img" aria-label="${esc(s.title || 'Bar chart')}">${bars}${base}</svg></div></figure>`;
+}
+
+function sectionHtml(s: ReportSection, seed: string): string {
+  const rand = rng(seed);
+  switch (s.type) {
+    case 'heading':
+      return `<h2>${esc(s.text)}<svg class="squiggle" viewBox="0 0 240 12" preserveAspectRatio="none" aria-hidden="true"><path d="${squiggle(240, rand)}"/></svg></h2>`;
+    case 'text':
+      return s.text.split(/\n{2,}/).map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join('');
+    case 'note':
+      return `<p class="note">(${esc(s.text)})</p>`;
+    case 'bullets':
+      return `<ul>${s.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>`;
+    case 'stats':
+      return `<div class="stats">${s.items
+        .map((i, k) => `<div class="stat" style="--tilt:${r1((rand() - 0.5) * 1.6)}deg"><div class="stat-value">${esc(i.value)}</div><div class="stat-label">${esc(i.label)}</div>${i.hint ? `<div class="stat-hint">${esc(i.hint)}</div>` : ''}<svg class="box" preserveAspectRatio="none" viewBox="0 0 200 100" aria-hidden="true"><path d="${roughRect(3, 3, 194, 94, rng(seed + k), 2)}"/></svg></div>`)
+        .join('')}</div>`;
+    case 'table':
+      return `<div class="table-wrap"><table><thead><tr>${s.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${s.rows
+        .map((r) => `<tr>${r.map((c, j) => `<td${/^[-+]?[\d,.]+%?$/.test(c) && j > 0 ? ' class="num"' : ''}>${esc(c)}</td>`).join('')}</tr>`)
+        .join('')}</tbody></table></div>`;
+    case 'bars':
+      return barsSvg(s, seed);
+    case 'tabs': {
+      const id = `t${Math.floor(rand() * 1e9).toString(36)}`;
+      const nav = s.tabs.map((t, i) => `<button type="button" role="tab" class="tab" aria-selected="${i === 0}" data-tabs="${id}" data-tab="${i}">${esc(t.label)}</button>`).join('');
+      const panels = s.tabs
+        .map((t, i) => `<div role="tabpanel" class="panel" data-tabs="${id}" data-panel="${i}"${i === 0 ? '' : ' hidden'}><div class="print-only tab-title">${esc(t.label)}</div>${t.sections.map((x, j) => sectionHtml(x, `${seed}.${i}.${j}`)).join('')}</div>`)
+        .join('');
+      return `<div class="tabs"><div class="tab-nav" role="tablist">${nav}</div>${panels}</div>`;
+    }
+  }
+}
+
+const HAND = `"Shantell Sans", "Kalam", "Patrick Hand", "Chalkboard SE", "Bradley Hand", "Segoe Print", "Ink Free", "Comic Sans MS", cursive`;
+
+const CSS = `
+:root { --ink: #1f2937; --muted: #6b7280; --paper: #fbfaf7; --dot: #d9d6cf; --blue: #2563eb; --marker: #fde68a; --hand: ${HAND}; }
+* { box-sizing: border-box; }
+html { background: var(--paper); }
+body { margin: 0; color: var(--ink); font-family: var(--hand); font-size: 19px; line-height: 1.55;
+  background-color: var(--paper); background-image: radial-gradient(var(--dot) 1.1px, transparent 1.2px); background-size: 22px 22px; }
+main { max-width: 920px; margin: 0 auto; padding: 56px 40px 72px; }
+.doodle { width: 26px; height: 26px; background: var(--blue); border-radius: 5px 7px 4px 8px; transform: rotate(-4deg); margin-bottom: 26px; box-shadow: 1px 1px 0 var(--ink); }
+h1 { font-size: 40px; line-height: 1.2; margin: 0 0 6px; font-weight: 700; letter-spacing: 0.2px; }
+h1 span { background: linear-gradient(104deg, transparent 0.6%, var(--marker) 2.4%, var(--marker) 96%, transparent 98%); background-size: 100% 46%; background-position: 0 88%; background-repeat: no-repeat; padding: 0 4px; }
+.subtitle { color: var(--muted); font-size: 21px; margin: 4px 0 30px; }
+h2 { position: relative; display: inline-block; font-size: 28px; margin: 38px 0 10px; font-weight: 700; }
+h2 .squiggle { position: absolute; left: -2px; right: -6px; bottom: -8px; width: calc(100% + 8px); height: 12px; }
+h2 .squiggle path { fill: none; stroke: var(--blue); stroke-width: 2.4; stroke-linecap: round; }
+p { margin: 10px 0; max-width: 46em; }
+.note { color: var(--muted); font-size: 20px; margin-left: 1.2em; }
+ul { list-style: none; padding: 0; margin: 12px 0; }
+li { position: relative; padding-left: 1.3em; margin: 7px 0; max-width: 44em; }
+li::before { content: ""; position: absolute; left: 0.25em; top: 0.68em; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 18px; margin: 18px 0 8px; }
+.stat { position: relative; padding: 16px 18px 14px; transform: rotate(var(--tilt)); }
+.stat .box { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.stat .box path { fill: #fff; fill-opacity: 0.75; stroke: var(--ink); stroke-width: 1.7; vector-effect: non-scaling-stroke; }
+.stat > div { position: relative; z-index: 1; }
+.stat-value { font-size: 34px; font-weight: 700; line-height: 1.1; }
+.stat-label { font-size: 17px; }
+.stat-hint { font-size: 15px; color: var(--muted); }
+.table-wrap { overflow-x: auto; margin: 16px 0; border: 1.8px solid var(--ink); border-radius: 14px 6px 12px 5px / 6px 12px 5px 14px; background: rgba(255,255,255,0.7); }
+table { border-collapse: collapse; width: 100%; font-size: 17.5px; }
+th { text-align: left; font-weight: 700; padding: 10px 14px; border-bottom: 1.8px solid var(--ink); white-space: nowrap; }
+td { padding: 9px 14px; border-bottom: 1.4px dashed #cbc7bd; vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chart { margin: 20px 0 10px; }
+.chart figcaption { font-size: 21px; font-weight: 700; margin-bottom: 4px; }
+.chart-scroll { overflow-x: auto; }
+.chart svg { display: block; max-width: none; }
+.chart text { font-family: var(--hand); fill: var(--ink); }
+.chart .val { font-size: 15px; fill: var(--muted); }
+.chart .lbl { font-size: 14px; fill: var(--muted); }
+.chart .hot { fill: var(--ink); font-weight: 700; }
+.tabs { margin: 18px 0; }
+.tab-nav { display: flex; flex-wrap: wrap; gap: 18px; margin-bottom: 6px; }
+.tab { font: inherit; font-size: 20px; color: var(--muted); background: none; border: 0; padding: 2px 2px 6px; cursor: pointer; border-bottom: 2.4px solid transparent; }
+.tab[aria-selected="true"] { color: var(--ink); font-weight: 700; border-bottom-color: var(--blue); border-radius: 0 0 3px 6px; }
+.tab:focus-visible { outline: 2px dashed var(--blue); outline-offset: 3px; }
+.print-only { display: none; }
+footer { margin-top: 54px; padding-top: 16px; border-top: 1.6px dashed #cbc7bd; color: var(--muted); font-size: 16px; }
+footer h3 { font-size: 18px; margin: 0 0 6px; color: var(--ink); }
+footer ol { margin: 0 0 14px; padding-left: 1.3em; list-style: decimal; }
+footer li { padding-left: 0.2em; margin: 3px 0; }
+footer li::before { display: none; }
+.made { font-size: 14px; }
+@media (max-width: 640px) { main { padding: 34px 20px 48px; } h1 { font-size: 32px; } body { font-size: 18px; } }
+@media print {
+  body { background-image: none; }
+  main { padding: 0; }
+  .tab-nav { display: none; }
+  .panel[hidden] { display: block !important; }
+  .print-only { display: block; }
+  .tab-title { font-size: 22px; font-weight: 700; margin-top: 22px; }
+  .chart-scroll, .table-wrap { overflow: visible; }
+  h2, .stat, .chart, tr { break-inside: avoid; }
+}`;
+
+const TAB_SCRIPT = `document.addEventListener('click',function(e){var b=e.target.closest('.tab');if(!b)return;var g=b.getAttribute('data-tabs'),i=b.getAttribute('data-tab');document.querySelectorAll('.tab[data-tabs="'+g+'"]').forEach(function(x){x.setAttribute('aria-selected',String(x===b))});document.querySelectorAll('.panel[data-tabs="'+g+'"]').forEach(function(p){p.hidden=p.getAttribute('data-panel')!==i})});`;
+
+/** The whole report as one page: no outside fonts, images or scripts, so it opens anywhere, offline. */
+export function renderReportHtml(spec: ReportSpec, { createdAt }: { createdAt?: string } = {}): string {
+  const seed = spec.title;
+  const when = createdAt ? new Date(createdAt) : null;
+  const dated = when && !Number.isNaN(when.getTime()) ? when.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }) : '';
+  const body = spec.sections.map((s, i) => sectionHtml(s, `${seed}#${i}`)).join('\n');
+  const sources = spec.sources.length ? `<h3>Where this came from</h3><ol>${spec.sources.map((s) => `<li>${esc(s)}</li>`).join('')}</ol>` : '';
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>${esc(spec.title)}</title>
+<style>${CSS}</style>
+</head>
+<body>
+<main>
+<div class="doodle" aria-hidden="true"></div>
+<h1><span>${esc(spec.title)}</span></h1>
+${spec.subtitle ? `<p class="subtitle">${esc(spec.subtitle)}</p>` : ''}
+${body}
+<footer>${sources}<div class="made">Made with Nimbus${dated ? ` · ${esc(dated)}` : ''}</div></footer>
+</main>
+<script>${TAB_SCRIPT}</script>
+</body>
+</html>
+`;
+}
+
+/** What a bot is told about writing reports (see backend/antigravity-bot/persona.ts). */
+export const REPORT_GUIDE = [
+  'Reports: whenever the user asks you to research something, or asks for a report, an analysis, a summary of data, a comparison, a plan to present, or a presentation, always deliver it as a report, never as a long chat message. Give two or three lines in chat (the main finding), and put the report itself in one block at the end of your reply:',
+  '```' + REPORT_FENCE,
+  '{"title": "...", "subtitle": "one line", "sources": ["where each fact or number came from"], "sections": [',
+  ' {"type": "heading", "text": "..."}, {"type": "text", "text": "..."}, {"type": "bullets", "items": ["..."]}, {"type": "note", "text": "an aside"},',
+  ' {"type": "stats", "items": [{"label": "Views", "value": "1,154", "hint": "86% from Facebook"}]},',
+  ' {"type": "table", "columns": ["Platform", "Posts"], "rows": [["Facebook", "8"]]},',
+  ' {"type": "bars", "title": "Views by post", "items": [{"label": "25 Nov", "value": 277}], "highlight": 0},',
+  ' {"type": "tabs", "tabs": [{"label": "Facebook", "sections": [ ... ]}]}',
+  ']}',
+  '```',
+  'The block must be valid JSON. Nimbus draws it as a hand-sketched page the user can open, save and share. Use only real data from tools, files and memory; a report with numbers must list its sources. Lead with the finding, keep each section short, and use bars for numbers over time or across things.',
+].join('\n');

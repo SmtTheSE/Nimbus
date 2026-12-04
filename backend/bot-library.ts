@@ -5,13 +5,14 @@
  */
 import { botTemplate, integrationWanted } from '../shared/bot-templates.ts';
 import type { BotTemplate } from '../shared/bot-templates.ts';
+import { botTeam, teamTemplates } from '../shared/bot-teams.ts';
 import type { Project, Routine, Thread } from './store.ts';
 import type { Schedule } from '../shared/schedule.ts';
 
 export interface LibraryStore {
   createProject(input: { name: string; emoji: string; accent: string; description: string; instructions: string }): { project: Project; thread: Thread };
   updateProject(projectId: string, patch: Partial<Project>): Project | null;
-  getState(): { projects: Project[] };
+  getState(): { projects: (Project & { templateId?: string })[] };
 }
 
 export interface LibraryRoutines {
@@ -52,4 +53,40 @@ export function addBotFromTemplate(
     routines.create({ name: r.name, prompt: r.prompt, projectId: project.id, schedule: r.schedule, enabled: false })
   );
   return { project: updated, thread, routines: made, template };
+}
+
+export interface AddedTeam {
+  /** The lead the person talks to. */
+  lead: AddedBot | { project: Project; thread: Thread | null; routines: Routine[]; template: BotTemplate };
+  /** Bot names added now, and bot names that were already there and joined the team. */
+  added: string[];
+  reused: string[];
+  firstRun: string;
+}
+
+/**
+ * Adds a whole team: the lead and each specialist. A bot the person already added from the same
+ * template joins the team as it is (no "Sales 2"), so the lead's hand-offs by name reach it.
+ */
+export function addTeamFromTemplate(
+  teamId: string,
+  deps: { store: LibraryStore; routines: LibraryRoutines; integrations?: { id: string; name?: string; category?: string }[] }
+): AddedTeam {
+  const team = botTeam(teamId);
+  if (!team) throw new Error(`No team called "${teamId}" in the library.`);
+  const added: string[] = [];
+  const reused: string[] = [];
+  let lead: AddedTeam['lead'] | null = null;
+  for (const template of teamTemplates(team)) {
+    const existing = deps.store.getState().projects.find((p) => p.templateId === template.id);
+    if (existing) {
+      reused.push(existing.name);
+      if (template.id === team.lead) lead = { project: existing, thread: null, routines: [], template };
+      continue;
+    }
+    const bot = addBotFromTemplate(template.id, deps);
+    added.push(bot.project.name);
+    if (template.id === team.lead) lead = bot;
+  }
+  return { lead: lead!, added, reused, firstRun: team.firstRun };
 }

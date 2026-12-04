@@ -76,6 +76,7 @@ import { HandoffChip } from './HandoffChip';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal } from './Modals';
+import { ReportViewer } from './ReportViewer';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
 import { InstallWizardModal } from './InstallWizardModal';
@@ -281,6 +282,7 @@ export const StudioApp: React.FC = () => {
   const themePickerRef = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLDivElement>(null);
 
+  const [reportId, setReportId] = useState<string | null>(null);
   const showToast = (msg: string) => {
     pushToast({ text: msg });
   };
@@ -318,6 +320,7 @@ export const StudioApp: React.FC = () => {
     const onNavigate = (e: Event) => {
       const url = String((e as CustomEvent<string>).detail || '');
       if (url.startsWith('nimbus://connect/')) openSettings('mcp');
+      else if (url.startsWith('nimbus://report/')) setReportId(decodeURIComponent(url.slice('nimbus://report/'.length)));
     };
     window.addEventListener('nimbus:navigate', onNavigate);
     return () => window.removeEventListener('nimbus:navigate', onNavigate);
@@ -1741,6 +1744,7 @@ export const StudioApp: React.FC = () => {
         onError={showToast}
       />
       <ToastStack />
+      {reportId && <ReportViewer id={reportId} onClose={() => setReportId(null)} onToast={showToast} />}
       <AppIconSync look={activeLook} />
       {/* Unified Settings Page (U6) */}
       <SettingsPage
@@ -1815,6 +1819,16 @@ export const StudioApp: React.FC = () => {
         initialTab={botsInitialTab}
         onClose={() => setLibraryOpen(false)}
         onScratch={() => setNewProjectOpen(true)}
+        onAddTeam={async (teamId) => {
+          const res = await window.nimbus?.addBotTeam?.(teamId);
+          if (!res) return;
+          // Open the lead's thread: the person talks to the Chief of Staff
+          if (res.threadId) setState(await window.nimbus!.setActive(res.projectId, res.threadId));
+          setPromptInput(res.firstRun);
+          const joined = res.reused.length ? ` ${res.reused.join(', ')} joined from your bots.` : '';
+          showToast(`Team ready: ${res.added.join(', ') || 'no new bots'}.${joined} Try the first request below.`);
+          setTimeout(() => composerRef.current?.focus(), 60);
+        }}
         onAdd={async (templateId) => {
           const res = await window.nimbus?.addBotFromTemplate(templateId);
           if (!res) return;

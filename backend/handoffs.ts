@@ -222,6 +222,16 @@ export class Handoffs {
       .map((b) => b.name);
   }
 
+  /** What each other bot does, by name (its description), so a lead routes work by job, not by guess. */
+  rolesFor(projectId: string): Record<string, string> {
+    if (!this.settings().enabled) return {};
+    const roles: Record<string, string> = {};
+    for (const p of this.store.getState().projects as Project[]) {
+      if (p.id !== projectId && p.description?.trim()) roles[p.name || 'Nimbus'] = p.description.trim().slice(0, 200);
+    }
+    return roles;
+  }
+
   /**
    * A user message that @mentions another bot goes to that bot instead of this one. Returns the
    * handoff, or null when the message mentions no other bot (the current bot answers as usual).

@@ -1,13 +1,13 @@
 name: Release
 
 # Publishes the macOS and Windows installers as a GitHub Release, which the landing page always links to.
-# Runs when a push to main changes the version in package.json (release v<version> from that commit),
-# when a tag like v1.0.0 is pushed, or by hand for an existing tag.
+# Every push to main checks package.json: a version with no release yet is built and published from that
+# commit (so a failed release is retried by the next push); a released version is skipped in seconds.
+# Also runs when a tag like v1.0.0 is pushed, or by hand for an existing tag.
 on:
   push:
     tags: ['v*']
     branches: [main]
-    paths: [package.json]
   workflow_dispatch:
     inputs:
       tag:
