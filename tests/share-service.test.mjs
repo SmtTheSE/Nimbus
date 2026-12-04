@@ -125,7 +125,8 @@ test('Nimbus end to end: share a stored report, copy the same link again, turn i
 
   const open = await get(env, new URL(first.url).pathname);
   assert.equal(await open.text(), reports.html(report.id), 'the link shows exactly the page Nimbus drew');
-  assert.equal(fs.statSync(path.join(dir, 'share-key')).mode & 0o777, 0o600, 'the install key is readable only by this user');
+  // Windows has no Unix file modes; there the key sits in the user's own profile folder
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, 'share-key')).mode & 0o777, 0o600, 'the install key is readable only by this user');
   assert.ok(!('share' in reports.list()[0]), 'the delete token never leaves the report file');
 
   assert.deepEqual(await sharing.unshare(report.id), { ok: true });
