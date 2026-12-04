@@ -351,7 +351,7 @@ test('a long job reports a checklist and keeps tool names out of the reply', asy
   assert.ok(streamed.every((text) => !text.includes('<checklist>')));
   const opening = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === res.conversationId)!.body.items[0].text;
   assert.match(opening, /checklist/);
-  assert.match(opening, /not your tool calls/);
+  assert.match(opening, /do not list tool calls or technical steps/);
 });
 
 test('a follow-up reuses the same conversation and only sees its own steps', async () => {
@@ -366,7 +366,7 @@ test('a follow-up reuses the same conversation and only sees its own steps', asy
 
 test('a quota error becomes a clear BotError, not a vague failure', async () => {
   const bot = makeBot();
-  await assert.rejects(turn(bot, 't3', 'do it #scenario:quota'), (err: KindError) => err.kind === 'quota' && /quota/.test(err.message));
+  await assert.rejects(turn(bot, 't3', 'do it #scenario:quota'), (err: KindError) => err.kind === 'quota' && /usage limit.*try again after it resets/.test(err.message));
 });
 
 test('a transient network error is retried once and the task recovers', async () => {
@@ -470,11 +470,9 @@ test('the bot memory file is given to new conversations', async () => {
   const created = fake.callsTo('SendUserCascadeMessage').find((c) => c.body.cascadeId === res.conversationId)!.body.items[0].text;
   assert.match(created, /Short answers/);
   assert.match(created, /\[silent\]/, 'the persona explains the silent token');
-  assert.match(created, /Woopie/);
-  assert.match(created, /Doopie/);
-  assert.match(created, /Yayyyyyy/);
-  assert.match(created, /Yippee/);
-  assert.match(created, /Ops/);
+  assert.match(created, /1–3 short sentences/);
+  assert.match(created, /everyday words/);
+  assert.doesNotMatch(created, /open with exactly one|One cute word/);
   assert.match(created, /<prep>/);
   assert.match(created, /verify: open/);
 });
@@ -552,7 +550,7 @@ test('when Antigravity is not running, the error says so plainly', async () => {
     launchApp: async () => false,
     getSettings: () => ({ antigravityLsAddress: '127.0.0.1:1', antigravityCsrfToken: 'x' }),
   });
-  await assert.rejects(turn(bot, 't14', 'hello'), (err: KindError) => err.kind === 'not_running' && /isn't running/.test(err.message));
+  await assert.rejects(turn(bot, 't14', 'hello'), (err: KindError) => err.kind === 'not_running' && /open Antigravity.*try again/.test(err.message));
 });
 
 test('bot state survives a restart (sessions and delivered steps are persisted)', async () => {

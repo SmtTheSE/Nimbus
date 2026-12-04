@@ -1,165 +1,73 @@
-/**
- * Turns raw Antigravity / MCP tool calls + arguments into crisp, GrokBot-style human progress phrases
- * so the user always knows exactly what Nimbus is doing (never a raw tool name or generic "Yippee").
- */
-
-function basenameOf(p: unknown): string {
-  const s = String(p || '').trim();
-  if (!s) return '';
-  const parts = s.split(/[\\/]/).filter(Boolean);
-  return parts[parts.length - 1] || s;
-}
-
-function shortText(v: unknown, max = 42): string {
-  const s = String(v || '').replace(/\s+/g, ' ').trim();
-  if (!s) return '';
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
-}
-
-function describeCommand(cmd: string, running: boolean): string {
-  const c = cmd.trim();
-  const lower = c.toLowerCase();
-  if (!c) return running ? 'Running command' : 'Ran command';
-
-  if (/\bgmail\b/.test(lower)) {
-    if (/\bsend\b/.test(lower)) return running ? 'Sending email via Gmail' : 'Sent email via Gmail';
-    if (/\bdraft\b/.test(lower)) return running ? 'Drafting email in Gmail' : 'Drafted email in Gmail';
-    if (/\bsearch\b|\blist\b|\bread\b|\bget\b/.test(lower)) return running ? 'Checking Gmail' : 'Checked Gmail';
-    return running ? 'Working in Gmail' : 'Updated Gmail';
-  }
-  if (/\bgcal\b|\bgcalendar\b/.test(lower)) {
-    if (/\bcreate\b|\badd\b|\bupdate\b/.test(lower)) return running ? 'Updating Google Calendar' : 'Updated Google Calendar';
-    return running ? 'Checking Google Calendar' : 'Checked Google Calendar';
-  }
-  if (/\bgdrive\b/.test(lower)) return running ? 'Checking Google Drive' : 'Checked Google Drive';
-  if (/\bgdocs\b/.test(lower)) return running ? 'Working in Google Docs' : 'Updated Google Docs';
-  if (/\bgsheets\b/.test(lower)) return running ? 'Working in Google Sheets' : 'Updated Google Sheets';
-  if (/\bgit\s+(status|diff|log)\b/.test(lower)) return running ? 'Checking git history' : 'Checked git history';
-  if (/\bgit\s+push\b/.test(lower)) return running ? 'Pushing changes' : 'Pushed changes';
-  if (/\bgit\s+commit\b/.test(lower)) return running ? 'Committing changes' : 'Committed changes';
-  if (/\b(npm|pnpm|yarn|pytest|vitest|jest|cargo)\s+test\b|node\s+--test\b/.test(lower)) {
-    return running ? 'Running tests to verify' : 'Verified tests';
-  }
-  if (/\b(npm|pnpm|yarn)\s+run\s+build\b|\btsc\b/.test(lower)) {
-    return running ? 'Building and checking types' : 'Built and checked types';
-  }
-  if (/\bcurl\b|\bfetch\b/.test(lower)) return running ? 'Fetching live data' : 'Fetched live data';
-  if (/\bopen\s+/.test(lower)) return running ? 'Opening app or link' : 'Opened app or link';
-  return running ? 'Running command' : 'Ran command';
-}
-
-/** Unwrap Antigravity's `call_mcp_tool` wrapper (`{ ToolName, Arguments }`) so we describe the real action. */
-export function unwrapToolCall(
-  toolName: string,
-  args?: Record<string, unknown>
-): { effectiveTool: string; effectiveArgs: Record<string, unknown> } {
+/** Plain progress text; raw tool names and arguments remain in the execution trace. */
+export function unwrapToolCall(toolName: string, args?: Record<string, unknown>): { effectiveTool: string; effectiveArgs: Record<string, unknown> } {
   const raw = (toolName || '').trim();
   const a = args && typeof args === 'object' ? args : {};
   if (raw === 'call_mcp_tool' && typeof a.ToolName === 'string' && a.ToolName.trim()) {
-    const inner = a.Arguments && typeof a.Arguments === 'object' ? (a.Arguments as Record<string, unknown>) : {};
+    const inner = a.Arguments && typeof a.Arguments === 'object' ? a.Arguments as Record<string, unknown> : {};
     return { effectiveTool: a.ToolName.trim(), effectiveArgs: inner };
   }
   return { effectiveTool: raw, effectiveArgs: a };
 }
 
-/** Human-readable action phrase for a tool call, enriched with file/app/query/email context when available. */
-export function describeToolStep(
-  toolName: string,
-  args?: Record<string, unknown>,
-  running = false
-): string {
-  const { effectiveTool, effectiveArgs } = unwrapToolCall(toolName, args);
-  const lower = effectiveTool.toLowerCase();
-
-  if (lower === 'run_command' || lower === 'os_shell_exec') {
-    const cmd = String(effectiveArgs.CommandLine || effectiveArgs.command || effectiveArgs.cmd || '');
-    return describeCommand(cmd, running);
+/** Model-written milestones must not expose internal identifiers or paths. */
+export function plainProgressLabel(value: string, running = true): string {
+  const text = value.replace(/\s+/g, ' ').trim();
+  if (!text || text.length > 70 || /[`{}<>\\/]|\b\w+_\w+\b|\b(?:API|MCP|tokens?|repo|endpoint|LLM|git|npm|pnpm|tsc|typecheck|subagent|orchestrat\w*|synthesiz\w*|gemini|gpt|claude|flash|model)\b|\b\w+\.(?:tsx?|jsx?|py|json|md|exe)\b/i.test(text)) {
+    return running ? 'Working on it' : 'Finished this step';
   }
-  if (lower === 'read_file' || lower === 'os_fs_read') {
-    const name = basenameOf(effectiveArgs.Path || effectiveArgs.filePath || effectiveArgs.path);
-    return name ? `${running ? 'Reading' : 'Read'} ${name}` : running ? 'Reading file' : 'Read file';
-  }
-  if (lower === 'write_file' || lower === 'os_fs_write') {
-    const name = basenameOf(effectiveArgs.Path || effectiveArgs.filePath || effectiveArgs.path);
-    return name ? `${running ? 'Writing' : 'Wrote'} ${name}` : running ? 'Writing file' : 'Wrote file';
-  }
-  if (lower === 'edit_file') {
-    const name = basenameOf(effectiveArgs.Path || effectiveArgs.filePath || effectiveArgs.path);
-    return name ? `${running ? 'Updating' : 'Updated'} ${name}` : running ? 'Editing file' : 'Edited file';
-  }
-  if (lower === 'os_fs_list') {
-    const dir = basenameOf(effectiveArgs.dirPath || effectiveArgs.path);
-    return dir ? `${running ? 'Browsing' : 'Browsed'} ${dir}` : running ? 'Browsing folder' : 'Browsed folder';
-  }
-  if (lower === 'os_fs_search' || lower === 'os_search_files') {
-    const q = shortText(effectiveArgs.query || effectiveArgs.pattern || effectiveArgs.name, 28);
-    return q ? `${running ? 'Searching for' : 'Searched for'} "${q}"` : running ? 'Searching files' : 'Searched files';
-  }
-  if (lower === 'search_web') {
-    const q = shortText(effectiveArgs.query, 34);
-    return q ? `${running ? 'Searching web:' : 'Searched web:'} ${q}` : running ? 'Searching the web' : 'Searched the web';
-  }
-  if (lower === 'os_open_app' || lower === 'os_quit_app') {
-    const app = shortText(effectiveArgs.appName || effectiveArgs.name, 24);
-    const verb = lower === 'os_open_app' ? (running ? 'Opening' : 'Opened') : running ? 'Closing' : 'Closed';
-    return app ? `${verb} ${app}` : `${verb} app`;
-  }
-  if (lower === 'invoke_subagent') {
-    const role = shortText(effectiveArgs.Role || effectiveArgs.TypeName, 30);
-    return role ? `${running ? 'Working with' : 'Completed'} ${role}` : running ? 'Working on subtask' : 'Completed subtask';
-  }
-  if (lower === 'os_memory_read') return running ? 'Checking your preferences' : 'Checked preferences';
-  if (lower === 'os_memory_write') return running ? 'Saving to memory' : 'Saved to memory';
-  if (lower === 'update_focus' || lower === 'update_steps') {
-    const focus = shortText(effectiveArgs.focus, 40);
-    if (focus) return focus;
-  }
-
-  const known: Record<string, [string, string]> = {
-    os_screenshot: ['Taking a look at your screen', 'Checked your screen'],
-    os_system_info: ['Checking system status', 'Checked system status'],
-    os_list_apps: ['Checking open apps', 'Checked open apps'],
-    os_list_windows: ['Checking open windows', 'Checked open windows'],
-    os_window_manage: ['Arranging window', 'Arranged window'],
-    os_clipboard_read: ['Reading clipboard', 'Read clipboard'],
-    os_clipboard_write: ['Updating clipboard', 'Updated clipboard'],
-    os_notify: ['Sending notification', 'Sent notification'],
-    os_volume_set: ['Adjusting volume', 'Adjusted volume'],
-    os_dark_mode: ['Switching appearance', 'Switched appearance'],
-    os_open_url: ['Opening link', 'Opened link'],
-    os_browser_active_tab: ['Checking active browser tab', 'Checked browser tab'],
-    os_reveal_file: ['Revealing in Finder', 'Revealed file'],
-    os_run_automation_script: ['Running automation', 'Ran automation'],
-    os_ui_type: ['Typing into app', 'Typed into app'],
-    os_pointer: ['Controlling pointer', 'Completed click'],
-  };
-
-  if (known[lower]) {
-    return running ? known[lower][0] : known[lower][1];
-  }
-  if (lower.includes('gmail') || lower.includes('email') || lower.includes('mail')) {
-    return running ? 'Working in Gmail' : 'Updated Gmail';
-  }
-  if (lower.includes('gdoc') || lower.includes('google_doc')) {
-    return running ? 'Working in Google Docs' : 'Updated Google Docs';
-  }
-  if (lower.includes('gsheet') || lower.includes('spreadsheet')) {
-    return running ? 'Working in Google Sheets' : 'Updated Google Sheets';
-  }
-  if (lower.includes('gcal') || lower.includes('calendar')) {
-    return running ? 'Checking Google Calendar' : 'Checked Calendar';
-  }
-  if (lower.includes('gdrive') || lower.includes('drive')) {
-    return running ? 'Checking Google Drive' : 'Checked Google Drive';
-  }
-
-  const pretty = effectiveTool.replace(/^os_/, '').replace(/[_-]+/g, ' ').trim();
-  if (!pretty) return running ? 'Working on it' : 'Action completed';
-  const titled = pretty.charAt(0).toUpperCase() + pretty.slice(1);
-  return running ? `${titled}…` : titled;
+  return text;
 }
 
-/** True when a statusText string is just a cute mascot exclamation (not a real progress description). */
+/** Unknown tools get a safe phrase, never a prettified identifier or argument. */
+export function describeToolStep(toolName: string, args?: Record<string, unknown>, running = false): string {
+  const { effectiveTool, effectiveArgs } = unwrapToolCall(toolName, args);
+  const lower = effectiveTool.toLowerCase();
+  const phrase = (doing: string, done: string) => running ? doing : done;
+  if (lower === 'run_command' || lower === 'os_shell_exec') {
+    const command = String(effectiveArgs.CommandLine || effectiveArgs.command || effectiveArgs.cmd || '').toLowerCase();
+    if (/\bgmail\b/.test(command)) {
+      if (/\bsend\b/.test(command)) return phrase('Sending your email', 'Sent your email');
+      if (/\bdraft\b/.test(command)) return phrase('Drafting your email', 'Drafted your email');
+      return phrase('Checking your email', 'Checked your email');
+    }
+    if (/\bgcal(?:endar)?\b/.test(command)) return phrase('Checking your calendar', 'Checked your calendar');
+    if (/\bgdrive\b/.test(command)) return phrase('Checking your files', 'Checked your files');
+    if (/\bgdocs\b/.test(command)) return phrase('Working on your document', 'Finished the document step');
+    if (/\bgsheets\b/.test(command)) return phrase('Working on your spreadsheet', 'Finished the spreadsheet step');
+    if (/\b(?:test|build|tsc|pytest|vitest|jest)\b/.test(command)) return phrase('Checking the work', 'Finished checking');
+    return phrase('Working on your computer', 'Finished this step');
+  }
+  const known: Record<string, [string, string]> = {
+    read_file: ['Reading your file', 'Read your file'], os_fs_read: ['Reading your file', 'Read your file'],
+    write_file: ['Saving your file', 'Saved your file'], os_fs_write: ['Saving your file', 'Saved your file'],
+    edit_file: ['Updating your file', 'Updated your file'],
+    os_fs_list: ['Checking your folder', 'Checked your folder'],
+    os_fs_search: ['Looking for your files', 'Finished looking for files'], os_search_files: ['Looking for your files', 'Finished looking for files'],
+    search_web: ['Searching the web', 'Finished searching the web'],
+    os_open_app: ['Opening the app', 'Opened the app'], os_quit_app: ['Closing the app', 'Closed the app'],
+    invoke_subagent: ['Working on another part', 'Finished another part'],
+    os_memory_read: ['Checking your preferences', 'Checked your preferences'], os_memory_write: ['Saving your preferences', 'Saved your preferences'],
+    update_focus: ['Planning the next step', 'Planned the next step'], update_steps: ['Updating the plan', 'Updated the plan'],
+    os_screenshot: ['Looking at your screen', 'Checked your screen'], os_system_info: ['Checking your computer', 'Checked your computer'],
+    os_list_apps: ['Checking open apps', 'Checked open apps'], os_list_windows: ['Checking open windows', 'Checked open windows'],
+    os_window_manage: ['Arranging your window', 'Arranged your window'],
+    os_clipboard_read: ['Reading what you copied', 'Read what you copied'], os_clipboard_write: ['Copying your text', 'Copied your text'],
+    os_notify: ['Sending a notification', 'Sent a notification'], os_volume_set: ['Adjusting the volume', 'Adjusted the volume'],
+    os_dark_mode: ['Changing the appearance', 'Changed the appearance'], os_open_url: ['Opening the page', 'Opened the page'],
+    os_browser_active_tab: ['Checking your open page', 'Checked your open page'], os_reveal_file: ['Showing your file', 'Showed your file'],
+    os_run_automation_script: ['Working on your computer', 'Finished this step'], os_ui_type: ['Entering your text', 'Entered your text'],
+    os_pointer: ['Using your mouse', 'Finished this step'],
+  };
+  if (known[lower]) return known[lower][running ? 0 : 1];
+  if (/gmail|email|(?:^|_)mail(?:_|$)/.test(lower)) return phrase('Working on your email', 'Finished the email step');
+  if (/gdoc|google_doc/.test(lower)) return phrase('Working on your document', 'Finished the document step');
+  if (/gsheet|spreadsheet/.test(lower)) return phrase('Working on your spreadsheet', 'Finished the spreadsheet step');
+  if (/gcal|calendar/.test(lower)) return phrase('Checking your calendar', 'Checked your calendar');
+  if (/gdrive|(?:^|_)drive(?:_|$)/.test(lower)) return phrase('Checking your files', 'Checked your files');
+  return phrase('Working on it', 'Finished this step');
+}
+
+/** Hide legacy acknowledgements saved by older releases. */
 export function isBareCloudAck(text: string | undefined | null): boolean {
   const clean = String(text || '').trim().replace(/[.!…]+$/, '');
   return /^(Woopie|Doopie|Yayyyyyy|Yippee|Ops|Oopsie|Ready.*|Thinking)$/i.test(clean);

@@ -8,11 +8,14 @@ const KEYS = {
   lastThreadByBot: 'nimbus.layout.lastThreadByBot',
   density: 'nimbus.density',
   titleBar: 'nimbus.layout.titleBar',
+  font: 'nimbus.font',
 } as const;
 
 export type DensityMode = 'comfortable' | 'compact';
 export type TitleBarMode = 'separate' | 'merged';
+export type FontPreset = 'clean' | 'reading' | 'system';
 const TITLEBAR_EVENT = 'nimbus-titlebar-change';
+const FONT_EVENT = 'nimbus-font-change';
 
 export const MIN_DRAWER_WIDTH = 300;
 export const MAX_DRAWER_WIDTH = 560;
@@ -169,3 +172,59 @@ export function useTitleBarMode() {
 
   return { titleBar, setTitleBar };
 }
+
+export function loadFontPreset(): FontPreset {
+  try {
+    const raw = localStorage.getItem(KEYS.font);
+    if (raw === 'reading' || raw === 'system') return raw;
+    return 'clean';
+  } catch {
+    return 'clean';
+  }
+}
+
+export function applyFontPreset(preset: FontPreset): void {
+  if (typeof document === 'undefined') return;
+  if (preset === 'reading' || preset === 'system') {
+    document.documentElement.dataset.font = preset;
+  } else {
+    delete document.documentElement.dataset.font;
+  }
+}
+
+export function useFontPreset() {
+  const [font, setFontState] = useState<FontPreset>(() => loadFontPreset());
+
+  useEffect(() => {
+    applyFontPreset(font);
+  }, [font]);
+
+  useEffect(() => {
+    const sync = () => {
+      const next = loadFontPreset();
+      setFontState(next);
+      applyFontPreset(next);
+    };
+    window.addEventListener(FONT_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(FONT_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const setFont = (next: FontPreset) => {
+    setFontState(next);
+    applyFontPreset(next);
+    try {
+      localStorage.setItem(KEYS.font, next);
+      window.dispatchEvent(new Event(FONT_EVENT));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  return { font, setFont };
+}
+
+if (typeof document !== 'undefined') applyFontPreset(loadFontPreset());

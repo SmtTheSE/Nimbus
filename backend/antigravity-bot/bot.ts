@@ -316,15 +316,15 @@ export class BotError extends Error {
 }
 
 export const FRIENDLY: Record<BotErrorKind, string> = {
-  quota: "Ops. I've used up your Antigravity plan's model quota for now. It resets on Google's schedule; try again after it does, or switch to a lighter model tier.",
-  auth: 'Ops. Antigravity says you are signed out. Open the Antigravity app, sign in with your Google AI Pro account, then send this again.',
-  overloaded: "Ops. Google's model servers are overloaded right now and I couldn't finish. Please try again in a minute.",
-  network: "Ops. I lost the connection to Google's model servers partway through. Check your internet connection and send it again.",
-  model_access: "Ops. Your Antigravity account doesn't have access to that model tier. Pick another model in Settings.",
-  model: 'Ops. The model hit an error and stopped. Send it again, or rephrase the request.',
-  not_running: "Ops. Antigravity isn't running. Open the Antigravity app (signed in to your Google AI Pro account) and try again.",
-  no_reply: 'Ops. Antigravity finished without a reply. Check the Antigravity window in case it is waiting for a confirmation.',
-  timeout: 'Oopsie. This is taking longer than usual. I will keep working on it and message you here when it is done.',
+  quota: 'Your usage limit has been reached. Please try again after it resets.',
+  auth: 'Please open Antigravity and sign in, then try again.',
+  overloaded: 'The service is busy. Please try again in a minute.',
+  network: 'The connection was lost. Check your internet connection, then try again.',
+  model_access: 'That option is not available for your account. Choose another in Settings.',
+  model: 'I could not finish that. Please try again.',
+  not_running: 'Please open Antigravity, then try again.',
+  no_reply: 'No answer came back. Check Antigravity for a question waiting for you.',
+  timeout: 'This is taking longer than usual. I will message you here when it is done.',
 };
 
 /**
@@ -754,7 +754,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           tags: ['nimbus-bot', `bot:${slug(botName)}`.slice(0, 40)],
         });
         const createdId: string | undefined = created?.conversation?.id || created?.id;
-        if (!createdId) throw new BotError('model', 'Ops. Antigravity did not start a conversation. Try again in a moment.');
+        if (!createdId) throw new BotError('model', 'I could not start that. Please try again in a moment.');
 
         conversationId = createdId;
         // Archive Nimbus's backing conversation immediately so it runs silently behind Nimbus without cluttering or alerting in Antigravity
@@ -909,7 +909,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     await this._load();
     const session = this.state.sessions[threadKey];
     if (!session?.conversationId) {
-      throw new BotError('no_reply', 'Ops. There is nothing to learn from in this thread yet. Do the task with me once, then save it as a skill.');
+      throw new BotError('no_reply', 'There is no finished task to save yet. Do the task with me once, then save it.');
     }
     const res = await this.runTurn({
       turnTimeoutMs: 3 * 60 * 1000,
@@ -920,7 +920,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       prompt: buildSkillCaptureMessage({ hint }),
     });
     const draft = extractSkillFromReply(res.text);
-    if (!draft) throw new BotError('model', "Ops. I couldn't write that skill in the right format. Try again, and say in a few words what the skill is for.");
+    if (!draft) throw new BotError('model', "I could not save that. Try again and briefly say what you want to reuse.");
     const skill = await this.skills.save(draft);
     this.log.info('skill saved', { threadKey, skill: skill.name });
     this.emit('skill-saved', { threadKey, skill });
@@ -1369,7 +1369,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
 export function formatQuestions(lead: string, questions: AskedQuestion[]): string {
   const parts: string[] = [];
   if (lead && !isSilentReply(lead)) parts.push(lead);
-  else parts.push(questions.length > 1 ? 'Before I go on, I need a few decisions from you:' : 'Before I go on, I need a decision from you:');
+  else if (questions.length > 1) parts.push('Please choose so I can continue:');
   questions.forEach((q, i) => {
     parts.push(`${questions.length > 1 ? `**${i + 1}. ` : '**'}${q.question}**`);
     q.options.forEach((o, j) => {
@@ -1377,7 +1377,7 @@ export function formatQuestions(lead: string, questions: AskedQuestion[]): strin
       parts.push(`   ${String.fromCharCode(97 + j)}) ${o.replace(/^\(Recommended\)\s*/i, '')}${recommended ? ' _(recommended)_' : ''}`);
     });
   });
-  parts.push('_Reply here with your choice (e.g. "1a, 2b") or in your own words._');
+  parts.push('Reply with your choice or in your own words.');
   return parts.join('\n');
 }
 

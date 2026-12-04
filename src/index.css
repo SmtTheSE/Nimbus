@@ -65,6 +65,7 @@
   --d-turn-gap: 20px;
   --d-radius: 14px;
   --d-composer-min-h: 56px;
+  --d-chat-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --density-pad-y: var(--d-pad-y);
   --density-gap: var(--d-gap);
 
@@ -348,9 +349,72 @@ body.mode-studio {
   transform: translateX(-50%) translateY(0);
 }
 
+:root[data-font="reading"] {
+  --d-chat-font: Georgia, "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+}
+
+:root[data-font="system"] {
+  --d-chat-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* Minimal Open (Claude-inspired) reply action bar */
+.nimbus-reply-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 30px;
+  margin-left: -6px;
+  margin-top: 4px;
+  transition: opacity 150ms ease;
+}
+
+.nimbus-reply-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+}
+
+.nimbus-reply-action-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+
+.nimbus-reply-action-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.nimbus-reply-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.nimbus-reply-action-btn--copied {
+  padding: 0 8px;
+  color: var(--success-text);
+}
+
+.nimbus-reply-action-btn--copied:hover:not(:disabled) {
+  color: var(--success-text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nimbus-density-transition,
-  .nimbus-info-tip-bubble {
+  .nimbus-info-tip-bubble,
+  .nimbus-reply-actions,
+  .nimbus-reply-action-btn {
     transition: none;
   }
 }

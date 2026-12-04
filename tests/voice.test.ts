@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CLOUD_AGREE, CLOUD_OOPS, HUMAN_ACKS, pickCloudLine, pickHumanAck, releaseTagLabel } from '../shared/voice.ts';
 
-test('each run keeps one cloudy agree-sound', () => {
+test('legacy saved cloud agree-sounds remain compatible', () => {
   assert.equal(pickHumanAck(0), CLOUD_AGREE[0]);
   assert.equal(pickHumanAck(1), CLOUD_AGREE[1]);
   assert.equal(pickHumanAck(4), CLOUD_AGREE[0]);
@@ -10,7 +10,7 @@ test('each run keeps one cloudy agree-sound', () => {
   assert.ok(HUMAN_ACKS.includes(pickHumanAck(Date.now())));
 });
 
-test('a wrong turn opens with Ops or Oopsie', () => {
+test('legacy cloud oops-sound helpers remain compatible', () => {
   assert.equal(pickCloudLine('oops', 0), 'Ops');
   assert.equal(pickCloudLine('oops', 1), 'Oopsie');
   assert.equal(pickCloudLine('oops', 2), 'Ops');

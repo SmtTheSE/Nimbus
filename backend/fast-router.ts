@@ -1,11 +1,11 @@
 import os from 'node:os';
-import { pickCloudLine } from '../shared/voice.ts';
+import path from 'node:path';
+import { plainFailureMessage } from '../shared/voice.ts';
+import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
 
-/** One cute sound, then the result. The same text keeps the same sound. */
+/** Keep quick replies consistent with the model-backed route, without an opening catchphrase. */
 function cloud(kind: 'agree' | 'oops', text: string): string {
-  const body = text.trim();
-  if (/^(Woopie|Doopie|Yayyyyyy|Yippee|Ops|Oopsie)\b/.test(body)) return body;
-  return `${pickCloudLine(kind, body.length)}. ${body}`;
+  return kind === 'oops' ? plainFailureMessage(text) : text.trim();
 }
 
 /**
@@ -69,6 +69,25 @@ const QUICK_SITES: Record<string, string> = {
  * Returns string reply if handled locally, or `null` to delegate to AI reasoning.
  */
 export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLocalCommandOptions): Promise<string | null> {
+  if (isReplyRewritePrompt(prompt)) return null;
+  let failed: FastToolResult | undefined;
+  try {
+    return await runFastLocalCommand({ prompt, store, mcpHub, execTool: async (serverId, toolName, args) => {
+      const result = await execTool(serverId, toolName, args);
+      if (result.denied || result.isError) {
+        failed = result;
+        throw new Error('Quick action did not complete');
+      }
+      // Raw tool output remains in the execution trace, not in the everyday reply.
+      return { ...result, text: 'Done.' };
+    } });
+  } catch (error) {
+    if (!failed) throw error;
+    return plainFailureMessage(failed.text, failed.denied);
+  }
+}
+
+async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLocalCommandOptions): Promise<string | null> {
   const raw = prompt.trim();
   const lower = raw.toLowerCase();
 
@@ -78,7 +97,7 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
   }
 
   if (/^(help|commands|\/help|what can you do\??)$/i.test(raw)) {
-    return cloud('agree', 'Say it plain: tidy a folder, open an app, snap windows, a screenshot, dark mode, a timer, find a file.');
+    return 'I can tidy a folder, open an app, take a screenshot, or set a timer.';
   }
 
   // 2. Instant Time / Date / Network / Uptime
@@ -105,22 +124,22 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
   // 4. Safety mode quick toggles
   if (lower === '/auto' || lower === 'auto mode' || lower.includes('full auto') || lower.includes('god mode')) {
     store.updateSettings({ safetyMode: 'auto' });
-    return cloud('agree', 'Guard switched to **Full Auto** (instant execution, no confirmation prompts).');
+    return 'Full Auto is on. Actions will run without asking you first.';
   }
   if (lower === '/smart' || lower === 'smart guard') {
     store.updateSettings({ safetyMode: 'smart' });
-    return cloud('agree', 'Guard switched to **Smart Guard** (auto-runs read tools, confirms writes/shell).');
+    return 'Smart Guard is on. I will ask before making changes or running commands.';
   }
   if (lower === '/strict' || lower === 'strict mode') {
     store.updateSettings({ safetyMode: 'strict' });
-    return cloud('agree', 'Guard switched to **Strict** (confirms every MCP tool call).');
+    return 'Strict mode is on. I will ask before each action.';
   }
 
   // 5. MCP Hub status
   if (lower === '/mcp' || /^(list|show)\s+mcp/i.test(raw) || lower === 'mcp status' || lower === 'tools') {
     const snap = mcpHub.getSnapshot();
-    const lines = snap.servers.map((s) => `- **${s.name}** (\`${s.status}\`) — ${s.toolCount} tools`);
-    return cloud('agree', `**MCP Hub (${snap.totalTools} live tools)**\n${lines.join('\n')}`);
+    const connected = snap.servers.filter((s) => s.status === 'connected').length;
+    return `${connected} of ${snap.servers.length} connected apps are ready. You can manage them in Settings.`;
   }
 
   // 6. System telemetry
@@ -131,7 +150,7 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const res = await execTool('nimbus-os-control', 'os_system_info', {});
     const d = res.parsed;
     if (d) {
-      return cloud('agree', `Your ${d.osFamily} is running smoothly — **${d.memoryGB.free} GB** of ${d.memoryGB.total} GB RAM free, Dark Mode is **${d.darkMode ? 'on' : 'off'}**, front app is **${d.frontmostApp || 'Desktop'}**, and battery is ${d.battery}.`);
+      return `Your battery is ${d.battery}. Dark mode is ${d.darkMode ? 'on' : 'off'}, and ${d.frontmostApp || 'the desktop'} is in front.`;
     }
     return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
@@ -145,8 +164,8 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const res = await execTool('nimbus-os-control', 'os_list_apps', {});
     const d = res.parsed;
     if (d?.apps) {
-      const names = d.apps.map((a: { name: string; frontmost?: boolean }) => (a.frontmost ? `**${a.name}** (active)` : a.name)).join(', ');
-      return cloud('agree', `You have **${d.count} apps** open right now: ${names}.`);
+      const names = d.apps.slice(0, 5).map((a: { name: string }) => a.name).join(', ');
+      return `You have ${d.count} apps open${names ? `: ${names}${d.apps.length > 5 ? ', and others' : ''}` : ''}.`;
     }
     return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
@@ -156,7 +175,7 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const res = await execTool('nimbus-os-control', 'os_list_windows', {});
     const d = res.parsed;
     if (d?.windows) {
-      return cloud('agree', `Here are your **${d.count} open windows**:\n${d.windows.slice(0, 15).map((w: { app: string; title?: string }) => `- **${w.app}** — ${w.title || 'Untitled'}`).join('\n')}`);
+      return `You have ${d.count} windows open: ${d.windows.slice(0, 5).map((w: { app: string }) => w.app).join(', ')}${d.windows.length > 5 ? ', and others' : ''}.`;
     }
     return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
@@ -177,12 +196,12 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
   // 11. Clipboard
   if (/^(read\s+)?clipboard$/i.test(raw) || lower === 'what did i copy' || lower === 'paste') {
     const res = await execTool('nimbus-os-control', 'os_clipboard_read', {});
-    return cloud(res.isError ? 'oops' : 'agree', `**Clipboard (${res.parsed?.length ?? 0} chars):**\n\`\`\`\n${(res.parsed?.content || '').slice(0, 1200)}\n\`\`\``);
+    return res.parsed?.content ? `You copied:\n${res.parsed.content.slice(0, 1200)}` : 'There is no copied text.';
   }
   const copyMatch = raw.match(/^(?:copy|set clipboard(?: to)?)\s+(.+)/i);
   if (copyMatch) {
     await execTool('nimbus-os-control', 'os_clipboard_write', { text: copyMatch[1].trim() });
-    return cloud('agree', `Copied \`${copyMatch[1].trim().slice(0, 90)}\` to the clipboard.`);
+    return 'Copied your text.';
   }
 
   // 12. Active browser tab
@@ -206,12 +225,12 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
   const sayMatch = raw.match(/^(?:say|speak)\s+(.+)/i);
   if (sayMatch) {
     await execTool('nimbus-os-control', 'os_speak', { text: sayMatch[1].trim() });
-    return cloud('agree', `Speaking: *"${sayMatch[1].trim()}"*`);
+    return 'Said it aloud.';
   }
   const notifyMatch = raw.match(/^notify\s+(.+)/i);
   if (notifyMatch) {
     await execTool('nimbus-os-control', 'os_notify', { title: 'Nimbus', message: notifyMatch[1].trim() });
-    return cloud('agree', `Notification sent: **${notifyMatch[1].trim()}**`);
+    return 'Sent the notification.';
   }
 
   // 15. Quick web search (`google ...`, `youtube ...`)
@@ -240,7 +259,7 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const siteKey = target.toLowerCase();
     if (QUICK_SITES[siteKey]) {
       await execTool('nimbus-os-control', 'os_open_url', { url: QUICK_SITES[siteKey] });
-      return cloud('agree', `Opened **${target}** (${QUICK_SITES[siteKey]}).`);
+      return `Opened ${target}.`;
     }
     if (/^[a-z0-9-]+\.(com|org|io|dev|ai|app|net|co)(\/.*)?$/i.test(target)) {
       const fullUrl = `https://${target}`;
@@ -266,7 +285,7 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const token = winMatch[1] || (lower.includes('max') ? 'maximize' : 'center');
     const preset = token === 'max' ? 'maximize' : token;
     const res = await execTool('nimbus-os-control', 'os_window_manage', { preset });
-    return res.isError ? cloud('oops', res.text) : cloud('agree', `Window snapped → **${preset}**.`);
+    return preset === 'maximize' ? 'Made your window full size.' : `Moved your window ${preset.replace(/_/g, ' ')}.`;
   }
 
   // 19. Workspace-free Files & Code (`ls`, `read`, `find`, `grep`, `reveal`, `git status`, `run`)
@@ -276,8 +295,8 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const res = await execTool('nimbus-os-control', 'os_fs_list', { dirPath });
     const d = res.parsed;
     if (d?.items) {
-      const list = d.items.slice(0, 28).map((i: { name: string; type: string }) => `- \`${i.name}${i.type === 'directory' ? '/' : ''}\``).join('\n');
-      return cloud('agree', `**${d.path}** (${d.count} items)\n${list}`);
+      const names = d.items.slice(0, 5).map((i: { name: string }) => i.name).join(', ');
+      return `${d.count} items${names ? `: ${names}${d.items.length > 5 ? ', and others' : ''}` : ''}.`;
     }
     return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
@@ -317,7 +336,8 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
     const res = await execTool('nimbus-os-control', 'os_search_files', { query: findMatch[1].trim(), limit: 15 });
     const d = res.parsed;
     if (d?.files) {
-      return cloud('agree', `**Files matching "${d.query}" (${d.count})**\n${d.files.map((f: string) => `- \`${f}\``).join('\n') || '_No matches._'}`);
+      const names = d.files.slice(0, 5).map((f: string) => /[\\/]/.test(raw) ? f : path.win32.basename(f)).join(', ');
+      return names ? `Found ${d.count} files: ${names}${d.files.length > 5 ? ', and others' : ''}.` : 'No matching files found.';
     }
     return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
@@ -351,8 +371,7 @@ export async function tryFastLocalCommand({ prompt, store, mcpHub, execTool }: F
       execTool('nimbus-os-control', 'os_system_info', {}),
       execTool('nimbus-os-control', 'os_list_apps', {}),
     ]);
-    const snap = mcpHub.getSnapshot();
-    return cloud('agree', `**Quality Control Sweep**\n- **OS Control MCP**: Connected (${snap.totalTools} live tools across ${snap.servers.length} server)\n- **System**: ${sysRes.parsed?.osVersion || process.platform} · ${sysRes.parsed?.memoryGB?.free ?? '?'} GB RAM free\n- **Running Apps**: ${appsRes.parsed?.count ?? 0} · **Guard**: \`${store.getState().settings.safetyMode}\``);
+    return `Finished checking your computer. ${appsRes.parsed?.count ?? 0} apps are open.`;
   }
 
   return null;

@@ -26,9 +26,10 @@ import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs } from './handoffs.ts';
 import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
-import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
-import { describeToolStep } from '../shared/humanize-tool.ts';
+import { CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
+import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
+import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
 
 /** Messages the user typed; only these can @mention another bot. */
 const USER_SOURCES = new Set(['studio', 'mascot']);
@@ -260,6 +261,7 @@ function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[
     `3. For everyday OS tasks, execute smoothly and confirm what changed in 1-3 crisp lines.`,
     `4. Never invent tool outputs. If a tool was denied by Smart Guard or errored, state it clearly and offer the next step.`,
     `\nAvailable MCP Tools (${tools.length}):\n${toolSummary || '(none connected)'}`,
+    CLOUD_VOICE_RULE,
   ]
     .filter(Boolean)
     .join('\n');
@@ -303,7 +305,7 @@ export class NimbusOrchestrator extends EventEmitter {
     });
     this.agBot.on('usage', (u) => this.emit('antigravity:usage', u));
     this.agBot.on('approval', ({ threadKey, approval }) => {
-      const what = approval.description || approval.target || approval.action;
+      const what = 'Review the action in Nimbus before approving it.';
       this.setMascotState({ mood: 'approval', statusText: 'Needs your OK', lastReplyPreview: what.slice(0, 140) });
       this.emit('bot:notify', { threadId: threadKey, title: 'Needs your OK', body: what.slice(0, 180) });
     });
@@ -315,7 +317,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this.mcpHub.on('approval:request', (req: { toolName: string }) => {
       this.setMascotState({
         mood: 'approval',
-        statusText: `Approve ${req.toolName}?`,
+        statusText: 'Needs your OK',
         activeTool: req.toolName,
       });
     });
@@ -323,7 +325,7 @@ export class NimbusOrchestrator extends EventEmitter {
       if (this.activeRun) {
         this.setMascotState({
           mood: 'orchestrating',
-          statusText: 'Continuing orchestration…',
+          statusText: 'Continuing your task',
         });
       }
     });
@@ -352,6 +354,7 @@ export class NimbusOrchestrator extends EventEmitter {
    * Main entrypoint for both Studio IDE and Floating Cloud Mascot.
    */
   async runPrompt({ prompt, threadId, projectId, source = 'studio', handoff }: RunPromptOptions): Promise<RunPromptResult> {
+    const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
     const resolvedThreadId = threadId || state.activeThreadId;
     const thread: OrchestratorThread = state.threads.find((t) => t.id === resolvedThreadId) || state.threads[0];
@@ -364,14 +367,13 @@ export class NimbusOrchestrator extends EventEmitter {
       state.lastUserActivityAt = new Date().toISOString(); // routines pause when the user is away
       // The user took over the computer earlier; a new message from them hands the controls back
       try {
-        if (readTakeover(getDataDir()).active) setTakeover(getDataDir(), false);
+        if (!rewriteOnly && readTakeover(getDataDir()).active) setTakeover(getDataDir(), false);
       } catch {
         /* a missing data dir means there is nothing to clear */
       }
     }
     const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
     const startedAt = Date.now();
-    const ack = pickHumanAck(startedAt);
 
     const userMsg = this.store.appendMessage(thread.id, {
       role: 'user',
@@ -381,7 +383,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
     const trace: OrchestrationTrace = {
       runId,
-      source,
+      source: rewriteOnly ? 'reply-rewrite' : source,
       provider: settings.provider,
       model: settings.model,
       startedAt: new Date(startedAt).toISOString(),
@@ -406,7 +408,7 @@ export class NimbusOrchestrator extends EventEmitter {
     });
 
     // "@Inbox Bot …": the mentioned bot takes this message in a thread of its own; this bot does not run
-    const handedOff = USER_SOURCES.has(source) && userMsg ? this.handoffs.fromUser({ threadId: thread.id, projectId: project.id, prompt, messageId: userMsg.id }) : null;
+    const handedOff = !rewriteOnly && USER_SOURCES.has(source) && userMsg ? this.handoffs.fromUser({ threadId: thread.id, projectId: project.id, prompt, messageId: userMsg.id }) : null;
     if (handedOff) {
       trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
       this.activeRun = null;
@@ -418,10 +420,10 @@ export class NimbusOrchestrator extends EventEmitter {
 
     try {
       const allowedServers = project.enabledServerIds?.length ? project.enabledServerIds : null;
-      const availableTools: HubTool[] = this.mcpHub.getAllTools(allowedServers);
+      const availableTools: HubTool[] = rewriteOnly ? [] : this.mcpHub.getAllTools(allowedServers);
 
       // 1. Sub-100ms Local Natural-Language Daily & Coding Router (never touches slow cloud!)
-      const instantReply = await tryFastLocalCommand({
+      const instantReply = rewriteOnly ? null : await tryFastLocalCommand({
         prompt,
         store: this.store,
         mcpHub: this.mcpHub,
@@ -436,7 +438,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
       // A job the person typed for an app that is not connected (Gmail, Sheets, Slack…): say so with a
       // connect link. Hand-offs and routines run as they are; their own errors say what failed.
-      const missing = instantReply === null && USER_SOURCES.has(source)
+      const missing = !rewriteOnly && instantReply === null && USER_SOURCES.has(source)
         ? await this._connectedNames(project).then((names) => findMissingConnector(prompt, names)).catch(() => null)
         : null;
 
@@ -454,14 +456,14 @@ export class NimbusOrchestrator extends EventEmitter {
           activeAgent: AGENT_ROSTER[0],
         });
 
-        const mcpConfigPath = await writeRuntimeMcpConfig(
+        const mcpConfigPath = rewriteOnly ? '' : await writeRuntimeMcpConfig(
           this.store.dataDir,
           this.store,
           this.mcpHub.getBuiltinMcpPath()
         );
-        if (settings.provider === 'cli-gemini') {
+        if (!rewriteOnly && settings.provider === 'cli-gemini') {
           await ensureGeminiCliMcpRegistered(this.mcpHub.getBuiltinMcpPath());
-        } else if (settings.provider === 'cli-grok') {
+        } else if (!rewriteOnly && settings.provider === 'cli-grok') {
           await ensureGrokCliMcpRegistered(this.mcpHub.getBuiltinMcpPath());
         }
 
@@ -522,7 +524,7 @@ export class NimbusOrchestrator extends EventEmitter {
               trace.steps.slice().reverse().find((s) => s.status === 'running');
             if (step) {
               step.status = res.status || 'done';
-              step.label = describeToolStep(step.toolName, step.args, false);
+              step.label = step.status === 'error' ? 'Could not finish this step' : describeToolStep(step.toolName, step.args, false);
               step.durationMs = step._startedAt ? Date.now() - step._startedAt : 0;
               step.outputPreview = String(res.output || '').slice(0, 2000);
               delete step._startedAt;
@@ -546,7 +548,7 @@ export class NimbusOrchestrator extends EventEmitter {
           statusText: 'Looking into it',
           activeAgent: AGENT_ROSTER[0],
         });
-        const allCustomizations = await discoverAntigravityCustomizations();
+        const allCustomizations = rewriteOnly ? [] : await discoverAntigravityCustomizations();
         const disabledIds = new Set(project.disabledIntegrationIds || []);
         const activeIntegrations = allCustomizations
           .filter((i) => i.connected && !disabledIds.has(i.id))
@@ -566,7 +568,7 @@ export class NimbusOrchestrator extends EventEmitter {
           instructions: project.instructions || '',
           integrations: activeIntegrations,
           scope: project.scope?.length ? project.scope : null,
-          handoffTargets: this.handoffs.targetsFor(project.id),
+          handoffTargets: rewriteOnly ? [] : this.handoffs.targetsFor(project.id),
           historyContext,
           routing: routingModeOf(settings.model),
           title: thread.title || project.name || 'Nimbus',
@@ -622,16 +624,16 @@ export class NimbusOrchestrator extends EventEmitter {
             const running = trace.steps.find((s) => s.status === 'running');
             if (!running) return;
             running.status = tr.status === 'error' ? 'error' : 'done';
-            running.label = describeToolStep(running.toolName, running.args, false);
+            running.label = tr.status === 'error' ? 'Could not finish this step' : describeToolStep(running.toolName, running.args, false);
             running.durationMs = running._startedAt ? Date.now() - running._startedAt : 0;
             running.outputPreview = String(tr.error || tr.output || '').slice(0, 1200);
             delete running._startedAt;
             this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step: running });
           },
           onChecklist: (items) => {
-            trace.checklist = items;
+            trace.checklist = items.map((item) => ({ ...item, content: plainProgressLabel(item.content, item.status !== 'completed') }));
             this.emit('orchestrator:event', { type: 'checklist', threadId: thread.id, trace });
-            const line = milestoneLine(items);
+            const line = milestoneLine(trace.checklist);
             if (line) {
               this.setMascotState({ mood: 'orchestrating', statusText: line, activeTool: null });
             }
@@ -649,7 +651,7 @@ export class NimbusOrchestrator extends EventEmitter {
             delete s._startedAt;
           }
         }
-        if (agyRes.checklist.length) trace.checklist = agyRes.checklist;
+        if (agyRes.checklist.length) trace.checklist = agyRes.checklist.map((item) => ({ ...item, content: plainProgressLabel(item.content, item.status !== 'completed') }));
         finalReply = agyRes.silent ? 'Checked: nothing needs your attention.' : agyRes.text;
         trace.antigravity = {
           conversationId: agyRes.conversationId,
@@ -688,7 +690,7 @@ export class NimbusOrchestrator extends EventEmitter {
       this._runQualityGuardian(trace, startedAt);
 
       // Hand-off blocks are for Nimbus, not the user: post the reply without them, then start them
-      const { text: shownReply, requests } = extractHandoffs(finalReply);
+      const { text: shownReply, requests } = rewriteOnly ? { text: finalReply, requests: [] } : extractHandoffs(finalReply);
       finalReply = shownReply || (requests.length ? 'Passing this on.' : finalReply);
       const assistantMsg = this.store.appendMessage(thread.id, {
         role: 'assistant',
@@ -698,15 +700,15 @@ export class NimbusOrchestrator extends EventEmitter {
       if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: project.id, requests, messageId: assistantMsg.id });
       // The user answered a handed-off thread's approval or question here: the asking thread gets the result
       const ag = trace.antigravity;
-      if (source !== 'handoff' && !ag?.pending && !ag?.approval && !ag?.question) this.handoffs.landed(thread.id, finalReply);
+      if (!rewriteOnly && source !== 'handoff' && !ag?.pending && !ag?.approval && !ag?.question) this.handoffs.landed(thread.id, finalReply);
 
       this.activeRun = null;
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
 
-      const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Yayyyyyy';
+      const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Done';
       this.setMascotState({
         mood: trace.qc.status === 'warn' ? 'speaking' : 'success',
-        statusText: pickCloudLine('agree', startedAt),
+        statusText: 'Done',
         activeAgent: AGENT_ROSTER[4],
         activeTool: null,
         lastReplyPreview: shortPreview.slice(0, 140),
@@ -735,7 +737,7 @@ export class NimbusOrchestrator extends EventEmitter {
       const content =
         err instanceof BotError
           ? err.message
-          : `Ops. I hit a snag while orchestrating that task:\n\n> ${errorMessage}\n\nCheck your API key / model in **Settings**, or switch to **Nimbus Instant OS Router** for zero-key desktop control.`;
+          : plainFailureMessage(errorMessage);
       const assistantMsg = this.store.appendMessage(thread.id, {
         role: 'assistant',
         content,
@@ -745,8 +747,8 @@ export class NimbusOrchestrator extends EventEmitter {
       this.emit('orchestrator:event', { type: 'run_error', threadId: thread.id, trace, assistantMsg, error: errorMessage });
       this.setMascotState({
         mood: 'error',
-        statusText: 'Ops',
-        lastReplyPreview: errorMessage.slice(0, 120),
+        statusText: 'Could not finish',
+        lastReplyPreview: content.slice(0, 120),
       });
       return { ok: false, error: errorMessage, threadId: thread.id, userMsg, assistantMsg, trace };
     }
@@ -760,7 +762,12 @@ export class NimbusOrchestrator extends EventEmitter {
     const state = this.store.getState();
     const thread = state.threads.find((t) => t.id === threadKey);
     if (!thread || !text) return;
-    const { text: shown, requests } = extractHandoffs(text);
+    // Use the saved conversation's origin, not whichever chat turn happens to be newest now.
+    const originIndex = thread.messages.findLastIndex((message) => message.role === 'assistant' && (message.orchestration as OrchestrationTrace | null | undefined)?.antigravity?.conversationId === conversationId);
+    const origin = thread.messages[originIndex];
+    const request = thread.messages.slice(0, originIndex < 0 ? undefined : originIndex).findLast((message) => message.role === 'user');
+    const rewriteOnly = (origin?.orchestration as OrchestrationTrace | null | undefined)?.source === 'reply-rewrite' || isReplyRewritePrompt(request?.content || '');
+    const { text: shown, requests } = rewriteOnly ? { text, requests: [] } : extractHandoffs(text);
     const content = shown || 'Passing this on.';
     const last = thread.messages[thread.messages.length - 1];
     if (last?.role === 'assistant' && last.content === content) return;
@@ -770,12 +777,12 @@ export class NimbusOrchestrator extends EventEmitter {
       proactive: true,
       orchestration: {
         runId: `landed_${crypto.randomBytes(3).toString('hex')}`,
-        source: 'antigravity-bot',
+        source: rewriteOnly ? 'reply-rewrite' : 'antigravity-bot',
         provider: 'antigravity-pro',
         startedAt: new Date().toISOString(),
         agentsUsed: ['nimbus-core'],
         steps: [],
-        ...(checklist?.length ? { checklist } : {}),
+        ...(checklist?.length ? { checklist: checklist.map((item) => ({ ...item, content: plainProgressLabel(item.content, item.status !== 'completed') })) } : {}),
         screenshots: [],
         qc: { status: 'verified', score: 100, checks: [], durationMs: 0 },
         antigravity: { conversationId, tokens, pending: false, landed: true, approval: approval || null },
@@ -783,10 +790,10 @@ export class NimbusOrchestrator extends EventEmitter {
     });
     this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
     if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id });
-    if (shown && !approval) this.handoffs.landed(thread.id, shown); // a bot that was handed this work finished it in the background
-    const preview = content.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Yayyyyyy';
+    if (!rewriteOnly && shown && !approval) this.handoffs.landed(thread.id, shown); // a bot that was handed this work finished it in the background
+    const preview = content.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Done';
     if (!this.activeRun) {
-      this.setMascotState({ mood: 'success', statusText: 'Yayyyyyy', lastReplyPreview: preview.slice(0, 140) });
+      this.setMascotState({ mood: 'success', statusText: 'Done', lastReplyPreview: preview.slice(0, 140) });
     }
     if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180) }); // approvals notify on their own
   }
@@ -866,7 +873,7 @@ export class NimbusOrchestrator extends EventEmitter {
     for (let turn = 0; turn < maxTurns; turn++) {
       this.setMascotState({
         mood: turn === 0 ? 'thinking' : 'orchestrating',
-        statusText: turn === 0 ? `Thinking (${settings.model})…` : `Synthesizing step ${turn + 1}…`,
+        statusText: turn === 0 ? 'Thinking' : 'Working on the next step',
         activeAgent: AGENT_ROSTER[0],
       });
 
@@ -927,7 +934,7 @@ export class NimbusOrchestrator extends EventEmitter {
       }
     }
 
-    return 'Reached maximum autonomous orchestration turns (8). Ask me to continue if you want more steps.';
+    return 'There is more to do. Say “continue” to keep going.';
   }
 
   async _executeTracedTool({ serverId, toolName, args, trace, threadId }: TracedToolOptions): Promise<ToolCallResult> {
@@ -942,6 +949,7 @@ export class NimbusOrchestrator extends EventEmitter {
       agentColor: agent.color,
       serverId,
       toolName,
+      label: describeToolStep(toolName, args, true),
       risk: classifyToolRisk(toolName),
       args,
       status: 'running',
@@ -952,7 +960,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this.emit('orchestrator:event', { type: 'step_start', threadId, trace, step });
     this.setMascotState({
       mood: 'orchestrating',
-      statusText: `${agent.name}: ${toolName}`,
+      statusText: describeToolStep(toolName, args, true),
       activeAgent: agent,
       activeTool: toolName,
     });
@@ -961,6 +969,7 @@ export class NimbusOrchestrator extends EventEmitter {
       const res: ToolCallResult = await this.mcpHub.callTool(serverId, toolName, args, { agentName: agent.name });
       step.durationMs = res.durationMs || 0;
       step.status = res.denied ? 'denied' : res.isError ? 'error' : 'done';
+      step.label = res.denied ? 'Not approved' : res.isError ? 'Could not finish this step' : describeToolStep(toolName, args, false);
       if (res.parsed?.dataUrl) {
         trace.screenshots.push({
           filePath: res.parsed.filePath,
@@ -975,6 +984,7 @@ export class NimbusOrchestrator extends EventEmitter {
       return res;
     } catch (err) {
       step.status = 'error';
+      step.label = 'Could not finish this step';
       step.outputPreview = (err as Error | undefined)?.message || String(err);
       this.emit('orchestrator:event', { type: 'step_complete', threadId, trace, step });
       return { isError: true, text: step.outputPreview, parsed: null };
@@ -982,16 +992,7 @@ export class NimbusOrchestrator extends EventEmitter {
   }
 
   _buildLocalHelpMessage(availableTools: HubTool[]): string {
-    return [
-      `Running in **Nimbus Instant OS Router** (${availableTools.length} live OS MCP tools ready, zero API key needed).`,
-      ``,
-      `For multi-step coding & reasoning, connect **Antigravity Pro** (Fast Flash Lite), local **Ollama**, or **Grok** in **Settings**.`,
-      ``,
-      `**Instant Commands (<100ms):**`,
-      `- \`system status\` · \`list apps\` · \`screenshot\` · \`snap left\` · \`dark mode\``,
-      `- \`open github\` · \`google <query>\` · \`active tab\` · \`timer 5m break\``,
-      `- \`ls ~/Desktop\` · \`read <file>\` · \`find <name>\` · \`git status\` · \`run <cmd>\` · \`/qc\``,
-    ].join('\n');
+    return 'I can open apps, find files, take screenshots, and set timers. For other tasks, finish connecting Nimbus in Settings.';
   }
 
   _runQualityGuardian(trace: OrchestrationTrace, startedAt: number): void {

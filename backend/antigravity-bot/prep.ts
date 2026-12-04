@@ -123,12 +123,18 @@ export function formatPrepReminder(items: readonly PrepItem[], opts: PrepFormatO
   const head = opts.continuing ? 'This thread is continuing.' : 'This is a new thread.';
   const lines = items.map((item) => `${item.id}: ${item.state} — ${item.detail}`);
   if (opts.compact) {
-    const text = `Prep (for you, do not read this back). ${head} ${lines.join('; ')}.`;
-    return text.length > 700 ? `${text.slice(0, 697)}...` : text;
+    let text = `Prep (for you, do not read this back). ${head} Progress: plain words; at most 5 milestones for jobs with 3+ parts.`;
+    // A large memory or tool list must never cut off an approval hold or the verification reminder.
+    const ordered = [...items.filter((item) => item.id === 'hold' || item.id === 'verify'), ...items.filter((item) => item.id !== 'hold' && item.id !== 'verify')];
+    for (const item of ordered) {
+      const line = ` ${item.id}: ${item.state} — ${item.detail};`;
+      if (text.length + line.length <= 700) text += line;
+    }
+    return text;
   }
   return [
     '<prep>',
-    `${head} This is for you, before you act. Do not read this list back unless asked. A done line stays done. An open line that the job needs gets done first. verify stays open until you have checked the result.`,
+    `${head} This is for you, before you act. Do not read this list back unless asked. A done line stays done. An open line that the job needs gets done first. verify stays open until you have checked the result. Progress labels use everyday words, no tool names or paths; at most 5 milestones for jobs with 3 or more parts.`,
     ...lines.map((line) => `- ${line}`),
     '</prep>',
   ].join('\n');

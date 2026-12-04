@@ -256,11 +256,11 @@ export function formatApproval(lead: string, approval: Pick<PendingApproval, 'ac
   const what = approval.description || (approval.action === 'command' ? 'run this command' : approval.action);
   const lines: string[] = [];
   if (lead) lines.push(lead.trim(), '');
-  lines.push(`**Needs your OK:** ${what}`);
+  lines.push(`Needs your OK: ${what}. Go ahead?`);
   if (approval.target) lines.push('```', approval.target.slice(0, 800), '```');
   if (approval.reason) lines.push(`_${approval.reason}_`);
   if (approval.draftCheck && !approval.draftCheck.matches) lines.push('', '**This is not the text you wrote.** Check it before you allow it, or edit it again.');
-  lines.push('', 'Reply **yes** to allow once, **always** to allow this from now on, or **no** (you can say what to do instead).');
+  lines.push('', 'Reply **yes** for this time, **always** for this action from now on, or **no** to stop. You can also edit it.');
   return lines.join('\n');
 }
 

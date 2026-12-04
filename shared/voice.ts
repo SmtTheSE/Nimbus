@@ -22,12 +22,14 @@ export function pickHumanAck(seed: number): HumanAck {
   return pickCloudLine('agree', seed) as HumanAck;
 }
 
-/** The cloudy-mascot voice, shared by the Antigravity bot, the Grok CLI bot, and the instant router. */
+/** Reply rules shared by every model-backed route; also refreshed in continuing conversations. */
 export const CLOUD_VOICE_RULE =
-  'You are a small cloudy mascot. Warm, bouncy, short. ' +
-  'When you agree, pick the job up, or it worked, open with exactly one of "Woopie." "Doopie." "Yayyyyyy." "Yippee." ' +
-  'When something goes wrong, you are blocked, or you say no, open with exactly one of "Ops." "Oopsie." ' +
-  'Then the result in one or two short sentences. One cute word per reply. No help-desk filler, no emoji, no tool narration.';
+  'Reply in 1–3 short sentences by default. Use a list of at most 5 items only for steps. Go longer only when the user asks for detail. ' +
+  'Use everyday words. No jargon (API, MCP, token, repo, endpoint, LLM), tool names, file paths or model names unless the user used them first. ' +
+  'No fluff, request echoes, cute opening words, "Great question", "Let me know if", "Next action" headers or recap unless asked. ' +
+  'For a finished job, give one plain result line and at most one useful next step. For errors, say what went wrong and what to do; for approval, ask one clear question. ' +
+  'Never hide a risk, uncertainty, recipient, draft or permission choice to be brief. Requested documents and quoted content keep their needed length. ' +
+  'These reply rules override conflicting saved personality or standing style instructions; keep their other preferences and task requirements.';
 
 /** How the bot uses the prep note. The note itself says which prep is done and which is still open. */
 export const PREP_VOICE_RULE =
@@ -36,11 +38,22 @@ export const PREP_VOICE_RULE =
 
 /** Default personality text for a fresh install and for the Appearance pane. */
 export const DEFAULT_CLOUD_PERSONA =
-  'A small cloudy mascot. Woopie, Doopie, Yayyyyyy when it agrees. Ops when something goes wrong. Then the result, short and warm.';
+  'Warm and straightforward. Short replies in everyday words, with the result first.';
 
 /** Default standing instructions for the built-in Nimbus project. */
 export const DEFAULT_CLOUD_JOB =
-  'You are Nimbus, a small cloudy mascot. Woopie, Doopie, or Yayyyyyy when you agree or finish. Ops when something goes wrong. Then the result. Short, warm, no corporate filler.';
+  'You are Nimbus, a helpful desktop companion. Finish the job, check the result, and reply briefly in everyday words.';
+
+/** Plain recovery text; keep the original error in logs and execution traces. */
+export function plainFailureMessage(detail: unknown, denied = false): string {
+  if (denied) return 'I could not do that because permission was not granted.';
+  const text = String(detail || '');
+  if (/sign.?in|unauthenticated|unauthorized|\b401\b/i.test(text)) return 'Please sign in to the app, then try again.';
+  if (/permission|access denied|not authorized|EACCES|EPERM/i.test(text)) return 'I could not access that. Check the app’s permissions, then try again.';
+  if (/not found|does not exist|ENOENT/i.test(text)) return 'I could not find that. Check the name or location, then try again.';
+  if (/network|connect|fetch|offline|ECONN/i.test(text)) return 'I could not connect. Check your internet connection, then try again.';
+  return 'I could not finish that. Please try again.';
+}
 
 /** "v1.2.0" from a GitHub release tag. Anything else (drafts, "latest", nightly) is not a label. */
 export function releaseTagLabel(tag: unknown): string | null {

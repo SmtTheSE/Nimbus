@@ -33,6 +33,9 @@ import {
   Shield,
   Check,
   Copy,
+  RotateCcw,
+  Minimize2,
+  Maximize2,
   Settings,
   Users,
   PanelLeft,
@@ -77,6 +80,7 @@ import { MascotCustomizer } from './MascotCustomizer';
 import { InstallWizardModal } from './InstallWizardModal';
 import { PlanUsageChip } from './PlanUsageMeter';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
+import { buildReplyRewriteRequest, type ReplyRewriteMode } from '../../shared/reply-rewrite';
 
 
 function formatBytes(bytes?: number) {
@@ -93,6 +97,26 @@ function formatTimeDivider(iso: string) {
     const sameDay = d.toDateString() === now.toDateString();
     const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return sameDay ? `Today ${t}` : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${t}`;
+  } catch {
+    return '';
+  }
+}
+
+function formatRelativeTime(iso?: string) {
+  if (!iso) return '';
+  try {
+    const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+    if (diffSec < 45) return 'Just now';
+    const min = Math.floor(diffSec / 60);
+    if (min === 1) return '1 minute ago';
+    if (min < 60) return `${min} minutes ago`;
+    const hr = Math.floor(min / 60);
+    if (hr === 1) return '1 hour ago';
+    if (hr < 24) return `${hr} hours ago`;
+    const days = Math.floor(hr / 24);
+    if (days === 1) return 'Yesterday';
+    if (days < 30) return `${days} days ago`;
+    return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
   } catch {
     return '';
   }
@@ -620,17 +644,17 @@ export const StudioApp: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [isRunning, latestVisibleAssistantIdx, threadMessages]);
 
-  const sendPrompt = async (customText?: string) => {
+  const sendPrompt = async (customText?: string, { preserveDraft = false }: { preserveDraft?: boolean } = {}) => {
     const rawText = (customText ?? promptInput).trim();
     if ((!rawText && pendingFiles.length === 0) || isRunning || runningRef.current || modelBusy || !window.nimbus) return;
 
-    const filesPrefix = attachedFilesLine(pendingFiles);
+    const filesPrefix = preserveDraft ? '' : attachedFilesLine(pendingFiles);
     const finalPrompt = `${filesPrefix}${rawText || 'Inspect the attached file(s).'}`.trim();
 
-    if (!customText) {
+    if (!customText && !preserveDraft) {
       setPromptInput('');
     }
-    setPendingFiles([]);
+    if (!preserveDraft) setPendingFiles([]);
     setOptimisticUserText(rawText || pendingFiles.map((f) => f.name).join(', '));
     setLiveStreamText('');
     setRunStartedAt(Date.now());
@@ -645,8 +669,8 @@ export const StudioApp: React.FC = () => {
       });
       if (!result.ok) throw new Error(result.error || 'The reply failed');
     } catch (err: any) {
-      if (!customText) setPromptInput((current) => current || rawText);
-      setPendingFiles((current) => [...pendingFiles, ...current]);
+      if (!customText && !preserveDraft) setPromptInput((current) => current || rawText);
+      if (!preserveDraft) setPendingFiles((current) => [...pendingFiles, ...current]);
       const detail = err?.message || 'Could not complete the reply.';
       if (/antigravity/i.test(detail)) {
         showActionError(detail);
@@ -655,7 +679,7 @@ export const StudioApp: React.FC = () => {
           text: detail,
           tone: 'danger',
           durationMs: 7000,
-          action: { label: 'Retry', onClick: () => { void sendPrompt(rawText); } },
+          action: { label: 'Retry', onClick: () => { void sendPrompt(rawText, { preserveDraft }); } },
         });
       }
     } finally {
@@ -665,6 +689,11 @@ export const StudioApp: React.FC = () => {
       setLiveStreamText('');
       setOptimisticUserText(null);
     }
+  };
+
+  const rewriteReply = (messageId: string, mode: ReplyRewriteMode) => {
+    const request = buildReplyRewriteRequest(activeThread?.messages || [], messageId, mode, isRunning || runningRef.current || modelBusy);
+    if (request) void sendPrompt(request.prompt, request);
   };
 
   const handleRegisterAntigravity = async () => {
@@ -1210,6 +1239,18 @@ export const StudioApp: React.FC = () => {
                 ag?.question ? 'Waiting for your reply' : '',
                 ag?.approval ? 'Waiting for your OK' : '',
               ].filter(Boolean);
+              const isLatestFinished = !isRunning && idx === latestVisibleAssistantIdx;
+              let prevUserPrompt = '';
+              if (msg.role === 'assistant') {
+                for (let k = idx - 1; k >= 0; k -= 1) {
+                  if (messages[k].role === 'user' && messages[k].content.trim()) {
+                    prevUserPrompt = messages[k].content.trim();
+                    break;
+                  }
+                }
+              }
+              const relTime = formatRelativeTime(msg.createdAt);
+              const rewriteDisabled = !buildReplyRewriteRequest(messages, msg.id, 'shorter', isRunning || modelBusy);
               const marginTop = !prev ? 0 : msg.role === 'user' ? 'var(--d-turn-gap, 20px)' : prev.role === 'user' ? 'calc(var(--d-turn-gap, 20px) * .4)' : 'calc(var(--d-turn-gap, 20px) * .3)';
 
               return (
@@ -1274,26 +1315,66 @@ export const StudioApp: React.FC = () => {
                             onDecide={(d) => sendPrompt(d)}
                           />
                         )}
-                        <div className={`relative flex items-center gap-2 overflow-visible ${notes.length ? 'h-5' : 'h-0 !mt-0'}`}>
-                          {notes.length > 0 && <div className="text-[11px] text-fg-faint">{notes.join(' · ')}</div>}
+                        <div
+                          role="toolbar"
+                          aria-label="Reply actions"
+                          className={`nimbus-reply-actions ${
+                            isLatestFinished
+                              ? 'opacity-100'
+                              : 'opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus-within:opacity-100'
+                          }`}
+                        >
                           <button
                             type="button"
                             onClick={() => handleCopyMessage(msg.id, msg.content)}
-                            className={`opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus:opacity-100 inline-flex items-center gap-1 rounded-full bg-canvas px-2 py-0.5 text-[11px] text-fg-faint hover:text-fg hover:bg-hover transition ${notes.length ? '' : 'absolute right-0 top-0 h-5'}`}
-                            title="Copy reply"
+                            title={copiedMsgId === msg.id ? 'Copied' : 'Copy'}
+                            aria-label={copiedMsgId === msg.id ? 'Copied' : 'Copy reply'}
+                            className={`nimbus-reply-action-btn ${copiedMsgId === msg.id ? 'nimbus-reply-action-btn--copied' : ''}`}
                           >
                             {copiedMsgId === msg.id ? (
                               <>
-                                <Check className="w-3 h-3 text-success-text" />
-                                <span className="text-success-text">Copied</span>
+                                <Check className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                                <span>Copied</span>
                               </>
                             ) : (
-                              <>
-                                <Copy className="w-3 h-3" />
-                                <span>Copy</span>
-                              </>
+                              <Copy className="h-4 w-4 stroke-[1.75]" aria-hidden />
                             )}
                           </button>
+                          <button
+                            type="button"
+                            disabled={isRunning || !prevUserPrompt}
+                            onClick={() => prevUserPrompt && void sendPrompt(prevUserPrompt)}
+                            title="Retry"
+                            aria-label="Retry"
+                            className="nimbus-reply-action-btn"
+                          >
+                            <RotateCcw className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={rewriteDisabled}
+                            onClick={() => rewriteReply(msg.id, 'shorter')}
+                            title="Shorter"
+                            aria-label="Make this reply shorter"
+                            className="nimbus-reply-action-btn"
+                          >
+                            <Minimize2 className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={rewriteDisabled}
+                            onClick={() => rewriteReply(msg.id, 'detail')}
+                            title="More detail"
+                            aria-label="Explain this reply in more detail"
+                            className="nimbus-reply-action-btn"
+                          >
+                            <Maximize2 className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                          </button>
+                          {(relTime || notes.length > 0) && (
+                            <span className="ml-1.5 text-[11px] text-fg-faint select-none">
+                              {[relTime, ...notes].filter(Boolean).join(' · ')}
+                            </span>
+                          )}
                         </div>
                       </div>
                     </div>

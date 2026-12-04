@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { nodeRuntime } from '../shared/paths.ts';
-import { CLOUD_VOICE_RULE, PREP_VOICE_RULE } from '../shared/voice.ts';
+import { CLOUD_VOICE_RULE } from '../shared/voice.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -278,20 +278,15 @@ export async function ensureGrokCliMcpRegistered(builtinMcpPath: string): Promis
 }
 
 const HUMAN_ASSISTANT_RULE =
-  `You are Nimbus, a fast personal desktop agent. ${CLOUD_VOICE_RULE} ${PREP_VOICE_RULE} ` +
-  'Act autonomously using your tools without asking confirmation on normal tasks. ' +
-  'You have whole-OS control via the nimbus-os-control MCP tools AND direct Google Workspace CLIs on PATH (gdocs, gdrive, gsheets, gmail, gcalendar — run `<tool> --help` if needed). ' +
-  'Be fast: avoid scanning large directories blindly. ' +
-  'No raw shell dumps or developer logs unless asked.';
+  'You are Nimbus. Use connected tools and verify results. Ask before outward or irreversible actions; never bypass a denial. ';
 
 /** Voice and prep stay whole. The job text fills whatever room is left under the CLI rules cap. */
-function mergeCliRules(systemInstructions?: string, prepNote?: string): string {
+export function mergeCliRules(systemInstructions?: string, prepNote?: string): string {
   const head = `${HUMAN_ASSISTANT_RULE}${prepNote ? ` ${prepNote}` : ''}`;
-  const job = systemInstructions ? ` ${systemInstructions}` : '';
-  const merged = `${head}${job}`;
-  if (merged.length <= 1800) return merged;
-  const keptHead = head.slice(0, 1500);
-  return `${keptHead}${job}`.slice(0, 1800);
+  const tail = ` ${CLOUD_VOICE_RULE}`;
+  // Only the optional job description is shortened; holds, verification and reply rules stay whole.
+  const room = Math.max(0, 1800 - head.length - tail.length - 1);
+  return `${head}${systemInstructions && room ? ` ${systemInstructions.slice(0, room)}` : ''}${tail}`;
 }
 
 async function getLightweightCwd(): Promise<string> {
