@@ -3,6 +3,11 @@ import { Copy, Check, RotateCcw, ThumbsUp, ThumbsDown, ExternalLink, ChevronDown
 
 const openLink = (e: React.MouseEvent, url: string) => {
   e.preventDefault();
+  // nimbus:// links open a screen inside Nimbus (like "Connect Gmail"), never the browser
+  if (url.startsWith('nimbus://')) {
+    window.dispatchEvent(new CustomEvent('nimbus:navigate', { detail: url }));
+    return;
+  }
   if (window.nimbus?.openExternal) window.nimbus.openExternal(url);
 };
 
@@ -10,9 +15,9 @@ const LINK_CLASS = 'text-accent-text underline decoration-accent/40 underline-of
 
 function renderInline(text: string): React.ReactNode[] {
   // Order matters: code spans first so links/emphasis inside code stay literal.
-  const parts = text.split(/(`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|\*\*[^*]+\*\*|\*[^*]+\*)/g);
+  const parts = text.split(/(`[^`]+`|\[[^\]]+\]\((?:https?|nimbus):\/\/[^\s)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|\*\*[^*]+\*\*|\*[^*]+\*)/g);
   return parts.map((part, idx) => {
-    const md = part.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+    const md = part.match(/^\[([^\]]+)\]\(((?:https?|nimbus):\/\/[^\s)]+)\)$/);
     if (md) {
       return (
         <a key={idx} href={md[2]} title={md[2]} onClick={(e) => openLink(e, md[2])} className={LINK_CLASS}>

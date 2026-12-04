@@ -288,6 +288,16 @@ export const StudioApp: React.FC = () => {
     setSettingsOpen(true);
   };
 
+  // "Connect Gmail" and other nimbus://connect/… links in a reply open Tools & MCP, where apps are connected
+  useEffect(() => {
+    const onNavigate = (e: Event) => {
+      const url = String((e as CustomEvent<string>).detail || '');
+      if (url.startsWith('nimbus://connect/')) openSettings('mcp');
+    };
+    window.addEventListener('nimbus:navigate', onNavigate);
+    return () => window.removeEventListener('nimbus:navigate', onNavigate);
+  }, []);
+
   useEffect(() => {
     const api = window.nimbus;
     if (!api?.getAntigravityBotStatus) {

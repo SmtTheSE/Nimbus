@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { callLLMWithTools } from './llm-providers.ts';
 import type { LlmMessage } from './llm-providers.ts';
 import { discoverAntigravityCustomizations } from './antigravity-pro.ts';
+import { findMissingConnector } from '../shared/connector-hints.ts';
 import { AntigravityBot, BotError } from './antigravity-bot/bot.ts';
 import type { AntigravityBotOptions, Approval, ChecklistItem, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
 import { milestoneLine } from './antigravity-bot/checklist.ts';
@@ -433,8 +434,17 @@ export class NimbusOrchestrator extends EventEmitter {
         this.emit('orchestrator:event', { type: 'stream', threadId: thread.id, text: partialText, trace });
       };
 
+      // A job the person typed for an app that is not connected (Gmail, Sheets, Slack…): say so with a
+      // connect link. Hand-offs and routines run as they are; their own errors say what failed.
+      const missing = instantReply === null && USER_SOURCES.has(source)
+        ? await this._connectedNames(project).then((names) => findMissingConnector(prompt, names)).catch(() => null)
+        : null;
+
       if (instantReply !== null) {
         finalReply = instantReply;
+      } else if (missing) {
+        finalReply = missing.reply;
+        this.setMascotState({ mood: 'idle', statusText: `Connect ${missing.service.label}`, activeTool: null });
       } else if (String(settings.provider || '').startsWith('cli-')) {
         // Native Signed-In Streaming CLI Bot (Antigravity agy / Gemini / Grok / Claude Code)
         // Runs 100% INSIDE Nimbus with live streaming text, live MCP tool trace, and per-thread --resume!
@@ -817,6 +827,20 @@ export class NimbusOrchestrator extends EventEmitter {
 
   getAntigravityApprovalRules() {
     return this.agBot.getApprovalRules();
+  }
+
+  /** Names, ids and URLs of every connected MCP server and Antigravity integration this bot may use. */
+  async _connectedNames(project: OrchestratorProject): Promise<string[]> {
+    const names: string[] = [];
+    for (const s of this.mcpHub.getSnapshot().servers) {
+      if (s.status === 'connected') names.push(s.name, s.id, s.url || '');
+    }
+    const disabled = new Set(project.disabledIntegrationIds || []);
+    const integrations = await discoverAntigravityCustomizations().catch(() => []);
+    for (const i of integrations) {
+      if (i.connected && !disabled.has(i.id)) names.push(i.name, i.id);
+    }
+    return names.filter(Boolean);
   }
 
   setAntigravityApprovalRules(rules: Parameters<AntigravityBot['setApprovalRules']>[0] | null | undefined) {
