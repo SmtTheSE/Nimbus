@@ -19,6 +19,11 @@ Checksums for every file are in `SHA256SUMS.txt`.
 
 ### What is in this release
 
+New in 1.6.1:
+
+- **Antigravity stays quiet.** Nimbus works through Antigravity in the background, so it now turns off Antigravity's own pop-up notifications and sounds for agents when it connects. You see your bots' progress in Nimbus only. You can turn them back on in Antigravity's Settings > Notifications.
+- **Long reports no longer fail.** A long research report could come back as "The report data was not valid JSON". Nimbus now reads the bot's full reply, and also forgives a stray trailing comma.
+
 New in 1.6.0:
 
 - **Share a report with a link.** In a report, click Share and choose Anyone with the link. Nimbus copies a link anyone can open, on any device, with no account. Choose Only you again and the link stops working.

@@ -101,3 +101,9 @@ test('every bot is told to always deliver research and reports as a drawn report
 test('report links open inside Nimbus', () => {
   assert.equal(reportLink('rep_abc', 'Q4 [draft]'), '[Open report: Q4 draft](nimbus://report/rep_abc)');
 });
+
+test('a trailing comma (a common model slip) does not lose the report', () => {
+  const { reports, errors } = extractReports('```nimbus-report\n{"title": "Ideas", "sections": [{"type": "bullets", "items": ["a", "b",]},]}\n```');
+  assert.deepEqual(errors, []);
+  assert.equal(reports.length, 1);
+});

@@ -144,6 +144,17 @@ export function parseReportSpec(raw: unknown): ReportSpec {
   return { title, subtitle, sources, sections };
 }
 
+/** JSON, forgiving the slips models make most: a comma before a closing bracket. */
+function parseLoose(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch (err) {
+    const fixed = body.replace(/,(\s*[}\]])/g, '$1');
+    if (fixed === body) throw err;
+    return JSON.parse(fixed);
+  }
+}
+
 /** Reply text with each report block taken out, the reports found, and why any broken block was skipped. */
 export function extractReports(reply: string): { text: string; reports: ReportSpec[]; errors: string[] } {
   const reports: ReportSpec[] = [];
@@ -151,7 +162,7 @@ export function extractReports(reply: string): { text: string; reports: ReportSp
   const block = new RegExp('```' + REPORT_FENCE + '[^\\n]*\\n([\\s\\S]*?)\\n?```', 'g');
   const text = reply.replace(block, (_m, body: string) => {
     try {
-      reports.push(parseReportSpec(JSON.parse(body)));
+      reports.push(parseReportSpec(parseLoose(body)));
     } catch (err) {
       errors.push(err instanceof SyntaxError ? 'The report data was not valid JSON.' : (err as Error).message);
     }
