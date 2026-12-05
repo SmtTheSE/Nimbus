@@ -11,6 +11,7 @@ import type { OutboxItem, RemoteConfigFile } from './config.ts';
 
 export interface TelegramVoiceBridge {
   hasKey(): boolean;
+  miniAppUrl(): string | null;
   transcribeAudio(bytes: Buffer, mimeType?: string): Promise<string>;
 }
 
@@ -197,6 +198,7 @@ export class TelegramRemote {
     if (cfg.code && sameSecret(sent, cfg.code)) {
       const chatName = m.chat.first_name || m.chat.username || 'Telegram';
       this.config.update((c) => ({ ...c, telegram: { ...c.telegram!, chatId: m.chat.id, chatName, code: undefined } }));
+      await this.syncVoiceMenu();
       await this.send(token, m.chat.id, `Paired. This chat now controls Nimbus.\n\n${REMOTE_HELP}`);
       return;
     }
@@ -438,11 +440,34 @@ export class TelegramRemote {
     }
   }
 
+  /** Returns the HTTPS Mini App URL for the Telegram Voice button only when voice is configured. */
+  private voiceButtonUrl(): string | null {
+    const url = this.voice?.hasKey() ? this.voice.miniAppUrl() : null;
+    return url && /^https:\/\/[^\s]+$/i.test(url) ? url : null;
+  }
+
+  /** Updates the Telegram chat menu button so the paired chat shows/hides the Voice Mini App shortcut. */
+  async syncVoiceMenu(): Promise<void> {
+    const cfg = this.config.read().telegram;
+    if (!cfg?.token || !cfg.chatId) return;
+    const url = this.voiceButtonUrl();
+    const menu_button = url
+      ? { type: 'web_app', text: 'Voice', web_app: { url } }
+      : { type: 'default' };
+    await this.call(cfg.token, 'setChatMenuButton', { chat_id: cfg.chatId, menu_button }).catch(() => {});
+  }
+
   private send(token: string, chatId: number, text: string, askApproval = false) {
+    const voiceUrl = !askApproval ? this.voiceButtonUrl() : null;
+    const reply_markup = askApproval
+      ? { inline_keyboard: [[{ text: 'Approve', callback_data: 'approve' }, { text: 'Deny', callback_data: 'deny' }]] }
+      : voiceUrl
+        ? { keyboard: [[{ text: 'Voice', web_app: { url: voiceUrl } }]], resize_keyboard: true, is_persistent: true }
+        : undefined;
     return this.call(token, 'sendMessage', {
       chat_id: chatId,
       text: fitTelegram(text),
-      ...(askApproval ? { reply_markup: { inline_keyboard: [[{ text: 'Approve', callback_data: 'approve' }, { text: 'Deny', callback_data: 'deny' }]] } } : {}),
+      ...(reply_markup ? { reply_markup } : {}),
     });
   }
 

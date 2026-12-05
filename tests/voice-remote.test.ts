@@ -502,3 +502,50 @@ test('Nimbus relay client admits paired phone, mints locked token, bridges tools
     await srv.close();
   }
 });
+
+test('Telegram Voice web_app keyboard button appears only when a voice key is configured', async () => {
+  const { dataDir, core, config } = makeApp();
+  const sentBodies: Record<string, any>[] = [];
+  const tgFetch = (async (_url: string, init?: { body?: string }) => {
+    const body = init?.body ? JSON.parse(init.body) : {};
+    if (body.text) sentBodies.push(body);
+    return new Response(JSON.stringify({ ok: true, result: { message_id: sentBodies.length } }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const geminiFetch = (async () =>
+    new Response(JSON.stringify({ name: `models/${GEMINI_LIVE_MODEL}` }), { status: 200 })) as unknown as typeof fetch;
+
+  const voice = new VoiceRemote(config, core, {
+    fetchImpl: geminiFetch,
+    serviceUrl: () => 'https://nimbus-share.example.workers.dev',
+  });
+  const tg = new TelegramRemote(core, config, tgFetch, path.join(dataDir, 'inbox'), voice);
+  config.update((c) => ({ ...c, telegram: { token: TG_TOKEN, chatId: 42, chatName: 'Sam', session: {} } }));
+
+  // Without voice key: no web_app keyboard button
+  await tg.onUpdate(TG_TOKEN, {
+    update_id: 10,
+    message: { chat: { id: 42, type: 'private' }, text: '/status' },
+  });
+  assert.equal(sentBodies.at(-1)?.reply_markup, undefined);
+
+  // With voice key: Voice web_app keyboard button points at https://<worker>/voice?r=<relayId>
+  await voice.connect(GEMINI_KEY);
+  voice.stop();
+  const relayId = voice.status().relayId!;
+  await tg.onUpdate(TG_TOKEN, {
+    update_id: 11,
+    message: { chat: { id: 42, type: 'private' }, text: '/status' },
+  });
+  const kb = sentBodies.at(-1)?.reply_markup?.keyboard;
+  assert.ok(Array.isArray(kb) && kb[0][0].text === 'Voice');
+  assert.equal(kb[0][0].web_app.url, `https://nimbus-share.example.workers.dev/voice?r=${relayId}`);
+
+  // After disconnecting voice: button disappears again
+  voice.disconnect();
+  await tg.onUpdate(TG_TOKEN, {
+    update_id: 12,
+    message: { chat: { id: 42, type: 'private' }, text: '/status' },
+  });
+  assert.equal(sentBodies.at(-1)?.reply_markup, undefined);
+});

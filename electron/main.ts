@@ -1062,7 +1062,11 @@ function registerIpc(): void {
     remoteResult(() => (input?.rotate ? phoneRemote.wifi.rotate() : phoneRemote.wifi.setOn(input?.on === true))),
   );
   ipcMain.handle('nimbus:remote:voice', (_e: IpcMainInvokeEvent, input: { apiKey?: unknown; off?: boolean }) =>
-    remoteResult(() => (input?.off ? phoneRemote.voice.disconnect() : phoneRemote.voice.connect(input?.apiKey))),
+    remoteResult(async () => {
+      if (input?.off) phoneRemote.voice.disconnect();
+      else await phoneRemote.voice.connect(input?.apiKey);
+      await phoneRemote.telegram.syncVoiceMenu();
+    }),
   );
   ipcMain.handle('nimbus:gateway:token', () => ({ token: gateway.getToken(), tokenFile: gateway.tokenFile }));
   const openPrivacyWithTccRegistration = async (pane: string): Promise<boolean> => {

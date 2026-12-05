@@ -89,6 +89,10 @@ test('GET /voice serves the Mini App with exact hash-pinned CSP and valid JS', a
     assert.ok(csp.includes(`style-src 'sha256-${styleHash}'`), 'style hash matches CSP');
     assert.ok(csp.includes(`script-src 'sha256-${scriptHash}' https://telegram.org`), 'script hash matches CSP');
     assert.ok(csp.includes(`connect-src 'self' ${srv.wsUrl} wss://generativelanguage.googleapis.com`), 'connect-src is restricted to worker origin and Gemini Live');
+    assert.ok(scriptMatch[1].includes('AudioWorkletProcessor'), 'includes 16 kHz AudioWorklet capture');
+    assert.ok(scriptMatch[1].includes('stopPlaybackImmediately') && scriptMatch[1].includes('sc.interrupted'), 'supports instant barge-in stop');
+    assert.ok(scriptMatch[1].includes('wakeLock') && scriptMatch[1].includes('HapticFeedback'), 'includes wake lock and Telegram haptics');
+    assert.ok(scriptMatch[1].includes('sessionResumptionUpdate') && scriptMatch[1].includes('d.goAway'), 'handles session resumption and goAway');
     assert.doesNotThrow(() => new Function(scriptMatch[1]), 'inline script parses cleanly');
   } finally {
     await srv.close();
