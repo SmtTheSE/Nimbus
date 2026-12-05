@@ -153,6 +153,8 @@ jobs:
       - name: Package (unsigned)
         if: steps.signing.outputs.signed != 'true'
         run: npx electron-builder ${{ matrix.target }} --publish never
+      - name: Verify packaged production dependencies
+        run: node scripts/check-packaged-app.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.os }}
