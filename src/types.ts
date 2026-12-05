@@ -582,7 +582,7 @@ export interface NimbusBridge {
   createThread: (projectId?: string, title?: string) => Promise<Thread>;
   deleteThread: (threadId: string) => Promise<boolean>;
   forkThread: (threadId: string, messageId: string) => Promise<string>;
-  steerTurn: (threadId: string, text: string, clientId?: string) => Promise<
+  steerTurn: (threadId: string, text: string, options?: { clientId?: string; offset?: number }) => Promise<
     | { ok: true; messageId: string; steer: { text: string; at: string; clientId: string; kind: 'redirect' | 'add'; offset: number } }
     | { ok: false; reason: 'not_running' | 'finishing' | 'unsupported' }
   >;

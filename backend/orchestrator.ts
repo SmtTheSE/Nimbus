@@ -391,15 +391,18 @@ export class NimbusOrchestrator extends EventEmitter {
     return this._steeredRuns ??= new Map();
   }
 
-  steerTurn(threadId: string, text: string, clientId?: string): SteerTurnResult {
+  steerTurn(threadId: string, text: string, options: { clientId?: string; offset?: number } = {}): SteerTurnResult {
     if (typeof threadId !== 'string' || typeof text !== 'string' || !text.trim()) throw new Error('Write a note for the running reply.');
+    if (!options || typeof options !== 'object' || Array.isArray(options)) throw new Error('The note options are invalid.');
+    const { clientId, offset } = options;
+    if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) throw new Error('The note position is invalid.');
     if (clientId !== undefined && (typeof clientId !== 'string' || !clientId.trim())) throw new Error('The note ID is invalid.');
     const turn = this._steersMap().get(threadId);
     if (!turn || this._runsMap().get(threadId) !== turn.trace || turn.stopped) return { ok: false, reason: 'not_running' };
     if (!turn.accepting) return { ok: false, reason: 'finishing' };
     if (!turn.supported) return { ok: false, reason: 'unsupported' };
     const kind = classifySteer(text);
-    const steer = { text: text.trim(), at: new Date().toISOString(), clientId: clientId ?? crypto.randomUUID(), kind, offset: kind === 'redirect' ? 0 : turn.text.length };
+    const steer = { text: text.trim(), at: new Date().toISOString(), clientId: clientId ?? crypto.randomUUID(), kind, offset: kind === 'redirect' ? 0 : (offset ?? turn.text.length) };
     turn.message ??= this.store.appendMessage(threadId, { role: 'assistant', content: turn.text, orchestration: turn.trace });
     if (!turn.message) return { ok: false, reason: 'not_running' };
     (turn.message.steers ??= []).push(steer);

@@ -39,8 +39,8 @@ test('steers persist on one reply and continue without storing or streaming inte
   };
   const run = orch.runPrompt({ threadId: thread.id, prompt: 'Write a brief.', source: 'test' });
   await entered.promise;
-  const a = orch.steerTurn(thread.id, ' also tech only ', 'note-a');
-  const b = orch.steerTurn(thread.id, 'and keep it short', 'note-b');
+  const a = orch.steerTurn(thread.id, ' also tech only ', { clientId: 'note-a' });
+  const b = orch.steerTurn(thread.id, 'and keep it short', { clientId: 'note-b' });
   assert.equal(a.ok, true); assert.equal(b.ok, true);
   if (!a.ok || !b.ok) assert.fail('notes should be accepted');
   assert.equal(a.messageId, b.messageId);
@@ -87,7 +87,7 @@ test('native redirect interrupts immediately and replaces old text in the same c
   };
   const run = orch.runPrompt({ threadId: thread.id, prompt: 'Check my notes.', source: 'test' });
   await entered.promise;
-  const accepted = orch.steerTurn(thread.id, 'focus on tomorrow', 'redirect-1');
+  const accepted = orch.steerTurn(thread.id, 'focus on tomorrow', { clientId: 'redirect-1' });
   assert.equal(interrupted, true, 'interrupt before any tool completion callback');
   assert.equal(thread.messages.at(-1)?.content, '');
   if (!accepted.ok) assert.fail('redirect was not accepted');
@@ -120,7 +120,7 @@ test('native add preserves the offset and interrupts even when cancellation regi
   };
   const run = orch.runPrompt({ threadId: thread.id, prompt: 'Tell me about Dune.', source: 'test' });
   await entered.promise;
-  const note = orch.steerTurn(thread.id, 'also add the year', 'year-note');
+  const note = orch.steerTurn(thread.id, 'also add the year', { clientId: 'year-note' });
   assert.equal(note.ok, true);
   if (!note.ok) assert.fail('add was not accepted');
   assert.equal(note.steer.offset, 'Already shown.'.length);
@@ -334,4 +334,35 @@ test('fork snapshots the inclusive boundary, independent IDs, links and persiste
   assert.throws(() => store.forkThread(thread.id, 'missing'), /Message not found/);
   assert.throws(() => store.forkThread('missing', selected.id), /Chat not found/);
   assert.equal(store.getState().threads.length, count);
+});
+
+
+test('renderer options object stores canonical client ID, position and classified kind', async (t) => {
+  const { orch, thread } = await setup(t);
+  const entered = gate(); const release = gate();
+  orch._runAutonomousLlmLoop = async ({ onPartialText }) => {
+    onPartialText('Already shown.'); entered.resolve(); await release.promise; return 'New answer.';
+  };
+  const run = orch.runPrompt({ threadId: thread.id, prompt: 'Original request.', source: 'test' });
+  await entered.promise;
+  try {
+    const add = orch.steerTurn(thread.id, 'also add the year', { clientId: 'renderer-add', offset: 3 });
+    assert.equal(add.ok, true);
+    if (!add.ok) assert.fail('renderer-shaped note must be accepted');
+    assert.equal(add.steer.clientId, 'renderer-add');
+    assert.equal(add.steer.offset, 3);
+    assert.equal(add.steer.kind, 'add');
+    const redirect = orch.steerTurn(thread.id, 'scratch that, Star Wars instead', { clientId: 'renderer-redirect', offset: 99 });
+    assert.equal(redirect.ok, true);
+    if (!redirect.ok) assert.fail('redirect must be accepted');
+    assert.equal(redirect.steer.offset, 0);
+    assert.equal(redirect.steer.kind, 'redirect');
+    assert.deepEqual(thread.messages.at(-1)!.steers, [add.steer, redirect.steer]);
+    for (const offset of [-1, 1.5, NaN, Infinity]) {
+      assert.throws(() => orch.steerTurn(thread.id, 'also a note', { offset }), /position is invalid/);
+    }
+    assert.throws(() => orch.steerTurn(thread.id, 'also a note', { clientId: '' }), /note ID is invalid/);
+  } finally {
+    release.resolve(); await run;
+  }
 });
