@@ -207,7 +207,7 @@ test('stop keeps saved notes but never starts a steering continuation', async (t
   const run = orch.runPrompt({ threadId: thread.id, prompt: 'Plan the trip.', source: 'test' });
   await entered.promise;
   assert.equal(orch.steerTurn(thread.id, 'shorter').ok, true);
-  assert.equal(orch.cancelActiveRun(thread.id), true);
+  assert.equal(orch.cancelActiveRun(thread.id).stopped, true);
   assert.deepEqual(orch.steerTurn(thread.id, 'after stop'), { ok: false, reason: 'not_running' });
   release.resolve(); await run;
   assert.equal(calls, 1);
@@ -226,7 +226,7 @@ test('stop during native startup is delivered when its cancel callback becomes a
   };
   const run = orch.runPrompt({ threadId: thread.id, prompt: 'Plan the trip.', source: 'test' });
   await entered.promise;
-  assert.equal(orch.cancelActiveRun(thread.id), true);
+  assert.equal(orch.cancelActiveRun(thread.id).stopped, true);
   release.resolve(); await run;
   assert.equal(cancelled, true);
 });
@@ -297,7 +297,7 @@ test('immediate queued send from completion cannot lose the new run or its cance
   assert.notEqual(orch.activeRuns.get(thread.id)?.runId, first.trace.runId);
   assert.equal(orch._cancelByThread.has(thread.id), true);
   await assert.rejects(orch.runPrompt({ threadId: thread.id, prompt: 'Overlapping task.', source: 'test' }), /already running/);
-  assert.equal(orch.cancelActiveRun(thread.id), true);
+  assert.equal(orch.cancelActiveRun(thread.id).stopped, true);
   releaseSecond.resolve(); await queued;
   assert.equal(orch.activeRuns.has(thread.id), false);
 });

@@ -102,13 +102,13 @@ test('orchestrator tracks activeRuns and cancels only the requested threadId', a
     orch._cancelByThread.set('thr_a', () => { cancelledA = true; });
     orch._cancelByThread.set('thr_b', () => { cancelledB = true; });
 
-    assert.equal(orch.cancelActiveRun('thr_a'), true);
+    assert.equal(orch.cancelActiveRun('thr_a').stopped, true);
     assert.equal(cancelledA, true);
     assert.equal(cancelledB, false);
-    assert.equal(orch.cancelActiveRun('thr_a'), false);
+    assert.equal(orch.cancelActiveRun('thr_a').stopped, false);
 
     // Calling without threadId cancels remaining active runs
-    assert.equal(orch.cancelActiveRun(), true);
+    assert.equal(orch.cancelActiveRun().stopped, true);
     assert.equal(cancelledB, true);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

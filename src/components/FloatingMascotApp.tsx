@@ -853,7 +853,7 @@ export const FloatingMascotApp: React.FC = () => {
                             startedAt={runStartedAt}
                             compact
                             onStop={() => {
-                              window.nimbus?.cancelRun?.(activeThreadId).catch(() => {});
+                              window.nimbus?.cancelRun?.(activeThreadId).then((res) => { if (res?.message) flashWhisper(res.message); }).catch(() => {});
                             }}
                           />
                         )}
@@ -927,7 +927,7 @@ export const FloatingMascotApp: React.FC = () => {
               {busy ? (
                 <button
                   type="button"
-                  onClick={() => window.nimbus?.cancelRun(nimbusState?.activeThreadId)}
+                  onClick={() => { window.nimbus?.cancelRun(nimbusState?.activeThreadId).then((res) => { if (res?.message) flashWhisper(res.message); }).catch(() => {}); }}
                   aria-label="Stop"
                   className="h-7 w-7 rounded-full bg-danger hover:opacity-90 text-on-accent flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer"
                 >

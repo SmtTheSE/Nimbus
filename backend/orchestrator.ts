@@ -24,7 +24,7 @@ import { readTakeover, setTakeover } from '../mcp-server/computer-use.mjs';
 import { getDataDir } from './store.ts';
 import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
-import { Handoffs, extractHandoffs, collectPrompt } from './handoffs.ts';
+import { Handoffs, extractHandoffs, collectPrompt, cancelSummary } from './handoffs.ts';
 import { ReportStore } from './reports.ts';
 import type { Handoff, HandoffNote, HandoffRunResult, LeadJob } from './handoffs.ts';
 import { parseSlashSkill } from '../shared/skill-slash.ts';
@@ -189,6 +189,12 @@ export interface RunPromptOptions {
   /** For Shorter / More detail rewrites: replace this assistant message in place instead of adding a new turn. */
   replaceMessageId?: string;
   rewriteMode?: 'shorter' | 'detail';
+}
+
+export interface CancelRunResult {
+  stopped: boolean;
+  /** A short line for the UI, e.g. "Stopped 3 helper bots." */
+  message?: string;
 }
 
 export type RunPromptResult =
@@ -470,7 +476,7 @@ export class NimbusOrchestrator extends EventEmitter {
     return this.mascotState;
   }
 
-  cancelActiveRun(threadId?: string): boolean {
+  cancelActiveRun(threadId?: string): CancelRunResult {
     const cancels = this._cancelsMap();
     const stopLead = (id: string) => {
       if (!this.leadThreads.has(id)) return false;
@@ -479,21 +485,45 @@ export class NimbusOrchestrator extends EventEmitter {
       this.emit('orchestrator:event', { type: 'lead_done', threadId: id });
       return true;
     };
-    if (threadId) {
-      const turn = this._steersMap().get(threadId);
-      if (turn) turn.stopped = true;
-      const cancel = cancels.get(threadId);
-      let stopped = stopLead(threadId);
-      if (typeof cancel === 'function') {
-        cancels.delete(threadId);
-        cancel();
-        stopped = true;
+    const stopTurns = (ids: Iterable<string>): boolean => {
+      let stopped = false;
+      for (const id of new Set(ids)) {
+        const turn = this._steersMap().get(id);
+        if (turn) turn.stopped = true;
+        if (stopLead(id)) stopped = true;
+        const cancel = cancels.get(id);
+        if (typeof cancel === 'function') {
+          cancels.delete(id);
+          try {
+            cancel();
+            stopped = true;
+          } catch {
+            stopped = true;
+          }
+        }
       }
+      return stopped;
+    };
+    const announce = (id: string | undefined, message: string): void => {
+      if (!message || !id) return;
+      if (!this.store.getState().threads.some((th) => th.id === id)) return;
+      const assistantMsg = this.store.appendMessage(id, { role: 'assistant', content: message, proactive: true });
+      this.emit('orchestrator:event', { type: 'proactive_message', threadId: id, assistantMsg });
+    };
+
+    if (threadId) {
+      const report = this.handoffs.cancelForThread(threadId);
+      const message = cancelSummary(report);
+      const stopped = stopTurns([threadId, ...report.threadIds]);
+      announce(threadId, message);
       if (stopped && this._runsMap().size <= 1) {
         this.setMascotState({ mood: 'idle', statusText: 'Stopped' });
       }
-      return stopped;
+      return message ? { stopped, message } : { stopped };
     }
+
+    const report = this.handoffs.cancelAllInFlight();
+    const message = cancelSummary(report);
     let stopped = false;
     const fns = Array.from(cancels.values());
     for (const turn of this._steersMap().values()) turn.stopped = true;
@@ -506,11 +536,10 @@ export class NimbusOrchestrator extends EventEmitter {
         // best-effort cancel all active runs
       }
     }
-    const jobs = this.handoffs.cancelAllJobs('Stopped.');
-    if (jobs.length) stopped = true;
+    if (report.jobs.length || report.handoffs.length) stopped = true;
     for (const id of [...this.leadThreads]) if (stopLead(id)) stopped = true;
     if (stopped) this.setMascotState({ mood: 'idle', statusText: 'Stopped' });
-    return stopped;
+    return message ? { stopped, message } : { stopped };
   }
 
   setMascotState(patch: Partial<MascotState>): void {

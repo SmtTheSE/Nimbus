@@ -274,6 +274,10 @@ export interface AutonomousState {
   enabled: boolean;
   enabledAt: string | null;
 }
+export interface CancelRunResult {
+  stopped: boolean;
+  message?: string;
+}
 export type UpdateStatus =
   | { state: 'current'; version: string; checkedAt: string }
   | { state: 'available'; version: string; latest: string; page: string; file: string | null; checkedAt: string }
@@ -621,7 +625,7 @@ export interface NimbusBridge {
     replaceMessageId?: string;
     rewriteMode?: 'shorter' | 'detail';
   }) => Promise<{ ok: boolean; error?: string; threadId: string; trace: OrchestrationTrace }>;
-  cancelRun: (threadId?: string) => Promise<boolean>;
+  cancelRun: (threadId?: string) => Promise<CancelRunResult>;
   undoMessageRewrite?: (threadId: string, messageId: string) => Promise<ThreadMessage | null>;
   createRoutine: (payload: { name: string; prompt: string; projectId?: string; schedule: Schedule; enabled?: boolean }) => Promise<Routine>;
   updateRoutine: (id: string, patch: Partial<Routine>) => Promise<Routine>;

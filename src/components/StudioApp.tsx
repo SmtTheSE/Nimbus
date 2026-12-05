@@ -1138,7 +1138,7 @@ export const StudioApp: React.FC = () => {
       pausedQueueRef.current.add(threadId);
       setPausedQueueByThread((cur) => ({ ...cur, [threadId]: true }));
     }
-    window.nimbus?.cancelRun(threadId).catch(() => showToast('Could not stop the reply. Try again.'));
+    window.nimbus?.cancelRun(threadId).then((res) => { if (res?.message) showToast(res.message); }).catch(() => showToast('Could not stop the reply. Try again.'));
   };
 
   const handleSendQueuedNow = () => {
@@ -2384,7 +2384,7 @@ export const StudioApp: React.FC = () => {
                 <button
                   type="button"
                   className="rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover cursor-pointer"
-                  onClick={() => { window.nimbus?.cancelRun().catch(() => showToast('Could not stop the reply. Try again.')); }}
+                  onClick={() => { window.nimbus?.cancelRun().then((res) => { if (res?.message) showToast(res.message); }).catch(() => showToast('Could not stop the reply. Try again.')); }}
                 >
                   Stop
                 </button>
