@@ -106,6 +106,8 @@ test('every team bot works from reality: real data with sources, the shared Busi
   assert.match(TEAM_INTELLIGENCE, /Work log/);
   assert.match(botTemplate('constraint-finder')!.instructions, /write it into the shared Business brief/);
   assert.match(botTemplate('chief-of-staff')!.instructions, /hand it back once/);
+  assert.match(botTemplate('chief-of-staff')!.instructions, /How you lead a job/);
+  assert.match(botTemplate('chief-of-staff')!.instructions, /Autonomous mode/);
 });
 
 test('the lead sees what each bot does, so it routes by job', () => {
