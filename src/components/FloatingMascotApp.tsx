@@ -28,6 +28,8 @@ import {
   type ThreadRunState,
 } from '../lib/threadSessions';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { DictateButton } from './DictateButton';
+import { appendTranscript } from '../../shared/prompt-voice.ts';
 import { LiveThinkingStatus, OrchestrationCard, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
 import { isBareCloudAck } from '../../shared/humanize-tool';
 import { useFollowSavedTheme } from '../theme';
@@ -916,14 +918,22 @@ export const FloatingMascotApp: React.FC = () => {
                 ))}
               </div>
             )}
-            <div className="flex items-center gap-2 rounded-full border border-hairline bg-input pl-3.5 pr-1.5 py-1.5 transition focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint">
+            <div className="relative flex items-center gap-1.5 rounded-full border border-hairline bg-input pl-3.5 pr-1.5 py-1.5 transition focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint">
               <input
                 ref={inputRef}
                 value={command}
                 onChange={(e) => setCommand(e.target.value)}
                 placeholder={`Ask ${botName} anything…`}
-                className="flex-1 bg-transparent text-xs text-fg placeholder:text-fg-muted focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-muted focus:outline-none"
               />
+              {!busy && (
+                <DictateButton
+                  inputRef={inputRef}
+                  compact
+                  onTranscript={(spoken) => setCommand((cur) => appendTranscript(cur, spoken))}
+                  className="h-7 w-7 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition active:scale-95 shrink-0"
+                />
+              )}
               {busy ? (
                 <button
                   type="button"

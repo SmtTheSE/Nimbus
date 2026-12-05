@@ -15,6 +15,7 @@ import {
   nativeTheme,
   dialog,
   desktopCapturer,
+  session,
 } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import os from 'node:os';
@@ -36,6 +37,7 @@ import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
 import { parseSchedule } from '../shared/schedule.ts';
 import { checkForUpdate, downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
 import { dictationPlan } from '../shared/dictation.ts';
+import { MAX_PROMPT_AUDIO_BYTES } from '../shared/prompt-voice.ts';
 import { clampCloudWindowPos, cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
 import { antigravityAsk } from '../backend/ask.ts';
 import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
@@ -874,6 +876,38 @@ function registerIpc(): void {
     return { started: true };
   });
 
+  // In-app prompt box voice input: requests native mic access on macOS and transcribes recorded audio via Gemini when configured.
+  ipcMain.handle('nimbus:voice:askMic', async () => {
+    if (process.platform === 'darwin') {
+      try {
+        return await systemPreferences.askForMediaAccess('microphone');
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  ipcMain.handle('nimbus:voice:transcribe', async (_e: IpcMainInvokeEvent, input: { audioBase64?: unknown; mimeType?: unknown }) => {
+    if (!phoneRemote.voice.hasKey()) {
+      return { ok: false, needsKey: true, error: 'Add a free Google AI Studio key in Settings, Phone, Voice to transcribe voice prompts.' };
+    }
+    if (typeof input?.audioBase64 !== 'string' || !input.audioBase64.trim()) {
+      return { ok: false, error: 'No audio was captured.' };
+    }
+    const bytes = Buffer.from(input.audioBase64, 'base64');
+    if (!bytes.length || bytes.length > MAX_PROMPT_AUDIO_BYTES) {
+      return { ok: false, error: 'Recording is empty or too long.' };
+    }
+    const rawMime = typeof input.mimeType === 'string' ? input.mimeType.split(';')[0].trim() : 'audio/webm';
+    try {
+      const text = await phoneRemote.voice.transcribeAudio(bytes, rawMime || 'audio/webm');
+      return { ok: true, text };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message || 'Could not transcribe audio.' };
+    }
+  });
+
   // Google Workspace coverage: the free local check, or (opt-in, one fast-model turn) through Antigravity
   ipcMain.handle('nimbus:workspace:check', (_e: IpcMainInvokeEvent, opts?: { throughAntigravity?: boolean; projectId?: string }) => {
     if (!opts?.throughAntigravity) return checkWorkspaceLocal();
@@ -1601,6 +1635,23 @@ if (!primaryInstance) {
 
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
+  // Allow Nimbus's own windows to use the microphone when the user clicks Voice in the prompt box.
+  session.defaultSession.setPermissionCheckHandler((_wc, permission, _origin, details) => {
+    if (permission === 'media') {
+      const mt = details?.mediaType;
+      return !mt || mt === 'audio' || mt === 'unknown';
+    }
+    return false;
+  });
+  session.defaultSession.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    if (permission === 'media') {
+      const types = (details as { mediaTypes?: string[] })?.mediaTypes;
+      const audioOnly = !types || types.length === 0 || types.every((t) => t === 'audio');
+      callback(audioOnly);
+      return;
+    }
+    callback(false);
+  });
   // A real app in the Dock. The packaged app uses its bundle icon; run from source, use the mascot too.
   if (process.platform === 'darwin' && app.dock) {
     void app.dock.show();

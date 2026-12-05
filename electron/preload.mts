@@ -141,6 +141,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   checkForUpdate: () => ipcRenderer.invoke('nimbus:update:check'),
   installUpdate: () => ipcRenderer.invoke('nimbus:update:install'),
   startDictation: () => ipcRenderer.invoke('nimbus:dictation:start'),
+  askMicPermission: () => ipcRenderer.invoke('nimbus:voice:askMic'),
+  transcribeVoice: (input: { audioBase64: string; mimeType?: string }) => ipcRenderer.invoke('nimbus:voice:transcribe', input),
   /** The real path of a dropped or picked file (File.path was removed in Electron 32). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
   setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),  moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
