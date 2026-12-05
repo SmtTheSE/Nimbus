@@ -695,6 +695,10 @@ export interface NimbusBridge {
   /** Downloads the installer, checks its SHA-256 against the release, then opens it. */
   installUpdate: () => Promise<{ version: string; file: string }>;
   pathForFile: (file: File) => string;
+  /** Saves an image pasted into the chat (it has no file on disk) and returns where. */
+  /** A local image as a data URL for showing inline, or null when it can't be shown. */
+  imagePreview?: (file: string) => Promise<string | null>;
+  savePasted?: (type: string, bytes: Uint8Array) => Promise<{ ok: true; path: string; name: string; size: number } | { ok: false; error: string }>;
   /** Starts OS dictation (macOS) or returns the key to press. */
   startDictation: () => Promise<{ started: boolean; hint?: string }>;
   /** Requests native microphone permission (macOS) before recording voice in the prompt box. */

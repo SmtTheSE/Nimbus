@@ -145,6 +145,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   transcribeVoice: (input: { audioBase64: string; mimeType?: string }) => ipcRenderer.invoke('nimbus:voice:transcribe', input),
   /** The real path of a dropped or picked file (File.path was removed in Electron 32). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
+  savePasted: (type: string, bytes: Uint8Array) => ipcRenderer.invoke('nimbus:files:savePasted', type, bytes),
+  imagePreview: (file: string): Promise<string | null> => ipcRenderer.invoke('nimbus:files:imagePreview', file),
   setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),  moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
   mascotDragStart: () => ipcRenderer.send('nimbus:mascot:dragStart'),
   mascotDragEnd: (): Promise<{ moved: boolean }> => ipcRenderer.invoke('nimbus:mascot:dragEnd'),

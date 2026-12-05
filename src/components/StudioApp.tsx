@@ -105,6 +105,9 @@ import { AddMcpModal, NewProjectModal } from './Modals';
 import { ReportViewer } from './ReportViewer';
 import { PhoneMascotSync } from './PhoneMascotSync';
 import { nextStepsOf } from '../../shared/next-steps.ts';
+import { previewTypeOf } from '../../shared/paste.ts';
+import { ImagePreview } from './ImagePreview';
+import { whyNotPasteable } from '../../shared/paste.ts';
 import { SourceList } from './SourceList';
 import { sourcesOf } from '../../shared/sources.ts';
 import { ShareBotDialog } from './ShareBotDialog';
@@ -156,7 +159,7 @@ function formatRelativeTime(iso?: string) {
 }
 
 function extractFileCardsFromText(text: string): FileAttachment[] {
-  const matches = text.match(/(?:\/Users\/[^\s`"'()]+|[A-Za-z]:\\[^\s`"'()]+)\.(?:pdf|xlsx|xls|csv|docx|png|jpg|jpeg|zip|md|json|txt)/gi);
+  const matches = text.match(/(?:\/Users\/[^\s`"'()]+|[A-Za-z]:\\[^\s`"'()]+)\.(?:pdf|xlsx|xls|csv|docx|png|jpg|jpeg|gif|webp|zip|md|json|txt)/gi);
   if (!matches) return [];
   const seen = new Set<string>();
   const list: FileAttachment[] = [];
@@ -817,6 +820,29 @@ export const StudioApp: React.FC = () => {
     if (!fileList || fileList.length === 0) return;
     const added = attachmentsFrom(fileList, (f) => window.nimbus!.pathForFile(f as unknown as File));
     setPendingFiles((prev) => [...prev, ...added]);
+    composerRef.current?.focus();
+  };
+
+  /** Pasted files: real files keep their path; an image with no file is saved first, then attached. */
+  const pasteFiles = async (files: File[]) => {
+    const added: FileAttachment[] = [];
+    for (const file of files) {
+      let path = '';
+      try {
+        path = window.nimbus?.pathForFile(file) || '';
+      } catch {
+        path = '';
+      }
+      if (path) {
+        added.push(...attachmentsFrom([file] as unknown as FileList, () => path));
+        continue;
+      }
+      const why = whyNotPasteable(file.type, file.size);
+      const saved = why || !window.nimbus?.savePasted ? null : await window.nimbus.savePasted(file.type, new Uint8Array(await file.arrayBuffer()));
+      if (saved?.ok) added.push({ name: saved.name, path: saved.path, size: saved.size, ext: saved.name.split('.').pop()?.toLowerCase() || '' });
+      else pushToast({ tone: 'warning', text: why || (saved && !saved.ok ? saved.error : 'Pasting images needs the Nimbus app.') });
+    }
+    if (added.length) setPendingFiles((prev) => [...prev, ...added]);
     composerRef.current?.focus();
   };
 
@@ -1976,15 +2002,16 @@ export const StudioApp: React.FC = () => {
                           lineHeight: 'var(--d-leading, 1.52)',
                         }}
                       >
-                        {outputFiles.map((f, i) => (
-                          <FileCard
-                            key={i}
-                            file={f}
-                            onOpen={() =>
-                              f.path && window.nimbus?.callMcpTool('nimbus-os-control', 'os_reveal_file', { targetPath: f.path })
-                            }
-                          />
-                        ))}
+                        {outputFiles.map((f, i) => {
+                          const reveal = () =>
+                            f.path && window.nimbus?.callMcpTool('nimbus-os-control', 'os_reveal_file', { targetPath: f.path });
+                          const card = <FileCard key={i} file={f} onOpen={reveal} />;
+                          return f.path && previewTypeOf(f.name) ? (
+                            <ImagePreview key={i} path={f.path} name={f.name} onOpen={reveal} fallback={card} />
+                          ) : (
+                            card
+                          );
+                        })}
                         {msg.handoff && <HandoffChip note={msg.handoff} />}
                         {(() => {
                           const steeredId = activeThread?.id ? steeredMsgIdByThreadRef.current[activeThread.id] : undefined;
@@ -2407,6 +2434,7 @@ export const StudioApp: React.FC = () => {
               botName={botShortName}
               files={pendingFiles}
               onFiles={attachFiles}
+              onPasteFiles={(files) => void pasteFiles(files)}
               onRemoveFile={(index) => setPendingFiles((files) => files.filter((_, i) => i !== index))}
               running={isRunning}
               canStop={Boolean(activeThread?.id && backgroundThreads.has(activeThread.id))}

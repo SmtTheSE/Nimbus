@@ -13,6 +13,8 @@ interface Props {
   botName: string;
   files: FileAttachment[];
   onFiles: (files: FileList | null) => void;
+  /** Files pasted with no text (a screenshot, a copied picture). */
+  onPasteFiles?: (files: File[]) => void;
   onRemoveFile: (index: number) => void;
   running: boolean;
   /** Show a Stop control even when the composer is free (background lead run). */
@@ -95,6 +97,7 @@ export function Composer({
   botName,
   files,
   onFiles,
+  onPasteFiles,
   onRemoveFile,
   running,
   canStop,
@@ -422,6 +425,13 @@ export function Composer({
             rows={1}
             value={value}
             onChange={(event) => onChange(event.target.value)}
+            onPaste={(event) => {
+              // A screenshot or copied picture: attach it. Text (even with a picture alongside) pastes as text.
+              const files = Array.from(event.clipboardData?.files || []);
+              if (!onPasteFiles || !files.length || event.clipboardData.getData('text/plain').trim()) return;
+              event.preventDefault();
+              onPasteFiles(files);
+            }}
             aria-label={running ? 'Add a message' : `Message ${botName}`}
             placeholder={running ? 'Add a message…' : `Message ${botName} (or type / for skills)`}
             title={

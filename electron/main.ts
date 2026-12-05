@@ -48,6 +48,7 @@ import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { PhoneRemote } from '../backend/remote/index.ts';
 import { isWebLink } from '../shared/sources.ts';
+import { imagePreview, savePastedImage } from '../backend/pasted.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -1588,6 +1589,15 @@ function registerIpc(): void {
     placeMascotWindow(mascotWindow, x, y);
   });
 
+  // An image pasted into the chat: saved in Nimbus data and attached like a dropped file
+  ipcMain.handle('nimbus:files:savePasted', (_e: IpcMainInvokeEvent, type: unknown, bytes: unknown) => {
+    try {
+      return { ok: true, ...savePastedImage(path.join(store.dataDir, 'pasted'), type, bytes) };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+  ipcMain.handle('nimbus:files:imagePreview', (_e: IpcMainInvokeEvent, file: unknown) => imagePreview(file));
   // Only web and mail links: a link in a reply must never open a file or another app
   ipcMain.handle('nimbus:openExternal', (_e: IpcMainInvokeEvent, url: unknown) => (isWebLink(url) ? shell.openExternal(url) : undefined));
 }
