@@ -13,6 +13,8 @@ interface Props {
   onFiles: (files: FileList | null) => void;
   onRemoveFile: (index: number) => void;
   running: boolean;
+  /** Show a Stop control even when the composer is free (background lead run). */
+  canStop?: boolean;
   dragging: boolean;
   onSend: () => void;
   onStop: () => void;
@@ -75,7 +77,7 @@ function ModelPicker({ model, models, onModelChange, running, modelBusy }: Pick<
   </div>;
 }
 
-export function Composer({ inputRef, value, onChange, botName, files, onFiles, onRemoveFile, running, dragging, onSend, onStop, model, models, onModelChange, modelBusy }: Props) {
+export function Composer({ inputRef, value, onChange, botName, files, onFiles, onRemoveFile, running, canStop, dragging, onSend, onStop, model, models, onModelChange, modelBusy }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [skills, setSkills] = useState<Pick<BotSkill, 'name' | 'description'>[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -190,7 +192,7 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
         </div>
         <div className="nimbus-composer-right relative flex shrink-0 items-center gap-1">
           <DictateButton inputRef={inputRef} className={`${iconButton} text-fg-muted hover:text-fg`} />
-          {running ? <button type="button" onClick={onStop} aria-label="Stop" title="Stop reply" className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full nimbus-brand-running text-on-accent shadow-xs transition hover:opacity-90 active:scale-95 ${focus}`}><Square aria-hidden className="h-3.5 w-3.5 fill-current" /></button> : <button type="submit" disabled={modelBusy || (!value.trim() && !files.length)} aria-label="Send" title="Send message" className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 ${focus}`}><ArrowUp aria-hidden className="h-4 w-4 stroke-[1.75]" /></button>}
+          {running ? <button type="button" onClick={onStop} aria-label="Stop" title="Stop reply" className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full nimbus-brand-running text-on-accent shadow-xs transition hover:opacity-90 active:scale-95 ${focus}`}><Square aria-hidden className="h-3.5 w-3.5 fill-current" /></button> : (<><button type="submit" disabled={modelBusy || (!value.trim() && !files.length)} aria-label="Send" title="Send message" className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 ${focus}`}><ArrowUp aria-hidden className="h-4 w-4 stroke-[1.75]" /></button>{canStop ? <button type="button" onClick={onStop} aria-label="Stop background work" title="Stop background work" className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-hairline bg-raised text-fg transition hover:bg-hover active:scale-95 ${focus}`}><Square aria-hidden className="h-3.5 w-3.5 fill-current" /></button> : null}</>)}
         </div>
       </div>
     </div>

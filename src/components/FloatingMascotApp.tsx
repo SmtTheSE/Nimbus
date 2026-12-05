@@ -155,6 +155,7 @@ export const FloatingMascotApp: React.FC = () => {
   const [files, setFiles] = useState<FileAttachment[]>([]);
   const [dropping, setDropping] = useState(false);
   const [busy, setBusy] = useState(false);
+  const backgroundLeadRef = useRef(false);
   const [runStartedAt, setRunStartedAt] = useState<number>(Date.now());
   const [liveTrace, setLiveTrace] = useState<OrchestrationTrace | null>(null);
   const [mascotState, setMascotState] = useState<MascotState>({
@@ -321,8 +322,19 @@ export const FloatingMascotApp: React.FC = () => {
         }
       }),
       api.onOrchestratorEvent((ev) => {
+        if (ev.type === 'lead_ack') {
+          backgroundLeadRef.current = true;
+          setBusy(false);
+          setLiveTrace(null);
+          return;
+        }
+        if (ev.type === 'lead_done') {
+          backgroundLeadRef.current = false;
+          setBusy(false);
+          return;
+        }
         if (ev.type === 'run_start' || ev.type === 'step_start' || ev.type === 'step_complete' || ev.type === 'checklist') {
-          setBusy(true);
+          if (!backgroundLeadRef.current) setBusy(true);
           if (ev.type === 'run_start') setRunStartedAt(Date.now());
           if (ev.trace) {
             setLiveTrace({
@@ -332,10 +344,10 @@ export const FloatingMascotApp: React.FC = () => {
             });
           }
         } else if (ev.type === 'stream' && ev.text) {
-          setBusy(true);
+          if (!backgroundLeadRef.current) setBusy(true);
           setReplyText(ev.text.slice(-260));
         } else if (ev.type === 'run_complete' || ev.type === 'run_error') {
-          setBusy(false);
+          if (!backgroundLeadRef.current) setBusy(false);
           setLiveTrace(null);
         }
       }),

@@ -175,6 +175,7 @@ export const StudioApp: React.FC = () => {
   const [pendingFiles, setPendingFiles] = useState<FileAttachment[]>([]);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [backgroundRun, setBackgroundRun] = useState(false);
   const [runStartedAt, setRunStartedAt] = useState<number>(Date.now());
   const [liveTrace, setLiveTrace] = useState<OrchestrationTrace | null>(null);
   const [liveStreamText, setLiveStreamText] = useState('');
@@ -231,6 +232,7 @@ export const StudioApp: React.FC = () => {
   const serverTimers = useRef(new Map<string, { timer: number; toastId: string }>());
   const runningRef = useRef(isRunning);
   runningRef.current = isRunning;
+  const backgroundRunRef = useRef(false);
   /** Threads with a turn running now, across every bot (drives each bot's status). */
   const runningThreads = useRunningThreads();
   useDensity();
@@ -385,19 +387,36 @@ export const StudioApp: React.FC = () => {
       api.onMcpStatus((snap) => setMcp({ ...snap })),
       api.onMascotState((ms) => setMascotState({ ...ms })),
       api.onOrchestratorEvent((ev) => {
+        if (ev.type === 'lead_ack') {
+          backgroundRunRef.current = true;
+          setBackgroundRun(true);
+          setIsRunning(false);
+          runningRef.current = false;
+          setLiveTrace(null);
+          setLiveStreamText('');
+          setOptimisticUserText(null);
+          return;
+        }
+        if (ev.type === 'lead_done') {
+          backgroundRunRef.current = false;
+          setBackgroundRun(false);
+          return;
+        }
         if (ev.type === 'run_start' || ev.type === 'step_start' || ev.type === 'step_complete' || ev.type === 'checklist') {
           if (ev.type === 'run_start') setRunStartedAt(Date.now());
-          setIsRunning(true);
+          if (!backgroundRunRef.current) setIsRunning(true);
           setLiveTrace({
             ...ev.trace,
             steps: [...(ev.trace.steps || [])],
             checklist: ev.trace.checklist?.map((item: ChecklistItem) => ({ ...item })),
           });
         } else if (ev.type === 'stream') {
-          setIsRunning(true);
-          setLiveStreamText(ev.text || '');
+          if (!backgroundRunRef.current) {
+            setIsRunning(true);
+            setLiveStreamText(ev.text || '');
+          }
         } else if (ev.type === 'run_complete' || ev.type === 'run_error') {
-          if (ev.type === 'run_complete') pendingFinishPopRef.current = true;
+          if (ev.type === 'run_complete' && !backgroundRunRef.current) pendingFinishPopRef.current = true;
           setIsRunning(false);
           setLiveTrace(null);
           setLiveStreamText('');
@@ -1473,6 +1492,18 @@ export const StudioApp: React.FC = () => {
                 </div>
               </div>
             )}
+            {backgroundRun && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-2 text-[11px] leading-snug text-fg-muted">
+                <span>Working in the background. You can keep talking, or stop this job.</span>
+                <button
+                  type="button"
+                  className="rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover cursor-pointer"
+                  onClick={() => { window.nimbus?.cancelRun().catch(() => showToast('Could not stop the reply. Try again.')); }}
+                >
+                  Stop
+                </button>
+              </div>
+            )}
             <Composer
               inputRef={composerRef}
               value={promptInput}
@@ -1482,6 +1513,7 @@ export const StudioApp: React.FC = () => {
               onFiles={attachFiles}
               onRemoveFile={(index) => setPendingFiles((files) => files.filter((_, i) => i !== index))}
               running={isRunning}
+              canStop={backgroundRun}
               dragging={isDraggingFile}
               onSend={() => void sendPrompt()}
               onStop={() => { window.nimbus?.cancelRun().catch(() => showToast('Could not stop the reply. Try again.')); }}

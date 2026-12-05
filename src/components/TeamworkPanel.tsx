@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useState } from 'react';
-import type { HandoffSettings, Offer } from '../types';
+import type { AutonomousState, HandoffSettings, LeadJob, Offer } from '../types';
+import { roadmapProgress, statusLabel, type Roadmap, type TaskStatus } from '../../shared/tasks.ts';
 import { WorkspaceCard } from './WorkspaceCard';
 import { UpdateCard } from './UpdateCard';
 
@@ -119,20 +120,36 @@ function HandoffSettingsRow() {
         </span>
       </label>
       {settings.enabled && (
-        <label className="flex items-center justify-between gap-2 pl-5 text-[11px] text-fg-muted">
-          Most bots one job can pass through
-          <select
-            value={settings.maxDepth}
-            onChange={(e) => update({ maxDepth: Number(e.target.value) })}
-            className="rounded-lg border border-hairline bg-raised px-2 py-0.5 text-[11px] text-fg focus:outline-none focus:ring-2 focus:ring-accent"
-          >
-            {[1, 2, 3, 4, 5].map((n) => (
-              <option key={n} value={n}>
-                {n + 1}
-              </option>
-            ))}
-          </select>
-        </label>
+        <>
+          <label className="flex items-center justify-between gap-2 pl-5 text-[11px] text-fg-muted">
+            Most bots one job can pass through
+            <select
+              value={settings.maxDepth}
+              onChange={(e) => update({ maxDepth: Number(e.target.value) })}
+              className="rounded-lg border border-hairline bg-raised px-2 py-0.5 text-[11px] text-fg focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n + 1}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="flex items-center justify-between gap-2 pl-5 text-[11px] text-fg-muted">
+            Most bots at once from one reply
+            <select
+              value={settings.maxParallel}
+              onChange={(e) => update({ maxParallel: Number(e.target.value) })}
+              className="rounded-lg border border-hairline bg-raised px-2 py-0.5 text-[11px] text-fg focus:outline-none focus:ring-2 focus:ring-accent"
+            >
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+        </>
       )}
       {error && <p className="text-[10.5px] text-danger-text">{error}</p>}
     </div>
@@ -182,11 +199,186 @@ function OfferList({ projectId }: { projectId: string }) {
   );
 }
 
+
+function AutonomousCard() {
+  const [state, setState] = useState<AutonomousState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const load = () => window.nimbus?.getAutonomous().then(setState).catch(() => setState({ enabled: false, enabledAt: null }));
+  useEffect(() => {
+    load();
+  }, []);
+  if (!state || !window.nimbus?.getAutonomous) return null;
+  const set = async (enabled: boolean) => {
+    if (enabled && !window.confirm('Turn on Autonomous mode? Bots will send, write and use tools without asking while you are away. Secrets stay locked. You can stop this at any time.')) return;
+    setBusy(true);
+    setError('');
+    try {
+      setState(await window.nimbus!.setAutonomous(enabled));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={CARD}>
+      <div className={TITLE}>Autonomous</div>
+      {state.enabled ? (
+        <div className="rounded-xl border border-hairline bg-raised p-2.5 space-y-2">
+          <p className="text-xs leading-snug text-fg">
+            Autonomous mode is on. Bots act without asking. Secrets stay locked.
+          </p>
+          <button type="button" className={PRIMARY} disabled={busy} onClick={() => set(false)}>
+            {busy ? 'Stopping…' : 'Stop'}
+          </button>
+        </div>
+      ) : (
+        <label className="flex items-start gap-2 text-[11px] leading-snug text-fg-muted">
+          <input
+            type="checkbox"
+            checked={false}
+            disabled={busy}
+            onChange={(e) => {
+              if (e.target.checked) void set(true);
+            }}
+            className="mt-0.5 cursor-pointer accent-accent"
+          />
+          <span>
+            Let bots work while I am away
+            <span className="block text-[10.5px] text-fg-faint">Off by default. When on, the permission guard is bypassed; secrets stay locked. Every unasked action is logged.</span>
+          </span>
+        </label>
+      )}
+      {error && <p className="text-[10.5px] text-danger-text">{error}</p>}
+    </div>
+  );
+}
+
+function RoadmapCard({ projectId }: { projectId: string }) {
+  const id = useId();
+  const [hash, setHash] = useState('');
+  const [roadmap, setRoadmap] = useState<Roadmap | null>(null);
+  const [goal, setGoal] = useState('');
+  const [jobs, setJobs] = useState<LeadJob[]>([]);
+  const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [error, setError] = useState('');
+  const load = () => {
+    window.nimbus
+      ?.getRoadmap(projectId)
+      .then((m) => {
+        setHash(m.hash);
+        setRoadmap(m.roadmap);
+        setGoal(m.roadmap.goal);
+        setError('');
+      })
+      .catch((err: Error) => setError(err.message));
+    window.nimbus?.listJobs().then((all) => setJobs(all.filter((j) => j.leadProjectId === projectId && (j.status === 'in_progress' || j.status === 'for_review')))).catch(() => setJobs([]));
+  };
+  useEffect(() => {
+    load();
+    return window.nimbus?.onStateUpdate(() => load());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+  if (!window.nimbus?.getRoadmap) return null;
+  const save = async () => {
+    if (!roadmap) return;
+    setStatus('saving');
+    setError('');
+    try {
+      const res = await window.nimbus!.setRoadmap(projectId, { ...roadmap, goal }, hash);
+      setHash(res.hash);
+      setRoadmap(res.roadmap);
+      setGoal(res.roadmap.goal);
+      if (res.ok === false || res.conflict) {
+        setError('This changed while you were editing. The latest version is in the box; merge, then Save again.');
+        setStatus('idle');
+        return;
+      }
+      setStatus('saved');
+    } catch (err) {
+      setError((err as Error).message);
+      setStatus('idle');
+    }
+  };
+  const progress = roadmap ? roadmapProgress(roadmap) : null;
+  const openTasks = roadmap?.tasks.filter((t) => t.status !== 'done' && t.status !== 'canceled') ?? [];
+  return (
+    <div className={CARD}>
+      <div className={TITLE}>Goal and roadmap</div>
+      <div className="space-y-1.5">
+        <label htmlFor={id} className="block text-xs font-medium text-fg">
+          Goal
+          <span className="block text-[10.5px] font-normal text-fg-faint">What this bot or team is for. The lead keeps the milestones and tasks below up to date.</span>
+        </label>
+        <textarea
+          id={id}
+          value={goal}
+          onChange={(e) => {
+            setGoal(e.target.value);
+            setStatus('idle');
+          }}
+          rows={3}
+          maxLength={4000}
+          placeholder="Nothing yet. Write the goal here, or ask the lead to set one."
+          className="w-full rounded-xl border border-hairline bg-raised p-2.5 text-[12px] leading-relaxed text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+        />
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10.5px] text-fg-faint" aria-live="polite">
+            {error ? <span className="text-danger-text">{error}</span> : status === 'saved' ? 'Saved' : progress && progress.total ? `${progress.done} of ${progress.total} done` : ''}
+          </span>
+          <button type="button" className={PRIMARY} disabled={goal === (roadmap?.goal ?? '') || status === 'saving'} onClick={save}>
+            {status === 'saving' ? 'Saving…' : 'Save'}
+          </button>
+        </div>
+      </div>
+      {jobs.length > 0 && (
+        <ul className="space-y-1.5">
+          {jobs.map((j) => (
+            <li key={j.id} className="rounded-xl border border-hairline bg-raised p-2.5 text-[11px] leading-snug text-fg-muted">
+              <span className="font-medium text-fg">{j.status === 'for_review' ? 'For review' : 'In progress'}</span>
+              {j.update ? ` · ${j.update}` : ''}
+              {j.goal ? <span className="block text-[10.5px] text-fg-faint truncate">{j.goal}</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {roadmap && roadmap.milestones.length > 0 && (
+        <ul className="space-y-1">
+          {roadmap.milestones.map((m) => (
+            <li key={m.id} className="text-[11px] leading-snug text-fg-muted">
+              <span className="font-medium text-fg">{m.title}</span>
+              {' · '}
+              {statusLabel(m.status as TaskStatus)}
+              {m.update ? ` — ${m.update}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+      {openTasks.length > 0 && (
+        <ul className="space-y-1">
+          {openTasks.map((task) => (
+            <li key={task.id} className="text-[11px] leading-snug text-fg-muted">
+              <span className="font-medium text-fg">{task.title}</span>
+              {' · '}
+              {statusLabel(task.status)}
+              {task.assignee ? ` · ${task.assignee}` : ''}
+              {task.update ? ` — ${task.update}` : ''}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /** Memory every bot shares, this bot's own memory, hand-offs, Initiative offers, and Workspace coverage. */
 export function TeamworkPanel({ projectId, botName }: { projectId?: string; botName: string }) {
   if (!window.nimbus?.getMemory) return null; // older main process
   return (
     <div className="space-y-2.5">
+      <AutonomousCard />
+      {projectId && <RoadmapCard projectId={projectId} />}
       {projectId && <OfferList projectId={projectId} />}
       <div className={CARD}>
         <div className={TITLE}>Memory</div>
