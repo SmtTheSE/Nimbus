@@ -601,6 +601,7 @@ export interface NimbusBridge {
   showReportFile?: (filePath: string) => Promise<void>;
   removeReport?: (id: string) => Promise<boolean>;
   addBotTeam?: (teamId: string) => Promise<{ projectId: string; threadId: string | null; added: string[]; reused: string[]; firstRun: string }>;
+  addBotFromCard?: (card: unknown) => Promise<{ ok: true; project: Project; thread: Thread; routines: Routine[] } | { ok: false; error: string }>;
   createProject: (payload: {
     name: string;
     emoji?: string;

@@ -28,7 +28,7 @@ import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
 import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
-import { addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
+import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
@@ -1164,6 +1164,17 @@ function registerIpc(): void {
     const added = addBotFromTemplate(templateId, { store, routines, integrations });
     broadcast('nimbus:state:updated', store.getState());
     return { project: added.project, thread: added.thread, routines: added.routines, firstRun: added.template.firstRun };
+  });
+
+  // A bot someone shared as a link: checked again here, routines added switched off
+  ipcMain.handle('nimbus:library:addFromCard', (_e: IpcMainInvokeEvent, card: unknown) => {
+    try {
+      const added = addBotFromCard(card, { store, routines });
+      broadcast('nimbus:state:updated', store.getState());
+      return { ok: true, project: added.project, thread: added.thread, routines: added.routines };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
   });
 
   // Reports a bot drew: read, open in the browser, save as a page or a PDF, delete

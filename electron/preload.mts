@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   createProject: (payload: Payload) => ipcRenderer.invoke('nimbus:project:create', payload),
   addBotFromTemplate: (templateId: string) => ipcRenderer.invoke('nimbus:library:add', { templateId }),
   addBotTeam: (teamId: string) => ipcRenderer.invoke('nimbus:library:addTeam', { teamId }),
+  addBotFromCard: (card: unknown) => ipcRenderer.invoke('nimbus:library:addFromCard', card),
   listReports: () => ipcRenderer.invoke('nimbus:reports:list'),
   getReport: (id: string) => ipcRenderer.invoke('nimbus:reports:get', id),
   openReportInBrowser: (id: string) => ipcRenderer.invoke('nimbus:reports:openInBrowser', id),

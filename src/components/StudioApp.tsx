@@ -107,6 +107,7 @@ import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal } from './Modals';
 import { ReportViewer } from './ReportViewer';
+import { ShareBotDialog } from './ShareBotDialog';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
 import { InstallWizardModal } from './InstallWizardModal';
@@ -341,6 +342,7 @@ export const StudioApp: React.FC = () => {
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [botManagerBusy, setBotManagerBusy] = useState(false);
   const [manageMenuBotId, setManageMenuBotId] = useState<string | null>(null);
+  const [shareBotId, setShareBotId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [botsInitialTab, setBotsInitialTab] = useState<BotsTab>('library');
   const [mascotPopoverBotId, setMascotPopoverBotId] = useState<string | null>(null);
@@ -2510,6 +2512,12 @@ export const StudioApp: React.FC = () => {
       />
       <ToastStack />
       {reportId && <ReportViewer id={reportId} onClose={() => setReportId(null)} onToast={showToast} />}
+      <ShareBotDialog
+        bot={state.projects.find((p) => p.id === shareBotId) || null}
+        routines={state.routines || []}
+        onClose={() => setShareBotId(null)}
+        onToast={showToast}
+      />
       <AppIconSync look={activeLook} />
       {/* Unified Settings Page (U6) */}
       <SettingsPage
@@ -2593,6 +2601,14 @@ export const StudioApp: React.FC = () => {
           const joined = res.reused.length ? ` ${res.reused.join(', ')} joined from your bots.` : '';
           showToast(`Team ready: ${res.added.join(', ') || 'no new bots'}.${joined} Try the first request below.`);
           setTimeout(() => composerRef.current?.focus(), 60);
+        }}
+        onAddFromCard={async (card) => {
+          const res = await window.nimbus?.addBotFromCard?.(card);
+          if (!res) return;
+          if (!res.ok) throw new Error(res.error);
+          setState(await window.nimbus!.setActive(res.project.id, res.thread.id));
+          const off = res.routines.length ? ` Its ${res.routines.length === 1 ? 'routine is' : `${res.routines.length} routines are`} off until you turn ${res.routines.length === 1 ? 'it' : 'them'} on.` : '';
+          showToast(`Added ${res.project.name} from the link.${off}`);
         }}
         onAdd={async (templateId) => {
           const res = await window.nimbus?.addBotFromTemplate(templateId);
@@ -2699,6 +2715,17 @@ export const StudioApp: React.FC = () => {
                             className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-fg transition hover:bg-hover cursor-pointer"
                           >
                             Open chat
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setManageMenuBotId(null);
+                              setShareBotId(bot.id);
+                            }}
+                            className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-fg transition hover:bg-hover cursor-pointer"
+                          >
+                            Share bot
                           </button>
                           {state.projects.length > 1 && window.nimbus?.deleteProject && (
                             <button

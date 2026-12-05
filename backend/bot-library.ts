@@ -6,6 +6,7 @@
 import { botTemplate, integrationWanted } from '../shared/bot-templates.ts';
 import type { BotTemplate } from '../shared/bot-templates.ts';
 import { botTeam, teamTemplates } from '../shared/bot-teams.ts';
+import { parseBotCard } from '../shared/bot-card.ts';
 import type { Project, Routine, Thread } from './store.ts';
 import type { Schedule } from '../shared/schedule.ts';
 
@@ -89,4 +90,30 @@ export function addTeamFromTemplate(
     if (template.id === team.lead) lead = bot;
   }
   return { lead: lead!, added, reused, firstRun: team.firstRun };
+}
+
+export interface AddedFromCard {
+  project: Project;
+  thread: Thread;
+  routines: Routine[];
+}
+
+/**
+ * Adds a bot someone shared as a link (shared/bot-card.ts). The card is checked again here, so the
+ * renderer can't slip anything past it. The bot is marked as coming from a link, and its routines
+ * are created switched off: nothing a stranger wrote runs until the person turns it on.
+ */
+export function addBotFromCard(raw: unknown, { store, routines }: { store: LibraryStore; routines: LibraryRoutines }): AddedFromCard {
+  const card = parseBotCard(raw);
+  const name = freeName(card.name, store.getState().projects.map((p) => p.name));
+  const { project, thread } = store.createProject({
+    name,
+    emoji: card.emoji,
+    accent: card.accent,
+    description: card.tagline,
+    instructions: card.instructions,
+  });
+  const updated = store.updateProject(project.id, { templateId: 'shared-link', scope: [...card.scope] }) || project;
+  const made = card.routines.map((r) => routines.create({ name: r.name, prompt: r.prompt, projectId: project.id, schedule: r.schedule, enabled: false }));
+  return { project: updated, thread, routines: made };
 }

@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AddBotFromLink } from './AddBotFromLink';
+import type { BotCard } from '../../shared/bot-card.ts';
 import {
   Check,
   Clock,
@@ -155,6 +157,8 @@ interface Props {
   /** Adds a whole team (a lead plus specialists); resolves when they exist. */
   onAddTeam?: (teamId: string) => Promise<void>;
   onScratch: () => void;
+  /** Adds a bot someone shared as a link; when set, the Library shows "Add from link". */
+  onAddFromCard?: (card: BotCard) => Promise<void>;
   /** Optional Manage tab body; receives a callback to switch back to Library / Add. */
   renderManage?: (openLibrary: () => void) => React.ReactNode;
   /** Optional Mascot customizer tab body. */
@@ -169,6 +173,7 @@ export function BotLibraryModal({
   onAdd,
   onAddTeam,
   onScratch,
+  onAddFromCard,
   renderManage,
   renderMascot,
   initialTab = 'library',
@@ -181,6 +186,7 @@ export function BotLibraryModal({
   const [category, setCategory] = useState<Category>('All');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [routineOn, setRoutineOn] = useState(false);
+  const [linkOpen, setLinkOpen] = useState(false);
   const tabRefs = useRef<Record<BotsTab, HTMLButtonElement | null>>({ library: null, manage: null, mascot: null });
   const baseId = useId();
 
@@ -191,6 +197,7 @@ export function BotLibraryModal({
       setCategory('All');
       setSelectedId(null);
       setRoutineOn(false);
+      setLinkOpen(false);
     }
   }, [open, initialTab]);
 
@@ -302,6 +309,16 @@ export function BotLibraryModal({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {tab === 'library' && onAddFromCard && (
+              <button
+                type="button"
+                aria-expanded={linkOpen}
+                onClick={() => setLinkOpen((v) => !v)}
+                className="rounded-full px-3 py-1.5 text-[13px] font-medium text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+              >
+                Add from link
+              </button>
+            )}
             {tab === 'library' && (
               <button
                 type="button"
@@ -367,6 +384,14 @@ export function BotLibraryModal({
             aria-labelledby={hasTabs ? `${baseId}-tab-library` : undefined}
             className="space-y-5"
           >
+            {linkOpen && onAddFromCard && (
+              <AddBotFromLink
+                onAdd={async (card) => {
+                  await onAddFromCard(card);
+                  onClose();
+                }}
+              />
+            )}
             {/* Teams (C): Visual org-chart cards */}
             {onAddTeam && BOT_TEAMS.length > 0 && (
               <section aria-label="Teams" className="space-y-2.5">
