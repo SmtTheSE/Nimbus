@@ -17,7 +17,7 @@ import type {
 import type { PlanUsage } from '../../../shared/plan-usage.ts';
 import { CloudMascotAvatar } from '../CloudMascotAvatar';
 import { PlanUsagePanel } from '../PlanUsageMeter';
-import { PaneHeader, SettingRow, Switch, groupClass } from './ui';
+import { PaneHeader, Segmented, SelectMenu, SettingRow, Switch, groupClass, type SelectMenuOption } from './ui';
 
 export interface SetupChecklistItem {
   label: string;
@@ -52,25 +52,22 @@ export interface AccountPaneProps {
   onRunGuidedSetup: () => void;
 }
 
-const PROVIDER_OPTIONS: Array<{ id: ProviderId; label: string }> = [
-  { id: 'cli-agy', label: 'Antigravity Bot (agy CLI)' },
-  { id: 'cli-gemini', label: 'Gemini Bot (CLI)' },
-  { id: 'cli-claude', label: 'Claude Bot (CLI)' },
-  { id: 'antigravity-pro', label: 'Antigravity App Bridge' },
-  { id: 'local', label: 'Nimbus Instant OS Router' },
-  { id: 'xai', label: 'xAI API' },
-  { id: 'anthropic', label: 'Anthropic API' },
-  { id: 'openai', label: 'OpenAI API' },
-  { id: 'ollama', label: 'Local Ollama' },
+const PROVIDER_OPTIONS: SelectMenuOption<ProviderId>[] = [
+  { value: 'cli-agy', label: 'Antigravity', hint: 'Uses your Antigravity sign-in', group: 'On this computer' },
+  { value: 'cli-gemini', label: 'Gemini', hint: 'Runs through local Gemini tool', group: 'On this computer' },
+  { value: 'cli-claude', label: 'Claude', hint: 'Runs through local Claude tool', group: 'On this computer' },
+  { value: 'antigravity-pro', label: 'The Antigravity app', hint: 'Connects to your open Antigravity app', group: 'On this computer' },
+  { value: 'local', label: 'Nimbus quick mode', hint: 'Fast local actions without cloud', group: 'On this computer' },
+  { value: 'ollama', label: 'Ollama', hint: 'Private models on this computer', group: 'On this computer' },
+  { value: 'openai', label: 'OpenAI', hint: 'Uses your OpenAI key', group: 'With your own key' },
+  { value: 'anthropic', label: 'Anthropic', hint: 'Uses your Anthropic key', group: 'With your own key' },
+  { value: 'xai', label: 'xAI', hint: 'Uses your xAI key', group: 'With your own key' },
 ];
 
 /** Drops verbose bridge prefixes like "Antigravity App Bridge · " from the visible model label. */
 function cleanModelLabel(label: string): string {
   return (label || '').replace(/^Antigravity\s+App\s+Bridge\s*[·•–-]\s*/i, '').trim() || label;
 }
-
-const compactSelectClass =
-  'max-w-[220px] rounded-xl border border-hairline bg-input px-3 py-1.5 text-xs font-medium text-fg focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint cursor-pointer';
 
 const compactMonoInputClass =
   'w-48 rounded-xl border border-hairline bg-input px-3 py-1.5 font-mono text-xs text-fg placeholder:text-fg-faint focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent-tint';
@@ -291,23 +288,27 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
             <Check className="h-3.5 w-3.5 stroke-[2]" />
             <span>Saved</span>
           </span>
-          {models.length > 0 ? (
-            <select
-              aria-label="Model"
+          {models.length > 0 && models.length <= 4 ? (
+            <Segmented
+              label="Model"
               value={model}
-              onChange={(e) => {
-                const next = e.target.value;
+              options={models.map((m) => ({ value: m.id, label: cleanModelLabel(m.label) }))}
+              onChange={(next) => {
                 onModelChange(next);
                 scheduleAutoSave({ model: next });
               }}
-              className={compactSelectClass}
-            >
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {cleanModelLabel(m.label)}
-                </option>
-              ))}
-            </select>
+            />
+          ) : models.length > 4 ? (
+            <SelectMenu
+              label="Model"
+              value={model}
+              options={models.map((m) => ({ value: m.id, label: cleanModelLabel(m.label) }))}
+              onChange={(next) => {
+                onModelChange(next);
+                scheduleAutoSave({ model: next });
+              }}
+              className="max-w-[240px]"
+            />
           ) : (
             <input
               aria-label="Model"
@@ -321,23 +322,18 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
         </SettingRow>
 
         {PROVIDER_OPTIONS.length > 1 && (
-          <SettingRow label="Provider">
-            <select
-              aria-label="Provider"
+          <SettingRow label="Engine">
+            <SelectMenu
+              label="Engine"
               value={provider}
-              onChange={(e) => {
-                const next = e.target.value as ProviderId;
+              options={PROVIDER_OPTIONS}
+              onChange={(next) => {
                 onProviderChange(next);
                 scheduleAutoSave({ provider: next });
               }}
-              className={compactSelectClass}
-            >
-              {PROVIDER_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              className="max-w-[240px]"
+              menuWidthClass="min-w-[270px] max-w-[320px]"
+            />
           </SettingRow>
         )}
 

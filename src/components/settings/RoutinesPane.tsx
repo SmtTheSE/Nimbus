@@ -3,7 +3,7 @@ import { Check, FlaskConical, FolderOpen, MoreHorizontal, Pencil, Play, Plus, Tr
 import type { BackgroundRunnerStatus, Routine } from '../../types';
 import { CloudMascotAvatar } from '../CloudMascotAvatar';
 import { EVERY_DAY, WEEKDAYS, describeSchedule, parseClock, parseSchedule, type Schedule } from '../../../shared/schedule.ts';
-import { PaneHeader, SettingRow, Switch, controlClass, groupClass, inputClass } from './ui';
+import { PaneHeader, SelectMenu, SettingRow, Switch, controlClass, groupClass, inputClass } from './ui';
 
 type Mode = 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'folder' | 'manual' | 'existing';
 const MODES: { value: Mode; label: string }[] = [
@@ -162,10 +162,26 @@ export function RoutinesPane(props: RoutinesPaneProps) {
       <h3 className="text-sm font-semibold text-fg">{editing ? 'Edit routine' : 'New routine'}</h3>
       <label className="block space-y-1.5 text-xs font-medium text-fg"><span>Name</span><input ref={nameInput} value={name} disabled={busy} onChange={(event) => onNameChange(event.target.value)} placeholder="Morning check" className={inputClass} /></label>
       <label className="block space-y-1.5 text-xs font-medium text-fg"><span>What should Nimbus do?</span><textarea rows={3} value={prompt} disabled={busy} onChange={(event) => onPromptChange(event.target.value)} className={`${inputClass} resize-y`} /></label>
-      <label className="block space-y-1.5 text-xs font-medium text-fg"><span>When</span><select value={mode} disabled={busy} className={inputClass} onChange={(event) => { const next = event.target.value as Mode; setMode(next); onScheduleChange(scheduleFor(next, time, dir, next === 'existing' ? editing?.schedule || null : schedule)); }}>
-        {MODES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        {editing && modeFor(editing.schedule) === 'existing' && <option value="existing">Keep current: {describeSchedule(editing.schedule)}</option>}
-      </select></label>
+      <div className="block space-y-1.5 text-xs font-medium text-fg">
+        <span>When</span>
+        <SelectMenu<Mode>
+          label="When"
+          value={mode}
+          disabled={busy}
+          align="start"
+          className="w-full"
+          options={[
+            ...MODES,
+            ...(editing && modeFor(editing.schedule) === 'existing'
+              ? [{ value: 'existing' as Mode, label: `Keep current: ${describeSchedule(editing.schedule)}` }]
+              : []),
+          ]}
+          onChange={(next) => {
+            setMode(next);
+            onScheduleChange(scheduleFor(next, time, dir, next === 'existing' ? editing?.schedule || null : schedule));
+          }}
+        />
+      </div>
       {(mode === 'daily' || mode === 'weekdays') && <label className="block space-y-1.5 text-xs font-medium text-fg"><span>Run time</span><input type="time" required value={time} disabled={busy} className={inputClass} onInput={(event) => { setTime(event.currentTarget.value); onScheduleChange(scheduleFor(mode, event.currentTarget.value, dir, schedule)); }} /></label>}
       {mode === 'folder' && <div className="space-y-2">
         <label className="block space-y-1.5 text-xs font-medium text-fg"><span>Folder path</span><input value={dir} disabled={busy} placeholder="~/Downloads" className={inputClass} onChange={(event) => { setDir(event.target.value); onScheduleChange(scheduleFor(mode, time, event.target.value, schedule)); }} /></label>

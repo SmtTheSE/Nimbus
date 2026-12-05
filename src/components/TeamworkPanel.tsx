@@ -3,6 +3,7 @@ import type { AutonomousState, HandoffSettings, LeadJob, Offer } from '../types'
 import { roadmapProgress, statusLabel, type Roadmap, type TaskStatus } from '../../shared/tasks.ts';
 import { WorkspaceCard } from './WorkspaceCard';
 import { UpdateCard } from './UpdateCard';
+import { Segmented } from './settings/ui';
 
 // First-pass UI for Phase 4 (shared memory, hand-offs) and the Phase 3 Initiative offers. TK to restyle.
 
@@ -121,34 +122,26 @@ function HandoffSettingsRow() {
       </label>
       {settings.enabled && (
         <>
-          <label className="flex items-center justify-between gap-2 pl-5 text-[11px] text-fg-muted">
-            Most bots one job can pass through
-            <select
-              value={settings.maxDepth}
-              onChange={(e) => update({ maxDepth: Number(e.target.value) })}
-              className="rounded-lg border border-hairline bg-raised px-2 py-0.5 text-[11px] text-fg focus:outline-none focus:ring-2 focus:ring-accent"
-            >
-              {[1, 2, 3, 4, 5].map((n) => (
-                <option key={n} value={n}>
-                  {n + 1}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center justify-between gap-2 pl-5 text-[11px] text-fg-muted">
-            Most bots at once from one reply
-            <select
-              value={settings.maxParallel}
-              onChange={(e) => update({ maxParallel: Number(e.target.value) })}
-              className="rounded-lg border border-hairline bg-raised px-2 py-0.5 text-[11px] text-fg focus:outline-none focus:ring-2 focus:ring-accent"
-            >
-              {[1, 2, 3, 4, 5, 6].map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="flex items-center justify-between gap-2 pl-5 text-[11px] text-fg-muted">
+            <span>Most bots one job can pass through</span>
+            <Segmented
+              label="Most bots one job can pass through"
+              size="compact"
+              value={String(settings.maxDepth)}
+              options={[1, 2, 3, 4, 5].map((n) => ({ value: String(n), label: String(n + 1) }))}
+              onChange={(v) => update({ maxDepth: Number(v) })}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-2 pl-5 text-[11px] text-fg-muted">
+            <span>Most bots at once from one reply</span>
+            <Segmented
+              label="Most bots at once from one reply"
+              size="compact"
+              value={String(settings.maxParallel)}
+              options={[1, 2, 3, 4, 5, 6].map((n) => ({ value: String(n), label: String(n) }))}
+              onChange={(v) => update({ maxParallel: Number(v) })}
+            />
+          </div>
         </>
       )}
       {error && <p className="text-[10.5px] text-danger-text">{error}</p>}

@@ -7,6 +7,15 @@ import {
   Save,
   ExternalLink,
   Clock,
+  ChevronRight,
+  Sparkles,
+  Users,
+  Shield,
+  Radio,
+  StickyNote,
+  Pin,
+  Plus,
+  ArrowRight,
 } from 'lucide-react';
 import { InspectorMcpView } from './InspectorMcpView';
 import type {
@@ -31,6 +40,25 @@ import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
 import { TeamworkPanel } from './TeamworkPanel';
 
 export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain';
+
+type VisibleTab = 'mcp' | 'agents' | 'explorer';
+type BotRowId = 'skills' | 'teamwork' | 'routines' | 'safety' | 'gateway';
+type FilesRowId = 'notes' | 'pinned';
+type SettingsSectionId =
+  | 'account'
+  | 'bots'
+  | 'mcp'
+  | 'routines'
+  | 'appearance'
+  | 'permissions'
+  | 'phone'
+  | 'mascot';
+
+const VISIBLE_TABS: { id: VisibleTab; label: string }[] = [
+  { id: 'mcp', label: 'Apps' },
+  { id: 'agents', label: 'Bot' },
+  { id: 'explorer', label: 'Files' },
+];
 
 interface Props {
   activeTab: InspectorTab;
@@ -71,14 +99,16 @@ interface Props {
   separateTitleBar?: boolean;
   /** Optional shortcut to open the full Connect Apps directory in Settings. */
   onOpenConnectorsDirectory?: () => void;
+  /** Optional deep-link target for the Bot tab (auto-expands matching row). */
+  panelTarget?: 'skills' | 'routines' | null;
+  /** Optional callback to open a specific Settings section. */
+  onOpenSettings?: (section?: SettingsSectionId) => void;
 }
 
 export const RightInspector: React.FC<Props> = ({
   activeTab,
   onTabChange,
   onClose,
-  agents,
-  cliAgents,
   gateway,
   routines,
   mascotState,
@@ -107,10 +137,18 @@ export const RightInspector: React.FC<Props> = ({
   onWidthChange,
   separateTitleBar = false,
   onOpenConnectorsDirectory,
+  panelTarget,
+  onOpenSettings,
 }) => {
   const isMac = (platform || window.nimbus?.platform || '') === 'darwin';
   const projectLook = useMascotLook(project?.id);
-  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const tabRefs = useRef<Record<VisibleTab, HTMLButtonElement | null>>({
+    mcp: null,
+    agents: null,
+    explorer: null,
+  });
+
+  const visibleTab: VisibleTab = activeTab === 'brain' ? 'explorer' : activeTab;
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!onWidthChange) return;
@@ -130,16 +168,67 @@ export const RightInspector: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    tabRefs.current[activeTab]?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
-  }, [activeTab]);
+    tabRefs.current[visibleTab]?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+  }, [visibleTab]);
 
+  // Bot tab accordion state & lightweight summaries
+  const [openBotRow, setOpenBotRow] = useState<BotRowId | null>(() =>
+    panelTarget === 'skills' || panelTarget === 'routines' ? panelTarget : null
+  );
+  const [showNewRoutine, setShowNewRoutine] = useState(false);
+  const [skillCount, setSkillCount] = useState<number | null>(null);
+  const [handoffEnabled, setHandoffEnabled] = useState<boolean | null>(null);
+  const [safetySummary, setSafetySummary] = useState<string>('Permissions');
+
+  useEffect(() => {
+    if (panelTarget === 'skills' || panelTarget === 'routines') {
+      setOpenBotRow(panelTarget);
+    }
+  }, [panelTarget]);
+
+  useEffect(() => {
+    if (activeTab !== 'agents') return;
+    let live = true;
+    window.nimbus
+      ?.listSkills?.()
+      .then((list) => {
+        if (live) setSkillCount(Array.isArray(list) ? list.length : 0);
+      })
+      .catch(() => {});
+    window.nimbus
+      ?.getHandoffSettings?.()
+      .then((s) => {
+        if (live && s && typeof s.enabled === 'boolean') setHandoffEnabled(s.enabled);
+      })
+      .catch(() => {});
+    window.nimbus
+      ?.getDevicePermissions?.()
+      .then((p) => {
+        if (!live || !p) return;
+        const values = Object.values(p.modes || {});
+        if (values.length === 0) setSafetySummary('Permissions');
+        else if (values.every((m) => m === 'always')) setSafetySummary('Auto');
+        else if (values.every((m) => m === 'never') || (values.some((m) => m === 'never') && !values.some((m) => m === 'always'))) {
+          setSafetySummary('Strict');
+        } else {
+          setSafetySummary('Ask');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [activeTab, openBotRow]);
+
+  // Files tab state
   const [currentDir, setCurrentDir] = useState('~');
   const [dirItems, setDirItems] = useState<{ name: string; path: string; type: string; size: number }[]>([]);
   const [openFile, setOpenFile] = useState<{ filePath: string; content: string; dirty: boolean } | null>(null);
   const [fsStatus, setFsStatus] = useState('');
   const [fsLoading, setFsLoading] = useState(false);
+  const [openFilesRow, setOpenFilesRow] = useState<FilesRowId | null>(() => (activeTab === 'brain' ? 'notes' : null));
+  const notesRowRef = useRef<HTMLDivElement>(null);
 
-  const [instructionsDraft, setInstructionsDraft] = useState(project.instructions || '');
   const [noteTitle, setNoteTitle] = useState('');
   const [noteContent, setNoteContent] = useState('');
   const [pinPathDraft, setPinPathDraft] = useState('');
@@ -149,10 +238,6 @@ export const RightInspector: React.FC<Props> = ({
   const rtnNameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setInstructionsDraft(project.instructions || '');
-  }, [project.id, project.instructions]);
-
-  useEffect(() => {
     setNoteTitle('');
     setNoteContent('');
     setPinPathDraft('');
@@ -160,6 +245,15 @@ export const RightInspector: React.FC<Props> = ({
     setRtnPrompt('');
     setRtnSchedule(null);
   }, [project.id]);
+
+  useEffect(() => {
+    if (activeTab === 'brain') {
+      setOpenFilesRow('notes');
+      requestAnimationFrame(() => {
+        notesRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      });
+    }
+  }, [activeTab]);
 
   const loadDirectory = async (dirPath: string) => {
     setFsLoading(true);
@@ -181,7 +275,7 @@ export const RightInspector: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    if (activeTab === 'explorer' && dirItems.length === 0) {
+    if ((activeTab === 'explorer' || activeTab === 'brain') && dirItems.length === 0) {
       loadDirectory('~');
     }
   }, [activeTab]);
@@ -211,6 +305,34 @@ export const RightInspector: React.FC<Props> = ({
     } else setFsStatus(res?.text || 'Save error');
   };
 
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % VISIBLE_TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + VISIBLE_TABS.length) % VISIBLE_TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = VISIBLE_TABS.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    const target = VISIBLE_TABS[nextIdx];
+    onTabChange(target.id);
+    tabRefs.current[target.id]?.focus();
+  };
+
+  const toggleBotRow = (id: BotRowId) => {
+    setOpenBotRow((prev) => (prev === id ? null : id));
+  };
+
+  const toggleFilesRow = (id: FilesRowId) => {
+    setOpenFilesRow((prev) => (prev === id ? null : id));
+  };
+
+  const skillsSummary = skillCount && skillCount > 0 ? String(skillCount) : 'None';
+  const teamworkSummary = handoffEnabled === null ? 'Team' : handoffEnabled ? 'On' : 'Off';
+  const routinesSummary = String(routines.length);
+  const gatewaySummary = gateway?.baseUrl ? 'On' : 'Off';
+  const notesCount = project.knowledgeNotes?.length || 0;
+  const pinnedCount = project.pinnedPaths?.length || 0;
+
   return (
     <>
       <div
@@ -220,7 +342,7 @@ export const RightInspector: React.FC<Props> = ({
       />
       <aside
         style={{ width }}
-        className={`relative shrink-0 border-l border-hairline ${activeTab === 'mcp' ? 'bg-surface' : 'bg-rail'} flex flex-col h-full min-h-0 overflow-hidden max-[899px]:fixed max-[899px]:inset-y-0 max-[899px]:right-0 max-[899px]:z-40 max-[899px]:max-w-[92vw] max-[899px]:shadow-2xl`}
+        className="relative shrink-0 border-l border-hairline bg-surface flex flex-col h-full min-h-0 overflow-hidden max-[899px]:fixed max-[899px]:inset-y-0 max-[899px]:right-0 max-[899px]:z-40 max-[899px]:max-w-[92vw] max-[899px]:shadow-2xl"
       >
         {onWidthChange && (
           <div
@@ -232,531 +354,683 @@ export const RightInspector: React.FC<Props> = ({
             className="hidden min-[900px]:block absolute left-0 inset-y-0 z-20 w-1.5 cursor-col-resize hover:bg-accent/40 active:bg-accent/60 transition-colors"
           />
         )}
-      {/* titleBar:separate */}
-      {separateTitleBar ? (
-        <div className="relative z-10 shrink-0 flex h-10 items-center justify-between gap-2 bg-surface px-4">
-          <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close drawer"
-            aria-label="Close drawer"
-            className="shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      ) : (
-        /* Title strip: the same height as the window buttons. On Windows/Linux the right padding is the buttons'
-           real width (Window Controls Overlay env vars), never less than 150px, so nothing slides under them. */
-        <div
-          style={{
-            height: 'env(titlebar-area-height, 44px)',
-            paddingRight: isMac
-              ? undefined
-              : 'max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px))',
-          }}
-          className={`relative z-10 shrink-0 flex items-center justify-between gap-2 bg-surface pl-4 app-drag ${isMac ? 'pr-3' : ''}`}
-        >
-          <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
-          <button
-            type="button"
-            onClick={onClose}
-            title="Close drawer"
-            aria-label="Close drawer"
-            className="app-no-drag shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      )}
 
-      {/* Tabs get their own full-width row under the title strip. */}
-      <div className="relative z-10 shrink-0 border-b border-hairline bg-surface px-2 pb-2">
-        <div className="min-w-0 overflow-x-auto nimbus-no-scrollbar nimbus-scroll-fade-x">
-          <div className="inline-flex items-center gap-1 px-2 py-1" role="tablist" aria-label="Inspector sections">
-            {[
-              { id: 'mcp', label: `MCP (${mcp.totalTools})` },
-              { id: 'explorer', label: 'Files' },
-              { id: 'agents', label: 'Agents' },
-              { id: 'brain', label: 'Project' },
-            ].map((t) => (
-              <button
-                key={t.id}
-                ref={(el) => {
-                  tabRefs.current[t.id] = el;
-                }}
-                type="button"
-                role="tab"
-                aria-selected={activeTab === t.id}
-                onClick={() => onTabChange(t.id as InspectorTab)}
-                className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-                  activeTab === t.id
-                    ? 'bg-fg text-surface'
-                    : 'text-fg-muted hover:text-fg hover:bg-hover'
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
+        {/* titleBar:separate */}
+        {separateTitleBar ? (
+          <div className="relative z-10 shrink-0 flex h-10 items-center justify-between gap-2 bg-surface px-4">
+            <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close drawer"
+              aria-label="Close drawer"
+              className="shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
-        </div>
-      </div>
-
-      <div className={`flex-1 min-h-0 overflow-y-auto ${activeTab === 'mcp' ? 'px-4 py-4' : 'p-3.5 space-y-3.5'}`}>
-        {activeTab === 'mcp' && (
-          <InspectorMcpView
-            mcp={mcp}
-            antigravity={antigravity}
-            project={project}
-            activeModelTier={activeModelTier}
-            mcpBusyId={mcpBusyId}
-            onSelectAntigravityTier={onSelectAntigravityTier}
-            onOpenAddMcp={onOpenAddMcp}
-            onRegisterAntigravity={onRegisterAntigravity}
-            onImportMcp={onImportMcp}
-            onSetAntigravityMcp={onSetAntigravityMcp}
-            onToggleServer={onToggleServer}
-            onReconnectServer={onReconnectServer}
-            onRemoveServer={onRemoveServer}
-            onUpdateProject={onUpdateProject}
-            onCallTool={onCallTool}
-            onOpenConnectorsDirectory={onOpenConnectorsDirectory}
-          />
-        )}
-
-        {activeTab === 'explorer' && (
-          <div className="space-y-3">
-            <div className="text-[11.5px] text-fg-muted">
-              Browse &amp; edit anywhere on disk — no locked workspace path.
-            </div>
-            <div className="flex gap-1.5">
-              <input
-                value={currentDir}
-                onChange={(e) => setCurrentDir(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && loadDirectory(currentDir)}
-                className="flex-1 rounded-xl border-[0.8px] border-hairline bg-input px-3 py-1.5 font-mono text-[11px] text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-              />
-              <button
-                type="button"
-                onClick={() => loadDirectory(currentDir)}
-                className="rounded-xl bg-accent hover:opacity-90 px-3 text-xs font-semibold text-on-accent"
-              >
-                Go
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {['~', '~/Desktop', '~/Documents', '~/Downloads'].map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => loadDirectory(p)}
-                  className="rounded-full border border-hairline bg-surface hover:bg-hover px-2.5 py-0.5 font-mono text-[10px] text-fg-muted"
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-            {fsStatus && <div className="text-[10px] font-mono text-fg-faint">{fsStatus}</div>}
-
-            {openFile ? (
-              <div className="rounded-2xl border border-hairline bg-surface overflow-hidden">
-                <div className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2 bg-raised">
-                  <span className="font-mono text-[10.5px] text-fg-muted truncate">{openFile.filePath}</span>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onCallTool('nimbus-os-control', 'os_reveal_file', { targetPath: openFile.filePath })}
-                      className="p-1 rounded hover:bg-hover text-fg-muted hover:text-fg"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={saveOpenFile}
-                      className="inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-0.5 text-[10px] font-semibold text-on-accent"
-                    >
-                      <Save className="w-3 h-3" /> Save
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setOpenFile(null)}
-                      className="rounded-full border border-hairline bg-surface px-2 py-0.5 text-[10px] text-fg-muted"
-                    >
-                      Close
-                    </button>
-                  </div>
-                </div>
-                <textarea
-                  value={openFile.content}
-                  onChange={(e) => setOpenFile({ ...openFile, content: e.target.value, dirty: true })}
-                  rows={18}
-                  spellCheck={false}
-                  className="w-full bg-transparent p-3 font-mono text-[11px] leading-relaxed text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-                />
-              </div>
-            ) : fsLoading ? (
-              <div className="space-y-1.5 pt-1" aria-busy="true" aria-label="Loading folder">
-                {[0, 1, 2, 3].map((i) => (
-                  <div key={i} className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2">
-                    <div className="h-3 w-3/5 rounded-full nimbus-skeleton" />
-                    <div className="h-2.5 w-8 rounded-full nimbus-skeleton" />
-                  </div>
-                ))}
-              </div>
-            ) : dirItems.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-hairline bg-surface px-4 py-5 text-center">
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-subtle text-fg-muted">
-                  <Folder className="h-4 w-4" />
-                </span>
-                <p className="text-xs text-fg-muted">This folder is empty.</p>
-                <button
-                  type="button"
-                  onClick={() => loadDirectory('~')}
-                  className="rounded-full border border-hairline bg-raised px-3.5 py-1 text-xs font-medium text-fg transition hover:bg-hover cursor-pointer"
-                >
-                  Open Home (~)
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-0.5">
-                {dirItems.map((item) => (
-                  <button
-                    key={item.path}
-                    type="button"
-                    onClick={() => (item.type === 'directory' ? loadDirectory(item.path) : openFileItem(item.path))}
-                    className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent transition cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      {item.type === 'directory' ? (
-                        <Folder className="w-3.5 h-3.5 text-fg-muted shrink-0" />
-                      ) : (
-                        <FileCode2 className="w-3.5 h-3.5 text-fg-faint shrink-0" />
-                      )}
-                      <span className="truncate text-fg">{item.name}</span>
-                    </span>
-                    {item.type === 'file' && (
-                      <span className="text-[10px] font-mono text-fg-faint shrink-0">
-                        {item.size > 1024 ? `${(item.size / 1024).toFixed(1)}K` : `${item.size}B`}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
+        ) : (
+          /* Title strip: the same height as the window buttons. On Windows/Linux the right padding is the buttons'
+             real width (Window Controls Overlay env vars), never less than 150px, so nothing slides under them. */
+          <div
+            style={{
+              height: 'env(titlebar-area-height, 44px)',
+              paddingRight: isMac
+                ? undefined
+                : 'max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px))',
+            }}
+            className={`relative z-10 shrink-0 flex items-center justify-between gap-2 bg-surface pl-4 app-drag ${isMac ? 'pr-3' : ''}`}
+          >
+            <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close drawer"
+              aria-label="Close drawer"
+              className="app-no-drag shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         )}
 
-        {activeTab === 'agents' && (
-          <div className="space-y-3.5">
-            {/* Live Mascot + Gateway Server Status */}
-            <div className="rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5">
-              <div className="flex items-center gap-3">
-                <CloudMascotAvatar mood={mascotState.mood} size={56} look={projectLook} accent={project?.accent} className="shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold text-fg">Nimbus Bot Gateway</div>
-                  <div className="text-[11px] text-fg-muted truncate mt-0.5">{mascotState.statusText}</div>
-                  {gateway?.baseUrl && (
-                    <div className="mt-1 inline-flex items-center gap-1.5 rounded-full bg-subtle px-2 py-0.5 font-mono text-[10px] text-fg-muted">
-                      <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                      {gateway.baseUrl} · SSE
-                    </div>
-                  )}
-                </div>
-              </div>
-              {gateway?.baseUrl && (
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    title="The command reads the token from its 0600 file, so the token itself is not copied"
-                    onClick={() => {
-                      // Single-quote the path for the shell (it can contain spaces, e.g. Application Support)
-                      const tokenFile = `'${gateway.tokenFile.replace(/'/g, `'\\''`)}'`;
-                      navigator.clipboard
-                        .writeText(
-                          `curl -s -X POST ${gateway.baseUrl}/api/run -H "Authorization: Bearer $(cat ${tokenFile})" -H "Content-Type: application/json" -d '{"prompt":"system status"}'`
-                        )
-                        .catch(() => {});
-                    }}
-                    className="rounded-xl border border-hairline bg-raised hover:bg-hover py-1.5 text-[11px] font-medium text-fg-muted transition"
-                  >
-                    Copy curl Trigger
-                  </button>
-                  <button
-                    type="button"
-                    title="For an Apple Shortcut or Raycast: send it as the X-Nimbus-Token header. Anyone with it can run the bot."
-                    onClick={() => {
-                      window.nimbus
-                        ?.getGatewayToken()
-                        .then(({ token }) => navigator.clipboard.writeText(token))
-                        .catch(() => {});
-                    }}
-                    className="rounded-xl border border-hairline bg-raised hover:bg-hover py-1.5 text-[11px] font-medium text-fg-muted transition"
-                  >
-                    Copy Gateway Token
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Detected Native Signed-In Bot Runtimes */}
-            {cliAgents.length > 0 && (
-              <div className="rounded-2xl border border-hairline bg-surface p-3 space-y-2">
-                <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint">
-                  Native Streaming Bot Runtimes
-                </div>
-                <div className="space-y-1.5">
-                  {cliAgents.map((c) => (
-                    <div key={c.id} className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-fg">{c.name}</span>
-                      <span
-                        className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                          c.installed ? 'bg-success-tint text-success-text' : 'bg-subtle text-fg-faint'
-                        }`}
-                      >
-                        {c.installed ? 'Ready' : 'Not installed'}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-2.5">
-              <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
-                Safety &amp; Permissions
-              </div>
-              <PermissionsPanel />
-              <ApprovalGateToggle />
-            </div>
-
-            <div className="space-y-2.5">
-              <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
-                Automation
-              </div>
-              <SkillsPanel activeThreadId={activeThreadId} projectId={project?.id} />
-              <TeamworkPanel projectId={project?.id} botName={project?.name || 'This bot'} />
-
-            {/* 24/7 Background Bot Routines */}
-            <div className="rounded-2xl border border-hairline bg-surface p-4 space-y-3">
-              <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint">
-                24/7 Bot Routines ({routines.length})
-              </div>
-              <BackgroundRunnerToggle />
-              {routines.length > 0 ? (
-                <div className="space-y-2">
-                  {routines.map((r) => (
-                    <RoutineCard
-                      key={r.id}
-                      routine={r}
-                      onRun={onRunRoutine}
-                      onTest={(id) => window.nimbus?.testRoutine(id)}
-                      onToggle={(id, enabled) => onToggleRoutine(id, enabled)}
-                      onRemove={onRemoveRoutine}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-hairline bg-raised px-3 py-4 text-center">
-                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-tint text-accent-text">
-                    <Clock className="h-4 w-4" />
-                  </span>
-                  <p className="text-[11.5px] text-fg-muted">No routines yet — schedule a recurring check.</p>
-                  <button
-                    type="button"
-                    onClick={() => rtnNameInputRef.current?.focus()}
-                    className="rounded-full border border-hairline bg-surface px-3 py-1 text-[11px] font-semibold text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
-                  >
-                    Create routine
-                  </button>
-                </div>
-              )}
-              <div className="space-y-2.5 pt-3 border-t border-hairline">
-                <div className="space-y-2">
-                  <input
-                    ref={rtnNameInputRef}
-                    value={rtnName}
-                    onChange={(e) => setRtnName(e.target.value)}
-                    placeholder="New routine name (e.g. Morning Check)"
-                    className="w-full rounded-2xl border border-hairline bg-input px-3.5 py-2 text-xs text-fg placeholder:text-fg-faint transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-                  />
-                  <input
-                    value={rtnPrompt}
-                    onChange={(e) => setRtnPrompt(e.target.value)}
-                    placeholder="Command or prompt (e.g. git status)"
-                    className="w-full rounded-2xl border border-hairline bg-input px-3.5 py-2 text-xs text-fg placeholder:text-fg-faint transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <SchedulePicker initialMode="every30" onChange={setRtnSchedule} />
-                </div>
-                <button
-                  type="button"
-                  disabled={!rtnName.trim() || !rtnPrompt.trim() || !rtnSchedule}
-                  onClick={async () => {
-                    if (!rtnName.trim() || !rtnPrompt.trim() || !rtnSchedule) return;
-                    await onCreateRoutine({
-                      name: rtnName.trim(),
-                      prompt: rtnPrompt.trim(),
-                      schedule: rtnSchedule,
-                      enabled: rtnSchedule.kind !== 'manual',
-                    });
-                    setRtnName('');
-                    setRtnPrompt('');
-                  }}
-                  className="w-full rounded-full bg-accent px-4 py-2 text-xs font-semibold text-on-accent transition hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-                >
-                  + Save Routine
-                </button>
-              </div>
-            </div>
-
-            </div>
-
-            <div className="space-y-2">
-              <div className="px-1 text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
-                Agent Roster ({agents.length})
-              </div>
-              {agents.map((ag) => {
-                const isActive = mascotState.activeAgent?.id === ag.id && mascotState.mood !== 'idle';
+        {/* Quiet pill tabs: Apps · Bot · Files */}
+        <div className="relative z-10 shrink-0 border-b border-hairline bg-surface px-3 pb-2.5">
+          <div className="min-w-0 overflow-x-auto nimbus-no-scrollbar nimbus-scroll-fade-x">
+            <div className="inline-flex items-center gap-1 py-0.5" role="tablist" aria-label="Inspector sections">
+              {VISIBLE_TABS.map((t, idx) => {
+                const isSelected = visibleTab === t.id;
                 return (
-                  <div
-                    key={ag.id}
-                    className={`rounded-xl border p-3 transition ${
-                      isActive ? 'border-accent bg-surface shadow-xs' : 'border-hairline bg-surface'
+                  <button
+                    key={t.id}
+                    ref={(el) => {
+                      tabRefs.current[t.id] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    tabIndex={isSelected ? 0 : -1}
+                    aria-selected={isSelected}
+                    onClick={() => onTabChange(t.id)}
+                    onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                    className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                      isSelected
+                        ? 'bg-subtle text-fg'
+                        : 'text-fg-muted hover:text-fg hover:bg-hover'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <div className="text-xs font-semibold text-fg">{ag.name}</div>
-                        <div className="text-[11px] text-fg-muted">{ag.role}</div>
-                      </div>
-                      <span
-                        className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
-                          isActive ? 'bg-accent text-on-accent font-semibold' : 'bg-subtle text-fg-muted'
-                        }`}
-                      >
-                        {isActive ? 'ACTIVE' : 'STANDBY'}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-[11px] text-fg-muted leading-relaxed">{ag.description}</p>
-                  </div>
+                    {t.label}
+                  </button>
                 );
               })}
             </div>
           </div>
-        )}
+        </div>
 
-        {activeTab === 'brain' && (
-          <div className="space-y-3.5">
-            <div className="rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5">
-              <div className="text-xs font-semibold text-fg">{project.name} — Instructions</div>
-              <textarea
-                value={instructionsDraft}
-                onChange={(e) => setInstructionsDraft(e.target.value)}
-                rows={4}
-                className="w-full rounded-xl border-[0.8px] border-hairline bg-input p-2.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-              />
-              <button
-                type="button"
-                onClick={() => onUpdateProject({ instructions: instructionsDraft })}
-                className="rounded-full bg-accent hover:opacity-90 px-3.5 py-1.5 text-xs font-semibold text-on-accent"
-              >
-                Save Instructions
-              </button>
-            </div>
+        <div className={`flex-1 min-h-0 overflow-y-auto ${activeTab === 'mcp' ? 'px-4 py-4' : 'px-4 py-3.5'}`}>
+          {activeTab === 'mcp' && (
+            <InspectorMcpView
+              mcp={mcp}
+              antigravity={antigravity}
+              project={project}
+              activeModelTier={activeModelTier}
+              mcpBusyId={mcpBusyId}
+              onSelectAntigravityTier={onSelectAntigravityTier}
+              onOpenAddMcp={onOpenAddMcp}
+              onRegisterAntigravity={onRegisterAntigravity}
+              onImportMcp={onImportMcp}
+              onSetAntigravityMcp={onSetAntigravityMcp}
+              onToggleServer={onToggleServer}
+              onReconnectServer={onReconnectServer}
+              onRemoveServer={onRemoveServer}
+              onUpdateProject={onUpdateProject}
+              onCallTool={onCallTool}
+              onOpenConnectorsDirectory={onOpenConnectorsDirectory}
+            />
+          )}
 
-            <div className="rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5">
-              <div className="text-xs font-semibold text-fg">Knowledge Notes</div>
-              {(project.knowledgeNotes || []).map((n) => (
-                <div key={n.id} className="rounded-xl border border-hairline bg-raised p-2.5 text-xs space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-fg">{n.title}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateProject({
-                          knowledgeNotes: project.knowledgeNotes.filter((x) => x.id !== n.id),
-                        })
-                      }
-                      className="text-fg-faint hover:text-danger-text"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-fg-muted">{n.content}</p>
-                </div>
-              ))}
-              <input
-                value={noteTitle}
-                onChange={(e) => setNoteTitle(e.target.value)}
-                placeholder="Note title"
-                className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-1.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-              />
-              <textarea
-                value={noteContent}
-                onChange={(e) => setNoteContent(e.target.value)}
-                rows={2}
-                placeholder="Shared project context…"
-                className="w-full rounded-xl border-[0.8px] border-hairline bg-input p-2.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (!noteTitle.trim() || !noteContent.trim()) return;
-                  onUpdateProject({
-                    knowledgeNotes: [
-                      ...(project.knowledgeNotes || []),
-                      { id: `note_${Date.now()}`, title: noteTitle.trim(), content: noteContent.trim() },
-                    ],
-                  });
-                  setNoteTitle('');
-                  setNoteContent('');
-                }}
-                className="rounded-full border border-hairline bg-surface hover:bg-hover px-3 py-1 text-xs font-medium text-fg"
-              >
-                + Add Note
-              </button>
-            </div>
-
-            <div className="rounded-2xl border border-hairline bg-surface p-3.5 space-y-2">
-              <div className="text-xs font-semibold text-fg">Optional Pinned Paths</div>
-              <div className="flex gap-1.5">
-                <input
-                  value={pinPathDraft}
-                  onChange={(e) => setPinPathDraft(e.target.value)}
-                  placeholder="Optional path, e.g. ~/Projects"
-                  className="flex-1 rounded-xl border-[0.8px] border-hairline bg-input px-2.5 py-1.5 font-mono text-[11px] text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+          {activeTab === 'agents' && (
+            <div className="flex flex-col">
+              {/* Quiet bot identity header */}
+              <div className="flex items-center gap-2.5 pb-3">
+                <CloudMascotAvatar
+                  mood={mascotState.mood}
+                  size={36}
+                  look={projectLook}
+                  accent={project?.accent}
+                  className="shrink-0"
                 />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!pinPathDraft.trim()) return;
-                    onUpdateProject({ pinnedPaths: [...(project.pinnedPaths || []), pinPathDraft.trim()] });
-                    setPinPathDraft('');
-                  }}
-                  className="rounded-xl border border-hairline bg-surface hover:bg-hover px-3 text-xs font-medium text-fg"
-                >
-                  Pin
-                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="text-[13px] font-medium text-fg truncate">{project?.name || 'Nimbus'}</div>
+                  <div className="text-[11px] text-fg-muted truncate">{mascotState.statusText}</div>
+                </div>
               </div>
-              {(project.pinnedPaths || []).map((p) => (
-                <div key={p} className="flex items-center justify-between text-[11px] font-mono text-fg-muted bg-raised border border-hairline px-2.5 py-1.5 rounded-lg">
-                  <span className="truncate">{p}</span>
+
+              {/* Hairline-divided accordion rows */}
+              <div className="divide-y divide-hairline border-y border-hairline">
+                {/* Skills */}
+                <div>
                   <button
                     type="button"
-                    onClick={() => onUpdateProject({ pinnedPaths: project.pinnedPaths.filter((x) => x !== p) })}
-                    className="text-fg-faint hover:text-danger-text"
+                    aria-expanded={openBotRow === 'skills'}
+                    onClick={() => toggleBotRow('skills')}
+                    className="w-full flex items-center justify-between gap-2 py-2.5 px-1 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
-                    ✕
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Sparkles className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <span className="text-[13px] font-medium text-fg truncate">Skills</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11.5px] text-fg-muted">{skillsSummary}</span>
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
+                          openBotRow === 'skills' ? 'rotate-90' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+                  {openBotRow === 'skills' && (
+                    <div className="pb-3.5 pt-1">
+                      <SkillsPanel activeThreadId={activeThreadId} projectId={project?.id} />
+                    </div>
+                  )}
+                </div>
+
+                {/* Teamwork */}
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={openBotRow === 'teamwork'}
+                    onClick={() => toggleBotRow('teamwork')}
+                    className="w-full flex items-center justify-between gap-2 py-2.5 px-1 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Users className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <span className="text-[13px] font-medium text-fg truncate">Teamwork</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11.5px] text-fg-muted">{teamworkSummary}</span>
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
+                          openBotRow === 'teamwork' ? 'rotate-90' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+                  {openBotRow === 'teamwork' && (
+                    <div className="pb-3.5 pt-1">
+                      <TeamworkPanel projectId={project?.id} botName={project?.name || 'This bot'} />
+                    </div>
+                  )}
+                </div>
+
+                {/* Routines */}
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={openBotRow === 'routines'}
+                    onClick={() => toggleBotRow('routines')}
+                    className="w-full flex items-center justify-between gap-2 py-2.5 px-1 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Clock className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <span className="text-[13px] font-medium text-fg truncate">Routines</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11.5px] text-fg-muted">{routinesSummary}</span>
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
+                          openBotRow === 'routines' ? 'rotate-90' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+                  {openBotRow === 'routines' && (
+                    <div className="pb-3.5 pt-1.5 space-y-3">
+                      <BackgroundRunnerToggle />
+                      {routines.length > 0 ? (
+                        <div className="space-y-2">
+                          {routines.map((r) => (
+                            <RoutineCard
+                              key={r.id}
+                              routine={r}
+                              onRun={onRunRoutine}
+                              onTest={(id) => window.nimbus?.testRoutine(id)}
+                              onToggle={(id, enabled) => onToggleRoutine(id, enabled)}
+                              onRemove={onRemoveRoutine}
+                            />
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-hairline bg-raised/50 px-3 py-4 text-center">
+                          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-tint text-accent-text">
+                            <Clock className="h-4 w-4" />
+                          </span>
+                          <p className="text-[11.5px] text-fg-muted">No routines yet — schedule a recurring check.</p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowNewRoutine(true);
+                              requestAnimationFrame(() => rtnNameInputRef.current?.focus());
+                            }}
+                            className="rounded-full border border-hairline bg-surface px-3 py-1 text-[11px] font-semibold text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+                          >
+                            Create routine
+                          </button>
+                        </div>
+                      )}
+
+                      <div className="pt-1 border-t border-hairline">
+                        <button
+                          type="button"
+                          aria-expanded={showNewRoutine}
+                          onClick={() => {
+                            setShowNewRoutine((prev) => {
+                              const next = !prev;
+                              if (next) requestAnimationFrame(() => rtnNameInputRef.current?.focus());
+                              return next;
+                            });
+                          }}
+                          className="inline-flex items-center gap-1.5 py-1 text-xs font-medium text-fg-muted hover:text-fg transition cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          {showNewRoutine ? 'Hide new routine' : 'New routine'}
+                        </button>
+
+                        {showNewRoutine && (
+                          <div className="mt-2 space-y-2.5">
+                            <div className="space-y-2">
+                              <input
+                                ref={rtnNameInputRef}
+                                value={rtnName}
+                                onChange={(e) => setRtnName(e.target.value)}
+                                placeholder="New routine name (e.g. Morning Check)"
+                                className="w-full rounded-xl border border-hairline bg-input px-3 py-2 text-xs text-fg placeholder:text-fg-faint transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                              />
+                              <input
+                                value={rtnPrompt}
+                                onChange={(e) => setRtnPrompt(e.target.value)}
+                                placeholder="Command or prompt (e.g. git status)"
+                                className="w-full rounded-xl border border-hairline bg-input px-3 py-2 text-xs text-fg placeholder:text-fg-faint transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <SchedulePicker initialMode="every30" onChange={setRtnSchedule} />
+                            </div>
+                            <button
+                              type="button"
+                              disabled={!rtnName.trim() || !rtnPrompt.trim() || !rtnSchedule}
+                              onClick={async () => {
+                                if (!rtnName.trim() || !rtnPrompt.trim() || !rtnSchedule) return;
+                                await onCreateRoutine({
+                                  name: rtnName.trim(),
+                                  prompt: rtnPrompt.trim(),
+                                  schedule: rtnSchedule,
+                                  enabled: rtnSchedule.kind !== 'manual',
+                                });
+                                setRtnName('');
+                                setRtnPrompt('');
+                                setShowNewRoutine(false);
+                              }}
+                              className="w-full rounded-full bg-accent px-4 py-2 text-xs font-semibold text-on-accent transition hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              + Save Routine
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Safety */}
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={openBotRow === 'safety'}
+                    onClick={() => toggleBotRow('safety')}
+                    className="w-full flex items-center justify-between gap-2 py-2.5 px-1 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Shield className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <span className="text-[13px] font-medium text-fg truncate">Safety</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11.5px] text-fg-muted">{safetySummary}</span>
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
+                          openBotRow === 'safety' ? 'rotate-90' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+                  {openBotRow === 'safety' && (
+                    <div className="pb-3.5 pt-1.5 space-y-2.5">
+                      <PermissionsPanel />
+                      <ApprovalGateToggle />
+                    </div>
+                  )}
+                </div>
+
+                {/* Gateway (only if gateway is present) */}
+                {gateway && (
+                  <div>
+                    <button
+                      type="button"
+                      aria-expanded={openBotRow === 'gateway'}
+                      onClick={() => toggleBotRow('gateway')}
+                      className="w-full flex items-center justify-between gap-2 py-2.5 px-1 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Radio className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                        <span className="text-[13px] font-medium text-fg truncate">Gateway</span>
+                      </span>
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[11.5px] text-fg-muted">{gatewaySummary}</span>
+                        <ChevronRight
+                          className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
+                            openBotRow === 'gateway' ? 'rotate-90' : ''
+                          }`}
+                        />
+                      </span>
+                    </button>
+                    {openBotRow === 'gateway' && (
+                      <div className="pb-3.5 pt-1.5 space-y-2.5">
+                        {gateway.baseUrl ? (
+                          <>
+                            <div className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1 font-mono text-[10.5px] text-fg-muted">
+                              <span className="h-1.5 w-1.5 rounded-full bg-success" />
+                              {gateway.baseUrl} · SSE
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                title="The command reads the token from its 0600 file, so the token itself is not copied"
+                                onClick={() => {
+                                  // Single-quote the path for the shell (it can contain spaces, e.g. Application Support)
+                                  const tokenFile = `'${gateway.tokenFile.replace(/'/g, `'\\''`)}'`;
+                                  navigator.clipboard
+                                    .writeText(
+                                      `curl -s -X POST ${gateway.baseUrl}/api/run -H "Authorization: Bearer $(cat ${tokenFile})" -H "Content-Type: application/json" -d '{"prompt":"system status"}'`
+                                    )
+                                    .catch(() => {});
+                                }}
+                                className="rounded-xl border border-hairline bg-raised hover:bg-hover py-1.5 text-[11px] font-medium text-fg-muted transition cursor-pointer"
+                              >
+                                Copy curl Trigger
+                              </button>
+                              <button
+                                type="button"
+                                title="For an Apple Shortcut or Raycast: send it as the X-Nimbus-Token header. Anyone with it can run the bot."
+                                onClick={() => {
+                                  window.nimbus
+                                    ?.getGatewayToken()
+                                    .then(({ token }) => navigator.clipboard.writeText(token))
+                                    .catch(() => {});
+                                }}
+                                className="rounded-xl border border-hairline bg-raised hover:bg-hover py-1.5 text-[11px] font-medium text-fg-muted transition cursor-pointer"
+                              >
+                                Copy Gateway Token
+                              </button>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="text-[11.5px] text-fg-muted">Gateway is not running.</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Footer shortcut to Settings */}
+              <div className="pt-3.5">
+                <button
+                  type="button"
+                  onClick={() => (onOpenSettings ? onOpenSettings('bots') : onOpenConnectorsDirectory?.())}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-fg-muted hover:text-fg transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-md py-1 cursor-pointer"
+                >
+                  <span>Manage in Settings</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(activeTab === 'explorer' || activeTab === 'brain') && (
+            <div className="space-y-4">
+              {/* Folder browser */}
+              <div className="space-y-3">
+                <div className="text-[11.5px] text-fg-muted">
+                  Browse &amp; edit anywhere on disk — no locked workspace path.
+                </div>
+                <div className="flex gap-1.5">
+                  <input
+                    value={currentDir}
+                    onChange={(e) => setCurrentDir(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && loadDirectory(currentDir)}
+                    className="flex-1 rounded-xl border-[0.8px] border-hairline bg-input px-3 py-1.5 font-mono text-[11px] text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => loadDirectory(currentDir)}
+                    className="rounded-xl bg-accent hover:opacity-90 px-3 text-xs font-semibold text-on-accent cursor-pointer"
+                  >
+                    Go
                   </button>
                 </div>
-              ))}
+                <div className="flex flex-wrap gap-1.5">
+                  {['~', '~/Desktop', '~/Documents', '~/Downloads'].map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => loadDirectory(p)}
+                      className="rounded-full border border-hairline bg-surface hover:bg-hover px-2.5 py-0.5 font-mono text-[10px] text-fg-muted cursor-pointer"
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+                {fsStatus && <div className="text-[10px] font-mono text-fg-faint">{fsStatus}</div>}
+
+                {openFile ? (
+                  <div className="rounded-2xl border border-hairline bg-surface overflow-hidden">
+                    <div className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2 bg-raised">
+                      <span className="font-mono text-[10.5px] text-fg-muted truncate">{openFile.filePath}</span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onCallTool('nimbus-os-control', 'os_reveal_file', { targetPath: openFile.filePath })}
+                          className="p-1 rounded hover:bg-hover text-fg-muted hover:text-fg cursor-pointer"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={saveOpenFile}
+                          className="inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-0.5 text-[10px] font-semibold text-on-accent cursor-pointer"
+                        >
+                          <Save className="w-3 h-3" /> Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOpenFile(null)}
+                          className="rounded-full border border-hairline bg-surface px-2 py-0.5 text-[10px] text-fg-muted cursor-pointer"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                    <textarea
+                      value={openFile.content}
+                      onChange={(e) => setOpenFile({ ...openFile, content: e.target.value, dirty: true })}
+                      rows={18}
+                      spellCheck={false}
+                      className="w-full bg-transparent p-3 font-mono text-[11px] leading-relaxed text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                    />
+                  </div>
+                ) : fsLoading ? (
+                  <div className="space-y-1.5 pt-1" aria-busy="true" aria-label="Loading folder">
+                    {[0, 1, 2, 3].map((i) => (
+                      <div key={i} className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2">
+                        <div className="h-3 w-3/5 rounded-full nimbus-skeleton" />
+                        <div className="h-2.5 w-8 rounded-full nimbus-skeleton" />
+                      </div>
+                    ))}
+                  </div>
+                ) : dirItems.length === 0 ? (
+                  <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-hairline bg-surface px-4 py-5 text-center">
+                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-subtle text-fg-muted">
+                      <Folder className="h-4 w-4" />
+                    </span>
+                    <p className="text-xs text-fg-muted">This folder is empty.</p>
+                    <button
+                      type="button"
+                      onClick={() => loadDirectory('~')}
+                      className="rounded-full border border-hairline bg-raised px-3.5 py-1 text-xs font-medium text-fg transition hover:bg-hover cursor-pointer"
+                    >
+                      Open Home (~)
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-0.5">
+                    {dirItems.map((item) => (
+                      <button
+                        key={item.path}
+                        type="button"
+                        onClick={() => (item.type === 'directory' ? loadDirectory(item.path) : openFileItem(item.path))}
+                        className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent transition cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          {item.type === 'directory' ? (
+                            <Folder className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                          ) : (
+                            <FileCode2 className="w-3.5 h-3.5 text-fg-faint shrink-0" />
+                          )}
+                          <span className="truncate text-fg">{item.name}</span>
+                        </span>
+                        {item.type === 'file' && (
+                          <span className="text-[10px] font-mono text-fg-faint shrink-0">
+                            {item.size > 1024 ? `${(item.size / 1024).toFixed(1)}K` : `${item.size}B`}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Hairline-divided folded rows: Notes & Pinned folders */}
+              <div className="divide-y divide-hairline border-y border-hairline">
+                {/* Notes */}
+                <div ref={notesRowRef}>
+                  <button
+                    type="button"
+                    aria-expanded={openFilesRow === 'notes'}
+                    onClick={() => toggleFilesRow('notes')}
+                    className="w-full flex items-center justify-between gap-2 py-2.5 px-1 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <StickyNote className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <span className="text-[13px] font-medium text-fg truncate">Notes</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11.5px] text-fg-muted">{notesCount > 0 ? String(notesCount) : 'None'}</span>
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
+                          openFilesRow === 'notes' ? 'rotate-90' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+                  {openFilesRow === 'notes' && (
+                    <div className="pb-3.5 pt-1.5 space-y-2.5">
+                      {(project.knowledgeNotes || []).map((n) => (
+                        <div key={n.id} className="rounded-xl border border-hairline bg-raised p-2.5 text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-fg">{n.title}</span>
+                            <button
+                              type="button"
+                              aria-label={`Delete note ${n.title}`}
+                              onClick={() =>
+                                onUpdateProject({
+                                  knowledgeNotes: project.knowledgeNotes.filter((x) => x.id !== n.id),
+                                })
+                              }
+                              className="text-fg-faint hover:text-danger-text cursor-pointer"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-fg-muted">{n.content}</p>
+                        </div>
+                      ))}
+                      <input
+                        value={noteTitle}
+                        onChange={(e) => setNoteTitle(e.target.value)}
+                        placeholder="Note title"
+                        className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-1.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                      />
+                      <textarea
+                        value={noteContent}
+                        onChange={(e) => setNoteContent(e.target.value)}
+                        rows={2}
+                        placeholder="Shared project context…"
+                        className="w-full rounded-xl border-[0.8px] border-hairline bg-input p-2.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!noteTitle.trim() || !noteContent.trim()) return;
+                          onUpdateProject({
+                            knowledgeNotes: [
+                              ...(project.knowledgeNotes || []),
+                              { id: `note_${Date.now()}`, title: noteTitle.trim(), content: noteContent.trim() },
+                            ],
+                          });
+                          setNoteTitle('');
+                          setNoteContent('');
+                        }}
+                        className="rounded-full border border-hairline bg-surface hover:bg-hover px-3 py-1 text-xs font-medium text-fg cursor-pointer"
+                      >
+                        + Add Note
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Pinned folders */}
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={openFilesRow === 'pinned'}
+                    onClick={() => toggleFilesRow('pinned')}
+                    className="w-full flex items-center justify-between gap-2 py-2.5 px-1 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Pin className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <span className="text-[13px] font-medium text-fg truncate">Pinned folders</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11.5px] text-fg-muted">{pinnedCount > 0 ? String(pinnedCount) : 'None'}</span>
+                      <ChevronRight
+                        className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
+                          openFilesRow === 'pinned' ? 'rotate-90' : ''
+                        }`}
+                      />
+                    </span>
+                  </button>
+                  {openFilesRow === 'pinned' && (
+                    <div className="pb-3.5 pt-1.5 space-y-2">
+                      <div className="flex gap-1.5">
+                        <input
+                          value={pinPathDraft}
+                          onChange={(e) => setPinPathDraft(e.target.value)}
+                          placeholder="Optional path, e.g. ~/Projects"
+                          className="flex-1 rounded-xl border-[0.8px] border-hairline bg-input px-2.5 py-1.5 font-mono text-[11px] text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!pinPathDraft.trim()) return;
+                            onUpdateProject({ pinnedPaths: [...(project.pinnedPaths || []), pinPathDraft.trim()] });
+                            setPinPathDraft('');
+                          }}
+                          className="rounded-xl border border-hairline bg-surface hover:bg-hover px-3 text-xs font-medium text-fg cursor-pointer"
+                        >
+                          Pin
+                        </button>
+                      </div>
+                      {(project.pinnedPaths || []).map((p) => (
+                        <div
+                          key={p}
+                          className="flex items-center justify-between gap-2 text-[11px] font-mono text-fg-muted bg-raised border border-hairline px-2.5 py-1.5 rounded-lg"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => loadDirectory(p)}
+                            className="truncate text-left hover:text-fg transition cursor-pointer"
+                            title={`Open ${p}`}
+                          >
+                            {p}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Unpin ${p}`}
+                            onClick={() => onUpdateProject({ pinnedPaths: project.pinnedPaths.filter((x) => x !== p) })}
+                            className="text-fg-faint hover:text-danger-text shrink-0 cursor-pointer"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
-    </aside>
+          )}
+        </div>
+      </aside>
     </>
   );
 };

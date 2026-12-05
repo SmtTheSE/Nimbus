@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   Download,
   ExternalLink,
   Loader2,
   MoreHorizontal,
+  Pause,
   Play,
   Plug,
   Plus,
@@ -26,8 +26,7 @@ import type {
 import { ConnectorLogo } from './ConnectorLogo';
 import { McpServerSignIn } from './McpServerSignIn';
 import { formatDisplayName } from './ConnectorDirectory';
-
-type FilterTab = 'all' | 'connected' | 'available' | 'servers';
+import { Segmented, SelectMenu } from './settings/ui';
 
 interface UnifiedRow {
   key: string;
@@ -42,19 +41,19 @@ interface UnifiedRow {
   searchText: string;
   onPrimaryAction?: () => void;
   primaryHint?: string;
+  primaryActionLabel?: string;
   server?: McpServerStatus;
   onReconnect?: () => void;
   onRemove?: () => void;
   onDisconnectGlobal?: () => void;
 }
 
-const PREVIEW_CONNECTED = 6;
-const PREVIEW_AVAILABLE = 4;
+const SEARCH_THRESHOLD = 8;
 
 const TIER_INFO: Record<'auto' | 'fast' | 'max', { label: string; caption: string }> = {
-  auto: { label: 'Auto', caption: 'Routes each ask to the best Gemini model automatically.' },
-  fast: { label: 'Fast', caption: 'Quick everyday replies using Gemini Hydrogen.' },
-  max: { label: 'Max', caption: 'Deep reasoning and code with Gemini Neon or better.' },
+  auto: { label: 'Auto', caption: 'Picks the best model automatically.' },
+  fast: { label: 'Fast', caption: 'Quick everyday replies.' },
+  max: { label: 'Max', caption: 'Deep reasoning and code.' },
 };
 
 const norm = (s: string) =>
@@ -119,12 +118,10 @@ export const InspectorMcpView: React.FC<Props> = ({
   onOpenConnectorsDirectory,
 }) => {
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<FilterTab>('all');
-  const [expandConnected, setExpandConnected] = useState(false);
-  const [expandAvailable, setExpandAvailable] = useState(false);
+  const [showAvailable, setShowAvailable] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [rowMenuKey, setRowMenuKey] = useState<string | null>(null);
-  const [consoleOpen, setConsoleOpen] = useState(false);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [selectedTool, setSelectedTool] = useState<McpToolInfo | null>(null);
   const [toolArgsJson, setToolArgsJson] = useState('{}');
@@ -247,6 +244,7 @@ export const InspectorMcpView: React.FC<Props> = ({
           }
         },
         primaryHint: state === 'connected' ? 'Click to pause' : 'Click to enable',
+        primaryActionLabel: state === 'connected' ? 'Pause' : 'Enable',
         server: srv,
         onReconnect: () => void onReconnectServer(srv.id),
         onRemove: srv.builtin ? undefined : () => void onRemoveServer(srv.id),
@@ -288,7 +286,7 @@ export const InspectorMcpView: React.FC<Props> = ({
         : state === 'paused'
           ? cleanSubtitle([catLabel, 'Off for this bot'])
           : !opt.manageable && !opt.connected
-            ? cleanSubtitle([catLabel, 'Sync OS MCP'])
+            ? cleanSubtitle([catLabel, 'Sync OS apps'])
             : catLabel;
 
       out.push({
@@ -322,6 +320,14 @@ export const InspectorMcpView: React.FC<Props> = ({
             : state === 'paused'
               ? 'Click to enable for this bot'
               : 'Click to connect',
+        primaryActionLabel:
+          state === 'connected'
+            ? matchedInt
+              ? 'Turn off for this bot'
+              : 'Disconnect'
+            : state === 'paused'
+              ? 'Enable'
+              : 'Connect',
         onDisconnectGlobal:
           opt.connected && opt.manageable && matchedInt
             ? () => void onSetAntigravityMcp(opt.id, false)
@@ -364,6 +370,7 @@ export const InspectorMcpView: React.FC<Props> = ({
         searchText: `${displayName} ${item.name} ${item.category || ''} ${item.cli || ''} plugin`.toLowerCase(),
         onPrimaryAction: () => toggleBotIntegration(item.id, pausedForBot),
         primaryHint: state === 'connected' ? 'Click to turn off for this bot' : 'Click to enable',
+        primaryActionLabel: state === 'connected' ? 'Turn off for this bot' : 'Enable',
       });
     }
 
@@ -390,32 +397,21 @@ export const InspectorMcpView: React.FC<Props> = ({
     () => rows.filter((r) => r.state === 'available' || r.state === 'paused'),
     [rows]
   );
-  const serverRows = useMemo(() => rows.filter((r) => r.kind === 'server'), [rows]);
 
-  const trimmedQuery = query.trim().toLowerCase();
+  const showSearch = connectedRows.length + availableRows.length > SEARCH_THRESHOLD;
+  const trimmedQuery = showSearch ? query.trim().toLowerCase() : '';
 
-  const filtered = useMemo(() => {
-    const match = (r: UnifiedRow) => !trimmedQuery || r.searchText.includes(trimmedQuery);
-    if (filter === 'connected') return { connected: connectedRows.filter(match), available: [] as UnifiedRow[] };
-    if (filter === 'available') return { connected: [] as UnifiedRow[], available: availableRows.filter(match) };
-    if (filter === 'servers') return { connected: serverRows.filter(match), available: [] as UnifiedRow[] };
-    return {
-      connected: connectedRows.filter(match),
-      available: availableRows.filter(match),
-    };
-  }, [filter, trimmedQuery, connectedRows, availableRows, serverRows]);
+  const filteredConnected = useMemo(() => {
+    if (!trimmedQuery) return connectedRows;
+    return connectedRows.filter((r) => r.searchText.includes(trimmedQuery));
+  }, [connectedRows, trimmedQuery]);
 
-  const showGrouped = filter === 'all' && !trimmedQuery;
-  const visibleConnected =
-    showGrouped && !expandConnected
-      ? filtered.connected.slice(0, PREVIEW_CONNECTED)
-      : filtered.connected;
-  const visibleAvailable =
-    showGrouped && !expandAvailable
-      ? filtered.available.slice(0, PREVIEW_AVAILABLE)
-      : filtered.available;
+  const filteredAvailable = useMemo(() => {
+    if (!trimmedQuery) return availableRows;
+    return availableRows.filter((r) => r.searchText.includes(trimmedQuery));
+  }, [availableRows, trimmedQuery]);
 
-  const previewLogos = useMemo(() => connectedRows.slice(0, 4), [connectedRows]);
+  const availableExpanded = showAvailable || Boolean(trimmedQuery && filteredAvailable.length > 0);
   const allTools = useMemo(() => mcp.servers.flatMap((s) => s.tools || []), [mcp.servers]);
 
   const runDirectTool = async () => {
@@ -433,41 +429,132 @@ export const InspectorMcpView: React.FC<Props> = ({
     }
   };
 
+  const renderRowMenu = (row: UnifiedRow, includePrimaryToggle: boolean) => (
+    <div
+      role="menu"
+      aria-label={`Actions for ${row.name}`}
+      className="absolute right-0 top-full mt-1 z-30 w-48 rounded-2xl border border-hairline bg-surface p-1 shadow-lg"
+    >
+      {includePrimaryToggle && row.manageable && row.onPrimaryAction && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setRowMenuKey(null);
+            row.onPrimaryAction?.();
+          }}
+          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
+        >
+          <Pause className="h-3.5 w-3.5 text-fg-muted" />
+          {row.primaryActionLabel || 'Pause'}
+        </button>
+      )}
+      {row.onReconnect && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setRowMenuKey(null);
+            row.onReconnect?.();
+          }}
+          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
+        >
+          <RefreshCw className="h-3.5 w-3.5 text-fg-muted" />
+          Reconnect
+        </button>
+      )}
+      {row.onDisconnectGlobal && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setRowMenuKey(null);
+            row.onDisconnectGlobal?.();
+          }}
+          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
+        >
+          <Plug className="h-3.5 w-3.5 text-fg-muted" />
+          Disconnect everywhere
+        </button>
+      )}
+      {row.onRemove && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            setRowMenuKey(null);
+            row.onRemove?.();
+          }}
+          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-danger-text hover:bg-danger-tint transition cursor-pointer"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          Remove
+        </button>
+      )}
+    </div>
+  );
+
   const renderRow = (row: UnifiedRow) => {
-    const hasMenu = Boolean(row.onReconnect || row.onRemove || row.onDisconnectGlobal);
+    const hasExtraMenu = Boolean(row.onReconnect || row.onRemove || row.onDisconnectGlobal);
+    const hasConnectedMenu = Boolean((row.manageable && row.onPrimaryAction) || hasExtraMenu);
     const isMenuOpen = rowMenuKey === row.key;
+
+    if (row.state === 'connected') {
+      return (
+        <div key={row.key} className="relative">
+          <button
+            type="button"
+            disabled={!hasConnectedMenu}
+            title={row.subtitle}
+            aria-haspopup={hasConnectedMenu ? 'menu' : undefined}
+            aria-expanded={hasConnectedMenu ? isMenuOpen : undefined}
+            onClick={() => {
+              if (!hasConnectedMenu) return;
+              setMenuOpen(false);
+              setRowMenuKey((cur) => (cur === row.key ? null : row.key));
+            }}
+            className="group flex w-full items-center justify-between gap-2.5 rounded-xl px-2 py-2 text-left hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-colors cursor-pointer disabled:cursor-default disabled:hover:bg-transparent"
+          >
+            <span className="flex items-center gap-2.5 min-w-0 flex-1">
+              <ConnectorLogo name={row.name} logo={row.logo} builtin={row.builtin} size={22} />
+              <span className="text-sm text-fg truncate">{row.name}</span>
+            </span>
+            {row.busy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-muted shrink-0" aria-label="Syncing" />
+            ) : (
+              <span
+                className="h-2 w-2 rounded-full bg-success shrink-0"
+                title="Connected"
+                aria-label="Connected"
+              />
+            )}
+          </button>
+
+          {isMenuOpen && hasConnectedMenu && renderRowMenu(row, true)}
+        </div>
+      );
+    }
 
     return (
       <div key={row.key} className="relative">
-        <div className="group flex items-center justify-between gap-2.5 rounded-xl px-2 py-2 -mx-2 hover:bg-hover/60 transition-colors">
+        <div
+          title={row.subtitle}
+          className="group flex items-center justify-between gap-2.5 rounded-xl px-2 py-1.5 hover:bg-hover/60 transition-colors"
+        >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
-            <span className={row.state === 'available' || row.state === 'paused' ? 'opacity-75 transition-opacity group-hover:opacity-100' : ''}>
-              <ConnectorLogo name={row.name} logo={row.logo} builtin={row.builtin} size={32} />
+            <span className={row.state === 'available' || row.state === 'paused' ? 'opacity-80 transition-opacity group-hover:opacity-100' : ''}>
+              <ConnectorLogo name={row.name} logo={row.logo} builtin={row.builtin} size={22} />
             </span>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-medium text-fg leading-snug">
-                {row.name}
-              </div>
-              <div
-                className={`truncate text-[11.5px] leading-snug ${
-                  row.state === 'error'
-                    ? 'text-danger-text'
-                    : row.state === 'needs-sign-in'
-                      ? 'text-warning-text'
-                      : 'text-fg-muted'
-                }`}
-              >
-                {row.subtitle}
-              </div>
-            </div>
+            <span className="text-sm text-fg truncate">{row.name}</span>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {hasMenu && (
+            {hasExtraMenu && (
               <div className="relative">
                 <button
                   type="button"
                   aria-label={`More actions for ${row.name}`}
+                  aria-haspopup="menu"
                   aria-expanded={isMenuOpen}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -480,55 +567,7 @@ export const InspectorMcpView: React.FC<Props> = ({
                 >
                   <MoreHorizontal className="h-3.5 w-3.5" />
                 </button>
-                {isMenuOpen && (
-                  <div
-                    role="menu"
-                    className="absolute right-0 top-full mt-1 z-30 w-44 rounded-2xl border border-hairline bg-surface p-1 shadow-lg"
-                  >
-                    {row.onReconnect && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setRowMenuKey(null);
-                          row.onReconnect?.();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5 text-fg-muted" />
-                        Reconnect
-                      </button>
-                    )}
-                    {row.onDisconnectGlobal && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setRowMenuKey(null);
-                          row.onDisconnectGlobal?.();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
-                      >
-                        <Plug className="h-3.5 w-3.5 text-fg-muted" />
-                        Disconnect MCP
-                      </button>
-                    )}
-                    {row.onRemove && (
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setRowMenuKey(null);
-                          row.onRemove?.();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-danger-text hover:bg-danger-tint transition cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                )}
+                {isMenuOpen && renderRowMenu(row, false)}
               </div>
             )}
 
@@ -537,18 +576,6 @@ export const InspectorMcpView: React.FC<Props> = ({
                 <Loader2 className="h-3 w-3 animate-spin" />
                 <span>Syncing</span>
               </span>
-            ) : row.state === 'connected' ? (
-              <button
-                type="button"
-                disabled={!row.manageable}
-                title={row.primaryHint}
-                aria-pressed="true"
-                onClick={row.onPrimaryAction}
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11.5px] font-medium text-success-text hover:bg-hover transition cursor-pointer disabled:cursor-default disabled:hover:bg-transparent"
-              >
-                <Check className="h-3 w-3 stroke-[2.25]" />
-                <span>Connected</span>
-              </button>
             ) : row.state === 'error' ? (
               <button
                 type="button"
@@ -582,7 +609,7 @@ export const InspectorMcpView: React.FC<Props> = ({
 
         {/* Inline sign-in / error details only when a server actually needs attention */}
         {row.server && (row.server.needsSignIn || row.server.error) && (
-          <div className="pl-[42px] pb-2 pr-1 space-y-1.5">
+          <div className="pl-[34px] pb-2 pr-1 space-y-1.5">
             {row.server.error && (
               <div
                 className={`text-[11px] leading-snug break-words ${
@@ -600,29 +627,33 @@ export const InspectorMcpView: React.FC<Props> = ({
   };
 
   return (
-    <div ref={rootRef} className="space-y-5">
-      {/* 1. Calm Model Routing Strip */}
-      <section className="space-y-2.5" aria-label="Model routing">
+    <div ref={rootRef} className="space-y-4">
+      {/* 1. Speed tier segmented control + actions menu */}
+      <section className="space-y-1.5" aria-label="Speed tier">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[13px] font-semibold text-fg truncate">Antigravity Pro</span>
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success-text shrink-0">
-              <span className="h-1.5 w-1.5 rounded-full bg-success" />
-              {antigravity?.ready ? 'Active' : 'Synced'}
-            </span>
-          </div>
+          <Segmented
+            label="Speed tier"
+            size="compact"
+            value={currentTier}
+            options={[
+              { value: 'auto', label: TIER_INFO.auto.label, hint: TIER_INFO.auto.caption },
+              { value: 'fast', label: TIER_INFO.fast.label, hint: TIER_INFO.fast.caption },
+              { value: 'max', label: TIER_INFO.max.label, hint: TIER_INFO.max.caption },
+            ]}
+            onChange={(tier) => void onSelectAntigravityTier(tier)}
+          />
 
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               type="button"
-              aria-label="More MCP actions"
+              aria-label="More app actions"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               onClick={() => {
                 setRowMenuKey(null);
                 setMenuOpen((v) => !v);
               }}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
             >
               <MoreHorizontal className="h-4 w-4" />
             </button>
@@ -630,7 +661,7 @@ export const InspectorMcpView: React.FC<Props> = ({
             {menuOpen && (
               <div
                 role="menu"
-                aria-label="MCP actions"
+                aria-label="App actions"
                 className="absolute right-0 top-full mt-1 z-30 w-52 rounded-2xl border border-hairline bg-surface p-1.5 shadow-lg"
               >
                 <button
@@ -643,7 +674,7 @@ export const InspectorMcpView: React.FC<Props> = ({
                   className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5 text-fg-muted" />
-                  Add MCP server
+                  Add custom app
                 </button>
                 <button
                   type="button"
@@ -655,7 +686,7 @@ export const InspectorMcpView: React.FC<Props> = ({
                   className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
                 >
                   <Plug className="h-3.5 w-3.5 text-fg-muted" />
-                  {antigravity?.mcpRegistered ? 'Re-sync OS MCP' : 'Sync OS MCP'}
+                  {antigravity?.mcpRegistered ? 'Re-sync OS apps' : 'Sync OS apps'}
                 </button>
                 <button
                   type="button"
@@ -667,7 +698,7 @@ export const InspectorMcpView: React.FC<Props> = ({
                   className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
                 >
                   <Download className="h-3.5 w-3.5 text-fg-muted" />
-                  Import Antigravity MCPs
+                  Import Antigravity apps
                 </button>
                 {onOpenConnectorsDirectory && (
                   <>
@@ -691,240 +722,154 @@ export const InspectorMcpView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Sleek segmented control */}
-        <div className="grid grid-cols-3 rounded-full bg-raised p-0.5" role="radiogroup" aria-label="Model tier">
-          {(['auto', 'fast', 'max'] as const).map((tier) => {
-            const active = currentTier === tier;
-            return (
-              <button
-                key={tier}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                onClick={() => void onSelectAntigravityTier(tier)}
-                className={`rounded-full py-1.5 text-xs font-medium transition cursor-pointer ${
-                  active
-                    ? 'bg-surface text-fg shadow-xs font-semibold'
-                    : 'text-fg-muted hover:text-fg'
-                }`}
-              >
-                {TIER_INFO[tier].label}
-              </button>
-            );
-          })}
-        </div>
-
-        <p className="text-[11.5px] text-fg-muted leading-snug">
+        <p
+          className="truncate text-[11.5px] text-fg-muted leading-snug"
+          title={TIER_INFO[currentTier].caption}
+        >
           {TIER_INFO[currentTier].caption}
         </p>
       </section>
 
       <div className="border-t border-hairline/70" />
 
-      {/* 2. Grok-style Apps & Tools Minimal List */}
-      <section className="space-y-3" aria-label="Apps and tools">
-        {/* Header + overlapping mini logo stack + connected count */}
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-[13.5px] font-semibold text-fg">Apps &amp; tools</h3>
+      {/* 2. Connected apps + Add an app + N more available */}
+      <section className="space-y-2.5" aria-label="Connected apps">
+        {showSearch && (
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-fg-faint" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search apps…"
+              aria-label="Search apps"
+              className="w-full rounded-full border border-transparent bg-raised py-1.5 pl-9 pr-8 text-xs text-fg placeholder:text-fg-faint transition focus:border-hairline focus:bg-surface focus:outline-none"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                aria-label="Clear search"
+                className="absolute right-2 inline-flex h-5 w-5 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Connected apps list */}
+        {filteredConnected.length > 0 ? (
+          <div className="space-y-0.5 -mx-2">
+            {filteredConnected.map(renderRow)}
+          </div>
+        ) : !trimmedQuery ? (
+          <p className="py-2 text-xs text-fg-muted">No apps connected yet.</p>
+        ) : null}
+
+        {/* Empty search state */}
+        {trimmedQuery && filteredConnected.length === 0 && filteredAvailable.length === 0 && (
+          <div className="py-6 text-center space-y-2">
+            <p className="text-xs text-fg-muted">No apps matching &ldquo;{query.trim()}&rdquo;.</p>
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              className="inline-flex items-center rounded-full bg-raised hover:bg-hover px-3 py-1 text-xs font-medium text-fg transition cursor-pointer"
+            >
+              Clear search
+            </button>
+          </div>
+        )}
+
+        {/* Actions below connected list */}
+        <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="button"
             onClick={() => {
               if (onOpenConnectorsDirectory) onOpenConnectorsDirectory();
-              else setFilter((f) => (f === 'connected' ? 'all' : 'connected'));
+              else onOpenAddMcp();
             }}
-            className="inline-flex items-center gap-1.5 rounded-full py-0.5 pl-1 pr-1.5 text-[11.5px] font-medium text-fg-muted hover:text-fg hover:bg-hover/60 transition cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-full bg-raised hover:bg-hover px-3 py-1.5 text-xs font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
           >
-            {previewLogos.length > 0 && (
-              <span className="flex items-center -space-x-1.5">
-                {previewLogos.map((item) => (
-                  <span key={item.key} className="inline-flex rounded-md ring-[1.5px] ring-surface">
-                    <ConnectorLogo name={item.name} logo={item.logo} builtin={item.builtin} size={18} />
-                  </span>
-                ))}
-              </span>
-            )}
-            <span>{connectedRows.length} connected</span>
-            <ChevronRight className="h-3 w-3 text-fg-faint" />
+            <Plus className="h-3.5 w-3.5 text-fg-muted" />
+            <span>Add an app</span>
           </button>
-        </div>
 
-        {/* Clean pill search */}
-        <div className="relative flex items-center">
-          <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-fg-faint" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search apps and tools…"
-            aria-label="Search apps and tools"
-            className="w-full rounded-full border border-transparent bg-raised py-2 pl-9 pr-8 text-xs text-fg placeholder:text-fg-faint transition focus:border-hairline focus:bg-surface focus:outline-none"
-          />
-          {query && (
+          {filteredAvailable.length > 0 && (
             <button
               type="button"
-              onClick={() => setQuery('')}
-              aria-label="Clear search"
-              className="absolute right-2 inline-flex h-5 w-5 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
+              aria-expanded={availableExpanded}
+              onClick={() => setShowAvailable((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover/60 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
             >
-              <X className="h-3 w-3" />
+              <span>{filteredAvailable.length} more available</span>
+              {availableExpanded ? (
+                <ChevronDown className="h-3.5 w-3.5 text-fg-faint" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5 text-fg-faint" />
+              )}
             </button>
           )}
         </div>
 
-        {/* Grok-style crisp category pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto nimbus-no-scrollbar pb-0.5">
-          {(
-            [
-              { id: 'all', label: 'All' },
-              { id: 'connected', label: `Connected` },
-              { id: 'available', label: `Available` },
-              { id: 'servers', label: `Servers` },
-            ] as const
-          ).map((pill) => {
-            const active = filter === pill.id;
-            return (
-              <button
-                key={pill.id}
-                type="button"
-                onClick={() => setFilter(pill.id)}
-                className={`shrink-0 rounded-full px-3 py-1 text-[11.5px] font-medium transition cursor-pointer ${
-                  active
-                    ? 'bg-fg text-surface'
-                    : 'bg-raised text-fg-muted hover:bg-hover hover:text-fg'
-                }`}
-              >
-                {pill.label}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={onOpenAddMcp}
-            title="Add custom MCP server"
-            className="ml-auto shrink-0 inline-flex items-center gap-1 rounded-full bg-raised hover:bg-hover px-2.5 py-1 text-[11.5px] font-medium text-fg-muted hover:text-fg transition cursor-pointer"
-          >
-            <Plus className="h-3 w-3" />
-            <span>Add</span>
-          </button>
-        </div>
-
-        {/* Connected group */}
-        {visibleConnected.length > 0 && (
-          <div className="space-y-0.5 pt-1">
-            {showGrouped && (
-              <div className="flex items-center justify-between pb-1">
-                <span className="text-xs font-semibold text-fg">Active</span>
-                {filtered.connected.length > PREVIEW_CONNECTED && (
-                  <button
-                    type="button"
-                    onClick={() => setExpandConnected((v) => !v)}
-                    className="text-[11.5px] font-medium text-fg-muted hover:text-fg transition cursor-pointer"
-                  >
-                    {expandConnected ? 'Show less' : `View all (${filtered.connected.length})`}
-                  </button>
-                )}
-              </div>
-            )}
-            <div className="divide-y divide-hairline/40">
-              {visibleConnected.map(renderRow)}
-            </div>
-          </div>
-        )}
-
-        {/* Available group */}
-        {visibleAvailable.length > 0 && (
-          <div className="space-y-0.5 pt-2">
-            {showGrouped && (
-              <div className="flex items-center justify-between pb-1">
-                <span className="text-xs font-semibold text-fg">Available</span>
-                {filtered.available.length > PREVIEW_AVAILABLE && (
-                  <button
-                    type="button"
-                    onClick={() => setExpandAvailable((v) => !v)}
-                    className="text-[11.5px] font-medium text-fg-muted hover:text-fg transition cursor-pointer"
-                  >
-                    {expandAvailable ? 'Show less' : `View all (${filtered.available.length})`}
-                  </button>
-                )}
-              </div>
-            )}
-            <div className="divide-y divide-hairline/40">
-              {visibleAvailable.map(renderRow)}
-            </div>
-          </div>
-        )}
-
-        {/* Empty state */}
-        {visibleConnected.length === 0 && visibleAvailable.length === 0 && (
-          <div className="py-8 text-center space-y-2">
-            <p className="text-xs text-fg-muted">
-              {trimmedQuery ? `No apps matching "${query.trim()}".` : 'Nothing in this view yet.'}
-            </p>
-            {trimmedQuery ? (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="inline-flex items-center rounded-full bg-raised hover:bg-hover px-3 py-1 text-xs font-medium text-fg transition cursor-pointer"
-              >
-                Clear search
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onOpenAddMcp}
-                className="inline-flex items-center gap-1 rounded-full bg-fg px-3.5 py-1.5 text-xs font-medium text-surface hover:opacity-90 transition cursor-pointer"
-              >
-                <Plus className="h-3.5 w-3.5" /> Add MCP server
-              </button>
-            )}
+        {/* Expanded Available list */}
+        {availableExpanded && filteredAvailable.length > 0 && (
+          <div className="space-y-0.5 -mx-2 pt-1 border-t border-hairline/50">
+            {filteredAvailable.map(renderRow)}
           </div>
         )}
       </section>
 
       <div className="border-t border-hairline/70" />
 
-      {/* 3. Progressive-disclosure Developer Tool Console */}
-      <section aria-label="Developer tool console">
+      {/* 3. Collapsed Advanced section (Tool console) */}
+      <section aria-label="Advanced">
         <button
           type="button"
-          aria-expanded={consoleOpen}
-          onClick={() => setConsoleOpen((v) => !v)}
-          className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-2 -mx-2 text-left hover:bg-hover/60 transition cursor-pointer"
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((v) => !v)}
+          className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-2 -mx-2 text-left hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
         >
-          <span className="inline-flex items-center gap-2 text-xs font-medium text-fg-muted">
-            <Terminal className="h-3.5 w-3.5" />
-            <span>Tool console</span>
-            <span className="rounded-full bg-raised px-2 py-0.5 font-mono text-[10px] text-fg-muted">
-              {allTools.length}
-            </span>
-          </span>
-          {consoleOpen ? (
+          <span className="text-xs font-medium text-fg-muted">Advanced</span>
+          {advancedOpen ? (
             <ChevronDown className="h-3.5 w-3.5 text-fg-faint" />
           ) : (
             <ChevronRight className="h-3.5 w-3.5 text-fg-faint" />
           )}
         </button>
 
-        {consoleOpen && (
+        {advancedOpen && (
           <div className="mt-2.5 space-y-2.5">
-            <select
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-fg-muted">
+                <Terminal className="h-3.5 w-3.5" />
+                <span>Tool console</span>
+                <span className="rounded-full bg-raised px-2 py-0.5 font-mono text-[10px] text-fg-muted">
+                  {allTools.length}
+                </span>
+              </span>
+            </div>
+
+            <SelectMenu
+              label="Choose an MCP tool"
               value={selectedTool?.fullName || ''}
-              aria-label="Choose an MCP tool"
-              onChange={(e) => {
-                const found = allTools.find((t) => t.fullName === e.target.value) || null;
+              placeholder="Choose an MCP tool…"
+              searchable
+              searchPlaceholder="Search tools…"
+              align="start"
+              className="w-full font-mono text-xs"
+              options={allTools.map((t) => ({
+                value: t.fullName,
+                label: `${t.name} (${t.risk})`,
+                hint: t.description || undefined,
+              }))}
+              onChange={(val) => {
+                const found = allTools.find((t) => t.fullName === val) || null;
                 setSelectedTool(found);
                 setToolArgsJson('{}');
                 setToolOutput(null);
               }}
-              className="w-full rounded-full border border-hairline bg-raised px-3.5 py-2 font-mono text-xs text-fg transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint cursor-pointer"
-            >
-              <option value="">Choose an MCP tool…</option>
-              {allTools.map((t) => (
-                <option key={t.fullName} value={t.fullName}>
-                  {t.name} ({t.risk})
-                </option>
-              ))}
-            </select>
+            />
 
             {selectedTool && (
               <div className="space-y-2.5 pt-0.5">

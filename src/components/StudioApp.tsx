@@ -2475,6 +2475,8 @@ export const StudioApp: React.FC = () => {
             scheduleRemoveRoutine(id);
           }}
           onOpenConnectorsDirectory={() => openSettings('mcp')}
+          onOpenSettings={(tab) => openSettings(tab)}
+          panelTarget={panelTarget}
         />
         </div>
       )}

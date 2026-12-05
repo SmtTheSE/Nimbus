@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChartColumn, Check, Copy, ExternalLink, FileDown, Globe, Link2, Lock, X } from 'lucide-react';
+import { Segmented } from './settings/ui';
 
 interface ReportPage {
   id: string;
@@ -143,17 +144,18 @@ export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: ()
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-subtle text-fg-muted">
                       {report.sharedUrl ? <Globe size={14} aria-hidden /> : <Lock size={14} aria-hidden />}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <select
-                        aria-label="Who can view this report"
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <Segmented<'me' | 'anyone'>
+                        label="Who can view this report"
+                        size="compact"
                         value={report.sharedUrl ? 'anyone' : 'me'}
                         disabled={busy !== null}
-                        onChange={(e) => setAccess(e.target.value === 'anyone')}
-                        className="w-full cursor-pointer rounded-lg bg-transparent py-1 text-[13px] font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
-                      >
-                        <option value="me">Only you</option>
-                        <option value="anyone">Anyone with the link</option>
-                      </select>
+                        options={[
+                          { value: 'me', label: 'Only you' },
+                          { value: 'anyone', label: 'Anyone with the link' },
+                        ]}
+                        onChange={(v) => setAccess(v === 'anyone')}
+                      />
                       <div className="text-[11.5px] text-fg-muted">
                         {busy === 'link' ? 'Working on it…' : report.sharedUrl ? 'Anyone with the link can view it. It stays out of search engines.' : 'Only you can see it, on this computer.'}
                       </div>
