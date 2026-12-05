@@ -54,6 +54,8 @@ export interface RemoteDeps {
   home?: string;
   /** A JPEG of the screen right now, or null when this computer won't allow it (macOS: Screen Recording). */
   screenshot?: () => Promise<Buffer | null>;
+  /** Optional HTTP fetch implementation (Electron passes net.fetch so system proxies & root certs work). */
+  fetchImpl?: typeof fetch;
 }
 
 /** A file going to the phone with a reply. */

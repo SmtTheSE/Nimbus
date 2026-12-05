@@ -237,9 +237,14 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
       }
     }
 
-    const SpeechCtor = getWebSpeechCtor();
+    // Inside Electron, Chromium does not ship Google's proprietary Web Speech API key,
+    // so webkitSpeechRecognition always fails with a network/service error.
+    // Only use Web Speech API in a regular browser; in Electron use Gemini (when key is set)
+    // or native OS dictation (macOS on-device dictation / Windows Win+H hint).
+    const isElectron = Boolean(window.nimbus);
+    const SpeechCtor = isElectron ? null : getWebSpeechCtor();
 
-    // If neither Gemini voice nor Web Speech API is available, fall back to native OS dictation
+    // If neither Gemini voice nor browser Web Speech API is available, use native OS dictation cleanly
     if (!hasGeminiVoice && !SpeechCtor) {
       inputRef.current?.focus();
       if (window.nimbus?.startDictation) {
@@ -448,6 +453,10 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
       <button
         type="button"
         disabled={disabled}
+        onMouseDown={(e) => {
+          // Keep focus inside the prompt textarea/input so macOS native Dictation attaches immediately.
+          e.preventDefault();
+        }}
         onClick={() => void startRecording()}
         aria-label="Voice input"
         title="Speak your prompt"
@@ -458,7 +467,7 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
       {hint && (
         <span
           role="status"
-          className="absolute -top-8 right-0 z-30 max-w-[290px] truncate whitespace-nowrap rounded-full border border-hairline bg-surface px-2.5 py-1 text-[11px] text-fg-muted shadow-sm"
+          className="absolute -top-9 right-0 z-30 max-w-[340px] rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-[11px] leading-snug text-fg-muted shadow-md"
         >
           {hint}
         </span>
