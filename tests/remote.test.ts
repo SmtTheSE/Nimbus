@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FailureLimiter, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, parseRemoteRequest, sameSecret } from '../shared/remote.ts';
+import { FailureLimiter, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, parseRemoteRequest, progressText, sameSecret } from '../shared/remote.ts';
 import { RemoteCore } from '../backend/remote/core.ts';
 import { RemoteConfigFile } from '../backend/remote/config.ts';
 import { TelegramRemote, scrub } from '../backend/remote/telegram.ts';
@@ -15,7 +15,7 @@ import { saveUnique } from '../backend/remote/telegram.ts';
 
 const TOKEN = '123456789:AAEhBP0av28fIsFakeTokenForTests_abcdef';
 
-function app(home?: string) {
+function app(home?: string, screenshot?: () => Promise<Buffer | null>) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-remote-'));
   const threads: { id: string; projectId: string; messages: { role: string; content: string }[] }[] = [];
   const runs: { prompt: string; projectId?: string; threadId?: string; source: string }[] = [];
@@ -54,7 +54,7 @@ function app(home?: string) {
       return t;
     },
   };
-  const core = new RemoteCore({ store, orchestrator, mcpHub, home });
+  const core = new RemoteCore({ store, orchestrator, mcpHub, home, screenshot });
   return { dataDir, core, config: new RemoteConfigFile(dataDir), runs, resolved, pending, orchestrator, threads, hold: (h: typeof held) => (held = h) };
 }
 
@@ -138,7 +138,7 @@ function fakeTelegram() {
     const method = String(url).split('/').pop()!;
     const body = init?.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(String(init?.body));
     calls.push({ method, body });
-    const result = method === 'getMe' ? { username: 'my_nimbus_bot' } : method === 'getUpdates' ? [] : method === 'getFile' ? { file_path: 'photos/file_1.jpg', file_size: 11 } : true;
+    const result = method === 'getMe' ? { username: 'my_nimbus_bot' } : method === 'getUpdates' ? [] : method === 'getFile' ? { file_path: 'photos/file_1.jpg', file_size: 11 } : method === 'sendMessage' ? { message_id: calls.length } : true;
     return new Response(JSON.stringify({ ok: true, result }), { status: 200 });
   }) as unknown as typeof fetch;
   return { calls, fetchImpl, sent: () => calls.filter((c) => c.method === 'sendMessage') };
@@ -419,4 +419,120 @@ test('telegram: a photo from the phone is saved and handed to the bot; a file th
   // Saving never replaces a file already there
   assert.equal(path.basename(saveUnique(inbox, 'a.pdf', Buffer.from('1'))), 'a.pdf');
   assert.equal(path.basename(saveUnique(inbox, 'a.pdf', Buffer.from('2'))), 'a (2).pdf');
+});
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const steps = (...st: [string, string][]) => st.map(([content, status]) => ({ id: content, content, status }));
+
+test('live work: the checklist a bot works through, as the phone shows it', () => {
+  const items = steps(['Find flights', 'completed'], ['Compare prices', 'in_progress'], ['Book', 'pending'], ['Old idea', 'cancelled']) as never;
+  assert.equal(progressText('Inbox', items), 'Inbox is working (1/3)\n✓ Find flights\n▶ Compare prices\n○ Book\n– Old idea');
+  assert.match(progressText('Inbox', items, 'finished'), /^Inbox finished \(1\/3\)/);
+  assert.match(progressText('Inbox', steps(...Array.from({ length: 15 }, (_, i) => [`s${i}`, 'pending'] as [string, string])) as never), /\n\+ 3 more$/);
+  assert.deepEqual(parseRemoteCommand('/screen'), { kind: 'screen' });
+  assert.deepEqual(parseRemoteRequest({ action: 'screen' }), { kind: 'screen' });
+});
+
+test('live work: the core follows each job checklist and takes a picture of the screen only when asked', async () => {
+  let shots = 0;
+  const a = app(undefined, async () => (shots++, Buffer.from('jpeg')));
+  const seen: unknown[] = [];
+  a.core.on('progress', (p) => seen.push(p));
+  a.threads.push({ id: 't9', projectId: 'p2', messages: [] });
+  a.orchestrator.activeRuns.set('t9', {});
+  a.orchestrator.emit('orchestrator:event', { type: 'checklist', threadId: 't9', trace: { checklist: steps(['Read mail', 'in_progress']) } });
+  assert.deepEqual(seen, [{ threadId: 't9', botName: 'Research', items: [{ content: 'Read mail', status: 'in_progress' }] }]);
+  assert.deepEqual(a.core.progressFor('t9'), [{ content: 'Read mail', status: 'in_progress' }]);
+  a.orchestrator.emit('orchestrator:event', { type: 'run_complete', threadId: 't9' });
+  assert.deepEqual(a.core.progressFor('t9'), [], 'a finished job has no live checklist');
+
+  assert.equal(shots, 0);
+  for (let i = 0; i < 5; i++) {
+    const shot = await a.core.handle({ kind: 'screen' }, {}, 'test');
+    assert.equal(shot.files![0].photo, true);
+    assert.equal(fs.readFileSync(shot.files![0].path, 'utf8'), 'jpeg');
+    await sleep(2);
+  }
+  assert.equal(fs.readdirSync(path.join(a.dataDir, 'remote-screens')).length, 3, 'only the last few pictures are kept');
+  assert.ok(fs.readFileSync(path.join(a.dataDir, 'remote-audit.jsonl'), 'utf8').includes('"action":"screen"'));
+
+  const blind = app(undefined, async () => null);
+  const no = await blind.core.handle({ kind: 'screen' }, {}, 'test');
+  assert.equal(no.files, undefined);
+  assert.match(no.text, /screen/i);
+});
+
+test('live work on Telegram: one message follows the job, with Stop and See screen, and ends when the reply lands', async () => {
+  const a = app(undefined, async () => Buffer.from('jpeg'));
+  const tg = fakeTelegram();
+  const remote = new TelegramRemote(a.core, a.config, tg.fetchImpl);
+  const st = await remote.connect(TOKEN);
+  remote.stop();
+  await remote.onUpdate(TOKEN, { update_id: 1, message: { chat: { id: 10, type: 'private' }, text: st.code! } });
+  a.orchestrator.background = true;
+  await remote.onUpdate(TOKEN, { update_id: 2, message: { chat: { id: 10, type: 'private' }, text: 'plan my trip' } });
+  const threadId = a.config.read().telegram!.session!.threadId!;
+  a.orchestrator.activeRuns.set(threadId, {});
+
+  const progress = (...st: [string, string][]) => a.orchestrator.emit('orchestrator:event', { type: 'checklist', threadId, trace: { checklist: steps(...st) } });
+  progress(['Find flights', 'in_progress'], ['Book hotel', 'pending']);
+  await sleep(20);
+  const first = tg.sent().at(-1)!;
+  assert.equal(first.body.text, 'Inbox is working (0/2)\n▶ Find flights\n○ Book hotel');
+  assert.deepEqual((first.body.reply_markup as { inline_keyboard: { callback_data: string }[][] }).inline_keyboard[0].map((b) => b.callback_data), ['stop', 'screen']);
+  const id = remote.liveFor(threadId)!.id;
+
+  // Quick changes are folded into one edit of the same message
+  progress(['Find flights', 'completed'], ['Book hotel', 'in_progress']);
+  progress(['Find flights', 'completed'], ['Book hotel', 'in_progress'], ['Send summary', 'pending']);
+  await sleep(1400);
+  const edits = tg.calls.filter((c) => c.method === 'editMessageText');
+  assert.equal(edits.length, 1);
+  assert.equal(edits[0].body.message_id, id);
+  assert.equal(edits[0].body.text, 'Inbox is working (1/3)\n✓ Find flights\n▶ Book hotel\n○ Send summary');
+
+  // See screen: a picture, not a file
+  await remote.onUpdate(TOKEN, { update_id: 3, callback_query: { id: 'q1', data: 'screen', message: { chat: { id: 10 }, message_id: id! } } });
+  const photo = tg.calls.find((c) => c.method === 'sendPhoto')!;
+  assert.equal((photo.body.photo as File).name, 'Screen.jpg');
+
+  // The reply lands: the live message says so and loses its buttons
+  a.threads.find((t) => t.id === threadId)!.messages.push({ role: 'assistant', content: 'Trip planned.' });
+  a.orchestrator.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg: { content: 'Trip planned.' } });
+  await sleep(20);
+  const last = tg.calls.filter((c) => c.method === 'editMessageText').at(-1)!;
+  assert.match(String(last.body.text), /^Inbox finished \(1\/3\)/);
+  assert.deepEqual(last.body.reply_markup, { inline_keyboard: [] });
+  assert.equal(tg.sent().at(-1)!.body.text, 'Trip planned.');
+  assert.equal(remote.liveFor(threadId), undefined);
+
+  // Stop from the button
+  a.orchestrator.activeRuns.set(threadId, {});
+  await remote.onUpdate(TOKEN, { update_id: 4, callback_query: { id: 'q2', data: 'stop', message: { chat: { id: 10 }, message_id: id! } } });
+  assert.equal(a.orchestrator.activeRuns.has(threadId), false);
+  assert.equal(tg.sent().at(-1)!.body.text, 'Stopped.');
+});
+
+test('live work on the Wi-Fi page: the state carries the checklist and the screen comes only with the key', async () => {
+  const a = app(undefined, async () => Buffer.from('jpeg-bytes'));
+  const wifi = new WifiRemote(a.core, a.config, () => '127.0.0.1', 0);
+  const st = await wifi.setOn(true);
+  try {
+    const auth = { authorization: `Bearer ${/#k=([0-9a-f]{64})$/.exec(st.url!)![1]}` };
+    const base = `http://127.0.0.1:${wifi.listeningPort}`;
+    a.orchestrator.background = true;
+    await fetch(`${base}/api/do`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send', text: 'clean up downloads' }) });
+    const threadId = a.config.read().wifi!.session!.threadId!;
+    a.orchestrator.activeRuns.set(threadId, {});
+    a.orchestrator.emit('orchestrator:event', { type: 'checklist', threadId, trace: { checklist: steps(['Sort files', 'in_progress']) } });
+    const state = (await (await fetch(`${base}/api/state`, { headers: auth })).json()) as { running: boolean; progress: unknown };
+    assert.deepEqual([state.running, state.progress], [true, [{ content: 'Sort files', status: 'in_progress' }]]);
+
+    assert.equal((await fetch(`${base}/api/screen`)).status, 401);
+    const shot = await fetch(`${base}/api/screen`, { headers: auth });
+    assert.equal(shot.headers.get('content-type'), 'image/jpeg');
+    assert.equal(await shot.text(), 'jpeg-bytes');
+  } finally {
+    await wifi.setOn(false);
+  }
 });

@@ -368,7 +368,21 @@ routines.on('updated', (list: Array<{ history?: Array<{ status: string }> }>) =>
   }
 });
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
-const phoneRemote = new PhoneRemote({ store, orchestrator, mcpHub });
+const phoneRemote = new PhoneRemote({
+  store,
+  orchestrator,
+  mcpHub,
+  // The screen the mouse is on, sized for a phone. Empty when macOS Screen Recording is not allowed.
+  screenshot: async () => {
+    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const scale = Math.min(1, 1600 / Math.max(display.size.width, display.size.height));
+    const size = { width: Math.round(display.size.width * scale), height: Math.round(display.size.height * scale) };
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+    const source = sources.find((s) => s.display_id === String(display.id)) || sources[0];
+    if (!source || source.thumbnail.isEmpty()) return null;
+    return source.thumbnail.toJPEG(75);
+  },
+});
 // Same for a job sent from the phone: the reply should land while you are away, not when you are back
 let phoneBlocker: number | null = null;
 phoneRemote.core.on('awake', (on: boolean) => {

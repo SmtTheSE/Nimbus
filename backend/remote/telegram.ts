@@ -2,9 +2,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FailureLimiter, REMOTE_HELP, RemoteInputError, cleanRemoteText, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, sameSecret } from '../../shared/remote.ts';
+import { FailureLimiter, REMOTE_HELP, RemoteInputError, cleanRemoteText, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, progressText, sameSecret } from '../../shared/remote.ts';
 import { MAX_RECEIVE_BYTES, safeFileName } from '../../shared/remote-files.ts';
-import type { OutFile, RemoteCore, RemotePush, RemoteSession } from './core.ts';
+import type { ProgressItem } from '../../shared/remote.ts';
+import type { OutFile, RemoteCore, RemoteProgress, RemotePush, RemoteSession } from './core.ts';
 import type { OutboxItem, RemoteConfigFile } from './config.ts';
 
 /**
@@ -40,6 +41,20 @@ interface TgUpdate {
 
 const API = 'https://api.telegram.org';
 const POLL_SECONDS = 25;
+/** Telegram allows about one edit a second per chat; a checklist that changes faster is shown in steps. */
+const LIVE_EVERY_MS = 1200;
+const LIVE_BUTTONS = { inline_keyboard: [[{ text: 'Stop', callback_data: 'stop' }, { text: 'See screen', callback_data: 'screen' }]] };
+
+/** The one message that shows a running job, edited in place as its checklist moves. */
+interface LiveMessage {
+  id?: number;
+  botName: string;
+  items: ProgressItem[];
+  text: string;
+  shown: string;
+  timer?: ReturnType<typeof setTimeout>;
+  ended?: boolean;
+}
 
 export class TelegramRemote {
   private running = false;
@@ -50,6 +65,7 @@ export class TelegramRemote {
   private flushing = false;
   private limiter = new FailureLimiter(5, 10 * 60_000);
   private wrongCodes = 0;
+  private live = new Map<string, LiveMessage>();
 
   private core: RemoteCore;
   private config: RemoteConfigFile;
@@ -64,6 +80,7 @@ export class TelegramRemote {
     this.fetchImpl = fetchImpl;
     this.inbox = inbox;
     core.on('push', (p: RemotePush) => void this.push(p));
+    core.on('progress', (p: RemoteProgress) => this.onProgress(p));
   }
 
   status(): TelegramStatus {
@@ -142,7 +159,9 @@ export class TelegramRemote {
       const q = u.callback_query;
       const chatId = q.message?.chat.id;
       await this.call(token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
-      if (!cfg.chatId || chatId !== cfg.chatId || (q.data !== 'approve' && q.data !== 'deny')) return;
+      if (!cfg.chatId || chatId !== cfg.chatId) return;
+      if (q.data === 'stop' || q.data === 'screen') return this.run(token, `/${q.data}`);
+      if (q.data !== 'approve' && q.data !== 'deny') return;
       if (q.message) await this.call(token, 'editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
       return this.run(token, q.data === 'approve' ? '/approve' : '/deny');
     }
@@ -224,8 +243,17 @@ export class TelegramRemote {
     this.saveSession(session);
     await this.deliver(token, before + answer.text, Boolean(answer.askApproval), answer.files);
     if (answer.started) {
-      void this.call(token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
-      const later = await answer.started;
+      // "typing..." lasts about 5 seconds in Telegram: keep it up for as long as the bot works
+      const typing = () => void this.call(token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
+      typing();
+      const keepTyping = setInterval(typing, 4500);
+      let later;
+      try {
+        later = await answer.started;
+      } finally {
+        clearInterval(keepTyping);
+      }
+      if (session.threadId && !later.later) await this.endLive(token, session.threadId, later.failed ? 'stopped' : 'finished');
       if (this.config.read().telegram?.session?.botId === session.botId) this.saveSession(session);
       await this.deliver(token, later.text, Boolean(later.askApproval), later.files);
     }
@@ -233,7 +261,7 @@ export class TelegramRemote {
 
   /** Every message to the phone goes through the saved outbox: written down first, then sent. */
   private async deliver(token: string, text: string, askApproval: boolean, files: OutFile[] = []) {
-    const items: OutboxItem[] = [{ text, askApproval }, ...files.map((f) => ({ doc: f.path, name: f.name, caption: f.caption }))];
+    const items: OutboxItem[] = [{ text, askApproval }, ...files.map((f) => ({ doc: f.path, name: f.name, caption: f.caption, photo: f.photo }))];
     this.config.update((c) => (c.telegram ? { ...c, telegram: { ...c.telegram, outbox: [...(c.telegram.outbox || []), ...items].slice(-50) } } : c));
     await this.flush(token);
   }
@@ -246,8 +274,57 @@ export class TelegramRemote {
     const cfg = this.config.read().telegram;
     if (!cfg?.token || !cfg.chatId) return;
     const mine = cfg.session?.threadId && cfg.session.threadId === p.threadId;
+    if (p.threadId) await this.endLive(cfg.token, p.threadId, 'finished');
     const text = mine ? p.text : `${p.botName}: ${p.text.length > 600 ? `${p.text.slice(0, 600)}...` : p.text}`;
     await this.deliver(cfg.token, text, p.askApproval, p.files);
+  }
+
+  /** A job in the chat this phone is in moved on: show it in the live message (made on the first change). */
+  private onProgress(p: RemoteProgress) {
+    const cfg = this.config.read().telegram;
+    if (!cfg?.token || !cfg.chatId || cfg.session?.threadId !== p.threadId || !p.items.length) return;
+    const live = this.live.get(p.threadId) || { botName: p.botName, items: [], text: '', shown: '' };
+    if (live.ended) return;
+    live.items = p.items;
+    live.text = progressText(p.botName, p.items);
+    this.live.set(p.threadId, live);
+    if (live.timer) return;
+    live.timer = setTimeout(() => {
+      live.timer = undefined;
+      void this.showLive(cfg.token, cfg.chatId!, live);
+    }, live.id ? LIVE_EVERY_MS : 0);
+  }
+
+  /** Exposed for tests: the live message as it stands. */
+  liveFor(threadId: string): Readonly<LiveMessage> | undefined {
+    return this.live.get(threadId);
+  }
+
+  private async showLive(token: string, chatId: number, live: LiveMessage) {
+    if (live.text === live.shown || live.ended) return;
+    const text = live.text;
+    try {
+      if (live.id) await this.call(token, 'editMessageText', { chat_id: chatId, message_id: live.id, text: fitTelegram(text), reply_markup: LIVE_BUTTONS });
+      else live.id = (await this.call<{ message_id: number }>(token, 'sendMessage', { chat_id: chatId, text: fitTelegram(text), reply_markup: LIVE_BUTTONS, disable_notification: true })).message_id;
+      live.shown = text;
+    } catch {
+      /* a missed update is fine: the next change or the reply catches up */
+    }
+    // The job ended while the message was being sent: take the buttons off now
+    if (live.ended && live.id) await this.call(token, 'editMessageReplyMarkup', { chat_id: chatId, message_id: live.id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+  }
+
+  /** The job is over: the live message keeps its last checklist, marked finished, without buttons. */
+  private async endLive(token: string, threadId: string, end: 'finished' | 'stopped') {
+    const live = this.live.get(threadId);
+    if (!live) return;
+    this.live.delete(threadId);
+    live.ended = true;
+    clearTimeout(live.timer);
+    const chatId = this.config.read().telegram?.chatId;
+    if (!live.id || !chatId) return;
+    const text = progressText(live.botName, live.items, end);
+    await this.call(token, 'editMessageText', { chat_id: chatId, message_id: live.id, text: fitTelegram(text), reply_markup: { inline_keyboard: [] } }).catch(() => {});
   }
 
   /**
@@ -274,7 +351,7 @@ export class TelegramRemote {
   }
 
   /** A file as a Telegram document. A file deleted since is skipped, not retried forever. */
-  private async sendDocument(token: string, chatId: number, item: { doc: string; name: string; caption?: string }) {
+  private async sendDocument(token: string, chatId: number, item: { doc: string; name: string; caption?: string; photo?: boolean }) {
     let bytes: Buffer;
     try {
       bytes = fs.readFileSync(item.doc);
@@ -284,11 +361,11 @@ export class TelegramRemote {
     const form = new FormData();
     form.append('chat_id', String(chatId));
     if (item.caption) form.append('caption', item.caption.slice(0, 1000));
-    form.append('document', new Blob([new Uint8Array(bytes)]), item.name);
+    form.append(item.photo ? 'photo' : 'document', new Blob([new Uint8Array(bytes)]), item.name);
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 120_000);
     try {
-      const res = await this.fetchImpl(`${API}/bot${token}/sendDocument`, { method: 'POST', body: form, signal: ctl.signal });
+      const res = await this.fetchImpl(`${API}/bot${token}/${item.photo ? 'sendPhoto' : 'sendDocument'}`, { method: 'POST', body: form, signal: ctl.signal });
       const json = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
       if (!json.ok) throw new Error(json.description || `Telegram answered ${res.status}`);
     } catch (err) {
