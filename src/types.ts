@@ -744,6 +744,6 @@ declare global {
 export interface PhoneRemoteStatus {
   telegram: { on: boolean; botName: string | null; paired: boolean; chatName: string | null; code: string | null; error: string | null };
   wifi: { on: boolean; url: string | null; address: string | null; error: string | null };
-  voice?: { on: boolean; maskedKey: string | null; model: string; relayReady: boolean; relayId: string | null; error: string | null };
+  voice?: { on: boolean; maskedKey: string | null; model: string; relayReady: boolean; relayId: string | null; miniAppUrl?: string | null; error: string | null };
 }
 export type PhoneRemoteResult = { ok: true; status: PhoneRemoteStatus } | { ok: false; error: string; status: PhoneRemoteStatus };

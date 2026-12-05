@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,17 +8,23 @@ import path from 'node:path';
 import {
   GEMINI_LIVE_MODEL,
   GEMINI_TRANSCRIBE_MODEL,
+  VOICE_TOOL_DECLARATIONS,
+  buildEphemeralTokenRequest,
   buildTranscribeRequest,
+  buildVoiceSystemPrompt,
   classifyGeminiError,
   extractTranscript,
   isGeminiApiKey,
+  mapVoiceToolToAction,
   maskApiKey,
   scrubSecrets,
+  verifyTelegramInitData,
 } from '../shared/voice-remote.ts';
 import { RemoteCore } from '../backend/remote/core.ts';
 import { RemoteConfigFile } from '../backend/remote/config.ts';
 import { TelegramRemote } from '../backend/remote/telegram.ts';
 import { VoiceRemote } from '../backend/remote/voice.ts';
+import { startDevServer } from '../share-service/dev-server.mjs';
 
 const TG_TOKEN = '123456789:AAEhBP0av28fIsFakeTokenForTests_abcdef';
 const GEMINI_KEY = 'AIzaSyFakeVoiceKeyForUnitTests_1234567890';
@@ -230,4 +237,268 @@ test('Telegram voice notes transcribe via Gemini, echo Heard, run as text, and n
   const audit = fs.readFileSync(path.join(dataDir, 'remote-audit.jsonl'), 'utf8');
   assert.ok(!audit.includes(GEMINI_KEY), 'API key never enters audit log');
   assert.ok(!audit.includes('plan my Tokyo trip'), 'transcript text never enters audit log');
+});
+
+function signInitData(userId: number, botToken: string, authDateSec: number): string {
+  const params = new URLSearchParams();
+  params.set('auth_date', String(authDateSec));
+  params.set('query_id', 'AAHdF6IQAAAAAN0XohDhrOrc');
+  params.set('user', JSON.stringify({ id: userId, first_name: 'Sam' }));
+  const pairs = [...params.entries()].map(([k, v]) => `${k}=${v}`).sort();
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const hash = crypto.createHmac('sha256', secret).update(pairs.join('\n')).digest('hex');
+  params.set('hash', hash);
+  return params.toString();
+}
+
+test('initData verification checks Telegram HMAC, 5-minute freshness, and paired user', () => {
+  const hmac = (k: Uint8Array | string, d: string) => new Uint8Array(crypto.createHmac('sha256', k).update(d).digest());
+  const nowMs = 1_750_000_000_000;
+  const nowSec = Math.floor(nowMs / 1000);
+
+  const good = signInitData(42, TG_TOKEN, nowSec - 30);
+  assert.deepEqual(verifyTelegramInitData(good, TG_TOKEN, 42, hmac, nowMs), { ok: true, userId: 42, authDate: nowSec - 30 });
+
+  // Bad hash
+  const badHash = good.replace(/hash=[a-f0-9]{64}/, `hash=${'0'.repeat(64)}`);
+  assert.equal(verifyTelegramInitData(badHash, TG_TOKEN, 42, hmac, nowMs).ok, false);
+
+  // Too old (>5 minutes)
+  const stale = signInitData(42, TG_TOKEN, nowSec - 301);
+  const staleRes = verifyTelegramInitData(stale, TG_TOKEN, 42, hmac, nowMs);
+  assert.equal(staleRes.ok, false);
+  if (!staleRes.ok) assert.match(staleRes.reason, /expired/i);
+
+  // Wrong user
+  const wrongUser = signInitData(999, TG_TOKEN, nowSec - 10);
+  const wrongRes = verifyTelegramInitData(wrongUser, TG_TOKEN, 42, hmac, nowMs);
+  assert.equal(wrongRes.ok, false);
+  if (!wrongRes.ok) assert.match(wrongRes.reason, /not paired/i);
+
+  // Wrong bot token
+  assert.equal(verifyTelegramInitData(good, '999999999:AAOtherFakeTokenForTests_abcdefghijk', 42, hmac, nowMs).ok, false);
+});
+
+test('voice tool mapping and ephemeral token locks', () => {
+  assert.deepEqual(mapVoiceToolToAction('ask_bot', { task: 'plan my Tokyo trip' }), { kind: 'send', text: 'plan my Tokyo trip' });
+  assert.deepEqual(mapVoiceToolToAction('job_status', {}), { kind: 'status' });
+  assert.deepEqual(mapVoiceToolToAction('stop_job', {}), { kind: 'stop' });
+  assert.deepEqual(mapVoiceToolToAction('approve', {}), { kind: 'approve' });
+  assert.deepEqual(mapVoiceToolToAction('deny', {}), { kind: 'deny' });
+  assert.deepEqual(mapVoiceToolToAction('see_screen', {}), { kind: 'screen' });
+  assert.deepEqual(mapVoiceToolToAction('switch_bot', { name: 'Research' }), { kind: 'use', bot: 'Research' });
+  assert.deepEqual(mapVoiceToolToAction('new_chat', {}), { kind: 'new' });
+  assert.throws(() => mapVoiceToolToAction('run_shell', { cmd: 'rm -rf' }), /Unknown voice tool/);
+  assert.throws(() => mapVoiceToolToAction('ask_bot', { task: '   ' }), /Send some text/);
+
+  const prompt = buildVoiceSystemPrompt('Inbox', ['Inbox', 'Research']);
+  assert.ok(prompt.includes('Inbox') && prompt.includes('Research') && prompt.includes('ask_bot'));
+
+  const tokReq = buildEphemeralTokenRequest({
+    botName: 'Inbox',
+    allBotNames: ['Inbox', 'Research'],
+    nowMs: 1_750_000_000_000,
+    resumeHandle: 'handle_abc',
+  }) as any;
+  assert.equal(tokReq.uses, 1);
+  assert.equal(tokReq.bidiGenerateContentSetup.model, `models/${GEMINI_LIVE_MODEL}`);
+  assert.deepEqual(tokReq.bidiGenerateContentSetup.generationConfig.responseModalities, ['AUDIO']);
+  assert.deepEqual(tokReq.bidiGenerateContentSetup.sessionResumption, { handle: 'handle_abc' });
+  assert.equal(tokReq.bidiGenerateContentSetup.tools[0].functionDeclarations.length, VOICE_TOOL_DECLARATIONS.length);
+  assert.ok(tokReq.bidiGenerateContentSetup.systemInstruction.parts[0].text.includes('Inbox'));
+});
+
+test('Nimbus relay client admits paired phone, mints locked token, bridges tools through RemoteCore, and audits as voice', async () => {
+  const srv = await startDevServer({ port: 0, dbFile: ':memory:' });
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-voice-e2e-'));
+  const threads: { id: string; projectId: string; messages: { role: string; content: string }[] }[] = [];
+  const runs: { prompt: string; projectId?: string; threadId?: string; source: string }[] = [];
+  let held: { description: string } | null = null;
+  const orchestrator = Object.assign(new EventEmitter(), {
+    activeRuns: new Map<string, unknown>(),
+    async runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string }) {
+      runs.push(input);
+      let t = threads.find((x) => x.id === input.threadId);
+      if (!t) threads.push((t = { id: `t${threads.length + 1}`, projectId: input.projectId!, messages: [] }));
+      orchestrator.activeRuns.set(t.id, {});
+      orchestrator.emit('orchestrator:event', {
+        type: 'checklist',
+        threadId: t.id,
+        trace: { checklist: [{ content: 'Compare Tokyo flights', status: 'in_progress' }] },
+      });
+      orchestrator.activeRuns.delete(t.id);
+      const reply = `Finished: ${input.prompt}`;
+      t.messages.push({ role: 'user', content: input.prompt }, { role: 'assistant', content: reply });
+      return { ok: true, threadId: t.id, assistantMsg: { content: reply } };
+    },
+    cancelActiveRun: () => ({ stopped: true, message: 'Stopped.' }),
+    agBot: { getSession: () => (held ? { pendingApproval: held } : null) },
+  });
+  const mcpHub = Object.assign(new EventEmitter(), {
+    getSnapshot: () => ({ pendingApprovals: [] }),
+    resolveApproval: () => true,
+  });
+  const store = {
+    dataDir,
+    getState: () => ({
+      projects: [
+        { id: 'p1', name: 'Inbox' },
+        { id: 'p2', name: 'Research' },
+      ],
+      threads,
+      activeProjectId: 'p1',
+    }),
+    createThread: (projectId: string) => {
+      const t = { id: `t${threads.length + 1}`, projectId, messages: [] };
+      threads.push(t);
+      return t;
+    },
+  };
+  const fakeJpeg = Buffer.alloc(15_000, 0xab);
+  const core = new RemoteCore({ store, orchestrator, mcpHub, screenshot: async () => fakeJpeg });
+  const config = new RemoteConfigFile(dataDir);
+  config.update((c) => ({ ...c, telegram: { token: TG_TOKEN, chatId: 42, chatName: 'Sam', session: {} } }));
+
+  const tokenBodies: any[] = [];
+  const smartFetch = (async (url: string, init?: RequestInit) => {
+    const u = String(url);
+    if (u.startsWith(srv.url)) return fetch(url, init);
+    if (u.includes('/v1alpha/auth_tokens')) {
+      tokenBodies.push(JSON.parse(String(init?.body || '{}')));
+      return new Response(JSON.stringify({ name: 'auth_tokens/ephemeral_test_1', expireTime: '2026-12-06T00:00:00Z' }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ name: `models/${GEMINI_LIVE_MODEL}` }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const nowMs = Date.now();
+  const voice = new VoiceRemote(config, core, {
+    fetchImpl: smartFetch,
+    serviceUrl: () => srv.url,
+    pingIntervalMs: 60_000,
+    now: () => nowMs,
+  });
+
+  try {
+    await voice.connect(GEMINI_KEY);
+    // Wait until outgoing relay WS authenticates
+    for (let i = 0; i < 40 && !voice.status().relayReady; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(voice.status().relayReady, true);
+    const relayId = voice.status().relayId!;
+
+    const connectPhone = () =>
+      new Promise<{ send: (o: unknown) => void; next: () => Promise<any>; closed: () => Promise<{ code: number }>; close: () => void }>((resolve, reject) => {
+        const ws = new WebSocket(`${srv.wsUrl}/relay/${relayId}/phone`);
+        const q: any[] = [];
+        const w: Array<(v: any) => void> = [];
+        let cInfo: { code: number } | null = null;
+        const cw: Array<(v: { code: number }) => void> = [];
+        ws.addEventListener('message', (ev) => {
+          const d = JSON.parse(String(ev.data));
+          const f = w.shift();
+          if (f) f(d);
+          else q.push(d);
+        });
+        ws.addEventListener('close', (ev) => {
+          cInfo = { code: ev.code };
+          while (cw.length) cw.shift()!(cInfo);
+        });
+        ws.addEventListener('open', () =>
+          resolve({
+            send: (o) => ws.send(JSON.stringify(o)),
+            next: () => (q.length ? Promise.resolve(q.shift()) : new Promise((res) => w.push(res))),
+            closed: () => (cInfo ? Promise.resolve(cInfo) : new Promise((res) => cw.push(res))),
+            close: () => ws.close(),
+          }),
+        );
+        ws.addEventListener('error', reject);
+      });
+
+    // 1. Bad initData is refused
+    const intruder = await connectPhone();
+    intruder.send({ type: 'join', initData: signInitData(999, TG_TOKEN, Math.floor(nowMs / 1000)) });
+    const refused = await intruder.next();
+    assert.equal(refused.type, 'refused');
+    assert.equal((await intruder.closed()).code, 4003);
+
+    // 2. Valid paired phone is admitted and gets mascot faces + ephemeral token
+    const phone = await connectPhone();
+    phone.send({ type: 'join', initData: signInitData(42, TG_TOKEN, Math.floor(nowMs / 1000)) });
+    const received: any[] = [];
+    for (let i = 0; i < 6; i++) {
+      const m = await phone.next();
+      received.push(m);
+      if (m.type === 'session_token') break;
+    }
+    assert.ok(received.some((m) => m.type === 'admitted' && m.bot.name === 'Inbox'));
+    const tokMsg = received.find((m) => m.type === 'session_token');
+    assert.equal(tokMsg.token, 'auth_tokens/ephemeral_test_1');
+    assert.ok(tokMsg.wsUrl.includes('BidiGenerateContentConstrained'));
+    assert.equal(tokenBodies[0].uses, 1);
+    assert.equal(tokenBodies[0].bidiGenerateContentSetup.model, `models/${GEMINI_LIVE_MODEL}`);
+
+    // 3. Tool call: ask_bot triggers RemoteCore.handle(..., 'voice') and streams progress + bot_reply
+    phone.send({ type: 'tool_call', callId: 'c1', name: 'ask_bot', args: { task: 'plan my Tokyo trip' } });
+    const jobMsgs: any[] = [];
+    for (let i = 0; i < 8; i++) {
+      const m = await phone.next();
+      jobMsgs.push(m);
+      if (m.type === 'bot_reply') break;
+    }
+    assert.ok(jobMsgs.some((m) => m.type === 'tool_result' && m.callId === 'c1' && m.ok));
+    assert.ok(jobMsgs.some((m) => m.type === 'progress' && m.items[0].content === 'Compare Tokyo flights'));
+    assert.ok(jobMsgs.some((m) => m.type === 'bot_reply' && m.text.includes('Finished: plan my Tokyo trip')));
+
+    // 4. Unknown tool is refused cleanly
+    phone.send({ type: 'tool_call', callId: 'c2', name: 'delete_disk', args: {} });
+    const badTool = await phone.next();
+    assert.equal(badTool.type, 'tool_result');
+    assert.equal(badTool.ok, false);
+    assert.match(badTool.result, /Unknown voice tool/);
+
+    // 5. see_screen streams JPEG in <=10 KB chunks under the 16 KB relay cap
+    phone.send({ type: 'tool_call', callId: 'c3', name: 'see_screen', args: {} });
+    const screenMsgs: any[] = [];
+    for (let i = 0; i < 10; i++) {
+      const m = await phone.next();
+      screenMsgs.push(m);
+      if (m.type === 'tool_result' && m.callId === 'c3') break;
+    }
+    const chunks = screenMsgs.filter((m) => m.type === 'screen_chunk').map((m) => m.data).join('');
+    assert.equal(Buffer.from(chunks, 'base64').equals(fakeJpeg), true);
+
+    // 6. Approve safety: refuses silently approving an unannounced held step, then approves once announced
+    held = { description: 'Send email to Alex' };
+    phone.send({ type: 'tool_call', callId: 'c4', name: 'approve', args: {} });
+    const announce1 = await phone.next();
+    const announce2 = await phone.next();
+    const firstApprovalRes = [announce1, announce2].find((m) => m.type === 'tool_result');
+    assert.equal(firstApprovalRes.ok, false);
+    assert.match(firstApprovalRes.result, /Read this step out loud/);
+
+    // Now that the step was announced & read aloud, approve goes through
+    phone.send({ type: 'tool_call', callId: 'c5', name: 'approve', args: {} });
+    const approveMsgs: any[] = [];
+    for (let i = 0; i < 8; i++) {
+      const m = await phone.next();
+      approveMsgs.push(m);
+      if (m.type === 'bot_reply') break;
+    }
+    assert.ok(runs.some((r) => r.prompt === 'Yes'));
+    held = null;
+
+    // 7. Audit log records who: "voice" and never logs text or API key
+    const auditLines = fs.readFileSync(path.join(dataDir, 'remote-audit.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.ok(auditLines.length >= 3);
+    assert.ok(auditLines.every((l) => l.who === 'voice'));
+    const rawAudit = fs.readFileSync(path.join(dataDir, 'remote-audit.jsonl'), 'utf8');
+    assert.ok(!rawAudit.includes('plan my Tokyo trip'));
+    assert.ok(!rawAudit.includes(GEMINI_KEY));
+
+    phone.close();
+  } finally {
+    voice.stop();
+    await srv.close();
+  }
 });

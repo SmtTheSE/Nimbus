@@ -19,7 +19,7 @@ export class PhoneRemote {
   constructor(deps: RemoteDeps) {
     const config = new RemoteConfigFile(deps.store.dataDir);
     this.core = new RemoteCore(deps);
-    this.voice = new VoiceRemote(config);
+    this.voice = new VoiceRemote(config, this.core);
     this.telegram = new TelegramRemote(this.core, config, fetch, undefined, this.voice);
     this.wifi = new WifiRemote(this.core, config);
   }
@@ -32,9 +32,11 @@ export class PhoneRemote {
   async start() {
     this.telegram.start();
     await this.wifi.start();
+    this.voice.start();
   }
 
   async stop() {
+    this.voice.stop();
     this.telegram.stop();
     await this.wifi.stop();
   }
