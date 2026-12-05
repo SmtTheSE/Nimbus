@@ -24,6 +24,16 @@ export interface RemoteConfig {
     port?: number;
     session?: RemoteSession;
   };
+  voice?: {
+    /** User's Google AI Studio API key (free tier). Kept in 0600 config, never logged or sent to the phone. */
+    apiKey: string;
+    /** Random relay room id carried in the Telegram Mini App URL. */
+    relayId: string;
+    /** 256-bit random secret proving this computer owns the relay room; only its hash goes to Cloudflare. */
+    relaySecret: string;
+    /** True once the relay secret hash has been registered with the Worker. */
+    relayRegistered?: boolean;
+  };
 }
 
 export class RemoteConfigFile {

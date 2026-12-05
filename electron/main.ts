@@ -1061,6 +1061,9 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:remote:wifi', (_e: IpcMainInvokeEvent, input: { on?: boolean; rotate?: boolean }) =>
     remoteResult(() => (input?.rotate ? phoneRemote.wifi.rotate() : phoneRemote.wifi.setOn(input?.on === true))),
   );
+  ipcMain.handle('nimbus:remote:voice', (_e: IpcMainInvokeEvent, input: { apiKey?: unknown; off?: boolean }) =>
+    remoteResult(() => (input?.off ? phoneRemote.voice.disconnect() : phoneRemote.voice.connect(input?.apiKey))),
+  );
   ipcMain.handle('nimbus:gateway:token', () => ({ token: gateway.getToken(), tokenFile: gateway.tokenFile }));
   const openPrivacyWithTccRegistration = async (pane: string): Promise<boolean> => {
     if (process.platform !== 'darwin') return false;

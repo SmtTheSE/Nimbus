@@ -4,9 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { FailureLimiter, REMOTE_HELP, RemoteInputError, cleanRemoteText, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, progressText, sameSecret } from '../../shared/remote.ts';
 import { MAX_RECEIVE_BYTES, safeFileName } from '../../shared/remote-files.ts';
+import { scrubSecrets } from '../../shared/voice-remote.ts';
 import type { ProgressItem } from '../../shared/remote.ts';
 import type { OutFile, RemoteCore, RemoteProgress, RemotePush, RemoteSession } from './core.ts';
 import type { OutboxItem, RemoteConfigFile } from './config.ts';
+
+export interface TelegramVoiceBridge {
+  hasKey(): boolean;
+  transcribeAudio(bytes: Buffer, mimeType?: string): Promise<string>;
+}
 
 /**
  * Telegram remote: your own bot (made with @BotFather) talks to Nimbus on this computer. Nimbus only
@@ -35,6 +41,7 @@ interface TgUpdate {
     caption?: string;
     document?: { file_id: string; file_name?: string; file_size?: number };
     photo?: { file_id: string; file_size?: number; width: number; height: number }[];
+    voice?: { file_id: string; duration?: number; mime_type?: string; file_size?: number };
   };
   callback_query?: { id: string; data?: string; message?: { chat: { id: number }; message_id: number } };
 }
@@ -70,15 +77,23 @@ export class TelegramRemote {
   private core: RemoteCore;
   private config: RemoteConfigFile;
   private fetchImpl: Fetch;
+  private voice?: TelegramVoiceBridge;
 
   /** Where files sent from the phone are saved. */
   readonly inbox: string;
 
-  constructor(core: RemoteCore, config: RemoteConfigFile, fetchImpl: Fetch = fetch, inbox = path.join(os.homedir(), 'Downloads', 'Nimbus from phone')) {
+  constructor(
+    core: RemoteCore,
+    config: RemoteConfigFile,
+    fetchImpl: Fetch = fetch,
+    inbox = path.join(os.homedir(), 'Downloads', 'Nimbus from phone'),
+    voice?: TelegramVoiceBridge,
+  ) {
     this.core = core;
     this.config = config;
     this.fetchImpl = fetchImpl;
     this.inbox = inbox;
+    this.voice = voice;
     core.on('push', (p: RemotePush) => void this.push(p));
     core.on('progress', (p: RemoteProgress) => this.onProgress(p));
   }
@@ -169,6 +184,7 @@ export class TelegramRemote {
     if (!m) return;
     if (cfg.chatId) {
       if (m.chat.id !== cfg.chatId) return; // someone else found the bot: say nothing
+      if (m.voice) return this.receiveVoice(token, m.voice);
       if (m.document || m.photo?.length) return this.receive(token, m);
       if (typeof m.text === 'string') return this.run(token, m.text);
       return;
@@ -229,6 +245,53 @@ export class TelegramRemote {
       /* an unreadable caption: keep the plain one */
     }
     return this.run(token, { kind: 'send', text, files: [saved] }, `Saved ${path.basename(saved)} in Downloads/Nimbus from phone. `);
+  }
+
+  /**
+   * A Telegram voice note (OGG/Opus, up to 20 MB): transcribed with the user's Gemini API key,
+   * echoed back as "Heard: <text>" so a wrong transcript is visible, then run like a typed message.
+   */
+  private async receiveVoice(token: string, voice: NonNullable<NonNullable<TgUpdate['message']>['voice']>) {
+    if (!this.voice?.hasKey()) {
+      return this.deliver(
+        token,
+        'Voice notes need a free Google AI Studio key. In Nimbus, open Settings, Phone, Voice to add one.',
+        false,
+      );
+    }
+    if ((voice.file_size || 0) > MAX_RECEIVE_BYTES) {
+      return this.deliver(token, 'That voice note is over 20 MB. Telegram only lets bots download files up to 20 MB.', false);
+    }
+    const apiKey = this.config.read().voice?.apiKey;
+    let bytes: Buffer;
+    try {
+      const info = await this.call<{ file_path?: string; file_size?: number }>(token, 'getFile', { file_id: voice.file_id });
+      if (!info.file_path || (info.file_size || 0) > MAX_RECEIVE_BYTES) throw new Error('Telegram did not give the voice note.');
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 120_000);
+      try {
+        const res = await this.fetchImpl(`${API}/file/bot${token}/${info.file_path}`, { signal: ctl.signal });
+        if (!res.ok) throw new Error(`Telegram answered ${res.status}`);
+        bytes = Buffer.from(await res.arrayBuffer());
+      } finally {
+        clearTimeout(timer);
+      }
+      if (bytes.length > MAX_RECEIVE_BYTES) throw new Error('The voice note is over 20 MB.');
+    } catch (err) {
+      return this.deliver(token, `Couldn't get that voice note: ${scrubSecrets(scrub((err as Error).message, token), apiKey)}`, false);
+    }
+
+    let transcript: string;
+    try {
+      transcript = await this.voice.transcribeAudio(bytes, voice.mime_type || 'audio/ogg');
+    } catch (err) {
+      const msg = err instanceof RemoteInputError ? err.message : 'Could not transcribe that voice note. Typing still works.';
+      return this.deliver(token, scrubSecrets(scrub(msg, token), apiKey), false);
+    }
+
+    const clean = scrubSecrets(scrub(transcript, token), apiKey).trim();
+    await this.deliver(token, `Heard: ${clean}`, false);
+    return this.run(token, clean);
   }
 
   private async run(token: string, input: string | Parameters<RemoteCore['handle']>[0], before = '') {

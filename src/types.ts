@@ -605,6 +605,7 @@ export interface NimbusBridge {
   remoteFaces?: (faces: Record<string, { idle: string; thinking: string; small: string }>) => Promise<{ ok: boolean; version?: string; error?: string }>;
   remoteTelegram?: (input: { token?: string; off?: boolean }) => Promise<PhoneRemoteResult>;
   remoteWifi?: (input: { on?: boolean; rotate?: boolean }) => Promise<PhoneRemoteResult>;
+  remoteVoice?: (input: { apiKey?: string; off?: boolean }) => Promise<PhoneRemoteResult>;
   addBotFromCard?: (card: unknown) => Promise<{ ok: true; project: Project; thread: Thread; routines: Routine[] } | { ok: false; error: string }>;
   createProject: (payload: {
     name: string;
@@ -743,5 +744,6 @@ declare global {
 export interface PhoneRemoteStatus {
   telegram: { on: boolean; botName: string | null; paired: boolean; chatName: string | null; code: string | null; error: string | null };
   wifi: { on: boolean; url: string | null; address: string | null; error: string | null };
+  voice?: { on: boolean; maskedKey: string | null; model: string; relayReady: boolean; relayId: string | null; error: string | null };
 }
 export type PhoneRemoteResult = { ok: true; status: PhoneRemoteStatus } | { ok: false; error: string; status: PhoneRemoteStatus };
