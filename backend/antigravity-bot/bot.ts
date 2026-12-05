@@ -39,6 +39,7 @@ import { parsePlanUsage, planNameFromStatus, usageHasPercent } from '../../share
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { plainReply } from '../../shared/plain-reply.ts';
 import { splitNextSteps } from '../../shared/next-steps.ts';
+import type { WebSource } from '../../shared/sources.ts';
 
 export type { Approval, ApprovalDecision, ApprovalRules, AskedQuestion, PendingQuestion, Skill, TokenCounts, TranscriptToolCall, ChecklistItem };
 
@@ -235,6 +236,8 @@ export interface TurnResult {
   checklist: ChecklistItem[];
   /** Things the bot offers to do next (shared/next-steps.ts); empty unless the answer is finished. */
   next: string[];
+  /** Web pages its tools really used for this answer (shared/sources.ts). */
+  sources: WebSource[];
 }
 
 export interface TurnRouting {
@@ -271,6 +274,7 @@ interface FollowResult {
   checklist: ChecklistItem[];
   toolCalls: TranscriptToolCall[];
   toolResults: TranscriptToolResult[];
+  sources: WebSource[];
 }
 
 export interface ApprovalRulesView extends Required<ApprovalRules> {
@@ -866,6 +870,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         routing: turnRouting,
         checklist: result.checklist,
         next: [] as string[],
+        sources: result.sources || [],
       };
       if (cancelled) {
         this._save();
@@ -1220,6 +1225,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       checklist: foldChecklist(t.plannerTexts, carried),
       toolCalls: t.toolCalls,
       toolResults: t.toolResults,
+      sources: t.sources,
     };
   }
 

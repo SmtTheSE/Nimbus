@@ -1083,6 +1083,7 @@ export class NimbusOrchestrator extends EventEmitter {
           silent: Boolean(agyRes.silent),
           routing: agyRes.routing || null,
           ...(agyRes.next?.length && !agyRes.silent ? { next: agyRes.next } : {}),
+          ...(agyRes.sources?.length && !agyRes.silent ? { sources: agyRes.sources } : {}),
         };
       } else {
         const hasLlmKey =

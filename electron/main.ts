@@ -47,6 +47,7 @@ import { defaultMailSource } from '../backend/mail-source.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { PhoneRemote } from '../backend/remote/index.ts';
+import { isWebLink } from '../shared/sources.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -1587,7 +1588,8 @@ function registerIpc(): void {
     placeMascotWindow(mascotWindow, x, y);
   });
 
-  ipcMain.handle('nimbus:openExternal', (_e: IpcMainInvokeEvent, url: string) => shell.openExternal(url));
+  // Only web and mail links: a link in a reply must never open a file or another app
+  ipcMain.handle('nimbus:openExternal', (_e: IpcMainInvokeEvent, url: unknown) => (isWebLink(url) ? shell.openExternal(url) : undefined));
 }
 
 mcpHub.on('status', (snap: unknown) => broadcast('nimbus:mcp:status', snap));

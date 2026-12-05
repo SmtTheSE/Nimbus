@@ -105,6 +105,8 @@ import { AddMcpModal, NewProjectModal } from './Modals';
 import { ReportViewer } from './ReportViewer';
 import { PhoneMascotSync } from './PhoneMascotSync';
 import { nextStepsOf } from '../../shared/next-steps.ts';
+import { SourceList } from './SourceList';
+import { sourcesOf } from '../../shared/sources.ts';
 import { ShareBotDialog } from './ShareBotDialog';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
@@ -2011,6 +2013,7 @@ export const StudioApp: React.FC = () => {
                             />
                           );
                         })()}
+                        {!replyStillWorking && <SourceList sources={sourcesOf(msg.orchestration)} />}
                         {msg.orchestration?.antigravity?.approval && (
                           <ApprovalCard
                             approval={msg.orchestration.antigravity.approval}

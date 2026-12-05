@@ -127,6 +127,8 @@ export interface AntigravityTurnInfo {
   silent?: boolean;
   /** Things the bot offers to do next, shown as buttons under its latest answer (shared/next-steps.ts). */
   next?: string[];
+  /** Web pages its tools really used for the answer (shared/sources.ts). */
+  sources?: { url: string; site: string }[];
   /** Why this model answered: the router's route and a short reason. */
   routing?: { route: string; reason: string; escalated: boolean; switched: boolean } | null;
 }

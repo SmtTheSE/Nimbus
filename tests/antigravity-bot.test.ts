@@ -59,6 +59,14 @@ const SCENARIOS: Record<string, Scenario> = {
     { planner: { content: 'Found 3 flights to Tokyo. The cheapest is ANA at $612.\n\n<next>\n- Book the cheapest one\n- Add the trip to my calendar\n- Book the cheapest one\n</next>' } },
     { idle: true },
   ],
+  research: [
+    { planner: { tools: [{ name: 'search_web', args: { query: '"tokyo flights march"' } }] } },
+    { tool: { content: 'The search for "tokyo flights march" returned the following summary:\nFares start at $612 [1][2].\n\nSources:\n[1] [kayak.com](https://vertexaisearch.cloud.google.com/grounding-api-redirect/AAA)\n[2] [www.ana.co.jp](https://vertexaisearch.cloud.google.com/grounding-api-redirect/BBB)' } },
+    { planner: { tools: [{ name: 'webview_browser', args: { intention: '"Open the fare page"', script: `"await page.goto('https://www.ana.co.jp/en/us/fares/')"` } }] } },
+    { tool: { content: 'Page loaded.' } },
+    { planner: { content: 'The cheapest is ANA at $612. See [my notes](https://made-up.example.com/claim).' } },
+    { idle: true },
+  ],
   quota: [{ planner: { status: 'ERROR', error: 'RESOURCE_EXHAUSTED: You have exceeded your quota for this model.' } }, { idle: true }],
   flaky: [
     { planner: { status: 'ERROR', error: 'API error (attempt 5): request failed: Post "https://x/v1:stream": read tcp: connection reset' } },
@@ -337,6 +345,17 @@ test('a finished answer can offer next steps: they come back as a list and never
   assert.deepEqual(res.next, ['Book the cheapest one', 'Add the trip to my calendar'], 'repeats are dropped');
   const plain = await turn(bot, 't1n', 'how many things on my desktop? #scenario:reply');
   assert.deepEqual(plain.next, []);
+});
+
+test('sources are the pages the tools really used, never links the reply makes up', async () => {
+  const bot = makeBot();
+  const res = await turn(bot, 't-src', 'find flights to Tokyo #scenario:research');
+  assert.deepEqual(res.sources, [
+    { url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/AAA', site: 'kayak.com' },
+    { url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/BBB', site: 'ana.co.jp' },
+    { url: 'https://www.ana.co.jp/en/us/fares/', site: 'ana.co.jp' },
+  ]);
+  assert.deepEqual((await turn(bot, 't1s', 'how many things on my desktop? #scenario:reply')).sources, [], 'no web, no sources');
 });
 
 test('a long job reports a checklist and keeps tool names out of the reply', async () => {

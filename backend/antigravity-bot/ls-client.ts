@@ -1,3 +1,4 @@
+import { mergeSources, sourcesInToolCall, sourcesInToolOutput, type WebSource } from '../../shared/sources.ts';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
@@ -102,6 +103,8 @@ export interface TranscriptSummary {
   finalDone: boolean;
   toolCalls: TranscriptToolCall[];
   toolResults: TranscriptToolResult[];
+  /** Web pages the tools really used (shared/sources.ts), read from the full output before it is cut. */
+  sources: WebSource[];
   tokens: TokenCounts;
   model: string | null;
   error: TranscriptError | null;
@@ -552,6 +555,7 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
     finalDone: false,
     toolCalls: [],
     toolResults: [],
+    sources: [],
     tokens: { input: 0, output: 0, cacheRead: 0 },
     model: null,
     error: null, // { step, message, kind } — the latest unrecovered failure
@@ -626,6 +630,7 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
           lastAskArgs = tc.args;
         }
         out.toolCalls.push({ id: `ag_${step}_${i}`, step, name: tc.name || 'tool', args: tc.args || {} });
+        out.sources = mergeSources([out.sources, sourcesInToolCall(String(tc.name || ''), tc.args || {})]);
       });
       if (content.trim()) {
         out.plannerTexts.push(content);
@@ -643,6 +648,7 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
       if (e.status === 'RUNNING' && taskId) runningTasks.add(taskId);
       const status = e.status === 'ERROR' || e.status === 'INVALID' ? 'error' : e.status === 'RUNNING' ? 'running' : 'done';
       out.toolResults.push({ step, status, output: content.slice(0, 2000), error: e.error ? String(e.error).slice(0, 400) : null });
+      out.sources = mergeSources([out.sources, sourcesInToolOutput(content)]);
     }
   }
 
