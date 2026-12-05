@@ -88,6 +88,20 @@ export interface LeadJob {
   finishedAt: string | null;
 }
 
+/** What a scoped or global stop actually canceled, so the UI can say what was stopped. */
+export interface CancelReport {
+  jobs: LeadJob[];
+  handoffs: Handoff[];
+  threadIds: string[];
+}
+
+/** A short line for the UI, e.g. "Stopped 3 helper bots." Empty when no helpers were running. */
+export function cancelSummary(report: CancelReport): string {
+  const n = report.handoffs.length;
+  if (!n) return '';
+  return n === 1 ? 'Stopped 1 helper bot.' : `Stopped ${n} helper bots.`;
+}
+
 /** What a message says about a handoff, for Studio to draw it. Stored on the message. */
 export type HandoffEvent = 'sent' | 'received' | 'reply' | 'waiting' | 'failed' | 'refused';
 export interface HandoffNote {
@@ -330,10 +344,96 @@ export class Handoffs {
 
   /** Cancel every in-flight lead job (kill switch). */
   cancelAllJobs(reason = 'Stopped.'): LeadJob[] {
-    return this.listJobs()
-      .filter((j) => j.status === 'in_progress' || j.status === 'for_review')
-      .map((j) => this.cancelJob(j.id, reason)!)
-      .filter(Boolean);
+    return this.cancelAllInFlight(reason).jobs;
+  }
+
+  /**
+   * Stop this thread's lead work and every helper it started, including helpers those helpers
+   * started. Other threads are left alone. Does not collect.
+   */
+  cancelForThread(threadId: string, reason = 'Stopped.'): CancelReport {
+    const threads = this._threadTree(threadId);
+    const jobs: LeadJob[] = [];
+    const handoffs: Handoff[] = [];
+
+    for (const job of this.listJobs()) {
+      if (job.status !== 'in_progress' && job.status !== 'for_review') continue;
+      if (!this._jobTouchesThreads(job, threads)) continue;
+      const members = this.list().filter((h) => job.handoffIds.includes(h.id) && (h.status === 'running' || h.status === 'waiting'));
+      const canceled = this.cancelJob(job.id, reason);
+      if (canceled) {
+        jobs.push(canceled);
+        handoffs.push(...members);
+      }
+    }
+
+    for (const h of this.list()) {
+      if (h.status !== 'running' && h.status !== 'waiting') continue;
+      if (!threads.has(h.fromThreadId) && !(h.toThreadId && threads.has(h.toThreadId))) continue;
+      h.status = 'failed';
+      h.reason = reason;
+      h.finishedAt = new Date(this.now()).toISOString();
+      const to = this._name(h.toProjectId);
+      this._post(h.fromThreadId, `${to} was stopped: ${reason}`, { id: h.id, event: 'failed', from: this._name(h.fromProjectId), to, otherThreadId: h.toThreadId });
+      handoffs.push(h);
+    }
+
+    this.store.scheduleSave();
+    return { jobs, handoffs, threadIds: [...threads] };
+  }
+
+  /** Stop every in-flight job and running or waiting hand-off (banner Stop / Autonomous kill switch). */
+  cancelAllInFlight(reason = 'Stopped.'): CancelReport {
+    const openJobs = this.listJobs().filter((j) => j.status === 'in_progress' || j.status === 'for_review');
+    const fromJobs: Handoff[] = [];
+    const jobs: LeadJob[] = [];
+    for (const job of openJobs) {
+      const members = this.list().filter((h) => job.handoffIds.includes(h.id) && (h.status === 'running' || h.status === 'waiting'));
+      const canceled = this.cancelJob(job.id, reason);
+      if (canceled) {
+        jobs.push(canceled);
+        fromJobs.push(...members);
+      }
+    }
+    const extra: Handoff[] = [];
+    for (const h of this.list()) {
+      if (h.status !== 'running' && h.status !== 'waiting') continue;
+      h.status = 'failed';
+      h.reason = reason;
+      h.finishedAt = new Date(this.now()).toISOString();
+      const to = this._name(h.toProjectId);
+      this._post(h.fromThreadId, `${to} was stopped: ${reason}`, { id: h.id, event: 'failed', from: this._name(h.fromProjectId), to, otherThreadId: h.toThreadId });
+      extra.push(h);
+    }
+    const handoffs = [...fromJobs, ...extra];
+    const threads = new Set<string>();
+    for (const job of jobs) threads.add(job.leadThreadId);
+    for (const h of handoffs) {
+      threads.add(h.fromThreadId);
+      if (h.toThreadId) threads.add(h.toThreadId);
+    }
+    this.store.scheduleSave();
+    return { jobs, handoffs, threadIds: [...threads] };
+  }
+
+  /** This thread and every receiving thread reached by a hand-off that started here (and so on). */
+  private _threadTree(root: string): Set<string> {
+    const threads = new Set<string>([root]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const h of this.list()) {
+        if (!threads.has(h.fromThreadId) || !h.toThreadId || threads.has(h.toThreadId)) continue;
+        threads.add(h.toThreadId);
+        grew = true;
+      }
+    }
+    return threads;
+  }
+
+  private _jobTouchesThreads(job: LeadJob, threads: Set<string>): boolean {
+    if (threads.has(job.leadThreadId)) return true;
+    return this.list().some((h) => job.handoffIds.includes(h.id) && (threads.has(h.fromThreadId) || Boolean(h.toThreadId && threads.has(h.toThreadId))));
   }
 
   /** A handed-off thread finished later (background work, or after the user's OK): post the result back. */

@@ -12,6 +12,7 @@ import {
   parseHandoffSettings,
   handoffPrompt,
   collectPrompt,
+  cancelSummary,
   DEFAULT_HANDOFFS,
   type HandoffRunResult,
 } from '../backend/handoffs.ts';
@@ -347,4 +348,64 @@ test('an unattended handoff prompt does not say sends still need an OK', () => {
   const free = handoffPrompt({ initiator: 'bot', from: 'Files Bot', task: 'Email Ann.', context: '', unattended: true });
   assert.doesNotMatch(free, /still needs my OK/);
   assert.match(free, /Autonomous mode is on/);
+});
+
+test('stopping thread A cancels its lead job and helper bots, and leaves thread B running', async () => {
+  const t = await setup();
+  t.answer(() => new Promise(() => {}));
+  t.handoffs.fromReply({
+    threadId: t.files.thread.id,
+    projectId: t.files.project.id,
+    requests: [
+      { to: 'Inbox Bot', task: 'Email Ann.' },
+      { to: 'Docs Bot', task: 'File it.' },
+    ],
+    messageId: 'lead-a',
+    collect: true,
+  });
+  t.handoffs.fromReply({
+    threadId: t.docs.thread.id,
+    projectId: t.docs.project.id,
+    requests: [{ to: 'Files Bot', task: 'Find the file.' }],
+    messageId: 'lead-b',
+    collect: true,
+  });
+  const report = t.handoffs.cancelForThread(t.files.thread.id);
+  assert.equal(report.handoffs.length, 2);
+  assert.equal(cancelSummary(report), 'Stopped 2 helper bots.');
+  const aJob = t.handoffs.listJobs().find((j) => j.leadThreadId === t.files.thread.id)!;
+  const bJob = t.handoffs.listJobs().find((j) => j.leadThreadId === t.docs.thread.id)!;
+  assert.equal(aJob.status, 'canceled');
+  assert.equal(bJob.status, 'in_progress');
+  const stillRunning = t.handoffs.list().filter((h) => h.status === 'running');
+  assert.equal(stillRunning.length, 1);
+  assert.equal(stillRunning[0].fromThreadId, t.docs.thread.id);
+});
+
+test('stopping a lead also stops helpers that those helpers started', async () => {
+  const t = await setup();
+  t.answer(() => new Promise(() => {}));
+  const [parent] = t.handoffs.fromReply({
+    threadId: t.files.thread.id,
+    projectId: t.files.project.id,
+    requests: [{ to: 'Inbox Bot', task: 'Email Ann.' }],
+    messageId: 'lead-a',
+    collect: true,
+  });
+  t.handoffs.fromReply({
+    threadId: parent.toThreadId!,
+    projectId: t.inbox.project.id,
+    requests: [{ to: 'Docs Bot', task: 'File it.' }],
+    messageId: 'child',
+  });
+  const report = t.handoffs.cancelForThread(t.files.thread.id);
+  assert.equal(report.handoffs.length, 2);
+  assert.equal(cancelSummary(report), 'Stopped 2 helper bots.');
+  assert.equal(t.handoffs.list().filter((h) => h.status === 'running' || h.status === 'waiting').length, 0);
+  assert.equal(t.handoffs.listJobs()[0].status, 'canceled');
+});
+
+test('cancelSummary is empty when no helpers were running', () => {
+  assert.equal(cancelSummary({ jobs: [], handoffs: [], threadIds: ['t'] }), '');
+  assert.equal(cancelSummary({ jobs: [], handoffs: [{ id: 'h1' } as never], threadIds: ['t'] }), 'Stopped 1 helper bot.');
 });
