@@ -57,7 +57,7 @@ interface SectionDef {
 const SECTIONS: SectionDef[] = [
   { id: 'account', label: 'Account', keywords: 'antigravity pro provider model api key ollama login setup checklist', Icon: User },
   { id: 'bots', label: 'Bots', keywords: 'bots library projects agents configure add create', Icon: Users },
-  { id: 'mcp', label: 'Tools & MCP', keywords: 'mcp servers integrations google docs gmail calendar tools import', Icon: Plug },
+  { id: 'mcp', label: 'Connected apps', keywords: 'mcp servers integrations google docs gmail calendar tools import apps', Icon: Plug },
   { id: 'routines', label: 'Routines', keywords: 'routines schedule background runner daily cron automation', Icon: Clock },
   { id: 'appearance', label: 'Appearance', keywords: 'theme light dark system density compact comfortable voice persona', Icon: Palette },
   { id: 'permissions', label: 'Permissions', keywords: 'permissions safety guard approval always ask never lock', Icon: Shield },
@@ -180,7 +180,6 @@ export const SettingsPage: React.FC<Props> = ({
     setLsAddress(settings.antigravityLsAddress || '');
     setCsrfToken(settings.antigravityCsrfToken || '');
     setApiKeys(settings.apiKeys || {});
-    requestAnimationFrame(() => searchRef.current?.focus());
   }, [open, initialSection, settings]);
 
   useEffect(() => {

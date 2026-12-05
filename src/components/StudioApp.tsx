@@ -616,7 +616,7 @@ export const StudioApp: React.FC = () => {
     setPendingServerIds((ids) => new Set(ids).add(id));
     const restore = () => setPendingServerIds((ids) => { const next = new Set(ids); next.delete(id); return next; });
     const toastId = pushToast({
-      text: `Removed MCP server${target ? ` “${target.name}”` : ''}`,
+      text: `Removed app${target ? ` “${target.name}”` : ''}`,
       durationMs: 6000,
       action: {
         label: 'Undo',
@@ -636,17 +636,19 @@ export const StudioApp: React.FC = () => {
         await window.nimbus?.removeMcpServer(id);
       } catch {
         restore();
-        showActionError('Could not remove MCP server. Try again.');
+        showActionError('Could not remove that app. Try again.');
       }
     }, 6000);
     serverTimers.current.set(id, { timer, toastId });
   };
 
   const closeHistory = () => { setHistoryOpen(false); historyToggleRef.current?.focus(); };
-  const openHistory = () => {
+  const openHistory = (focusSearch = false) => {
     if (window.innerWidth < 1280) setDrawerTab(null);
     setHistoryOpen(true);
-    requestAnimationFrame(() => historySearchRef.current?.focus());
+    if (focusSearch) {
+      requestAnimationFrame(() => historySearchRef.current?.focus());
+    }
   };
   const openPanel = (tab: InspectorTab) => {
     if (window.innerWidth < 1280) setHistoryOpen(false);
@@ -724,7 +726,7 @@ export const StudioApp: React.FC = () => {
       if ((key === 'k' && !event.shiftKey) || (key === 'o' && event.shiftKey) || (key === 'p' && !event.shiftKey)) {
         event.preventDefault();
         if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
-        if (key === 'k') openHistory();
+        if (key === 'k') openHistory(true);
         else if (key === 'p') setPaletteOpen(true);
         else void createChat();
       }
@@ -1262,10 +1264,10 @@ export const StudioApp: React.FC = () => {
       const res = await window.nimbus.setAntigravityMcp(id, connected);
       setAntigravity(res.status);
       setMcp(res.snapshot);
-      const name = res.status.mcpOptions?.find((option) => option.id === id)?.name || 'MCP server';
-      showToast(res.ok ? (connected ? `${name} connected` : `${name} disconnected`) : (res.error || 'Could not change that MCP server'));
+      const name = res.status.mcpOptions?.find((option) => option.id === id)?.name || 'App';
+      showToast(res.ok ? (connected ? `${name} connected` : `${name} disconnected`) : (res.error || 'Could not change that app'));
     } catch {
-      showToast('Could not change that MCP server');
+      showToast('Could not change that app');
     } finally {
       setMcpBusyId(null);
     }
@@ -1431,7 +1433,7 @@ export const StudioApp: React.FC = () => {
     { id: 'mascot', label: 'Customize mascot', detail: botDisplayName, run: () => { setMascotPopoverBotId(activeBot.id); } },
     { id: 'skills', label: 'Open Skills', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('skills'); } },
     { id: 'routines', label: 'Open Routines', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('routines'); } },
-    { id: 'mcp', label: 'Open MCP', detail: 'Panel', run: () => openPanel('mcp') },
+    { id: 'mcp', label: 'Connected apps', detail: 'Panel', run: () => openPanel('mcp') },
     { id: 'settings', label: 'Open Settings', detail: 'Panel', run: () => setSettingsOpen(true) },
   ];
 
@@ -1704,19 +1706,19 @@ export const StudioApp: React.FC = () => {
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 app-no-drag">
             <PlanUsageChip usage={planUsage} connected={planConnected} />
-            <button
-              type="button"
-              onClick={() => setInstallOpen(true)}
-              title="Setup"
-              aria-label="Setup"
-              className="h-9 min-w-9 inline-flex items-center justify-center gap-1.5 rounded-full border border-hairline bg-surface px-[var(--d-pad-x)] text-[var(--d-ui-text)] font-medium text-fg-muted nimbus-density-transition hover:bg-hover hover:border-fg-faint hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:text-fg active:scale-[0.97] active:bg-subtle cursor-pointer"
-            >
-              {!state.settings.onboardingCompleted && (
+            {!state.settings.onboardingCompleted && (
+              <button
+                type="button"
+                onClick={() => setInstallOpen(true)}
+                title="Setup"
+                aria-label="Setup"
+                className="h-9 min-w-9 inline-flex items-center justify-center gap-1.5 rounded-full border border-hairline bg-surface px-[var(--d-pad-x)] text-[var(--d-ui-text)] font-medium text-fg-muted nimbus-density-transition hover:bg-hover hover:border-fg-faint hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:text-fg active:scale-[0.97] active:bg-subtle cursor-pointer"
+              >
                 <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-              )}
-              <Plug className="nimbus-compact-only h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" aria-hidden />
-              <span className="nimbus-comfortable-only">Setup</span>
-            </button>
+                <Plug className="nimbus-compact-only h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" aria-hidden />
+                <span className="nimbus-comfortable-only">Setup</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => (drawerTab ? setDrawerTab(null) : openPanel('mcp'))}
@@ -2321,8 +2323,8 @@ export const StudioApp: React.FC = () => {
                     },
                     {
                       label: 'Check connected apps',
-                      sub: 'See your Google & MCP tools',
-                      prompt: 'What Google & MCP integrations are connected right now?',
+                      sub: 'See your connected apps',
+                      prompt: 'Which apps are connected right now?',
                       Icon: Plug,
                     },
                     {

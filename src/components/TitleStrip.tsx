@@ -29,6 +29,7 @@ export const TitleStrip: React.FC<TitleStripProps> = ({
 }) => {
   const isMac = platform === 'darwin';
   const look = useMascotLook(botId);
+  const isDefaultNimbus = botName.trim().toLowerCase() === 'nimbus';
 
   return (
     <header
@@ -43,7 +44,7 @@ export const TitleStrip: React.FC<TitleStripProps> = ({
       className="app-drag nimbus-density-transition shrink-0 flex items-center bg-canvas text-fg select-none"
     >
       <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-fg-muted nimbus-density-transition">
-        {/* Nimbus mark: animated mascot + "Nimbus" (icon-only in compact mode; opens active bot's mascot popover) */}
+        {/* Nimbus mark: animated mascot + "Nimbus" (kept visible in compact when bot is Nimbus) */}
         <button
           type="button"
           onClick={onOpenMascot}
@@ -54,22 +55,26 @@ export const TitleStrip: React.FC<TitleStripProps> = ({
           <span className="nimbus-mascot-idle inline-flex h-[var(--d-icon)] w-[var(--d-icon)] shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full nimbus-density-transition">
             <CloudMascotAvatar size={18} bare accent={botAccent} look={look} />
           </span>
-          <span className="nimbus-comfortable-only">Nimbus</span>
+          <span className={isDefaultNimbus ? undefined : 'nimbus-comfortable-only'}>Nimbus</span>
         </button>
 
-        <span aria-hidden className="text-fg-faint select-none">/</span>
+        {!isDefaultNimbus && (
+          <>
+            <span aria-hidden className="text-fg-faint select-none">/</span>
 
-        {/* Bot name: opens Bots dialog (icon-only in compact mode) */}
-        <button
-          type="button"
-          onClick={onOpenBots}
-          title={`Open Bots (${botName})`}
-          aria-label={`Open Bots (current: ${botName})`}
-          className="app-no-drag nimbus-density-transition inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[12px] font-normal text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-        >
-          <Bot aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] shrink-0 nimbus-density-transition" />
-          <span className="nimbus-comfortable-only">{botName}</span>
-        </button>
+            {/* Bot name: opens Bots dialog (short name stays visible in compact mode) */}
+            <button
+              type="button"
+              onClick={onOpenBots}
+              title={`Open Bots (${botName})`}
+              aria-label={`Open Bots (current: ${botName})`}
+              className="app-no-drag nimbus-density-transition inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[12px] font-normal text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+            >
+              <Bot aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] shrink-0 nimbus-density-transition" />
+              <span className="max-w-[140px] truncate">{botName}</span>
+            </button>
+          </>
+        )}
 
         {chatTitle && (
           <>

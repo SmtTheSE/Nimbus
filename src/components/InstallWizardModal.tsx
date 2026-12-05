@@ -76,8 +76,8 @@ const STARTER_PROMPTS = [
   },
   {
     title: 'Check connected apps',
-    desc: 'List the Google and MCP tools Nimbus can use right now.',
-    prompt: 'What Google & MCP integrations are connected right now?',
+    desc: 'See your connected apps.',
+    prompt: 'Which apps are connected right now?',
   },
   {
     title: 'Organize my open apps',

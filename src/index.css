@@ -26,7 +26,7 @@
   --border-hairline: #e4e4e2;
   --fg: #1e1d1d;
   --fg-muted: #6b6a67;
-  --fg-faint: rgba(30, 29, 29, 0.45);
+  --fg-faint: rgba(30, 29, 29, 0.62);
 
   --accent: #3186ff;           /* fills, rings, icons */
   --accent-light: #749bff;     /* light brand blue */
@@ -310,19 +310,17 @@ body.mode-studio {
   gap: var(--d-gap);
 }
 
+/* Compact keeps the textarea full-width on row 1 with a tight toolbar row underneath */
 :root[data-density="compact"] .nimbus-composer-body {
-  flex-direction: row;
-  align-items: center;
-  gap: var(--d-gap);
+  gap: 4px;
 }
 
 :root[data-density="compact"] .nimbus-composer-input {
-  flex: 1 1 0%;
-  min-width: 0;
+  padding-top: 2px;
+  padding-bottom: 2px;
 }
 
 :root[data-density="compact"] .nimbus-composer-toolbar {
-  flex-shrink: 0;
   gap: var(--d-gap);
 }
 

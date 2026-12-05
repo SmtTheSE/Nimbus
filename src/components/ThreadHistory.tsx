@@ -171,7 +171,6 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
     [groupedTree, archivedOpen, query, openBranchRoots, activeThreadId],
   );
 
-  useEffect(() => { if (open) searchRef.current?.focus(); }, [open, searchRef]);
   useEffect(() => { if (editingId) { renameRef.current?.focus(); renameRef.current?.select(); } }, [editingId]);
   useEffect(() => {
     if (!menuId) return;
