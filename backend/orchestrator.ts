@@ -27,16 +27,11 @@ import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs } from './handoffs.ts';
 import { ReportStore } from './reports.ts';
 import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
-<<<<<<< HEAD
-import { CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
-import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
-=======
 import { parseSlashSkill } from '../shared/skill-slash.ts';
 import { parseFanoutCommand, runFanout } from './fanout.ts';
 import { WorkflowRecorder } from './workflow-recorder.ts';
-import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
-import { describeToolStep } from '../shared/humanize-tool.ts';
->>>>>>> origin/main
+import { CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
+import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
 
@@ -457,13 +452,8 @@ export class NimbusOrchestrator extends EventEmitter {
 
       // A job the person typed for an app that is not connected (Gmail, Sheets, Slack…): say so with a
       // connect link. Hand-offs and routines run as they are; their own errors say what failed.
-<<<<<<< HEAD
-      const missing = !rewriteOnly && instantReply === null && USER_SOURCES.has(source)
-        ? await this._connectedNames(project).then((names) => findMissingConnector(prompt, names)).catch(() => null)
-=======
-      const missing = instantReply === null && !bareFanout && !fanoutCmd && USER_SOURCES.has(source)
+      const missing = !rewriteOnly && instantReply === null && !bareFanout && !fanoutCmd && USER_SOURCES.has(source)
         ? await this._connectedNames(project).then((names) => findMissingConnector(effectivePrompt, names)).catch(() => null)
->>>>>>> origin/main
         : null;
 
       if (instantReply !== null) {

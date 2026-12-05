@@ -126,10 +126,7 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
     return () => observer.disconnect();
   }, [value, inputRef]);
 
-<<<<<<< HEAD
-  return <form aria-label="Message composer" onSubmit={(event) => { event.preventDefault(); if (!running && !modelBusy && (value.trim() || files.length)) onSend(); }} className={`nimbus-composer-form nimbus-density-transition rounded-[24px] border bg-surface shadow-[0_2px_10px_rgba(15,23,42,0.05)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint ${dragging ? 'border-accent ring-2 ring-accent-tint' : 'border-hairline'}`}>
-=======
-  return <form aria-label="Message composer" onSubmit={(event) => { event.preventDefault(); if (!running && !modelBusy && (value.trim() || files.length)) onSend(); }} className={`nimbus-composer-form nimbus-density-transition relative border bg-input transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint ${dragging ? 'border-accent ring-2 ring-accent-tint' : 'border-hairline'}`}>
+  return <form aria-label="Message composer" onSubmit={(event) => { event.preventDefault(); if (!running && !modelBusy && (value.trim() || files.length)) onSend(); }} className={`nimbus-composer-form nimbus-density-transition relative rounded-[24px] border bg-surface shadow-[0_2px_10px_rgba(15,23,42,0.05)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint ${dragging ? 'border-accent ring-2 ring-accent-tint' : 'border-hairline'}`}>
     {slashSuggestions.length > 0 && (
       <div role="listbox" aria-label="Slash skills and commands" className="nimbus-rollout absolute bottom-full left-0 right-0 z-50 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
         {slashSuggestions.map((item, idx) => (
@@ -149,7 +146,6 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
         ))}
       </div>
     )}
->>>>>>> origin/main
     <input ref={fileRef} type="file" multiple className="hidden" onChange={(event) => { onFiles(event.target.files); event.target.value = ''; }} />
     {files.length > 0 && <ul aria-label="Attachments" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
       {files.map((file, index) => <li key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1.5 rounded-full border border-hairline bg-raised py-1 pl-2.5 pr-1 text-xs text-fg">
