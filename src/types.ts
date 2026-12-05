@@ -236,12 +236,26 @@ export interface Handoff {
   chain: string[];
   status: 'running' | 'waiting' | 'done' | 'failed' | 'refused';
   reason: string | null;
+  result: string | null;
+  jobId: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+export interface LeadJob {
+  id: string;
+  leadProjectId: string;
+  leadThreadId: string;
+  goal: string;
+  handoffIds: string[];
+  status: 'in_progress' | 'for_review' | 'done' | 'canceled';
+  update: string;
   createdAt: string;
   finishedAt: string | null;
 }
 export interface HandoffSettings {
   enabled: boolean;
   maxDepth: number;
+  maxParallel: number;
 }
 export type UpdateStatus =
   | { state: 'current'; version: string; checkedAt: string }
