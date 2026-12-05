@@ -689,5 +689,3 @@ export const MascotCustomizer: React.FC<Props> = ({
     </div>
   );
 };
-
-export default MascotCustomizer;

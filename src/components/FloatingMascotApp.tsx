@@ -12,7 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
-import type { FileAttachment, MascotMood, MascotState, McpSnapshot, NimbusState, OrchestrationTrace, PendingApproval } from '../types';
+import type { FileAttachment, MascotMood, MascotState, McpSnapshot, NimbusState, PendingApproval } from '../types';
 import { BotAvatar } from './BotAvatar';
 import { botStatus } from '../lib/botStatus';
 import { useRunningThreads } from '../lib/useRunningThreads';

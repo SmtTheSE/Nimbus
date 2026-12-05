@@ -13,7 +13,7 @@ export interface ThreadRunState {
   optimisticUserText: string | null;
 }
 
-export const EMPTY_DRAFT: ThreadDraft = { text: '', files: [] };
+const EMPTY_DRAFT: ThreadDraft = { text: '', files: [] };
 
 export function draftKeyFor(threadId?: string | null, botId?: string | null): string {
   if (threadId) return `thread:${threadId}`;

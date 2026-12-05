@@ -46,20 +46,6 @@ interface Props {
   onRemove: (id: string) => void;
 }
 
-/** Shimmer placeholder while routines are loading. */
-export function RoutineCardSkeleton() {
-  return (
-    <div className="space-y-2 rounded-2xl border border-hairline bg-raised p-3" aria-busy="true">
-      <div className="flex items-center justify-between gap-2">
-        <div className="h-3 w-1/2 rounded-full nimbus-skeleton" />
-        <div className="h-3 w-12 rounded-full nimbus-skeleton" />
-      </div>
-      <div className="h-2.5 w-3/4 rounded-full nimbus-skeleton" />
-      <div className="h-2 w-2/5 rounded-full nimbus-skeleton" />
-    </div>
-  );
-}
-
 /** One routine: schedule, latest outcome, why it paused, and its run history. */
 export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: Props) {
   const [open, setOpen] = useState(false);

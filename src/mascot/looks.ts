@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { isShapeId, type MascotShapeId } from './shapes';
 
 /**
@@ -136,14 +136,6 @@ export function useAllMascotLooks(): Record<string, MascotLook> {
     };
   }, []);
   return all;
-}
-
-/** Convenience: [look, set, reset] bound to one bot. */
-export function useMascotLookEditor(botId: string | undefined) {
-  const look = useMascotLook(botId);
-  const set = useCallback((patch: Partial<MascotLook>) => (botId ? setMascotLook(botId, patch) : false), [botId]);
-  const reset = useCallback(() => botId && resetMascotLook(botId), [botId]);
-  return { look, set, reset };
 }
 
 /* ---------- colour helpers (used by the avatar to shade bodies and keep outlines visible) ---------- */

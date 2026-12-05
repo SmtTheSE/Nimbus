@@ -2,13 +2,7 @@ import type { Thread, ThreadMessage } from '../types';
 
 export type SteerKind = 'redirect' | 'add';
 
-export interface SteerNote {
-  text: string;
-  at: string;
-  clientId?: string;
-  kind?: SteerKind;
-  offset?: number;
-}
+export type SteerNote = NonNullable<ThreadMessage['steers']>[number];
 
 export interface QueuedMessage {
   id: string;
@@ -16,14 +10,9 @@ export interface QueuedMessage {
   createdAt: string;
 }
 
-export type ThreadMessageWithSteers = ThreadMessage & {
-  steers?: SteerNote[];
-};
+export type ThreadMessageWithSteers = ThreadMessage;
 
-export type ThreadWithBranch = Thread & {
-  parentThreadId?: string | null;
-  forkedFromMessageId?: string | null;
-};
+export type ThreadWithBranch = Thread;
 
 export type SteerTurnResult =
   | { ok: true; stubbed: boolean; messageId?: string; note: SteerNote }

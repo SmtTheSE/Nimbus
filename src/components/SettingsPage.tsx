@@ -10,12 +10,6 @@ import {
   Palette,
   Shield,
   Sparkles,
-  Check,
-  Plus,
-  RefreshCw,
-  Trash2,
-  Download,
-  ExternalLink,
   Smartphone,
 } from 'lucide-react';
 import { ConnectorDirectory } from './ConnectorDirectory';
@@ -32,13 +26,11 @@ import type {
   SafetyMode,
 } from '../types';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
-import { PlanUsagePanel } from './PlanUsageMeter';
 import type { Schedule } from '../../shared/schedule.ts';
 import { useTheme } from '../theme';
 import { useDensity, useTitleBarMode } from '../layoutPrefs';
 import { PermissionsPanel } from './PermissionsPanel';
 import { ApprovalGateToggle } from './ApprovalGateToggle';
-import { ConnectorLogo } from './ConnectorLogo';
 import { RoutinesPane } from './settings/RoutinesPane';
 import { AppearancePane } from './settings/AppearancePane';
 import { AccountPane } from './settings/AccountPane';

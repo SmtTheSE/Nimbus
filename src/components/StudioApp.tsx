@@ -52,7 +52,6 @@ import {
   Users,
   PanelLeft,
   Search,
-  X,
   Monitor,
   Plug,
   AppWindow,
@@ -90,8 +89,6 @@ import type {
   ModelOption,
   NimbusBootstrap,
   NimbusState,
-  ChecklistItem,
-  OrchestrationTrace,
   PendingApproval,
   PermissionsStatus,
   Thread,
@@ -101,7 +98,6 @@ import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
-import { LiveThinkingStatus, OrchestrationCard, ReplyMascotAvatar, type ReplyAvatarState } from './OrchestrationCard';
 import { HandoffChip } from './HandoffChip';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
@@ -275,8 +271,6 @@ export const StudioApp: React.FC = () => {
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [runsByThread, setRunsByThread] = useState<Record<string, ThreadRunState>>({});
   const inFlightThreadsRef = useRef<Set<string>>(new Set());
-  const [justFinishedMsgId, setJustFinishedMsgId] = useState<string | null>(null);
-  const pendingFinishThreadsRef = useRef<Set<string>>(new Set());
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [petIndex, setPetIndex] = useState(0);
   const [heroDragging, setHeroDragging] = useState(false);
@@ -525,9 +519,6 @@ export const StudioApp: React.FC = () => {
         if (ev.type === 'lead_done') { if (ev.threadId) backgroundThreadsRef.current.delete(ev.threadId); return; }
         // Events from a background lead run don't make its chat look busy again.
         if (ev.threadId && backgroundThreadsRef.current.has(ev.threadId) && ev.type !== 'run_complete' && ev.type !== 'run_error') return;
-        if (ev.type === 'run_complete' && ev.threadId) {
-          pendingFinishThreadsRef.current.add(ev.threadId);
-        }
         setRunsByThread((cur) => applyOrchestratorEventToRuns(cur, ev));
       }),
     ];
@@ -846,17 +837,6 @@ export const StudioApp: React.FC = () => {
     }
     return -1;
   }, [threadMessages]);
-
-  useEffect(() => {
-    const activeId = activeThread?.id;
-    if (!activeId || !pendingFinishThreadsRef.current.has(activeId) || isRunning || latestVisibleAssistantIdx < 0) return;
-    pendingFinishThreadsRef.current.delete(activeId);
-    const id = threadMessages[latestVisibleAssistantIdx]?.id;
-    if (!id) return;
-    setJustFinishedMsgId(id);
-    const t = window.setTimeout(() => setJustFinishedMsgId((cur) => (cur === id ? null : cur)), 700);
-    return () => window.clearTimeout(t);
-  }, [activeThread?.id, isRunning, latestVisibleAssistantIdx, threadMessages]);
 
   const sendPrompt = async (
     customText?: string,
@@ -1848,8 +1828,6 @@ export const StudioApp: React.FC = () => {
               }
 
               const outputFiles = msg.role === 'assistant' ? extractFileCardsFromText(msg.content) : [];
-              const hideAvatar =
-                msg.role === 'assistant' && !showDivider && idx > 0 && messages[idx - 1].role === 'assistant';
 
               const ag = msg.orchestration?.antigravity;
               const notes = [

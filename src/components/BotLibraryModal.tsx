@@ -45,19 +45,6 @@ function botDescription(t: BotTemplate): string {
   return BOT_DESCRIPTIONS[t.id] || t.tagline;
 }
 
-/** Plain words for a scope entry (used by scopeWords export). */
-const SCOPE_WORDS: Record<string, string> = {
-  'mail.read': 'Reads mail',
-  'mail.send': 'Sends after OK',
-  'messages.read': 'Reads messages',
-  'messages.send': 'Sends after OK',
-  'files.read': 'Reads files',
-  'files.change': 'Edits files',
-  'computer.see': 'Sees screen',
-  'computer.control': 'Controls screen',
-  'shell.run': 'Runs commands',
-};
-
 type ScopeChipMeta = { kind: string; label: string; tooltip: string; Icon: LucideIcon };
 
 const SCOPE_CHIP_META: Record<string, ScopeChipMeta> = {
@@ -79,13 +66,6 @@ const CONNECTOR_TOOLTIPS: Record<string, string> = {
   Sheets: 'Works with your Google Sheets',
   Drive: 'Works with your Google Drive',
 };
-
-export function scopeWords(t: Pick<BotTemplate, 'scope'>): string[] {
-  const tools = t.scope.map((s) => /^command\(([^\s)]+)/.exec(s)?.[1]).filter(Boolean);
-  const words = t.scope.filter((s) => SCOPE_WORDS[s]).map((s) => SCOPE_WORDS[s]);
-  if (tools.length) words.push(`Uses ${tools.join(', ')}`);
-  return words;
-}
 
 type AccessBadge = { key: string; label: string; tooltip: string; Icon?: LucideIcon; connector?: string };
 

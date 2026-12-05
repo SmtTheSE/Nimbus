@@ -1,6 +1,8 @@
 import type { Schedule } from '../shared/schedule.ts';
 import type { Roadmap } from '../shared/tasks.ts';
 import type { PlanUsage } from '../shared/plan-usage.ts';
+import type { FileAttachment } from '../shared/drop-files.ts';
+export type { FileAttachment } from '../shared/drop-files.ts';
 export type SafetyMode = 'smart' | 'auto' | 'strict';
 export type ProviderId =
   | 'cli-agy'
@@ -196,13 +198,6 @@ export interface AntigravityBotStatus {
   sessions: number;
   watching: number;
   usageToday: { input: number; output: number; cacheRead: number; turns: number };
-}
-
-export interface FileAttachment {
-  name: string;
-  path?: string;
-  size?: number;
-  ext?: string;
 }
 
 export interface ThreadMessage {
