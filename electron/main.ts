@@ -369,6 +369,15 @@ routines.on('updated', (list: Array<{ history?: Array<{ status: string }> }>) =>
 });
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
 const phoneRemote = new PhoneRemote({ store, orchestrator, mcpHub });
+// Same for a job sent from the phone: the reply should land while you are away, not when you are back
+let phoneBlocker: number | null = null;
+phoneRemote.core.on('awake', (on: boolean) => {
+  if (on && phoneBlocker === null) phoneBlocker = powerSaveBlocker.start('prevent-app-suspension');
+  if (!on && phoneBlocker !== null) {
+    powerSaveBlocker.stop(phoneBlocker);
+    phoneBlocker = null;
+  }
+});
 
 function broadcast(channel: string, payload: unknown): void {
   for (const win of [studioWindow, mascotWindow]) {

@@ -37,7 +37,7 @@ export class TelegramRemote {
   private offset = 0;
   private botName: string | null = null;
   private error: string | null = null;
-  private outbox: { text: string; askApproval: boolean }[] = [];
+  private flushing = false;
   private limiter = new FailureLimiter(5, 10 * 60_000);
   private wrongCodes = 0;
 
@@ -164,16 +164,22 @@ export class TelegramRemote {
     try {
       answer = await this.core.handle(parseRemoteCommand(text), session, 'telegram');
     } catch (err) {
-      return this.send(token, cfg.chatId!, err instanceof RemoteInputError ? err.message : 'That did not work.');
+      return this.deliver(token, err instanceof RemoteInputError ? err.message : 'That did not work.', false);
     }
     this.saveSession(session);
-    await this.send(token, cfg.chatId!, answer.text, answer.askApproval);
+    await this.deliver(token, answer.text, Boolean(answer.askApproval));
     if (answer.started) {
       void this.call(token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
       const later = await answer.started;
       if (this.config.read().telegram?.session?.botId === session.botId) this.saveSession(session);
-      await this.send(token, cfg.chatId!, later.text, later.askApproval);
+      await this.deliver(token, later.text, Boolean(later.askApproval));
     }
+  }
+
+  /** Every message to the phone goes through the saved outbox: written down first, then sent. */
+  private async deliver(token: string, text: string, askApproval: boolean) {
+    this.config.update((c) => (c.telegram ? { ...c, telegram: { ...c.telegram, outbox: [...(c.telegram.outbox || []), { text, askApproval }].slice(-50) } } : c));
+    await this.flush(token);
   }
 
   private saveSession(session: RemoteSession) {
@@ -185,23 +191,28 @@ export class TelegramRemote {
     if (!cfg?.token || !cfg.chatId) return;
     const mine = cfg.session?.threadId && cfg.session.threadId === p.threadId;
     const text = mine ? p.text : `${p.botName}: ${p.text.length > 600 ? `${p.text.slice(0, 600)}...` : p.text}`;
-    this.outbox.push({ text, askApproval: p.askApproval });
-    await this.flush(cfg.token);
+    await this.deliver(cfg.token, text, p.askApproval);
   }
 
-  /** Sends what is waiting; a failed send stays queued (at most 20) for the next round. */
+  /**
+   * Sends what is waiting, oldest first, one round at a time (two at once could send twice). A send
+   * that fails stays saved and is tried again on the next poll, after a restart too.
+   */
   private async flush(token: string) {
-    const chatId = this.config.read().telegram?.chatId;
-    if (!chatId) return;
-    while (this.outbox.length) {
-      const next = this.outbox[0];
-      try {
-        await this.send(token, chatId, next.text, next.askApproval);
-        this.outbox.shift();
-      } catch {
-        this.outbox = this.outbox.slice(-20);
-        return;
+    if (this.flushing) return;
+    this.flushing = true;
+    try {
+      for (;;) {
+        const t = this.config.read().telegram;
+        const next = t?.chatId ? t.outbox?.[0] : undefined;
+        if (!t?.chatId || !next) return;
+        await this.send(token, t.chatId, next.text, next.askApproval);
+        this.config.update((c) => (c.telegram ? { ...c, telegram: { ...c.telegram, outbox: (c.telegram.outbox || []).slice(1) } } : c));
       }
+    } catch {
+      /* Telegram not reachable: kept for the next round */
+    } finally {
+      this.flushing = false;
     }
   }
 

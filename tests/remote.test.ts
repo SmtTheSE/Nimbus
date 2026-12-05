@@ -22,8 +22,14 @@ function app() {
   let held: { description: string } | null = null;
   const orchestrator = Object.assign(new EventEmitter(), {
     activeRuns: new Map<string, unknown>(),
+    /** Set to make the next run finish in the background, as an Antigravity job does. */
+    background: false,
     async runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string }) {
       runs.push(input);
+      if (orchestrator.background) {
+        orchestrator.background = false;
+        return { ok: true, threadId: input.threadId, pending: true };
+      }
       let t = threads.find((x) => x.id === input.threadId);
       if (!t) threads.push((t = { id: `t${threads.length + 1}`, projectId: input.projectId!, messages: [] }));
       const reply = `Done: ${input.prompt}`;
@@ -268,4 +274,47 @@ test("each bot's own mascot reaches the phone as a plain drawing, never as code"
   } finally {
     await wifi.setOn(false);
   }
+});
+
+test('a phone job keeps the computer awake until its reply lands, even one that finishes in the background', async () => {
+  const a = app();
+  const seen: boolean[] = [];
+  a.core.on('awake', (on: boolean) => seen.push(on));
+  const s = {};
+  await (await a.core.handle({ kind: 'send', text: 'quick' }, s, 'test')).started;
+  assert.deepEqual(seen, [true, false]);
+
+  a.orchestrator.background = true;
+  const later = await (await a.core.handle({ kind: 'send', text: 'long job' }, s, 'test')).started;
+  assert.match(later!.text, /reply comes here when it lands/);
+  assert.equal(a.core.awake, true, 'still awake: the work goes on in Antigravity');
+  a.orchestrator.emit('orchestrator:event', { type: 'proactive_message', threadId: 't1', assistantMsg: { content: 'All done.' } });
+  assert.deepEqual(seen, [true, false, true, false]);
+});
+
+test('telegram: a reply that could not be sent is kept, and sent after a restart', async () => {
+  const a = app();
+  const tg = fakeTelegram();
+  const remote = new TelegramRemote(a.core, a.config, tg.fetchImpl);
+  const st = await remote.connect(TOKEN);
+  remote.stop();
+  await remote.onUpdate(TOKEN, { update_id: 1, message: { chat: { id: 10, type: 'private', first_name: 'Sam' }, text: st.code! } });
+
+  // Telegram unreachable: nothing is lost
+  let down = true;
+  const flaky = (async (url: string, init: { body: string }) => {
+    if (down && String(url).endsWith('/sendMessage')) throw new Error('network down');
+    return tg.fetchImpl(url, init as never);
+  }) as unknown as typeof fetch;
+  const offline = new TelegramRemote(a.core, a.config, flaky);
+  await offline.onUpdate(TOKEN, { update_id: 2, message: { chat: { id: 10, type: 'private' }, text: 'check my calendar' } });
+  assert.deepEqual(a.config.read().telegram!.outbox!.map((m) => m.text), ['Inbox is on it.', 'Done: check my calendar']);
+
+  // Nimbus restarts (new objects, same file) and the network is back
+  down = false;
+  const before = tg.sent().length;
+  const restarted = new TelegramRemote(a.core, new RemoteConfigFile(a.dataDir), flaky);
+  await restarted['flush'](TOKEN);
+  assert.deepEqual(tg.sent().slice(before).map((c) => c.body.text), ['Inbox is on it.', 'Done: check my calendar']);
+  assert.deepEqual(new RemoteConfigFile(a.dataDir).read().telegram!.outbox, []);
 });

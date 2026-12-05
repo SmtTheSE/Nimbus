@@ -74,6 +74,8 @@ export interface RemotePush {
 }
 
 const AUDIT_FILE = 'remote-audit.jsonl';
+/** The longest a phone job keeps the computer awake while waiting for its reply. */
+export const AWAKE_CAP_MS = 2 * 60 * 60 * 1000;
 const FACES_FILE = 'remote-faces.json';
 
 export class RemoteCore extends EventEmitter {
@@ -84,6 +86,7 @@ export class RemoteCore extends EventEmitter {
     this.deps = deps;
     deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; assistantMsg?: { content?: string; orchestration?: { antigravity?: { approval?: unknown } } } }) => {
       if (ev.type !== 'proactive_message' || !ev.threadId || !ev.assistantMsg?.content) return;
+      this.jobDone(ev.threadId); // a reply that finished in the background has landed
       this.push(ev.threadId, ev.assistantMsg.content, Boolean(ev.assistantMsg.orchestration?.antigravity?.approval) || this.heldStep(ev.threadId) !== null);
     });
     deps.mcpHub.on('approval:request', (req: { toolName: string; serverId: string; agentName?: string }) => {
@@ -211,6 +214,30 @@ export class RemoteCore extends EventEmitter {
     }
   }
 
+  /** Threads with a phone job still out, and when each stops holding the computer awake. */
+  private jobs = new Map<string, ReturnType<typeof setTimeout>>();
+
+  /** True while a phone job is out: the app keeps the computer from sleeping (see 'awake'). */
+  get awake(): boolean {
+    return this.jobs.size > 0;
+  }
+
+  private jobStarted(threadId: string) {
+    const was = this.awake;
+    clearTimeout(this.jobs.get(threadId));
+    const cap = setTimeout(() => this.jobDone(threadId), AWAKE_CAP_MS);
+    cap.unref?.();
+    this.jobs.set(threadId, cap);
+    if (!was) this.emit('awake', true);
+  }
+
+  private jobDone(threadId: string) {
+    if (!this.jobs.has(threadId)) return;
+    clearTimeout(this.jobs.get(threadId));
+    this.jobs.delete(threadId);
+    if (!this.awake) this.emit('awake', false);
+  }
+
   private prompt(text: string, session: RemoteSession): RemoteAnswer {
     const bot = this.currentBot(session);
     if (!bot) return { text: 'No bots yet. Add one in Nimbus.' };
@@ -218,17 +245,23 @@ export class RemoteCore extends EventEmitter {
     // Fix the chat before the run starts, so the phone shows the message and "working" right away
     session.threadId = (this.thread(session) || this.deps.store.createThread(bot.id, 'From phone', { activate: false })).id;
     session.fresh = false;
+    const threadId = session.threadId;
+    this.jobStarted(threadId);
     const started = this.deps.orchestrator
       .runPrompt({ prompt: text, projectId: bot.id, threadId: session.threadId, source: 'remote' })
       .then((r): RemoteAnswer => {
         if (r.threadId) session.threadId = r.threadId;
+        if (!r.pending) this.jobDone(threadId); // pending: Antigravity keeps working; its reply lands later
         if (!r.ok) return { text: `${bot.name} couldn't do that: ${r.error || 'unknown error'}` };
         if (r.pending) return { text: `${bot.name} is on it. The reply comes here when it lands.` };
         const reply = r.assistantMsg?.content || '';
         this.seen(session.threadId, reply);
         return { text: reply || 'Done.', askApproval: this.heldStep(session.threadId) !== null };
       })
-      .catch((err: Error): RemoteAnswer => ({ text: `${bot.name} couldn't do that: ${err.message}` }));
+      .catch((err: Error): RemoteAnswer => {
+        this.jobDone(threadId);
+        return { text: `${bot.name} couldn't do that: ${err.message}` };
+      });
     return { text: `${bot.name} is on it.`, started };
   }
 

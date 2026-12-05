@@ -11,6 +11,8 @@ export interface RemoteConfig {
     chatName?: string;
     code?: string;
     session?: RemoteSession;
+    /** Messages not yet delivered to the phone, kept so a restart or a failed send loses none. */
+    outbox?: { text: string; askApproval: boolean }[];
   };
   wifi?: {
     on: boolean;

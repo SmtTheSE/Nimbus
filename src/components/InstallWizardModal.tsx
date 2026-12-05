@@ -305,7 +305,8 @@ export const InstallWizardModal: React.FC<Props> = ({
   // Only a live conversation service means chats will work. `ready` is also true when Antigravity is
   // merely installed, and `mcpRegistered` only means Nimbus is listed in its config.
   const agReady = Boolean(antigravity?.conversationServiceReady);
-  const agInstalled = Boolean(antigravity?.agyInstalled || antigravity?.agyPath);
+  // Connected means installed, even when the `agy` command isn't on PATH (the app alone is enough)
+  const agInstalled = agReady || Boolean(antigravity?.agyInstalled || antigravity?.agyPath);
   const agMcpRegistered = Boolean(antigravity?.mcpRegistered);
   const agError = antigravity?.conversationServiceError || null;
   const pickedBot = pickedBotId ? addedBots[pickedBotId] : undefined;
