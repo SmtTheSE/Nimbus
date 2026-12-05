@@ -16,6 +16,7 @@ import {
   Trash2,
   Download,
   ExternalLink,
+  Smartphone,
 } from 'lucide-react';
 import { ConnectorDirectory } from './ConnectorDirectory';
 import type {
@@ -42,6 +43,7 @@ import { RoutinesPane } from './settings/RoutinesPane';
 import { AppearancePane } from './settings/AppearancePane';
 import { AccountPane } from './settings/AccountPane';
 import { BotsPane } from './settings/BotsPane';
+import { PhoneRemotePanel } from './PhoneRemotePanel';
 
 export type SettingsSection =
   | 'account'
@@ -50,6 +52,7 @@ export type SettingsSection =
   | 'routines'
   | 'appearance'
   | 'permissions'
+  | 'phone'
   | 'mascot';
 
 interface SectionDef {
@@ -66,6 +69,7 @@ const SECTIONS: SectionDef[] = [
   { id: 'routines', label: 'Routines', keywords: 'routines schedule background runner daily cron automation', Icon: Clock },
   { id: 'appearance', label: 'Appearance', keywords: 'theme light dark system density compact comfortable voice persona', Icon: Palette },
   { id: 'permissions', label: 'Permissions', keywords: 'permissions safety guard approval always ask never lock', Icon: Shield },
+  { id: 'phone', label: 'Phone', keywords: 'phone remote telegram mobile wifi qr control away', Icon: Smartphone },
   { id: 'mascot', label: 'Mascot', keywords: 'mascot cloud avatar customize look accessories', Icon: Sparkles },
 ];
 
@@ -484,6 +488,8 @@ export const SettingsPage: React.FC<Props> = ({
                 <ApprovalGateToggle />
               </div>
             )}
+
+            {section === 'phone' && <PhoneRemotePanel />}
 
             {section === 'mascot' && (
               <div className="rounded-2xl border border-hairline bg-raised px-4 py-3.5 flex items-center justify-between gap-3">

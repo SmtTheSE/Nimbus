@@ -42,6 +42,7 @@ import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backen
 import { defaultMailSource } from '../backend/mail-source.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
+import { PhoneRemote } from '../backend/remote/index.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -367,6 +368,7 @@ routines.on('updated', (list: Array<{ history?: Array<{ status: string }> }>) =>
   }
 });
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
+const phoneRemote = new PhoneRemote({ store, orchestrator, mcpHub });
 
 function broadcast(channel: string, payload: unknown): void {
   for (const win of [studioWindow, mascotWindow]) {
@@ -1012,6 +1014,30 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:install:run', () => installNativeApp());
   ipcMain.handle('nimbus:permissions:status', () => getPermissionsStatus());
   // The local gateway's token, for Studio to show or copy (Shortcuts and curl read the 0600 token file instead)
+  // Phone remote (Telegram and Wi-Fi). Errors come back as text: they are shown to the user as they are
+  const remoteResult = async (fn: () => unknown) => {
+    try {
+      await fn();
+      return { ok: true, status: phoneRemote.status() };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message, status: phoneRemote.status() };
+    }
+  };
+  ipcMain.handle('nimbus:remote:status', () => phoneRemote.status());
+  // Each bot's own mascot, drawn by the app window (looks live there), for the phone page
+  ipcMain.handle('nimbus:remote:faces', (_e: IpcMainInvokeEvent, faces: unknown) => {
+    try {
+      return { ok: true, version: phoneRemote.core.setFaces(faces) };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+  ipcMain.handle('nimbus:remote:telegram', (_e: IpcMainInvokeEvent, input: { token?: unknown; off?: boolean }) =>
+    remoteResult(() => (input?.off ? phoneRemote.telegram.disconnect() : phoneRemote.telegram.connect(input?.token))),
+  );
+  ipcMain.handle('nimbus:remote:wifi', (_e: IpcMainInvokeEvent, input: { on?: boolean; rotate?: boolean }) =>
+    remoteResult(() => (input?.rotate ? phoneRemote.wifi.rotate() : phoneRemote.wifi.setOn(input?.on === true))),
+  );
   ipcMain.handle('nimbus:gateway:token', () => ({ token: gateway.getToken(), tokenFile: gateway.tokenFile }));
   const openPrivacyWithTccRegistration = async (pane: string): Promise<boolean> => {
     if (process.platform !== 'darwin') return false;
@@ -1579,6 +1605,7 @@ app.whenReady().then(async () => {
 
   // Boot local HTTP+SSE Gateway & 24/7 Routine Scheduler
   gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
+  phoneRemote.start().catch((err) => console.warn('[remote] start warning:', (err as Error).message));
   orchestrator.handoffs.reconcile(); // hand-offs cut off when the last host stopped
   routines.start();
   initiative.start();
@@ -1637,6 +1664,7 @@ app.on('before-quit', async () => {
   orchestrator.agBot.stopAll();
   await orchestrator.agBot.flush().catch(() => {});
   await gateway.stop().catch(() => {});
+  await phoneRemote.stop().catch(() => {});
   await store.saveNow().catch(() => {});
   await mcpHub.shutdown().catch(() => {});
   runnerLock?.release();

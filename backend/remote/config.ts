@@ -1,0 +1,56 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { RemoteSession } from './core.ts';
+
+/** What the phone remote keeps between launches. Holds secrets, so the file is 0600 and never logged. */
+export interface RemoteConfig {
+  telegram?: {
+    token: string;
+    /** The one chat that may control Nimbus, set when it sends the pairing code. */
+    chatId?: number;
+    chatName?: string;
+    code?: string;
+    session?: RemoteSession;
+  };
+  wifi?: {
+    on: boolean;
+    /** 32 random bytes, hex: in the QR code's #fragment, sent back as a Bearer token. */
+    key: string;
+    port?: number;
+    session?: RemoteSession;
+  };
+}
+
+export class RemoteConfigFile {
+  readonly file: string;
+  private cache: RemoteConfig | null = null;
+  constructor(dataDir: string) {
+    this.file = path.join(dataDir, 'remote-phone.json');
+  }
+
+  read(): RemoteConfig {
+    if (this.cache) return this.cache;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      this.cache = raw && typeof raw === 'object' ? (raw as RemoteConfig) : {};
+    } catch {
+      this.cache = {};
+    }
+    return this.cache;
+  }
+
+  update(fn: (c: RemoteConfig) => RemoteConfig): RemoteConfig {
+    const next = fn(this.read());
+    this.cache = next;
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
+    try {
+      fs.chmodSync(this.file, 0o600);
+    } catch {
+      /* Windows */
+    }
+    return next;
+  }
+}

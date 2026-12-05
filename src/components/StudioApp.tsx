@@ -107,6 +107,7 @@ import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal } from './Modals';
 import { ReportViewer } from './ReportViewer';
+import { PhoneMascotSync } from './PhoneMascotSync';
 import { ShareBotDialog } from './ShareBotDialog';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
@@ -2511,6 +2512,7 @@ export const StudioApp: React.FC = () => {
         onError={showToast}
       />
       <ToastStack />
+      <PhoneMascotSync bots={state.projects} />
       {reportId && <ReportViewer id={reportId} onClose={() => setReportId(null)} onToast={showToast} />}
       <ShareBotDialog
         bot={state.projects.find((p) => p.id === shareBotId) || null}

@@ -1,0 +1,271 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { FailureLimiter, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, parseRemoteRequest, sameSecret } from '../shared/remote.ts';
+import { RemoteCore } from '../backend/remote/core.ts';
+import { RemoteConfigFile } from '../backend/remote/config.ts';
+import { TelegramRemote, scrub } from '../backend/remote/telegram.ts';
+import { WifiRemote } from '../backend/remote/wifi.ts';
+import { checkSafeSvg, parseFaces, toStaticSvg } from '../shared/mascot-svg.ts';
+
+const TOKEN = '123456789:AAEhBP0av28fIsFakeTokenForTests_abcdef';
+
+function app() {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-remote-'));
+  const threads: { id: string; projectId: string; messages: { role: string; content: string }[] }[] = [];
+  const runs: { prompt: string; projectId?: string; threadId?: string; source: string }[] = [];
+  const resolved: [string, string][] = [];
+  const pending: { id: string; toolName: string; serverId: string; createdAt: string }[] = [];
+  let held: { description: string } | null = null;
+  const orchestrator = Object.assign(new EventEmitter(), {
+    activeRuns: new Map<string, unknown>(),
+    async runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string }) {
+      runs.push(input);
+      let t = threads.find((x) => x.id === input.threadId);
+      if (!t) threads.push((t = { id: `t${threads.length + 1}`, projectId: input.projectId!, messages: [] }));
+      const reply = `Done: ${input.prompt}`;
+      t.messages.push({ role: 'user', content: input.prompt }, { role: 'assistant', content: reply });
+      return { ok: true, threadId: t.id, assistantMsg: { content: reply } };
+    },
+    cancelActiveRun: (id?: string) => ({ stopped: Boolean(id && orchestrator.activeRuns.delete(id)), message: 'Stopped.' }),
+    agBot: { getSession: () => (held ? { pendingApproval: held } : null) },
+  });
+  const mcpHub = Object.assign(new EventEmitter(), {
+    getSnapshot: () => ({ pendingApprovals: pending }),
+    resolveApproval: (id: string, d: 'allow' | 'deny') => (resolved.push([id, d]), true),
+  });
+  const store = {
+    dataDir,
+    getState: () => ({ projects: [{ id: 'p1', name: 'Inbox', emoji: 'I' }, { id: 'p2', name: 'Research' }], threads, activeProjectId: 'p1' }),
+    createThread: (projectId: string) => {
+      const t = { id: `t${threads.length + 1}`, projectId, messages: [] };
+      threads.push(t);
+      return t;
+    },
+  };
+  const core = new RemoteCore({ store, orchestrator, mcpHub });
+  return { dataDir, core, config: new RemoteConfigFile(dataDir), runs, resolved, pending, orchestrator, threads, hold: (h: typeof held) => (held = h) };
+}
+
+test('a phone message becomes one checked action, or a plain refusal', () => {
+  assert.deepEqual(parseRemoteCommand('summarise my inbox'), { kind: 'send', text: 'summarise my inbox' });
+  assert.deepEqual(parseRemoteCommand('/use  Research '), { kind: 'use', bot: 'Research' });
+  assert.deepEqual(parseRemoteCommand('/stop@MyNimbusBot'), { kind: 'stop' });
+  assert.deepEqual(parseRemoteCommand('/yes'), { kind: 'approve' });
+  assert.deepEqual(parseRemoteCommand('/start'), { kind: 'help' });
+  assert.deepEqual(parseRemoteCommand('/new'), { kind: 'new' });
+  assert.throws(() => parseRemoteCommand('/rm -rf'), /doesn't know \/rm/);
+  assert.throws(() => parseRemoteCommand('/use'), /Say which bot/);
+  assert.throws(() => parseRemoteCommand('  '), /Send some text/);
+  assert.throws(() => parseRemoteCommand('x'.repeat(4001)), /too long/);
+  assert.equal((parseRemoteCommand(`pay‮bob​`) as { text: string }).text, 'paybob', 'hidden and reordering characters are removed');
+
+  assert.deepEqual(parseRemoteRequest({ action: 'send', text: 'hi' }), { kind: 'send', text: 'hi' });
+  assert.throws(() => parseRemoteRequest({ action: 'eval', code: '1' }), /Unknown action/);
+  assert.throws(() => parseRemoteRequest([]), /JSON object/);
+
+  assert.ok(isTelegramToken(TOKEN));
+  assert.ok(!isTelegramToken('hello'));
+  assert.match(pairingCode(() => new Uint8Array([255, 255, 255, 255])), /^\d{6}$/);
+  assert.ok(sameSecret('123456', '123456') && !sameSecret('123456', '123457') && !sameSecret('', ''));
+  assert.ok(fitTelegram('x'.repeat(5000)).length <= 4000);
+  assert.equal(scrub(`fetch https://api.telegram.org/bot${TOKEN}/getMe failed`, TOKEN), 'fetch https://api.telegram.org/bot[token]/getMe failed');
+
+  const lim = new FailureLimiter(2, 1000);
+  lim.fail('a', 0);
+  lim.fail('a', 10);
+  assert.ok(lim.blocked('a', 20) && !lim.blocked('b', 20) && !lim.blocked('a', 2000));
+});
+
+test('the core: switch bots, send, stop, and answer whatever is waiting for OK', async () => {
+  const a = app();
+  const s: { botId?: string; threadId?: string; fresh?: boolean } = {};
+  assert.match((await a.core.handle({ kind: 'bots' }, s, 'test')).text, /> I Inbox\n {2}Research/);
+  assert.equal((await a.core.handle({ kind: 'use', bot: 'res' }, s, 'test')).text, 'Now talking to Research.');
+  const ans = await a.core.handle({ kind: 'send', text: 'find flights' }, s, 'test');
+  assert.equal(ans.text, 'Research is on it.');
+  assert.equal((await ans.started)!.text, 'Done: find flights');
+  assert.deepEqual(a.runs[0], { prompt: 'find flights', projectId: 'p2', threadId: 't1', source: 'remote' }, 'the chat is chosen before the run, so the phone can show it working');
+  assert.equal(s.threadId, 't1');
+
+  // The next message continues the same chat
+  await (await a.core.handle({ kind: 'send', text: 'cheaper' }, s, 'test')).started;
+  assert.equal(a.runs[1].threadId, 't1');
+
+  // New chat: the next message starts a fresh chat with the same bot
+  assert.match((await a.core.handle({ kind: 'new' }, s, 'test')).text, /New chat/);
+  assert.equal(a.core.thread(s), null);
+  await (await a.core.handle({ kind: 'send', text: 'hello' }, s, 'test')).started;
+  assert.deepEqual([a.runs[2].threadId, s.fresh], ['t2', false]);
+
+  a.orchestrator.activeRuns.set('t2', {});
+  assert.match((await a.core.handle({ kind: 'send', text: 'again' }, s, 'test')).text, /Still working/);
+  assert.equal((await a.core.handle({ kind: 'stop' }, s, 'test')).text, 'Stopped.');
+
+  // An Antigravity step held for OK is answered in that chat, as the desktop does
+  a.hold({ description: 'Send the email to Sam' });
+  const st = await a.core.handle({ kind: 'status' }, s, 'test');
+  assert.ok(st.askApproval && /Send the email to Sam/.test(st.text));
+  await (await a.core.handle({ kind: 'approve' }, s, 'test')).started;
+  assert.equal(a.runs.at(-1)!.prompt, 'Yes');
+  a.hold(null);
+
+  // A tool approval from the MCP hub
+  a.pending.push({ id: 'apr_1', toolName: 'delete_file', serverId: 'fs', createdAt: '' });
+  assert.equal((await a.core.handle({ kind: 'deny' }, s, 'test')).text, 'Denied delete_file.');
+  assert.deepEqual(a.resolved, [['apr_1', 'deny']]);
+
+  const audit = fs.readFileSync(path.join(a.dataDir, 'remote-audit.jsonl'), 'utf8');
+  assert.equal(audit.trim().split('\n').length, 11, 'one line per action');
+  assert.ok(!audit.includes('find flights'), 'what you wrote stays out of the log');
+});
+
+function fakeTelegram() {
+  const calls: { method: string; body: Record<string, unknown> }[] = [];
+  const fetchImpl = (async (url: string, init: { body: string }) => {
+    const method = String(url).split('/').pop()!;
+    const body = JSON.parse(init.body);
+    calls.push({ method, body });
+    const result = method === 'getMe' ? { username: 'my_nimbus_bot' } : method === 'getUpdates' ? [] : true;
+    return new Response(JSON.stringify({ ok: true, result }), { status: 200 });
+  }) as unknown as typeof fetch;
+  return { calls, fetchImpl, sent: () => calls.filter((c) => c.method === 'sendMessage') };
+}
+
+test('telegram: only the chat that sends the code shown in Nimbus can control it', async () => {
+  const a = app();
+  const tg = fakeTelegram();
+  const remote = new TelegramRemote(a.core, a.config, tg.fetchImpl);
+  await assert.rejects(remote.connect('nope'), /not a bot token/);
+  const st = await remote.connect(TOKEN);
+  remote.stop();
+  assert.equal(st.botName, 'my_nimbus_bot');
+  assert.match(st.code!, /^\d{6}$/);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(a.config.file).mode & 0o777, 0o600, 'the token file is private');
+  const msg = (chat: number, text: string, type = 'private') => ({ update_id: 1, message: { chat: { id: chat, type, first_name: 'Sam' }, text } });
+
+  await remote.onUpdate(TOKEN, msg(7, 'hello'));
+  assert.match(String(tg.sent().at(-1)!.body.text), /6-digit code/);
+  assert.equal(a.runs.length, 0, 'a stranger runs nothing');
+  await remote.onUpdate(TOKEN, msg(8, `/start ${st.code}`, 'group'));
+  assert.equal(remote.status().paired, false, 'a group chat cannot pair');
+
+  // Five wrong codes and that chat is ignored, even with the right one
+  for (let i = 0; i < 5; i++) await remote.onUpdate(TOKEN, msg(9, '000000'));
+  await remote.onUpdate(TOKEN, msg(9, st.code!));
+  assert.equal(remote.status().paired, false);
+
+  await remote.onUpdate(TOKEN, msg(10, `/start ${st.code}`));
+  assert.deepEqual([remote.status().paired, remote.status().chatName, remote.status().code], [true, 'Sam', null]);
+
+  const before = tg.sent().length;
+  await remote.onUpdate(TOKEN, msg(7, 'run my errands'));
+  assert.equal(tg.sent().length, before, 'after pairing, other chats get silence');
+
+  await remote.onUpdate(TOKEN, msg(10, 'check my calendar'));
+  assert.deepEqual(tg.sent().slice(-2).map((c) => c.body.text), ['Inbox is on it.', 'Done: check my calendar']);
+
+  // Approve from the button under a message
+  a.pending.push({ id: 'apr_2', toolName: 'send_email', serverId: 'gmail', createdAt: '' });
+  a.core.emit('push', { threadId: '', botName: 'Inbox', text: 'Wants to use send_email', askApproval: true });
+  await new Promise((r) => setImmediate(r));
+  assert.ok(JSON.stringify(tg.sent().at(-1)!.body.reply_markup).includes('"callback_data":"approve"'));
+  await remote.onUpdate(TOKEN, { update_id: 2, callback_query: { id: 'q', data: 'approve', message: { chat: { id: 10 }, message_id: 5 } } });
+  assert.deepEqual(a.resolved, [['apr_2', 'allow']]);
+
+  assert.ok(!JSON.stringify(tg.calls.map((c) => c.body)).includes(TOKEN), 'the token is only ever in the URL');
+  remote.disconnect();
+  assert.equal(a.config.read().telegram, undefined);
+});
+
+test('wifi: the phone page needs the key from the QR code, and only runs its own script', async () => {
+  const a = app();
+  const wifi = new WifiRemote(a.core, a.config, () => '127.0.0.1');
+  const st = await wifi.setOn(true);
+  try {
+    assert.ok(st.on && st.url);
+    const key = /#k=([0-9a-f]{64})$/.exec(st.url!)![1];
+    const base = `http://127.0.0.1:${wifi.listeningPort}`;
+
+    const page = await fetch(`${base}/`);
+    assert.match(page.headers.get('content-security-policy')!, /default-src 'none'; style-src 'sha256-[^']+'; script-src 'sha256-[^']+'; connect-src 'self'/);
+    const html = await page.text();
+    assert.ok(!html.includes(key), 'the page itself never carries the key');
+    assert.doesNotThrow(() => new Function(/<script>([\s\S]*)<\/script>/.exec(html)![1]), 'the page script is valid JavaScript');
+
+    assert.equal((await fetch(`${base}/api/state`)).status, 401);
+    const auth = { authorization: `Bearer ${key}` };
+    const state = (await (await fetch(`${base}/api/state`, { headers: auth })).json()) as { bot: { name: string } };
+    assert.equal(state.bot.name, 'Inbox');
+
+    const form = await fetch(`${base}/api/do`, { method: 'POST', headers: { ...auth, 'content-type': 'text/plain' }, body: '{"action":"stop"}' });
+    assert.equal(form.status, 415, 'a plain form post is refused');
+    const bad = await fetch(`${base}/api/do`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: '{"action":"shell","cmd":"ls"}' });
+    assert.equal(bad.status, 400);
+
+    const sent = (await (await fetch(`${base}/api/do`, { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'send', text: 'tidy my desktop' }) })).json()) as { text: string };
+    assert.equal(sent.text, 'Inbox is on it.');
+    await new Promise((r) => setTimeout(r, 20));
+    const after = (await (await fetch(`${base}/api/state`, { headers: auth })).json()) as { messages: { content: string }[] };
+    assert.deepEqual(after.messages.map((m) => m.content), ['tidy my desktop', 'Done: tidy my desktop']);
+
+    // A new code locks out the old one; guessing gets you blocked
+    wifi.rotate();
+    assert.equal((await fetch(`${base}/api/state`, { headers: auth })).status, 401);
+    for (let i = 0; i < 10; i++) await fetch(`${base}/api/state`, { headers: { authorization: `Bearer ${'0'.repeat(64)}` } });
+    assert.equal((await fetch(`${base}/api/state`, { headers: auth })).status, 429);
+  } finally {
+    await wifi.setOn(false);
+  }
+  assert.equal(wifi.listeningPort, null, 'turning it off closes the port');
+});
+
+test("each bot's own mascot reaches the phone as a plain drawing, never as code", async () => {
+  const drawn =
+    '<svg viewBox="0 0 120 120"><defs><radialGradient id="body-_R_0_"><stop stop-color="var(--mascot-body-0)"></stop></radialGradient></defs>' +
+    '<g style="--m-ink:#f4f3f1;transform-origin:60px 64px;animation-delay:0.2s"><path fill="url(#body-_R_0_)" stroke="var(--m-ink, var(--mascot-ink))"></path>' +
+    '<circle fill="var(--m-glint, var(--mascot-highlight))"></circle><image href="data:image/png;base64,AAAA"></image></g></svg>';
+  const svg = toStaticSvg(drawn, 'p1-idle', { '--mascot-body-0': '#ffffff', '--mascot-ink': '#18181b', '--mascot-highlight': '#fff' });
+  assert.ok(!svg.includes('var(') && !svg.includes('style='), 'no CSS left for the page CSP to block');
+  assert.ok(svg.includes('stop-color="#ffffff"') && svg.includes('stroke="#f4f3f1"') && svg.includes('fill="#fff"'));
+  assert.ok(svg.includes('transform-origin="60px 64px"') && !svg.includes('animation'));
+  assert.ok(svg.includes('id="body-_p1-idle_"') && svg.includes('url(#body-_p1-idle_)'), 'each bot has its own ids');
+
+  const face = { idle: svg, thinking: svg, small: svg };
+  for (const bad of [
+    '<svg><script>alert(1)</script></svg>',
+    '<svg onload="alert(1)"></svg>',
+    '<svg><image href="https://evil.example/x.png"></image></svg>',
+    '<svg><foreignObject></foreignObject></svg>',
+    '<svg style="fill:red"></svg>',
+  ]) assert.throws(() => checkSafeSvg(bad), Error, bad);
+  assert.throws(() => parseFaces({ p1: { ...face, small: '<svg onclick="x()"></svg>' } }));
+
+  const a = app();
+  assert.equal(Object.keys(a.core.faces().faces).length, 0);
+  const v = a.core.setFaces({ p1: face, 'bad id!': face });
+  assert.deepEqual(Object.keys(a.core.faces().faces), ['p1']);
+  const relaunched = new RemoteCore({
+    store: { dataDir: a.dataDir, getState: () => ({ projects: [], threads: [] }), createThread: () => ({ id: 'x' }) },
+    orchestrator: a.orchestrator,
+    mcpHub: Object.assign(new EventEmitter(), { getSnapshot: () => ({ pendingApprovals: [] }), resolveApproval: () => false }),
+  });
+  assert.equal(relaunched.faces().version, v, 'kept for the next launch');
+
+  const wifi = new WifiRemote(a.core, a.config, () => '127.0.0.1');
+  const st = await wifi.setOn(true);
+  try {
+    const base = `http://127.0.0.1:${wifi.listeningPort}`;
+    assert.equal((await fetch(`${base}/api/faces`)).status, 401);
+    const auth = { authorization: `Bearer ${/#k=(\w+)$/.exec(st.url!)![1]}` };
+    const state = (await (await fetch(`${base}/api/state`, { headers: auth })).json()) as { faces: string };
+    assert.equal(state.faces, v, 'the page refetches faces only when this changes');
+    const got = (await (await fetch(`${base}/api/faces`, { headers: auth })).json()) as { faces: Record<string, { small: string }> };
+    assert.equal(got.faces.p1.small, svg);
+  } finally {
+    await wifi.setOn(false);
+  }
+});
