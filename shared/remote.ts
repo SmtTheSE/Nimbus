@@ -13,6 +13,8 @@ export type RemoteAction =
   | { kind: 'stop' }
   | { kind: 'approve' }
   | { kind: 'deny' }
+  /** A picture of this computer's screen right now, sent only to the phone that asked. */
+  | { kind: 'screen' }
   /** `files`: paths on this computer to hand to the bot (only Telegram sets these, after saving what you sent). */
   | { kind: 'send'; text: string; files?: string[] };
 
@@ -47,6 +49,7 @@ const COMMANDS: Record<string, RemoteAction['kind']> = {
   yes: 'approve',
   deny: 'deny',
   no: 'deny',
+  screen: 'screen',
 };
 
 /**
@@ -83,6 +86,7 @@ export function parseRemoteRequest(body: unknown): RemoteAction {
     case 'approve':
     case 'deny':
     case 'help':
+    case 'screen':
       return { kind: action };
     default:
       throw new RemoteInputError('Unknown action.');
@@ -112,8 +116,27 @@ export const REMOTE_HELP = [
   '/new  start a new chat',
   '/status  what it is doing',
   '/stop  stop the current job',
+  '/screen  see your computer screen now',
   '/approve or /deny  answer a step that needs your OK',
 ].join('\n');
+
+/** One line of a job's live checklist, as the orchestrator reports it. */
+export interface ProgressItem {
+  content: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
+}
+
+const PROGRESS_MARK: Record<ProgressItem['status'], string> = { completed: '\u2713', in_progress: '\u25B6', pending: '\u25CB', cancelled: '\u2013' };
+
+/** The live work message a phone sees while a bot works (and, with `end`, after): done, doing, next. */
+export function progressText(botName: string, items: readonly ProgressItem[], end?: 'finished' | 'stopped'): string {
+  const counted = items.filter((i) => i.status !== 'cancelled');
+  const finished = counted.filter((i) => i.status === 'completed').length;
+  const head = end ? `${botName} ${end}` : `${botName} is working`;
+  const lines = items.slice(0, 12).map((i) => `${PROGRESS_MARK[i.status] || PROGRESS_MARK.pending} ${i.content.replace(/\s+/g, ' ').slice(0, 140)}`);
+  if (items.length > 12) lines.push(`+ ${items.length - 12} more`);
+  return [`${head} (${finished}/${counted.length})`, ...lines].join('\n');
+}
 
 /** Six digits, from a CSPRNG, shown in Nimbus and typed into Telegram once to pair. */
 export function pairingCode(randomBytes: (n: number) => Uint8Array): string {

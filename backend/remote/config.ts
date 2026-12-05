@@ -4,7 +4,7 @@ import type { RemoteSession } from './core.ts';
 
 /** What the phone remote keeps between launches. Holds secrets, so the file is 0600 and never logged. */
 /** One message to the phone: text (with Approve/Deny when asked), or a file sent as a document. */
-export type OutboxItem = { text: string; askApproval: boolean; doc?: undefined } | { doc: string; name: string; caption?: string };
+export type OutboxItem = { text: string; askApproval: boolean; doc?: undefined } | { doc: string; name: string; caption?: string; photo?: boolean };
 
 export interface RemoteConfig {
   telegram?: {
@@ -23,6 +23,16 @@ export interface RemoteConfig {
     key: string;
     port?: number;
     session?: RemoteSession;
+  };
+  voice?: {
+    /** User's Google AI Studio API key (free tier). Kept in 0600 config, never logged or sent to the phone. */
+    apiKey: string;
+    /** Random relay room id carried in the Telegram Mini App URL. */
+    relayId: string;
+    /** 256-bit random secret proving this computer owns the relay room; only its hash goes to Cloudflare. */
+    relaySecret: string;
+    /** True once the relay secret hash has been registered with the Worker. */
+    relayRegistered?: boolean;
   };
 }
 

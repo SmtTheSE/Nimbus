@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import qrcode from 'qrcode-generator';
-import { Check, Copy, RefreshCw } from 'lucide-react';
+import { Check, Copy, Mic, RefreshCw } from 'lucide-react';
 import type { PhoneRemoteResult, PhoneRemoteStatus } from '../types';
+import { AI_STUDIO_KEY_URL } from '../../shared/voice-remote.ts';
 
 /**
  * Settings, Phone: control Nimbus from your phone. Telegram works anywhere (your own bot, paired to
@@ -10,8 +11,9 @@ import type { PhoneRemoteResult, PhoneRemoteStatus } from '../types';
 export function PhoneRemotePanel() {
   const [status, setStatus] = useState<PhoneRemoteStatus | null>(null);
   const [token, setToken] = useState('');
+  const [voiceKey, setVoiceKey] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState<'' | 'telegram' | 'wifi'>('');
+  const [busy, setBusy] = useState<'' | 'telegram' | 'wifi' | 'voice'>('');
   const [copied, setCopied] = useState(false);
   const api = window.nimbus;
 
@@ -27,7 +29,7 @@ export function PhoneRemotePanel() {
     };
   }, [api]);
 
-  const apply = async (which: 'telegram' | 'wifi', run: () => Promise<PhoneRemoteResult> | undefined) => {
+  const apply = async (which: 'telegram' | 'wifi' | 'voice', run: () => Promise<PhoneRemoteResult> | undefined) => {
     setBusy(which);
     setError('');
     try {
@@ -36,6 +38,7 @@ export function PhoneRemotePanel() {
       setStatus(r.status);
       if (!r.ok) setError(r.error);
       else if (which === 'telegram') setToken('');
+      else if (which === 'voice') setVoiceKey('');
     } finally {
       setBusy('');
     }
@@ -44,6 +47,7 @@ export function PhoneRemotePanel() {
   if (!api?.remoteStatus) return <p className="text-[13px] text-fg-muted">The phone remote works in the Nimbus app.</p>;
   const tg = status?.telegram;
   const wifi = status?.wifi;
+  const voice = status?.voice;
 
   const pill = 'shrink-0 rounded-full px-4 py-1.5 text-[13px] font-medium transition disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
   const black = `${pill} bg-fg text-canvas hover:opacity-90`;
@@ -140,6 +144,80 @@ export function PhoneRemotePanel() {
           </div>
         )}
         {tg?.on && tg.error && <p className="text-[12px] text-fg-muted">Telegram: {tg.error}</p>}
+      </section>
+
+      <section aria-labelledby="voice-h" className="space-y-3 border-t-[0.8px] border-hairline pt-6">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 id="voice-h" className="text-[14px] font-semibold text-fg">Voice</h3>
+            <p className="text-[12.5px] text-fg-muted">Talk to your bots from Telegram, or send voice notes. Runs on the free Gemini Live tier.</p>
+          </div>
+          {voice?.on && (
+            <button type="button" className={quiet} disabled={busy !== ''} onClick={() => apply('voice', () => api.remoteVoice?.({ off: true }))}>
+              Disconnect
+            </button>
+          )}
+        </div>
+
+        {!voice?.on && (
+          <div className="space-y-3">
+            <ol className="list-decimal space-y-1 pl-5 text-[13px] text-fg">
+              <li>
+                Get a free API key in{' '}
+                <button type="button" className="font-medium underline underline-offset-2 cursor-pointer" onClick={() => api.openExternal?.(AI_STUDIO_KEY_URL)}>
+                  Google AI Studio
+                </button>{' '}
+                (no card needed).
+              </li>
+              <li>Paste the key here. It stays on this computer and is never sent to your phone.</li>
+            </ol>
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void apply('voice', () => api.remoteVoice?.({ apiKey: voiceKey.trim() }));
+              }}
+            >
+              <input
+                type="password"
+                value={voiceKey}
+                onChange={(e) => setVoiceKey(e.target.value)}
+                aria-label="Google AI Studio API key"
+                placeholder="AIza..."
+                autoComplete="off"
+                spellCheck={false}
+                className="min-w-0 flex-1 rounded-full border-[0.8px] border-hairline bg-surface px-4 py-2 text-[13px] text-fg placeholder:text-fg-muted focus:outline-none focus:ring-2 focus:ring-accent"
+              />
+              <button type="submit" className={black} disabled={!voiceKey.trim() || busy !== ''}>
+                {busy === 'voice' ? 'Checking…' : 'Connect'}
+              </button>
+            </form>
+            <p className="text-[12px] text-fg-muted">
+              On the free tier, Google may use your audio to improve its products.
+            </p>
+          </div>
+        )}
+
+        {voice?.on && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-3 rounded-2xl bg-raised px-4 py-3">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-fg text-canvas">
+                <Mic size={14} aria-hidden />
+              </span>
+              <div className="min-w-0 text-[13px]">
+                <div className="font-medium text-fg">Voice connected ({voice.maskedKey})</div>
+                <div className="text-fg-muted">
+                  Telegram voice notes are transcribed and run like typed messages.
+                  {voice.relayReady ? ' Live voice relay is connected.' : ''}
+                </div>
+              </div>
+            </div>
+            <p className="text-[12px] text-fg-muted">
+              On the free tier, Google may use your audio to improve its products.
+            </p>
+          </div>
+        )}
+        {voice?.on && voice.error && <p className="text-[12px] text-fg-muted">Voice: {voice.error}</p>}
       </section>
 
       <section aria-labelledby="wifi-h" className="space-y-3 border-t-[0.8px] border-hairline pt-6">

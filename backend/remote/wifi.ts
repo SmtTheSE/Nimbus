@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import type { AddressInfo } from 'node:net';
@@ -133,6 +134,13 @@ export class WifiRemote {
       const session: RemoteSession = { ...(this.config.read().wifi?.session || {}) };
       if (req.method === 'GET' && url.pathname === '/api/state') return send(res, 200, this.snapshot(session));
       if (req.method === 'GET' && url.pathname === '/api/faces') return send(res, 200, this.core.faces());
+      if (req.method === 'GET' && url.pathname === '/api/screen') {
+        const shot = await this.core.handle({ kind: 'screen' }, session, 'wifi');
+        const file = shot.files?.[0];
+        if (!file) return send(res, 409, { error: shot.text });
+        res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+        return res.end(fs.readFileSync(file.path));
+      }
       if (req.method === 'POST' && url.pathname === '/api/do') {
         if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'Send JSON' });
         const action = parseRemoteRequest(await readJson(req));
@@ -168,6 +176,7 @@ export class WifiRemote {
       faces: this.core.faces().version,
       bot,
       running: this.core.running(session),
+      progress: this.core.progressFor(thread?.id),
       ask: held ? `${bot?.name || 'The bot'} wants your OK:\n${held}` : tool ? `${tool.agentName || 'A bot'} wants to use ${tool.toolName}.` : null,
       messages: (thread?.messages || []).slice(-30).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content.slice(0, 8000) })),
     };

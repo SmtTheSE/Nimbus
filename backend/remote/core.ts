@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
-import { REMOTE_HELP, findBot, type RemoteAction } from '../../shared/remote.ts';
+import { REMOTE_HELP, findBot, type ProgressItem, type RemoteAction } from '../../shared/remote.ts';
 import { parseFaces, type MascotFace } from '../../shared/mascot-svg.ts';
 import { MAX_FILES_PER_REPLY, pathsInReply, phoneReplyText, reportIdsInReply, safeFileName, whyNotSendable, type FileFacts } from '../../shared/remote-files.ts';
 
@@ -52,6 +52,8 @@ export interface RemoteDeps {
   };
   /** Your home folder: files a bot names may only be sent from inside it (default: this user's). */
   home?: string;
+  /** A JPEG of the screen right now, or null when this computer won't allow it (macOS: Screen Recording). */
+  screenshot?: () => Promise<Buffer | null>;
 }
 
 /** A file going to the phone with a reply. */
@@ -59,6 +61,8 @@ export interface OutFile {
   path: string;
   name: string;
   caption?: string;
+  /** Show it as a picture, not a file. */
+  photo?: boolean;
 }
 
 /** Where a phone is pointed: one bot, and the chat it is talking in. */
@@ -75,6 +79,10 @@ export interface RemoteAnswer {
   askApproval?: boolean;
   /** Files and reports that go with this reply. */
   files?: OutFile[];
+  /** The bot could not do it (the job ended without a reply). */
+  failed?: boolean;
+  /** The bot is still working in the background; its reply arrives later as a push. */
+  later?: boolean;
   /** A prompt was started; its reply comes later through `onReply`. */
   started?: Promise<RemoteAnswer>;
 }
@@ -92,6 +100,14 @@ const AUDIT_FILE = 'remote-audit.jsonl';
 /** The longest a phone job keeps the computer awake while waiting for its reply. */
 export const AWAKE_CAP_MS = 2 * 60 * 60 * 1000;
 const FACES_FILE = 'remote-faces.json';
+const SCREENS_DIR = 'remote-screens';
+
+/** A job's checklist changed: the phone that started it shows the new state. */
+export interface RemoteProgress {
+  threadId: string;
+  botName: string;
+  items: ProgressItem[];
+}
 
 export class RemoteCore extends EventEmitter {
   private recent = new Map<string, number>();
@@ -104,9 +120,27 @@ export class RemoteCore extends EventEmitter {
       this.jobDone(ev.threadId); // a reply that finished in the background has landed
       this.push(ev.threadId, ev.assistantMsg.content, Boolean(ev.assistantMsg.orchestration?.antigravity?.approval) || this.heldStep(ev.threadId) !== null);
     });
+    deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; trace?: { checklist?: ProgressItem[] } }) => {
+      if (!ev.threadId) return;
+      if (ev.type === 'run_complete' || ev.type === 'run_error') this.progress.delete(ev.threadId);
+      if (ev.type !== 'checklist' || !Array.isArray(ev.trace?.checklist)) return;
+      const items = ev.trace.checklist.map(({ content, status }) => ({ content: String(content), status }));
+      this.progress.set(ev.threadId, items);
+      const thread = this.deps.store.getState().threads.find((t) => t.id === ev.threadId);
+      const bot = this.bots().find((b) => b.id === thread?.projectId);
+      this.emit('progress', { threadId: ev.threadId, botName: bot?.name || 'Nimbus', items } satisfies RemoteProgress);
+    });
     deps.mcpHub.on('approval:request', (req: { toolName: string; serverId: string; agentName?: string }) => {
       this.emit('push', { threadId: '', botName: req.agentName || 'Nimbus', text: `Wants to use ${req.toolName} (${req.serverId}). Allow it?`, askApproval: true } satisfies RemotePush);
     });
+  }
+
+  /** Each running job's latest checklist, by chat. */
+  private progress = new Map<string, ProgressItem[]>();
+
+  /** The live checklist of the job running in this chat (empty when it has none or is done). */
+  progressFor(threadId: string | undefined): ProgressItem[] {
+    return (threadId && this.deps.orchestrator.activeRuns?.has(threadId) && this.progress.get(threadId)) || [];
   }
 
   bots(): RemoteBot[] {
@@ -223,6 +257,8 @@ export class RemoteCore extends EventEmitter {
         }
         return { text: 'Nothing is waiting for your OK.' };
       }
+      case 'screen':
+        return this.screen();
       case 'send':
         if (this.running(session)) return { text: 'Still working on the last message. Send /stop to stop it, or wait for the reply.' };
         return this.prompt(action.text, session, action.files || []);
@@ -296,6 +332,24 @@ export class RemoteCore extends EventEmitter {
     return { text: phoneReplyText(reply), files };
   }
 
+  /** The screen as a picture, kept only for the last few asks (the folder never grows). */
+  private async screen(): Promise<RemoteAnswer> {
+    let jpeg: Buffer | null = null;
+    try {
+      jpeg = (await this.deps.screenshot?.()) || null;
+    } catch {
+      jpeg = null;
+    }
+    if (!jpeg?.length) return { text: process.platform === 'darwin' ? 'Nimbus cannot see the screen. On the computer, allow Nimbus in System Settings, Privacy & Security, Screen Recording.' : 'Nimbus could not take a picture of the screen.' };
+    const dir = path.join(this.deps.store.dataDir, SCREENS_DIR);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const file = path.join(dir, `screen-${Date.now()}.jpg`);
+    fs.writeFileSync(file, jpeg, { mode: 0o600 });
+    const old = fs.readdirSync(dir).filter((f) => /^screen-\d+\.jpg$/.test(f)).sort().slice(0, -3);
+    for (const f of old) fs.rmSync(path.join(dir, f), { force: true });
+    return { text: 'Your screen now.', files: [{ path: file, name: 'Screen.jpg', photo: true }] };
+  }
+
   private prompt(text: string, session: RemoteSession, attached: string[] = []): RemoteAnswer {
     const bot = this.currentBot(session);
     if (!bot) return { text: 'No bots yet. Add one in Nimbus.' };
@@ -311,8 +365,8 @@ export class RemoteCore extends EventEmitter {
       .then((r): RemoteAnswer => {
         if (r.threadId) session.threadId = r.threadId;
         if (!r.pending) this.jobDone(threadId); // pending: Antigravity keeps working; its reply lands later
-        if (!r.ok) return { text: `${bot.name} couldn't do that: ${r.error || 'unknown error'}` };
-        if (r.pending) return { text: `${bot.name} is on it. The reply comes here when it lands.` };
+        if (!r.ok) return { text: `${bot.name} couldn't do that: ${r.error || 'unknown error'}`, failed: true };
+        if (r.pending) return { text: `${bot.name} is on it. The reply comes here when it lands.`, later: true };
         const reply = r.assistantMsg?.content || '';
         this.seen(session.threadId, reply);
         const out = this.outgoing(reply);
@@ -320,7 +374,7 @@ export class RemoteCore extends EventEmitter {
       })
       .catch((err: Error): RemoteAnswer => {
         this.jobDone(threadId);
-        return { text: `${bot.name} couldn't do that: ${err.message}` };
+        return { text: `${bot.name} couldn't do that: ${err.message}`, failed: true };
       });
     return { text: `${bot.name} is on it.`, started };
   }

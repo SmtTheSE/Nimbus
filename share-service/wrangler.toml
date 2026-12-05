@@ -12,8 +12,17 @@ database_name = "nimbus-share"
 # Filled in by `npx wrangler d1 create nimbus-share` (see README.md, step 3)
 database_id = "96a74b5d-d114-4267-ad6a-5acf9d23d9ff"
 
+[[durable_objects.bindings]]
+name = "RELAY"
+class_name = "VoiceRelay"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VoiceRelay"]
+
 [vars]
 # Shares allowed per Nimbus install and per network per day, and the largest page in bytes
 MAX_PER_INSTALL_PER_DAY = "50"
 MAX_PER_IP_PER_DAY = "100"
 MAX_PAGE_BYTES = "1000000"
+MAX_RELAY_REG_PER_IP_PER_DAY = "20"

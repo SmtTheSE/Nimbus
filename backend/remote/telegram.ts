@@ -2,10 +2,18 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FailureLimiter, REMOTE_HELP, RemoteInputError, cleanRemoteText, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, sameSecret } from '../../shared/remote.ts';
+import { FailureLimiter, REMOTE_HELP, RemoteInputError, cleanRemoteText, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, progressText, sameSecret } from '../../shared/remote.ts';
 import { MAX_RECEIVE_BYTES, safeFileName } from '../../shared/remote-files.ts';
-import type { OutFile, RemoteCore, RemotePush, RemoteSession } from './core.ts';
+import { scrubSecrets } from '../../shared/voice-remote.ts';
+import type { ProgressItem } from '../../shared/remote.ts';
+import type { OutFile, RemoteCore, RemoteProgress, RemotePush, RemoteSession } from './core.ts';
 import type { OutboxItem, RemoteConfigFile } from './config.ts';
+
+export interface TelegramVoiceBridge {
+  hasKey(): boolean;
+  miniAppUrl(): string | null;
+  transcribeAudio(bytes: Buffer, mimeType?: string): Promise<string>;
+}
 
 /**
  * Telegram remote: your own bot (made with @BotFather) talks to Nimbus on this computer. Nimbus only
@@ -34,12 +42,27 @@ interface TgUpdate {
     caption?: string;
     document?: { file_id: string; file_name?: string; file_size?: number };
     photo?: { file_id: string; file_size?: number; width: number; height: number }[];
+    voice?: { file_id: string; duration?: number; mime_type?: string; file_size?: number };
   };
   callback_query?: { id: string; data?: string; message?: { chat: { id: number }; message_id: number } };
 }
 
 const API = 'https://api.telegram.org';
 const POLL_SECONDS = 25;
+/** Telegram allows about one edit a second per chat; a checklist that changes faster is shown in steps. */
+const LIVE_EVERY_MS = 1200;
+const LIVE_BUTTONS = { inline_keyboard: [[{ text: 'Stop', callback_data: 'stop' }, { text: 'See screen', callback_data: 'screen' }]] };
+
+/** The one message that shows a running job, edited in place as its checklist moves. */
+interface LiveMessage {
+  id?: number;
+  botName: string;
+  items: ProgressItem[];
+  text: string;
+  shown: string;
+  timer?: ReturnType<typeof setTimeout>;
+  ended?: boolean;
+}
 
 export class TelegramRemote {
   private running = false;
@@ -50,20 +73,30 @@ export class TelegramRemote {
   private flushing = false;
   private limiter = new FailureLimiter(5, 10 * 60_000);
   private wrongCodes = 0;
+  private live = new Map<string, LiveMessage>();
 
   private core: RemoteCore;
   private config: RemoteConfigFile;
   private fetchImpl: Fetch;
+  private voice?: TelegramVoiceBridge;
 
   /** Where files sent from the phone are saved. */
   readonly inbox: string;
 
-  constructor(core: RemoteCore, config: RemoteConfigFile, fetchImpl: Fetch = fetch, inbox = path.join(os.homedir(), 'Downloads', 'Nimbus from phone')) {
+  constructor(
+    core: RemoteCore,
+    config: RemoteConfigFile,
+    fetchImpl: Fetch = fetch,
+    inbox = path.join(os.homedir(), 'Downloads', 'Nimbus from phone'),
+    voice?: TelegramVoiceBridge,
+  ) {
     this.core = core;
     this.config = config;
     this.fetchImpl = fetchImpl;
     this.inbox = inbox;
+    this.voice = voice;
     core.on('push', (p: RemotePush) => void this.push(p));
+    core.on('progress', (p: RemoteProgress) => this.onProgress(p));
   }
 
   status(): TelegramStatus {
@@ -142,7 +175,9 @@ export class TelegramRemote {
       const q = u.callback_query;
       const chatId = q.message?.chat.id;
       await this.call(token, 'answerCallbackQuery', { callback_query_id: q.id }).catch(() => {});
-      if (!cfg.chatId || chatId !== cfg.chatId || (q.data !== 'approve' && q.data !== 'deny')) return;
+      if (!cfg.chatId || chatId !== cfg.chatId) return;
+      if (q.data === 'stop' || q.data === 'screen') return this.run(token, `/${q.data}`);
+      if (q.data !== 'approve' && q.data !== 'deny') return;
       if (q.message) await this.call(token, 'editMessageReplyMarkup', { chat_id: chatId, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
       return this.run(token, q.data === 'approve' ? '/approve' : '/deny');
     }
@@ -150,6 +185,7 @@ export class TelegramRemote {
     if (!m) return;
     if (cfg.chatId) {
       if (m.chat.id !== cfg.chatId) return; // someone else found the bot: say nothing
+      if (m.voice) return this.receiveVoice(token, m.voice);
       if (m.document || m.photo?.length) return this.receive(token, m);
       if (typeof m.text === 'string') return this.run(token, m.text);
       return;
@@ -162,6 +198,7 @@ export class TelegramRemote {
     if (cfg.code && sameSecret(sent, cfg.code)) {
       const chatName = m.chat.first_name || m.chat.username || 'Telegram';
       this.config.update((c) => ({ ...c, telegram: { ...c.telegram!, chatId: m.chat.id, chatName, code: undefined } }));
+      await this.syncVoiceMenu();
       await this.send(token, m.chat.id, `Paired. This chat now controls Nimbus.\n\n${REMOTE_HELP}`);
       return;
     }
@@ -212,6 +249,53 @@ export class TelegramRemote {
     return this.run(token, { kind: 'send', text, files: [saved] }, `Saved ${path.basename(saved)} in Downloads/Nimbus from phone. `);
   }
 
+  /**
+   * A Telegram voice note (OGG/Opus, up to 20 MB): transcribed with the user's Gemini API key,
+   * echoed back as "Heard: <text>" so a wrong transcript is visible, then run like a typed message.
+   */
+  private async receiveVoice(token: string, voice: NonNullable<NonNullable<TgUpdate['message']>['voice']>) {
+    if (!this.voice?.hasKey()) {
+      return this.deliver(
+        token,
+        'Voice notes need a free Google AI Studio key. In Nimbus, open Settings, Phone, Voice to add one.',
+        false,
+      );
+    }
+    if ((voice.file_size || 0) > MAX_RECEIVE_BYTES) {
+      return this.deliver(token, 'That voice note is over 20 MB. Telegram only lets bots download files up to 20 MB.', false);
+    }
+    const apiKey = this.config.read().voice?.apiKey;
+    let bytes: Buffer;
+    try {
+      const info = await this.call<{ file_path?: string; file_size?: number }>(token, 'getFile', { file_id: voice.file_id });
+      if (!info.file_path || (info.file_size || 0) > MAX_RECEIVE_BYTES) throw new Error('Telegram did not give the voice note.');
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 120_000);
+      try {
+        const res = await this.fetchImpl(`${API}/file/bot${token}/${info.file_path}`, { signal: ctl.signal });
+        if (!res.ok) throw new Error(`Telegram answered ${res.status}`);
+        bytes = Buffer.from(await res.arrayBuffer());
+      } finally {
+        clearTimeout(timer);
+      }
+      if (bytes.length > MAX_RECEIVE_BYTES) throw new Error('The voice note is over 20 MB.');
+    } catch (err) {
+      return this.deliver(token, `Couldn't get that voice note: ${scrubSecrets(scrub((err as Error).message, token), apiKey)}`, false);
+    }
+
+    let transcript: string;
+    try {
+      transcript = await this.voice.transcribeAudio(bytes, voice.mime_type || 'audio/ogg');
+    } catch (err) {
+      const msg = err instanceof RemoteInputError ? err.message : 'Could not transcribe that voice note. Typing still works.';
+      return this.deliver(token, scrubSecrets(scrub(msg, token), apiKey), false);
+    }
+
+    const clean = scrubSecrets(scrub(transcript, token), apiKey).trim();
+    await this.deliver(token, `Heard: ${clean}`, false);
+    return this.run(token, clean);
+  }
+
   private async run(token: string, input: string | Parameters<RemoteCore['handle']>[0], before = '') {
     const cfg = this.config.read().telegram!;
     const session: RemoteSession = { ...(cfg.session || {}) };
@@ -224,8 +308,17 @@ export class TelegramRemote {
     this.saveSession(session);
     await this.deliver(token, before + answer.text, Boolean(answer.askApproval), answer.files);
     if (answer.started) {
-      void this.call(token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
-      const later = await answer.started;
+      // "typing..." lasts about 5 seconds in Telegram: keep it up for as long as the bot works
+      const typing = () => void this.call(token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
+      typing();
+      const keepTyping = setInterval(typing, 4500);
+      let later;
+      try {
+        later = await answer.started;
+      } finally {
+        clearInterval(keepTyping);
+      }
+      if (session.threadId && !later.later) await this.endLive(token, session.threadId, later.failed ? 'stopped' : 'finished');
       if (this.config.read().telegram?.session?.botId === session.botId) this.saveSession(session);
       await this.deliver(token, later.text, Boolean(later.askApproval), later.files);
     }
@@ -233,7 +326,7 @@ export class TelegramRemote {
 
   /** Every message to the phone goes through the saved outbox: written down first, then sent. */
   private async deliver(token: string, text: string, askApproval: boolean, files: OutFile[] = []) {
-    const items: OutboxItem[] = [{ text, askApproval }, ...files.map((f) => ({ doc: f.path, name: f.name, caption: f.caption }))];
+    const items: OutboxItem[] = [{ text, askApproval }, ...files.map((f) => ({ doc: f.path, name: f.name, caption: f.caption, photo: f.photo }))];
     this.config.update((c) => (c.telegram ? { ...c, telegram: { ...c.telegram, outbox: [...(c.telegram.outbox || []), ...items].slice(-50) } } : c));
     await this.flush(token);
   }
@@ -246,8 +339,57 @@ export class TelegramRemote {
     const cfg = this.config.read().telegram;
     if (!cfg?.token || !cfg.chatId) return;
     const mine = cfg.session?.threadId && cfg.session.threadId === p.threadId;
+    if (p.threadId) await this.endLive(cfg.token, p.threadId, 'finished');
     const text = mine ? p.text : `${p.botName}: ${p.text.length > 600 ? `${p.text.slice(0, 600)}...` : p.text}`;
     await this.deliver(cfg.token, text, p.askApproval, p.files);
+  }
+
+  /** A job in the chat this phone is in moved on: show it in the live message (made on the first change). */
+  private onProgress(p: RemoteProgress) {
+    const cfg = this.config.read().telegram;
+    if (!cfg?.token || !cfg.chatId || cfg.session?.threadId !== p.threadId || !p.items.length) return;
+    const live = this.live.get(p.threadId) || { botName: p.botName, items: [], text: '', shown: '' };
+    if (live.ended) return;
+    live.items = p.items;
+    live.text = progressText(p.botName, p.items);
+    this.live.set(p.threadId, live);
+    if (live.timer) return;
+    live.timer = setTimeout(() => {
+      live.timer = undefined;
+      void this.showLive(cfg.token, cfg.chatId!, live);
+    }, live.id ? LIVE_EVERY_MS : 0);
+  }
+
+  /** Exposed for tests: the live message as it stands. */
+  liveFor(threadId: string): Readonly<LiveMessage> | undefined {
+    return this.live.get(threadId);
+  }
+
+  private async showLive(token: string, chatId: number, live: LiveMessage) {
+    if (live.text === live.shown || live.ended) return;
+    const text = live.text;
+    try {
+      if (live.id) await this.call(token, 'editMessageText', { chat_id: chatId, message_id: live.id, text: fitTelegram(text), reply_markup: LIVE_BUTTONS });
+      else live.id = (await this.call<{ message_id: number }>(token, 'sendMessage', { chat_id: chatId, text: fitTelegram(text), reply_markup: LIVE_BUTTONS, disable_notification: true })).message_id;
+      live.shown = text;
+    } catch {
+      /* a missed update is fine: the next change or the reply catches up */
+    }
+    // The job ended while the message was being sent: take the buttons off now
+    if (live.ended && live.id) await this.call(token, 'editMessageReplyMarkup', { chat_id: chatId, message_id: live.id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+  }
+
+  /** The job is over: the live message keeps its last checklist, marked finished, without buttons. */
+  private async endLive(token: string, threadId: string, end: 'finished' | 'stopped') {
+    const live = this.live.get(threadId);
+    if (!live) return;
+    this.live.delete(threadId);
+    live.ended = true;
+    clearTimeout(live.timer);
+    const chatId = this.config.read().telegram?.chatId;
+    if (!live.id || !chatId) return;
+    const text = progressText(live.botName, live.items, end);
+    await this.call(token, 'editMessageText', { chat_id: chatId, message_id: live.id, text: fitTelegram(text), reply_markup: { inline_keyboard: [] } }).catch(() => {});
   }
 
   /**
@@ -274,7 +416,7 @@ export class TelegramRemote {
   }
 
   /** A file as a Telegram document. A file deleted since is skipped, not retried forever. */
-  private async sendDocument(token: string, chatId: number, item: { doc: string; name: string; caption?: string }) {
+  private async sendDocument(token: string, chatId: number, item: { doc: string; name: string; caption?: string; photo?: boolean }) {
     let bytes: Buffer;
     try {
       bytes = fs.readFileSync(item.doc);
@@ -284,11 +426,11 @@ export class TelegramRemote {
     const form = new FormData();
     form.append('chat_id', String(chatId));
     if (item.caption) form.append('caption', item.caption.slice(0, 1000));
-    form.append('document', new Blob([new Uint8Array(bytes)]), item.name);
+    form.append(item.photo ? 'photo' : 'document', new Blob([new Uint8Array(bytes)]), item.name);
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), 120_000);
     try {
-      const res = await this.fetchImpl(`${API}/bot${token}/sendDocument`, { method: 'POST', body: form, signal: ctl.signal });
+      const res = await this.fetchImpl(`${API}/bot${token}/${item.photo ? 'sendPhoto' : 'sendDocument'}`, { method: 'POST', body: form, signal: ctl.signal });
       const json = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
       if (!json.ok) throw new Error(json.description || `Telegram answered ${res.status}`);
     } catch (err) {
@@ -298,11 +440,34 @@ export class TelegramRemote {
     }
   }
 
+  /** Returns the HTTPS Mini App URL for the Telegram Voice button only when voice is configured. */
+  private voiceButtonUrl(): string | null {
+    const url = this.voice?.hasKey() ? this.voice.miniAppUrl() : null;
+    return url && /^https:\/\/[^\s]+$/i.test(url) ? url : null;
+  }
+
+  /** Updates the Telegram chat menu button so the paired chat shows/hides the Voice Mini App shortcut. */
+  async syncVoiceMenu(): Promise<void> {
+    const cfg = this.config.read().telegram;
+    if (!cfg?.token || !cfg.chatId) return;
+    const url = this.voiceButtonUrl();
+    const menu_button = url
+      ? { type: 'web_app', text: 'Voice', web_app: { url } }
+      : { type: 'default' };
+    await this.call(cfg.token, 'setChatMenuButton', { chat_id: cfg.chatId, menu_button }).catch(() => {});
+  }
+
   private send(token: string, chatId: number, text: string, askApproval = false) {
+    const voiceUrl = !askApproval ? this.voiceButtonUrl() : null;
+    const reply_markup = askApproval
+      ? { inline_keyboard: [[{ text: 'Approve', callback_data: 'approve' }, { text: 'Deny', callback_data: 'deny' }]] }
+      : voiceUrl
+        ? { keyboard: [[{ text: 'Voice', web_app: { url: voiceUrl } }]], resize_keyboard: true, is_persistent: true }
+        : undefined;
     return this.call(token, 'sendMessage', {
       chat_id: chatId,
       text: fitTelegram(text),
-      ...(askApproval ? { reply_markup: { inline_keyboard: [[{ text: 'Approve', callback_data: 'approve' }, { text: 'Deny', callback_data: 'deny' }]] } } : {}),
+      ...(reply_markup ? { reply_markup } : {}),
     });
   }
 

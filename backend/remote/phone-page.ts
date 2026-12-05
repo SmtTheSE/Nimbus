@@ -71,6 +71,19 @@ textarea::placeholder{color:var(--mut)}
 .bot:active,.bot.cur{background:var(--sub)}
 .bot .e{width:36px;height:36px;border-radius:11px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .bot .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pg{list-style:none;margin:6px 0 0;padding:0;font-size:15px}
+.pg li{display:flex;gap:10px;align-items:flex-start;padding:3px 0;color:var(--mut)}
+.pg li.now{color:var(--fg);font-weight:500}
+.pg li.done{text-decoration:line-through;text-decoration-color:var(--line)}
+.pg i{font-style:normal;width:16px;flex-shrink:0;text-align:center}
+.pg li.now i{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+.see{margin-left:auto;font-size:13px;font-weight:600;color:var(--fg);padding:4px 12px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line)}
+.see:active{background:var(--sub)}
+.sheetbtn{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:12px 14px;border-radius:16px;font-size:16px;margin-top:6px;border-top:1px solid var(--line)}
+#shot{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top) + 12px) 8px calc(env(safe-area-inset-bottom) + 12px);flex-direction:column;gap:12px;color:#fff;font-size:14px}
+#shot.on{display:flex}
+#shot img{max-width:100%;max-height:85dvh;border-radius:10px;object-fit:contain}
 #err{margin:auto;padding:32px;text-align:center;color:var(--mut)}
 #err h1{color:var(--fg);font-size:20px;margin:12px 0 6px}
 `;
@@ -103,7 +116,15 @@ function md(text){var root=document.createElement('div');root.className='t';var 
     else{list=null;if(para){para.append(document.createElement('br'))}else{para=document.createElement('p');root.append(para)}inline(para,l)}
     i++}
   return root}
-function reply(bot,name,text,thinking){var a=document.createElement('div');a.className='a';var hd=document.createElement('div');hd.className='h';hd.append(svg(face(bot).small).firstChild,txt('span',thinking?'shim':'',thinking?'Thinking':name));a.append(hd);if(text)a.append(md(text));return a}
+var MARK={completed:'\u2713',in_progress:'\u25B6',pending:'\u25CB',cancelled:'\u2013'};
+function reply(bot,name,text,thinking,progress){var a=document.createElement('div');a.className='a';var hd=document.createElement('div');hd.className='h';var cur=null;(progress||[]).forEach(function(p){if(!cur&&p.status==='in_progress')cur=p.content});hd.append(svg(face(bot).small).firstChild,txt('span',thinking?'shim':'',thinking?(cur?'Working':'Thinking'):name));
+  if(thinking){var see=txt('button','see','See screen');see.type='button';see.addEventListener('click',screen);hd.append(see)}
+  a.append(hd);
+  if(progress&&progress.length){var ul=document.createElement('ul');ul.className='pg';progress.slice(0,12).forEach(function(p){var li=document.createElement('li');li.className=p.status==='in_progress'?'now':p.status==='completed'?'done':'';li.append(txt('i','',MARK[p.status]||MARK.pending),txt('span','',p.content));ul.append(li)});a.append(ul)}
+  if(text)a.append(md(text));return a}
+var shotUrl='';
+function screen(){close();var o=$('shot'),im=$('shotimg'),cap=$('shotcap');o.classList.add('on');im.style.display='none';cap.textContent='Looking at your screen\u2026';
+  fetch('/api/screen',{headers:{authorization:'Bearer '+key},cache:'no-store'}).then(function(r){if(!r.ok)return r.json().then(function(j){throw new Error(j.error||'Could not see the screen.')});return r.blob()}).then(function(b){if(shotUrl)URL.revokeObjectURL(shotUrl);shotUrl=URL.createObjectURL(b);im.src=shotUrl;im.style.display='block';cap.textContent='Your screen now. Tap to close.'}).catch(function(e){cap.textContent=e.message+' Tap to close.'})}
 function renderSheet(s){var list=$('list');list.innerHTML='';s.bots.forEach(function(b){var cur=s.bot&&b.id===s.bot.id;var x=document.createElement('button');x.type='button';x.className='bot'+(cur?' cur':'');var av=svg(face(b.id).small,'e');av.style.background=tint(b.accent,cur?.22:.13);x.append(av,txt('span','n',b.name));if(cur)x.append(svg('<svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M4 9.5 7.5 13 14 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>').firstChild);x.addEventListener('click',function(){close();if(!cur)act({action:'use',bot:b.id})});list.append(x)})}
 function open(){if(state)renderSheet(state);veil.classList.add('on');sheet.classList.add('on')}
 function close(){veil.classList.remove('on');sheet.classList.remove('on')}
@@ -112,11 +133,11 @@ function render(s){
   if(s.faces&&s.faces!==fv){fv=s.faces;api('GET',null,'faces').then(function(j){F=j.faces||{};last='';chipFor='';render(state)}).catch(function(){})}
   if(chipFor!==bid){chipFor=bid;var c=$('chip');if(c.firstChild&&c.firstChild.nodeName.toLowerCase()==='svg')c.firstChild.remove();c.prepend(svg(face(bid).small).firstChild)}
   $('wn').textContent=name;$('cn').textContent=name;box.placeholder='Ask '+name;
-  var k=JSON.stringify([bid,s.messages,s.running,sending]);
+  var k=JSON.stringify([bid,s.messages,s.running,sending,s.progress||[]]);
   if(k!==last){last=k;var end=main.scrollHeight-main.scrollTop-main.clientHeight<120;main.innerHTML='';
     if(!s.messages.length&&!sending&&!s.running){var e=document.createElement('div');e.className='empty';e.append(svg(face(bid).idle,'float'),txt('h1','','Hi, I\\u2019m '+name),txt('p','','Ask me anything. I do the work on your computer and answer here.'));main.append(e)}
     s.messages.forEach(function(m){if(m.role==='user'){var u=document.createElement('div');u.className='u';u.append(txt('div','',m.content));main.append(u)}else main.append(reply(bid,name,m.content))});
-    if(s.running||sending)main.append(reply(bid,name,'',true));
+    if(s.running||sending)main.append(reply(bid,name,'',true,s.running?s.progress:null));
     if(end||sending)main.scrollTop=main.scrollHeight}
   if(s.ask){ask.style.display='block';$('q').textContent=s.ask}else ask.style.display='none';
   go.innerHTML=s.running?'<svg width="14" height="14" viewBox="0 0 14 14"><rect width="14" height="14" rx="3" fill="currentColor"/></svg>':'<svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 15V3.5M4 8.5 9 3.5l5 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -134,6 +155,8 @@ box.addEventListener('input',function(){box.style.height='';box.style.height=Mat
 box.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&matchMedia('(pointer:fine)').matches){e.preventDefault();$('f').requestSubmit()}});
 $('menu').addEventListener('click',open);$('who').addEventListener('click',open);$('chip').addEventListener('click',open);veil.addEventListener('click',close);
 $('new').addEventListener('click',function(){act({action:'new'}).then(function(){box.focus()})});
+$('seescreen').addEventListener('click',screen);
+$('shot').addEventListener('click',function(){$('shot').classList.remove('on')});
 $('yes').addEventListener('click',function(){act({action:'approve'})});
 $('no').addEventListener('click',function(){act({action:'deny'})});
 refresh();setInterval(function(){if(!document.hidden)refresh()},2500);
@@ -153,7 +176,8 @@ const BODY = `<header>
 <div class="bar"><button id="chip" type="button" aria-label="Choose bot"><span id="cn">Nimbus</span></button><button id="go" type="submit" aria-label="Send" disabled></button></div></form>
 </footer>
 <div id="veil"></div>
-<div id="sheet" role="dialog" aria-label="Bots"><div class="grab"></div><h2>Bots</h2><div id="list"></div></div>`;
+<div id="sheet" role="dialog" aria-label="Bots"><div class="grab"></div><h2>Bots</h2><div id="list"></div><button id="seescreen" class="sheetbtn" type="button"><svg width="22" height="22" viewBox="0 0 22 22" fill="none"><rect x="3" y="4" width="16" height="11" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 18.5h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>See your screen</button></div>
+<div id="shot" role="dialog" aria-label="Your screen"><img id="shotimg" alt="Your computer screen"><p id="shotcap"></p></div>`;
 
 const sha = (s: string) => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;
 
@@ -165,7 +189,7 @@ export const PHONE_CSP = [
   `style-src ${sha(STYLE)}`,
   `script-src ${sha(SCRIPT)}`,
   "connect-src 'self'",
-  'img-src data:',
+  'img-src data: blob:',
   "base-uri 'none'",
   "form-action 'none'",
   "frame-ancestors 'none'",
