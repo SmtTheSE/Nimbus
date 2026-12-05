@@ -2,12 +2,17 @@
  * Persistent goal and roadmap for one bot (or a team, on the lead): JSON under <dataDir>/roadmap/<id>.json,
  * compared-and-swapped with the same lock as memory files so two writers cannot lose an update.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { readMemoryFile, writeMemoryFile, hashText } from './memory-file.mjs';
 
 const require = createRequire(import.meta.url);
-const { parseRoadmap, stringifyRoadmap, emptyRoadmap, ROADMAP_LIMIT } = require('../shared/tasks.ts');
+const tasksDir = path.dirname(fileURLToPath(import.meta.url));
+const tasksTs = path.join(tasksDir, '../shared/tasks.ts');
+const tasksJs = path.join(tasksDir, '../shared/tasks.js');
+const { parseRoadmap, stringifyRoadmap, emptyRoadmap, ROADMAP_LIMIT } = require(fs.existsSync(tasksTs) ? tasksTs : tasksJs);
 
 export { parseRoadmap, stringifyRoadmap, emptyRoadmap, ROADMAP_LIMIT, hashText };
 export const ROADMAP_DIR = 'roadmap';
