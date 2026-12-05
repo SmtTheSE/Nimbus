@@ -24,18 +24,22 @@ import { readTakeover, setTakeover } from '../mcp-server/computer-use.mjs';
 import { getDataDir } from './store.ts';
 import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
-import { Handoffs, extractHandoffs } from './handoffs.ts';
+import { Handoffs, extractHandoffs, collectPrompt } from './handoffs.ts';
 import { ReportStore } from './reports.ts';
-import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
+import type { Handoff, HandoffNote, HandoffRunResult, LeadJob } from './handoffs.ts';
 import { parseSlashSkill } from '../shared/skill-slash.ts';
 import { parseFanoutCommand, runFanout } from './fanout.ts';
 import { WorkflowRecorder } from './workflow-recorder.ts';
 import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
 import { describeToolStep } from '../shared/humanize-tool.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
+import { isAutonomous } from '../mcp-server/autonomous.mjs';
+import { BOT_TEAMS } from '../shared/bot-teams.ts';
+import { isLeadTemplate, shouldStartLeadRun } from '../shared/tasks.ts';
 
 /** Messages the user typed; only these can @mention another bot. */
 const USER_SOURCES = new Set(['studio', 'mascot']);
+const TEAM_LEAD_IDS = [...new Set(BOT_TEAMS.map((t) => t.lead))];
 
 /** The Antigravity model setting is the routing mode; anything else (legacy aliases) means auto. */
 export function routingModeOf(value: string | undefined): RoutingMode {
@@ -156,7 +160,7 @@ export interface RunPromptOptions {
 }
 
 export type RunPromptResult =
-  | { ok: true; threadId: string; userMsg: Message | null; assistantMsg: Message | null; trace: OrchestrationTrace }
+  | { ok: true; threadId: string; userMsg: Message | null; assistantMsg: Message | null; trace: OrchestrationTrace; pending?: boolean }
   | { ok: false; error: string; threadId: string; userMsg: Message | null; assistantMsg: Message | null; trace: OrchestrationTrace };
 
 /** Result of a traced MCP tool call (MCP Hub callTool result, or a synthesized error). */
@@ -279,6 +283,10 @@ export class NimbusOrchestrator extends EventEmitter {
   handoffs: Handoffs;
   reports: ReportStore;
   recorder: WorkflowRecorder;
+  /** Threads with a lead run still in flight (first turn, workers, or collect). */
+  private leadThreads = new Set<string>();
+  /** Original goal text for a thread's current lead run, used when collecting. */
+  private leadGoals = new Map<string, string>();
 
   /** `botOptions` adjusts the Antigravity Bot (tests pass fast timings). */
   constructor(store: NimbusStore, mcpHub: McpHub, botOptions: Partial<AntigravityBotOptions> = {}) {
@@ -308,6 +316,8 @@ export class NimbusOrchestrator extends EventEmitter {
       store,
       run: async ({ prompt, projectId, threadId, note }) => handoffOutcome(await this.runPrompt({ prompt, projectId, threadId, source: 'handoff', handoff: note })),
       posted: (threadId, assistantMsg) => this.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg }),
+      collect: (job, results) => this._collectLead(job, results),
+      unattended: () => this._isAutonomous(),
     });
     this.agBot.on('usage', (u) => this.emit('antigravity:usage', u));
     this.agBot.on('approval', ({ threadKey, approval }) => {
@@ -342,13 +352,22 @@ export class NimbusOrchestrator extends EventEmitter {
   }
 
   cancelActiveRun(): boolean {
+    let stopped = false;
     if (typeof this._cancelActive === 'function') {
       this._cancelActive();
       this._cancelActive = null;
-      this.setMascotState({ mood: 'idle', statusText: 'Stopped' });
-      return true;
+      stopped = true;
     }
-    return false;
+    const jobs = this.handoffs.cancelAllJobs('Stopped.');
+    if (jobs.length) stopped = true;
+    const threads = [...this.leadThreads];
+    this.leadThreads.clear();
+    this.leadGoals.clear();
+    for (const threadId of threads) {
+      this.emit('orchestrator:event', { type: 'lead_done', threadId });
+    }
+    if (stopped) this.setMascotState({ mood: 'idle', statusText: 'Stopped' });
+    return stopped;
   }
 
   setMascotState(patch: Partial<MascotState>): void {
@@ -381,11 +400,14 @@ export class NimbusOrchestrator extends EventEmitter {
     const startedAt = Date.now();
     const ack = pickHumanAck(startedAt);
 
-    const userMsg = this.store.appendMessage(thread.id, {
-      role: 'user',
-      content: prompt,
-      ...(handoff ? { handoff } : {}),
-    });
+    const visible = source !== 'collect';
+    const userMsg = visible
+      ? this.store.appendMessage(thread.id, {
+          role: 'user',
+          content: prompt,
+          ...(handoff ? { handoff } : {}),
+        })
+      : null;
 
     const trace: OrchestrationTrace = {
       runId,
@@ -424,6 +446,70 @@ export class NimbusOrchestrator extends EventEmitter {
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     }
 
+    const leadRun =
+      USER_SOURCES.has(source) &&
+      shouldStartLeadRun({
+        isLead: isLeadTemplate(project.templateId, TEAM_LEAD_IDS),
+        autonomous: this._isAutonomous(),
+        prompt,
+        source,
+      });
+
+    if (leadRun && this.leadThreads.has(thread.id)) {
+      this.activeRun = null;
+      const assistantMsg = this.store.appendMessage(thread.id, {
+        role: 'assistant',
+        content: "I'm still working on the last one. Hit Stop if you want me to drop it and take this instead.",
+        proactive: true,
+      });
+      this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
+      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
+      this.setMascotState({ mood: 'idle', statusText: 'Still working', activeTool: null });
+      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
+    }
+
+    const collect = leadRun || source === 'collect' || this.leadGoals.has(thread.id);
+
+    const execute = (): Promise<RunPromptResult> => this._runTurn({ prompt, thread, project, source, settings, trace, startedAt, userMsg, collect });
+
+    if (leadRun) {
+      this.leadThreads.add(thread.id);
+      this.leadGoals.set(thread.id, prompt);
+      const ackMsg = this.store.appendMessage(thread.id, {
+        role: 'assistant',
+        content: `${ack} I'll break this down and work through it in the background.`,
+        proactive: true,
+      });
+      this.emit('orchestrator:event', { type: 'lead_ack', threadId: thread.id, assistantMsg: ackMsg, trace });
+      this.setMascotState({ mood: 'orchestrating', statusText: 'Working in the background', activeTool: null });
+      void execute().finally(() => this._releaseLead(thread.id));
+      return { ok: true, pending: true, threadId: thread.id, userMsg, assistantMsg: ackMsg, trace };
+    }
+
+    return execute();
+  }
+
+  private async _runTurn({
+    prompt,
+    thread,
+    project,
+    source,
+    settings,
+    trace,
+    startedAt,
+    userMsg,
+    collect,
+  }: {
+    prompt: string;
+    thread: OrchestratorThread;
+    project: OrchestratorProject;
+    source: string;
+    settings: Settings;
+    trace: OrchestrationTrace;
+    startedAt: number;
+    userMsg: Message | null;
+    collect: boolean;
+  }): Promise<RunPromptResult> {
     try {
       const allowedServers = project.enabledServerIds?.length ? project.enabledServerIds : null;
       const availableTools: HubTool[] = this.mcpHub.getAllTools(allowedServers);
@@ -504,7 +590,7 @@ export class NimbusOrchestrator extends EventEmitter {
               if (cancelled) throw new Error('Cancelled by user.');
               if (settings.provider === 'antigravity-pro') {
                 const res = await this.agBot.runTurn({
-                  threadKey: `fanout:${runId}:${task.id}`,
+                  threadKey: `fanout:${trace.runId}:${task.id}`,
                   prompt: workerPrompt,
                   botName: `${project.name || 'Nimbus'} (${task.label})`,
                   persona: settings.mascotPersona || '',
@@ -809,7 +895,7 @@ export class NimbusOrchestrator extends EventEmitter {
         content: finalReply,
         orchestration: trace,
       });
-      if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: project.id, requests, messageId: assistantMsg.id });
+      if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: project.id, requests, messageId: assistantMsg.id, collect, goal: this.leadGoals.get(thread.id) || prompt });
       // The user answered a handed-off thread's approval or question here: the asking thread gets the result
       const ag = trace.antigravity;
       if (source !== 'handoff' && !ag?.pending && !ag?.approval && !ag?.question) this.handoffs.landed(thread.id, finalReply);
@@ -866,6 +952,34 @@ export class NimbusOrchestrator extends EventEmitter {
     }
   }
 
+  private _isAutonomous(): boolean {
+    try {
+      return isAutonomous(this.store.dataDir);
+    } catch {
+      return false;
+    }
+  }
+
+  private _releaseLead(threadId: string): void {
+    const open = this.handoffs.listJobs().some((j) => j.leadThreadId === threadId && (j.status === 'in_progress' || j.status === 'for_review'));
+    if (open) return;
+    this.leadThreads.delete(threadId);
+    this.leadGoals.delete(threadId);
+    this.emit('orchestrator:event', { type: 'lead_done', threadId });
+  }
+
+  /** Wake the lead once with sibling results. The collect prompt is not posted as a user message. */
+  private _collectLead(job: LeadJob, results: Array<{ handoff: Handoff; text: string }>): void {
+    const projects = this.store.getState().projects;
+    const nameOf = (id: string | null) => projects.find((p) => p.id === id)?.name || 'Nimbus';
+    const prompt = collectPrompt(
+      job,
+      results.map((r) => ({ handoff: r.handoff, to: nameOf(r.handoff.toProjectId), text: r.text })),
+    );
+    this.leadThreads.add(job.leadThreadId);
+    void this.runPrompt({ prompt, projectId: job.leadProjectId, threadId: job.leadThreadId, source: 'collect' }).finally(() => this._releaseLead(job.leadThreadId));
+  }
+
   /**
    * Background work finished after the turn ended ("work landed"): post it into the thread
    * like a human colleague following up, and ask the host to notify the user.
@@ -896,7 +1010,7 @@ export class NimbusOrchestrator extends EventEmitter {
       },
     });
     this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
-    if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id });
+    if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id, collect: this.leadGoals.has(thread.id), goal: this.leadGoals.get(thread.id) || shown });
     if (shown && !approval) this.handoffs.landed(thread.id, shown); // a bot that was handed this work finished it in the background
     const preview = content.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Yayyyyyy';
     if (!this.activeRun) {
