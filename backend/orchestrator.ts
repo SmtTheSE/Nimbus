@@ -30,7 +30,7 @@ import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
 import { parseSlashSkill } from '../shared/skill-slash.ts';
 import { parseFanoutCommand, runFanout } from './fanout.ts';
 import { WorkflowRecorder } from './workflow-recorder.ts';
-import { CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
+import { pickCloudLine, CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
