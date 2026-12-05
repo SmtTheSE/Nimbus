@@ -32,6 +32,7 @@ import { addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
+import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
 import { parseSchedule } from '../shared/schedule.ts';
 import { checkForUpdate, downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
 import { dictationPlan } from '../shared/dictation.ts';
@@ -899,6 +900,33 @@ function registerIpc(): void {
     });
     broadcast('nimbus:state:updated', store.getState());
     return r;
+  });
+
+  // Recorded workflow-to-skill drafts
+  ipcMain.handle('nimbus:recorder:status', () => orchestrator.recorder.status());
+  ipcMain.handle('nimbus:recorder:start', (_e: IpcMainInvokeEvent, title?: string) => orchestrator.recorder.start(title || ''));
+  ipcMain.handle('nimbus:recorder:cancel', () => orchestrator.recorder.cancel());
+  ipcMain.handle('nimbus:recorder:stop', async (_e: IpcMainInvokeEvent, { title, description, save = true }: { title?: string; description?: string; save?: boolean } = {}) => {
+    try {
+      const draft = orchestrator.recorder.preview(title, description);
+      const skill = save ? await orchestrator.agBot.skills.save(draft) : undefined;
+      orchestrator.recorder.cancel();
+      return { ok: true, draft, ...(skill ? { skill } : {}) };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+  ipcMain.handle('nimbus:recorder:draftFromThread', async (_e: IpcMainInvokeEvent, { threadId, title, save = true }: { threadId: string; title?: string; save?: boolean }) => {
+    try {
+      const thread = store.getState().threads.find((t: { id: string }) => t.id === threadId);
+      if (!thread) return { ok: false, error: 'Thread not found.' };
+      const steps = (thread.messages || []).flatMap((m: any) => (Array.isArray(m.orchestration?.steps) ? m.orchestration.steps : []));
+      const draft = draftSkillFromTraceSteps(steps, { title: title || thread.title || 'Recorded workflow' });
+      const skill = save ? await orchestrator.agBot.skills.save(draft) : undefined;
+      return { ok: true, draft, ...(skill ? { skill } : {}) };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
   });
 
   // Approval gate: installs Nimbus's PreToolUse hook into Antigravity's hooks.json (only on the user's toggle)

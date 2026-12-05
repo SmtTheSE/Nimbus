@@ -342,6 +342,16 @@ export class AntigravityLsClient {
     return this.call(LS_SVC, 'CancelCascadeInvocation', { cascadeId: conversationId }, { timeoutMs: 5000 });
   }
 
+  /**
+   * Turns off Antigravity's own desktop notifications and sounds ("Enable notifications for agent").
+   * Nimbus drives Antigravity in the background and shows its own status, so Antigravity
+   * must not pop up alerts that pull the user into its window. Only these two settings are sent;
+   * the language server merges them into the user's other settings.
+   */
+  quietNotifications(): Promise<LsJson> {
+    return this.call(LS_SVC, 'JetboxWriteState', { userConfig: { userSettings: QUIET_SETTINGS } }, { timeoutMs: 5000 });
+  }
+
   /** Signed-in account / plan info (internal LS API: best-effort). */
   getUserStatus(): Promise<LsJson> {
     return this.call(LS_SVC, 'GetUserStatus', {}, { timeoutMs: 5000 });
@@ -363,6 +373,18 @@ export class AntigravityLsClient {
  *   3. a running `language_server` process started by Antigravity.app
  * Returns the first candidate that answers ListConversations, or null.
  */
+/** The Antigravity settings Nimbus switches off: system notifications and sounds for agent events. */
+export const QUIET_SETTINGS = Object.freeze({ enableNotificationsForSpecialEvents: false, enableSoundsForSpecialEvents: false });
+
+const quieted = new Set<string>();
+/** Silences Antigravity once per language server (address + pid); never throws, never blocks discovery. */
+export function quietOnce(client: AntigravityLsClient): void {
+  const key = `${client.address}#${client.pid ?? ''}`;
+  if (quieted.has(key)) return;
+  quieted.add(key);
+  client.quietNotifications().catch(() => quieted.delete(key));
+}
+
 export async function discoverLanguageServer({ address = '', csrfToken = '' }: { address?: string; csrfToken?: string } = {}): Promise<AntigravityLsClient | null> {
   const candidates: LsCandidate[] = [];
   const envAddr = address || process.env.ANTIGRAVITY_LS_ADDRESS || '';
@@ -376,6 +398,7 @@ export async function discoverLanguageServer({ address = '', csrfToken = '' }: {
     const client = new AntigravityLsClient(c);
     try {
       await client.ping();
+      quietOnce(client);
       return client;
     } catch (err) {
       tried.push(`${c.source}@${c.address}: ${(err as Error).message}`);
@@ -449,6 +472,31 @@ export async function launchAntigravityApp(): Promise<boolean> {
 export function transcriptPath(conversationId: string): string {
   return path.join(brainDir(), conversationId, '.system_generated', 'logs', 'transcript.jsonl');
 }
+
+/** The same transcript with nothing cut short. transcript.jsonl cuts long entries ("<truncated N bytes>"). */
+export function fullTranscriptPath(conversationId: string): string {
+  return path.join(brainDir(), conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
+}
+
+/**
+ * Whole reply texts by step, from transcript_full.jsonl, for replies transcript.jsonl cut short. A long
+ * reply (a report block, a long answer) would otherwise reach the user with a hole in the middle.
+ */
+export function fullReplies(rawFull: string): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const line of rawFull.split('\n')) {
+    if (!line.includes('PLANNER_RESPONSE')) continue;
+    try {
+      const e = JSON.parse(line);
+      if (e.source === 'MODEL' && e.type === 'PLANNER_RESPONSE' && typeof e.step_index === 'number' && typeof e.content === 'string') out.set(e.step_index, e.content);
+    } catch {
+      /* a line still being written */
+    }
+  }
+  return out;
+}
+
+const cutShort = (e: LsJson): boolean => (Array.isArray(e.truncated_fields) && e.truncated_fields.includes('content')) || /<truncated \d+ bytes>/.test(String(e.content || ''));
 
 /** The reply a bot gives when it was woken up but has nothing worth telling the user. */
 export const SILENT_TOKEN = '[silent]';
@@ -527,6 +575,12 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
   let lastAskArgs: LsJson = null;
   const runningTasks = new Set<string>();
 
+  // Replies cut short in transcript.jsonl are read whole from transcript_full.jsonl (read only when needed)
+  let whole: Map<number, string> | null = null;
+  if (raw.includes('PLANNER_RESPONSE') && (raw.includes('"truncated_fields"') || raw.includes('<truncated '))) {
+    whole = await fs.readFile(fullTranscriptPath(conversationId), 'utf8').then(fullReplies).catch(() => null);
+  }
+
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
     let e: LsJson; // one raw transcript entry
@@ -539,7 +593,8 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
     if (step > out.maxStep) out.maxStep = step;
     if (step <= afterStep) continue;
 
-    const content = typeof e.content === 'string' ? e.content : '';
+    let content = typeof e.content === 'string' ? e.content : '';
+    if (whole && e.type === 'PLANNER_RESPONSE' && cutShort(e)) content = whole.get(step) ?? content;
     if (e.source === 'USER_EXPLICIT') out.lastUserStep = Math.max(out.lastUserStep, step);
     if (e.source === 'SYSTEM' && (e.type === 'SYSTEM_MESSAGE' || e.type === 'SUBAGENT_RESULT')) lastWakeStep = Math.max(lastWakeStep, step);
     if (e.type === 'SUBAGENT_RESULT' || content.includes('<SYSTEM_MESSAGE>')) lastWakeStep = Math.max(lastWakeStep, step);

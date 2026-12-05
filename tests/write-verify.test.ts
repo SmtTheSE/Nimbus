@@ -43,3 +43,18 @@ test('replies that claim a missing file are flagged, true claims are left alone'
   assert.equal(flagUnverifiedWrites(`Your file lives at ${path.join(DIR, 'zzz')}`, []), `Your file lives at ${path.join(DIR, 'zzz')}`); // no write claim
   assert.equal(flagUnverifiedWrites('', []), '');
 });
+
+test('slash commands, HTTP routes, glob patterns, and fenced report blocks are not false-flagged', () => {
+  const prose = [
+    'Added `/skill-name` autocomplete and `/fanout` parallel mode.',
+    'Added `POST /api/webhooks/:routineId`, `POST /api/webhooks/<id>`, and redacted `GET /api/routines`.',
+    'Saved skills match `~/.gemini/config/skills/nimbus-*` patterns.',
+    '```nimbus-report\n{"title":"Demo","sections":[{"type":"text","text":"Added ~/.gemini/config/skills/nimbus-* support"}]}\n```',
+  ].join('\n');
+  assert.deepEqual(findUnverifiedWrites(prose, []), []);
+  assert.equal(flagUnverifiedWrites(prose, []), prose);
+
+  // Real missing files in prose are still flagged
+  const missing = path.join(DIR, 'definitely-missing.md');
+  assert.equal(findUnverifiedWrites(`Added \`/fanout\` and saved notes to ${missing}.`, []).length, 1);
+});

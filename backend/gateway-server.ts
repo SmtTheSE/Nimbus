@@ -221,7 +221,7 @@ export class NimbusGatewayServer {
     return Boolean(req.headers['transfer-encoding']) || Number(req.headers['content-length'] || 0) > 0;
   }
 
-  async _readJson(req: http.IncomingMessage): Promise<GatewayRequestBody> {
+  async _readJsonWithRaw(req: http.IncomingMessage): Promise<{ raw: string; body: GatewayRequestBody }> {
     if (!this._isJson(req)) throw new GatewayHttpError(415, 'Content-Type must be application/json');
     const chunks: Buffer[] = [];
     let size = 0;
@@ -230,16 +230,21 @@ export class NimbusGatewayServer {
       if (size > MAX_BODY_BYTES) throw new GatewayHttpError(413, 'Request body is too large');
       chunks.push(chunk);
     }
-    const raw = Buffer.concat(chunks).toString('utf8').trim();
-    if (!raw) return {};
+    const raw = Buffer.concat(chunks).toString('utf8');
+    const trimmed = raw.trim();
+    if (!trimmed) return { raw, body: {} };
     let body: unknown;
     try {
-      body = JSON.parse(raw);
+      body = JSON.parse(trimmed);
     } catch {
       throw new GatewayHttpError(400, 'Body is not valid JSON');
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new GatewayHttpError(400, 'Body must be a JSON object');
-    return body as GatewayRequestBody;
+    return { raw, body: body as GatewayRequestBody };
+  }
+
+  async _readJson(req: http.IncomingMessage): Promise<GatewayRequestBody> {
+    return (await this._readJsonWithRaw(req)).body;
   }
 
   _sendJson(res: http.ServerResponse, status: number, data: unknown, headers: http.OutgoingHttpHeaders = {}): void {
@@ -365,7 +370,12 @@ export class NimbusGatewayServer {
       }
 
       if (req.method === 'GET' && p === '/api/routines') {
-        return this._sendJson(res, 200, { routines: this.routines.list() });
+        const redacted = this.routines.list().map((r) => {
+          if (r.schedule.kind !== 'webhook' || !r.schedule.secret) return r;
+          const { secret: _secret, ...rest } = r.schedule;
+          return { ...r, schedule: { ...rest, hasSecret: true } };
+        });
+        return this._sendJson(res, 200, { routines: redacted });
       }
 
       if (req.method === 'POST' && p === '/api/run') {
@@ -395,6 +405,29 @@ export class NimbusGatewayServer {
           ok: result.ok,
           reply: result.assistantMsg?.content || '',
           qc: result.trace?.qc,
+        });
+      }
+
+      const webhookMatch = p.match(/^\/api\/webhooks\/([^/]+)$/);
+      if (req.method === 'POST' && webhookMatch) {
+        let routineId: string;
+        try {
+          routineId = decodeURIComponent(webhookMatch[1]);
+        } catch {
+          return this._sendJson(res, 400, { ok: false, error: 'Invalid routine id' });
+        }
+        const { raw, body } = await this._readJsonWithRaw(req);
+        const out = await this.routines.triggerWebhook(routineId, {
+          rawBody: raw,
+          payload: body,
+          headers: req.headers,
+        });
+        if (!out.ok) return this._sendJson(res, out.status, { ok: false, error: out.error });
+        if (out.skipped) return this._sendJson(res, 202, { ok: true, skipped: true, reason: out.reason });
+        return this._sendJson(res, 200, {
+          ok: out.result.ok,
+          reply: out.result.assistantMsg?.content || '',
+          qc: out.result.trace?.qc,
         });
       }
 

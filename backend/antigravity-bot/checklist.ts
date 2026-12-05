@@ -143,7 +143,9 @@ export function stripChecklist(text: string): string {
   BLOCK_RE.lastIndex = 0;
   const closed = text.replace(BLOCK_RE, '');
   const open = closed.search(/<checklist\b/i);
-  const cut = open >= 0 ? closed.slice(0, open) : closed;
+  const cut = (open >= 0 ? closed.slice(0, open) : closed)
+    // A checklist written as a code block instead of a <checklist> block is progress too, not the answer
+    .replace(/```[a-z]*\n((?:[ \t]*[-*][ \t]+\[[^\]\n]*\][^\n]*\n?)+)```\n?/gi, '');
   return cut.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 

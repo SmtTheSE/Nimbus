@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Trash2, Repeat, Sparkles } from 'lucide-react';
+import { Trash2, Repeat, Sparkles, Circle, Square } from 'lucide-react';
 import type { BotSkill } from '../types';
 import type { Schedule } from '../../shared/schedule.ts';
 import { SchedulePicker } from './SchedulePicker';
@@ -22,11 +22,17 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [promoting, setPromoting] = useState<string | null>(null);
   const [schedule, setSchedule] = useState<Schedule | null>(null);
+  const [rec, setRec] = useState<{ active: boolean; stepCount: number }>({ active: false, stepCount: 0 });
   const hintInputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
     try {
-      setSkills((await window.nimbus?.listSkills()) || []);
+      const [list, status] = await Promise.all([
+        window.nimbus?.listSkills(),
+        window.nimbus?.getRecorderStatus?.().catch(() => null),
+      ]);
+      setSkills(list || []);
+      if (status) setRec({ active: status.active, stepCount: status.stepCount });
     } finally {
       setLoading(false);
     }
@@ -34,6 +40,69 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  useEffect(() => {
+    if (!rec.active) return;
+    const id = setInterval(() => {
+      window.nimbus?.getRecorderStatus?.().then((s) => s && setRec({ active: s.active, stepCount: s.stepCount })).catch(() => {});
+    }, 2000);
+    return () => clearInterval(id);
+  }, [rec.active]);
+
+  const toggleRecording = async () => {
+    if (!window.nimbus) return;
+    setMessage(null);
+    if (!rec.active) {
+      const s = await window.nimbus.startRecording?.(hint.trim() || undefined);
+      if (s) setRec({ active: s.active, stepCount: s.stepCount });
+      setMessage({ ok: true, text: 'Recording steps—run your workflow, then click Stop & save.' });
+      return;
+    }
+    if (rec.stepCount === 0) {
+      await window.nimbus.cancelRecording?.();
+      setRec({ active: false, stepCount: 0 });
+      setMessage({ ok: true, text: 'Recording cancelled (no steps recorded).' });
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await window.nimbus.stopRecording?.({ title: hint.trim() || undefined, save: true });
+      if (res?.ok && res.skill) {
+        setRec({ active: false, stepCount: 0 });
+        setHint('');
+        setMessage({ ok: true, text: `Saved /${res.skill.name.replace(/^nimbus-/, '')}` });
+        await refresh();
+      } else {
+        setMessage({ ok: false, text: res?.error || 'Could not save recorded workflow.' });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelRec = async () => {
+    await window.nimbus?.cancelRecording?.();
+    setRec({ active: false, stepCount: 0 });
+    setMessage({ ok: true, text: 'Recording cancelled.' });
+  };
+
+  const draftFromSteps = async () => {
+    if (!activeThreadId || !window.nimbus?.draftSkillFromThread) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await window.nimbus.draftSkillFromThread(activeThreadId, { title: hint.trim() || undefined, save: true });
+      if (res?.ok && res.skill) {
+        setHint('');
+        setMessage({ ok: true, text: `Drafted /${res.skill.name.replace(/^nimbus-/, '')} from thread steps` });
+        await refresh();
+      } else {
+        setMessage({ ok: false, text: res?.error || 'No tool steps found in this thread yet.' });
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const capture = async () => {
     if (!activeThreadId || !window.nimbus) return;
@@ -64,7 +133,7 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
         {skills.map((s) => (
           <div key={s.name} className="space-y-1 rounded-xl border border-hairline bg-raised p-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate text-xs font-semibold text-fg">{s.name.replace(/^nimbus-/, '')}</span>
+              <span className="truncate font-mono text-xs font-semibold text-fg">/{s.name.replace(/^nimbus-/, '')}</span>
               <div className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
@@ -145,10 +214,45 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
           type="button"
           disabled={!activeThreadId || busy}
           onClick={capture}
-          className="w-full rounded-full bg-accent py-1 text-xs font-semibold text-on-accent hover:opacity-90 disabled:opacity-40"
+          className="w-full rounded-full bg-accent py-1 text-xs font-semibold text-on-accent hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
         >
           {busy ? 'Writing skill…' : 'Save this thread as a skill'}
         </button>
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={toggleRecording}
+            className={`flex flex-1 items-center justify-center gap-1 rounded-full border py-1 text-[11px] font-medium transition cursor-pointer disabled:opacity-40 ${
+              rec.active
+                ? 'border-danger-text/40 bg-danger-tint text-danger-text'
+                : 'border-hairline bg-raised text-fg hover:bg-hover'
+            }`}
+          >
+            {rec.active ? <Square className="h-2.5 w-2.5 fill-current" /> : <Circle className="h-2.5 w-2.5 fill-current text-danger-text" />}
+            {rec.active ? (rec.stepCount > 0 ? `Stop & save (${rec.stepCount})` : 'Cancel recording') : 'Record steps'}
+          </button>
+          {rec.active && rec.stepCount > 0 ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={cancelRec}
+              className="rounded-full border border-hairline bg-raised px-2.5 py-1 text-[11px] font-medium text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-40 cursor-pointer"
+            >
+              Cancel
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!activeThreadId || busy}
+              onClick={draftFromSteps}
+              title="Turn this thread's tool steps directly into a SKILL.md"
+              className="flex-1 rounded-full border border-hairline bg-raised py-1 text-[11px] font-medium text-fg hover:bg-hover disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            >
+              Draft from steps
+            </button>
+          )}
+        </div>
         {message && <p className={`text-[11px] ${message.ok ? 'text-success-text' : 'text-danger-text'}`}>{message.text}</p>}
       </div>
     </div>

@@ -36,7 +36,7 @@ function page(status, html, extra = {}) {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
       // An opaque origin: the page can run its own tab script and nothing else
-      'Content-Security-Policy': "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:",
+      'Content-Security-Policy': "sandbox allow-scripts; default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:",
       'X-Frame-Options': 'DENY',
       ...SECURITY_HEADERS,
       ...extra,

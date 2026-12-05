@@ -10,7 +10,7 @@ workers_dev = true
 binding = "DB"
 database_name = "nimbus-share"
 # Filled in by `npx wrangler d1 create nimbus-share` (see README.md, step 3)
-database_id = "REPLACE_WITH_DATABASE_ID"
+database_id = "96a74b5d-d114-4267-ad6a-5acf9d23d9ff"
 
 [vars]
 # Shares allowed per Nimbus install and per network per day, and the largest page in bytes

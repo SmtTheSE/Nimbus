@@ -1,3 +1,5 @@
+import { REPORT_FONT_LATIN, REPORT_FONT_LATIN_EXT } from './report-font.ts';
+
 /**
  * Reports: a bot writes a report as data, Nimbus draws it as a page.
  *
@@ -144,6 +146,17 @@ export function parseReportSpec(raw: unknown): ReportSpec {
   return { title, subtitle, sources, sections };
 }
 
+/** JSON, forgiving the slips models make most: a comma before a closing bracket. */
+function parseLoose(body: string): unknown {
+  try {
+    return JSON.parse(body);
+  } catch (err) {
+    const fixed = body.replace(/,(\s*[}\]])/g, '$1');
+    if (fixed === body) throw err;
+    return JSON.parse(fixed);
+  }
+}
+
 /** Reply text with each report block taken out, the reports found, and why any broken block was skipped. */
 export function extractReports(reply: string): { text: string; reports: ReportSpec[]; errors: string[] } {
   const reports: ReportSpec[] = [];
@@ -151,7 +164,7 @@ export function extractReports(reply: string): { text: string; reports: ReportSp
   const block = new RegExp('```' + REPORT_FENCE + '[^\\n]*\\n([\\s\\S]*?)\\n?```', 'g');
   const text = reply.replace(block, (_m, body: string) => {
     try {
-      reports.push(parseReportSpec(JSON.parse(body)));
+      reports.push(parseReportSpec(parseLoose(body)));
     } catch (err) {
       errors.push(err instanceof SyntaxError ? 'The report data was not valid JSON.' : (err as Error).message);
     }
@@ -257,6 +270,18 @@ function barsSvg(s: Extract<ReportSection, { type: 'bars' }>, seed: string): str
   return `<figure class="chart">${s.title ? `<figcaption>${esc(s.title)}</figcaption>` : ''}<div class="chart-scroll"><svg viewBox="0 0 ${r1(width)} ${height}" width="${r1(width)}" height="${height}" role="img" aria-label="${esc(s.title || 'Bar chart')}">${bars}${base}</svg></div></figure>`;
 }
 
+function longestWord(text: string): number {
+  return text.split(/\s+/).reduce((m, w) => Math.max(m, w.length), 0);
+}
+
+function statsTier(items: { value: string }[]): '' | ' stats-med' | ' stats-wide' {
+  const maxLen = items.reduce((m, i) => Math.max(m, i.value.length), 0);
+  const maxWord = items.reduce((m, i) => Math.max(m, longestWord(i.value)), 0);
+  if (maxLen > 16 || maxWord > 10) return ' stats-wide';
+  if (maxLen > 9 || maxWord > 8) return ' stats-med';
+  return '';
+}
+
 function sectionHtml(s: ReportSection, seed: string): string {
   const rand = rng(seed);
   switch (s.type) {
@@ -269,7 +294,7 @@ function sectionHtml(s: ReportSection, seed: string): string {
     case 'bullets':
       return `<ul>${s.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>`;
     case 'stats':
-      return `<div class="stats">${s.items
+      return `<div class="stats${statsTier(s.items)}">${s.items
         .map((i, k) => `<div class="stat" style="--tilt:${r1((rand() - 0.5) * 1.6)}deg"><div class="stat-value">${esc(i.value)}</div><div class="stat-label">${esc(i.label)}</div>${i.hint ? `<div class="stat-hint">${esc(i.hint)}</div>` : ''}<svg class="box" preserveAspectRatio="none" viewBox="0 0 200 100" aria-hidden="true"><path d="${roughRect(3, 3, 194, 94, rng(seed + k), 2)}"/></svg></div>`)
         .join('')}</div>`;
     case 'table':
@@ -289,9 +314,19 @@ function sectionHtml(s: ReportSection, seed: string): string {
   }
 }
 
-const HAND = `"Shantell Sans", "Kalam", "Patrick Hand", "Chalkboard SE", "Bradley Hand", "Segoe Print", "Ink Free", "Comic Sans MS", cursive`;
+// The page carries its own handwriting font, so it looks the same on every device (no device has
+// Shantell Sans, and each fell back to a different hand: Chalkboard, Segoe Print, a phone's script font)
+const FONT_FACES = [
+  [REPORT_FONT_LATIN, 'U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD'],
+  [REPORT_FONT_LATIN_EXT, 'U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF'],
+]
+  .map(([data, range]) => `@font-face { font-family: "Nimbus Hand"; font-style: normal; font-weight: 300 800; font-display: block; src: url(data:font/woff2;base64,${data}) format("woff2"); unicode-range: ${range}; }`)
+  .join('\n');
+
+const HAND = `"Nimbus Hand", "Shantell Sans", "Kalam", "Patrick Hand", "Chalkboard SE", "Bradley Hand", "Segoe Print", "Ink Free", "Comic Sans MS", cursive`;
 
 const CSS = `
+${FONT_FACES}
 :root { --ink: #1f2937; --muted: #6b7280; --paper: #fbfaf7; --dot: #d9d6cf; --blue: #2563eb; --marker: #fde68a; --hand: ${HAND}; }
 * { box-sizing: border-box; }
 html { background: var(--paper); }
@@ -299,10 +334,10 @@ body { margin: 0; color: var(--ink); font-family: var(--hand); font-size: 19px; 
   background-color: var(--paper); background-image: radial-gradient(var(--dot) 1.1px, transparent 1.2px); background-size: 22px 22px; }
 main { max-width: 920px; margin: 0 auto; padding: 56px 40px 72px; }
 .doodle { width: 26px; height: 26px; background: var(--blue); border-radius: 5px 7px 4px 8px; transform: rotate(-4deg); margin-bottom: 26px; box-shadow: 1px 1px 0 var(--ink); }
-h1 { font-size: 40px; line-height: 1.2; margin: 0 0 6px; font-weight: 700; letter-spacing: 0.2px; }
+h1 { font-size: 40px; line-height: 1.2; margin: 0 0 6px; font-weight: 700; letter-spacing: 0.2px; overflow-wrap: break-word; }
 h1 span { background: linear-gradient(104deg, transparent 0.6%, var(--marker) 2.4%, var(--marker) 96%, transparent 98%); background-size: 100% 46%; background-position: 0 88%; background-repeat: no-repeat; padding: 0 4px; }
 .subtitle { color: var(--muted); font-size: 21px; margin: 4px 0 30px; }
-h2 { position: relative; display: inline-block; font-size: 28px; margin: 38px 0 10px; font-weight: 700; }
+h2 { position: relative; display: inline-block; max-width: 100%; font-size: 28px; margin: 38px 0 10px; font-weight: 700; overflow-wrap: break-word; }
 h2 .squiggle { position: absolute; left: -2px; right: -6px; bottom: -8px; width: calc(100% + 8px); height: 12px; }
 h2 .squiggle path { fill: none; stroke: var(--blue); stroke-width: 2.4; stroke-linecap: round; }
 p { margin: 10px 0; max-width: 46em; }
@@ -310,18 +345,22 @@ p { margin: 10px 0; max-width: 46em; }
 ul { list-style: none; padding: 0; margin: 12px 0; }
 li { position: relative; padding-left: 1.3em; margin: 7px 0; max-width: 44em; }
 li::before { content: ""; position: absolute; left: 0.25em; top: 0.68em; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 18px; margin: 18px 0 8px; }
-.stat { position: relative; padding: 16px 18px 14px; transform: rotate(var(--tilt)); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr)); gap: 18px; margin: 18px 0 8px; }
+.stats.stats-med { grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); }
+.stats.stats-wide { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+.stat { position: relative; min-width: 0; padding: 16px 18px 14px; transform: rotate(var(--tilt)); }
 .stat .box { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .stat .box path { fill: #fff; fill-opacity: 0.75; stroke: var(--ink); stroke-width: 1.7; vector-effect: non-scaling-stroke; }
-.stat > div { position: relative; z-index: 1; }
-.stat-value { font-size: 34px; font-weight: 700; line-height: 1.1; }
-.stat-label { font-size: 17px; }
-.stat-hint { font-size: 15px; color: var(--muted); }
+.stat > div { position: relative; z-index: 1; min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
+.stat-value { font-size: 34px; font-weight: 700; line-height: 1.12; margin-bottom: 4px; hyphens: auto; }
+.stats.stats-med .stat-value { font-size: 25px; line-height: 1.18; }
+.stats.stats-wide .stat-value { font-size: 22px; line-height: 1.22; }
+.stat-label { font-size: 17px; font-weight: 600; line-height: 1.25; }
+.stat-hint { font-size: 15px; line-height: 1.35; color: var(--muted); margin-top: 4px; }
 .table-wrap { overflow-x: auto; margin: 16px 0; border: 1.8px solid var(--ink); border-radius: 14px 6px 12px 5px / 6px 12px 5px 14px; background: rgba(255,255,255,0.7); }
 table { border-collapse: collapse; width: 100%; font-size: 17.5px; }
 th { text-align: left; font-weight: 700; padding: 10px 14px; border-bottom: 1.8px solid var(--ink); white-space: nowrap; }
-td { padding: 9px 14px; border-bottom: 1.4px dashed #cbc7bd; vertical-align: top; }
+td { padding: 9px 14px; border-bottom: 1.4px dashed #cbc7bd; vertical-align: top; overflow-wrap: break-word; }
 tr:last-child td { border-bottom: 0; }
 td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chart { margin: 20px 0 10px; }
@@ -370,7 +409,7 @@ export function renderReportHtml(spec: ReportSpec, { createdAt }: { createdAt?: 
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; font-src data:">
 <title>${esc(spec.title)}</title>
 <style>${CSS}</style>
 </head>

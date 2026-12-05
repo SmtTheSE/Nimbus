@@ -64,7 +64,10 @@ test('the page is the sketch style, self-contained, and safe with any text', () 
   assert.match(html, /Q4 &lt;script&gt;/);
   assert.match(html, /Content-Security-Policy" content="default-src 'none'/);
   assert.doesNotMatch(html, /(src|href)="https?:/, 'no outside files: it opens offline');
-  assert.match(html, /--hand: "Shantell Sans"/);
+  assert.match(html, /--hand: "Nimbus Hand"/);
+  assert.equal((html.match(/@font-face \{ font-family: "Nimbus Hand";[^}]*src: url\(data:font\/woff2;base64,[A-Za-z0-9+/=]{1000,}\)/g) || []).length, 2, 'the handwriting font travels inside the page, so every device draws it the same');
+  assert.match(html, /font-src data:/, 'the page lets its own font load, and nothing else');
+  assert.ok(Buffer.byteLength(html) < 400_000, 'the font keeps a page well under the 1 MB share limit');
   assert.match(html, /radial-gradient\(var\(--dot\)/, 'dotted paper');
   assert.match(html, /Where this came from/);
   assert.match(html, /4 December 2026/);
@@ -100,4 +103,32 @@ test('every bot is told to always deliver research and reports as a drawn report
 
 test('report links open inside Nimbus', () => {
   assert.equal(reportLink('rep_abc', 'Q4 [draft]'), '[Open report: Q4 draft](nimbus://report/rep_abc)');
+});
+
+test('a trailing comma (a common model slip) does not lose the report', () => {
+  const { reports, errors } = extractReports('```nimbus-report\n{"title": "Ideas", "sections": [{"type": "bullets", "items": ["a", "b",]},]}\n```');
+  assert.deepEqual(errors, []);
+  assert.equal(reports.length, 1);
+});
+
+test('stat cards adapt grid width, font size and wrapping for long text values', () => {
+  const renderStats = (values: string[]) =>
+    renderReportHtml(
+      parseReportSpec({
+        title: 'Stats test',
+        sources: ['Measured'],
+        sections: [{ type: 'stats', items: values.map((v, i) => ({ label: `Metric ${i + 1}`, value: v })) }],
+      }),
+    );
+
+  const shortHtml = renderStats(['5', '1,154', '86%']);
+  assert.match(shortHtml, /<div class="stats">/);
+  assert.match(shortHtml, /\.stat \{[^}]*min-width: 0;/);
+  assert.match(shortHtml, /\.stat > div \{[^}]*overflow-wrap: anywhere;/);
+
+  const medHtml = renderStats(['5', '4 agents', '50 / 300hr']);
+  assert.match(medHtml, /<div class="stats stats-med">/);
+
+  const longHtml = renderStats(['Cloud vs. Local', 'Auto vs. Checkpointed', 'AI vs. Deterministic']);
+  assert.match(longHtml, /<div class="stats stats-wide">/);
 });

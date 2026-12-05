@@ -13,28 +13,43 @@ export interface WriteCall {
   args: Record<string, unknown>;
 }
 
-const WRITE_TOOLS = new Set(['write_to_file', 'os_fs_write', 'nimbus-os-control.os_fs_write']);
-const EDIT_TOOLS = new Set(['replace_file_content', 'multi_replace_file_content']);
-const PATH_KEYS = ['TargetFile', 'filePath', 'path', 'file_path'];
-const CONTENT_KEYS = ['CodeContent', 'content', 'file_text'];
+const WRITE_TOOLS = new Set(['write_to_file', 'write_file', 'os_fs_write', 'nimbus-os-control.os_fs_write']);
+const EDIT_TOOLS = new Set(['replace_file_content', 'multi_replace_file_content', 'edit_file']);
+const PATH_KEYS = ['TargetFile', 'Path', 'filePath', 'path', 'file_path'];
+const CONTENT_KEYS = ['CodeContent', 'Content', 'content', 'file_text'];
 const CLAIM = /\b(created|saved|wrote|written|updated|exported|generated|added|renamed|moved|edited)\b/i;
 const PATH_TOKEN = /(?:~[\\/]|\/|[A-Za-z]:\\)[^\s"'`<>|*?()\[\]{}]*[^\s"'`<>|*?()\[\]{}.,;:!]/g;
 // Words right before a path that mean it is gone or a source, not something written
 const NOT_WRITTEN = /\b(deleted|removed|trashed|from|emptied|cleared)\s+(?:\S+\s+){0,2}$/i;
+// HTTP method immediately preceding a route (e.g. "POST /api/webhooks/...")
+const HTTP_METHOD = /\b(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+$/i;
+// Fenced code or report blocks (```nimbus-report ... ```, ```ts ... ```) are not prose write claims
+const FENCED_BLOCK = /```[\s\S]*?```/g;
 
 /**
- * Paths a sentence names as written: a real path token (starts the word, ~/ or /letter, not a URL,
- * a fraction or a date), not one named as deleted or as a source.
+ * Paths a sentence names as written: a real path token (starts the word, ~/ or multi-segment /dir/file
+ * or Windows drive, not a URL, slash command, HTTP route, glob pattern, fraction or date), not one
+ * named as deleted or as a source.
  */
 export function claimedPaths(sentence: string): string[] {
   const out: string[] = [];
   for (const m of sentence.matchAll(PATH_TOKEN)) {
     const raw = m[0];
     const at = m.index ?? 0;
+    const end = at + raw.length;
     const before = sentence.slice(0, at);
+    const after = sentence.slice(end);
     if (at > 0 && !/[\s"'`(]$/.test(before)) continue; // inside a word, a URL (https://) or a number (3/4)
     if (!/^(~[\\/]|\/[A-Za-z._]|[A-Za-z]:\\)/.test(raw)) continue; // /4, /05/2026 are not paths
     if (NOT_WRITTEN.test(before)) continue;
+    if (HTTP_METHOD.test(before)) continue; // GET /api/routines, POST /api/webhooks/...
+    if (/^[*?<{]/.test(after)) continue; // glob or template prefix (~/.gemini/.../nimbus-* or /api/webhooks/<id>)
+    if (/\/:[A-Za-z_]/.test(raw) || /\/$/.test(raw)) continue; // route params (/api/webhooks/:id) or truncated dir prefix
+    // Single-segment Unix /word (like /fanout, /skill-name, /deep) and /api/... are commands/routes, not files
+    if (raw.startsWith('/')) {
+      if (!/^\/[^/\s]+\/[^/\s]+/.test(raw)) continue;
+      if (/^\/api\//i.test(raw)) continue;
+    }
     out.push(raw);
   }
   return out;
@@ -66,14 +81,15 @@ export function findUnverifiedWrites(reply: string, calls: WriteCall[], home = o
     if (!path.isAbsolute(p)) continue;
     checked.add(p);
     const content = pick(c.args, CONTENT_KEYS);
-    if (isWrite && content !== null && c.name !== 'write_to_file') {
+    if (isWrite && content !== null && c.name !== 'write_to_file' && c.name !== 'write_file') {
       const r = verifyFileContent(p, content);
       if (!r.ok) problems.push(r.reason ?? `${p} did not check out`);
     } else if (!fs.existsSync(p)) {
       problems.push(`${p} does not exist after the write`);
     }
   }
-  for (const sentence of reply.split(/(?<=[.!?\n])\s+/)) {
+  const prose = reply.replace(FENCED_BLOCK, ' ');
+  for (const sentence of prose.split(/(?<=[.!?\n])\s+/)) {
     if (!CLAIM.test(sentence)) continue;
     for (const raw of claimedPaths(sentence)) {
       const p = resolveHome(raw, home);

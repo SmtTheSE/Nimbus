@@ -72,6 +72,11 @@ function downloads() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-dl-'));
 }
 
+/** Files in these tests are dated by the test clock, not the real one, so they pass on any day. */
+function stamp(file: string, ms: number) {
+  fs.utimesSync(file, new Date(ms), new Date(ms));
+}
+
 test('"When a PDF lands in Downloads" runs once per new PDF, with its path in the prompt', async () => {
   const dir = downloads();
   fs.writeFileSync(path.join(dir, 'old.pdf'), 'already here');
@@ -83,6 +88,7 @@ test('"When a PDF lands in Downloads" runs once per new PDF, with its path in th
   fs.writeFileSync(path.join(dir, 'invoice.pdf'), '%PDF');
   fs.writeFileSync(path.join(dir, 'photo.png'), 'png');
   fs.writeFileSync(path.join(dir, 'report.pdf.crdownload'), 'partial');
+  for (const f of ['invoice.pdf', 'photo.png', 'report.pdf.crdownload']) stamp(path.join(dir, f), at(4, 9, 1));
   await tickAt(at(4, 9, 2));
   assert.equal(calls.length, 1);
   assert.match(calls[0].prompt, /^file this PDF\n\nNew files:\n- .*invoice\.pdf$/);

@@ -120,7 +120,7 @@ const MAX_ESCALATIONS = 2;
 const t = (re: RegExp) => (s: string) => re.test(s);
 
 /** Explicit asks win over everything (English + Vietnamese, since users write both). */
-const ASK_DEEP = t(/(^|\s)\/(deep|think|max)\b|think (hard|carefully|deeply|it through)|take your time|be thorough|step[- ]by[- ]step|suy nghĩ kỹ|phân tích kỹ/i);
+const ASK_DEEP = t(/(^|\s)\/(deep|think|max|fanout)\b|think (hard|carefully|deeply|it through)|take your time|be thorough|step[- ]by[- ]step|suy nghĩ kỹ|phân tích kỹ/i);
 const ASK_FAST = t(/(^|\s)\/(fast|quick)\b|quick(ly)? (question|answer)|just (tell|give) me|in one (word|line|sentence)|nhanh thôi|trả lời nhanh/i);
 
 const CORRECTION = t(
@@ -134,7 +134,7 @@ const LONG = t(
 );
 
 const DEEP = t(
-  /\b(why|how come|compare|comparison|versus|vs\.?|trade-?offs?|pros and cons|plan(ning)?|strategy|design|architect(ure)?|analy[sz]e|analysis|research|investigate|root cause|debug|diagnos(e|is)|figure out|decide|decision|recommend(ation)?|should i|evaluate|assess|estimate|forecast|calculate|prove|explain (how|why)|review (my|this|the) (code|pr|contract|plan|essay|proposal)|optimi[sz]e|what('s| is) the best)\b|tại sao|so sánh|phân tích|kế hoạch|nên chọn/i
+  /\b(why|how come|compare|comparison|versus|vs\.?|trade-?offs?|pros and cons|plan(ning)?|strategy|design|architect(ure)?|analy[sz]e|analysis|research|investigate|root cause|debug|diagnos(e|is)|figure out|decide|decision|recommend(ation)?|should i|evaluate|assess|estimate|forecast|calculate|prove|explain (how|why)|review (my|this|the) (code|pr|contract|plan|essay|proposal)|optimi[sz]e|what('s| is) the best|reports?|presentations?|visuali[sz](e|ation)|dashboards?|charts?|infographics?)\b|tại sao|so sánh|phân tích|kế hoạch|nên chọn|báo cáo|trình bày/i
 );
 
 const WRITE = t(
@@ -170,8 +170,8 @@ export function classify(prompt: string): { route: Route; signals: string[] } {
 
   const has = (s: string) => signals.includes(s);
   if (has('long-horizon') || steps >= 4 || (p.length > 1500 && (has('action') || has('code')))) return { route: 'long', signals };
-  // Writing wins over reasoning only when the deliverable is prose, not an analysis
-  if (has('writing') && !has('code') && !(has('reasoning') && /\b(plan|strategy|analy|compare|research)/i.test(p))) return { route: 'write', signals };
+  // Writing wins over reasoning only when the deliverable is prose, not an analysis or drawn report
+  if (has('writing') && !has('code') && !(has('reasoning') && /\b(plan|strategy|analy|compare|research|report|presentation|visuali[sz]|dashboard|chart)|báo cáo/i.test(p))) return { route: 'write', signals };
   if (has('reasoning') || has('code') || p.length > 600) return { route: 'deep', signals };
   if (has('action')) return { route: 'task', signals };
   if (words <= 12 && /\?\s*$/.test(p)) return { route: 'fast', signals: [...signals, 'short-question'] };

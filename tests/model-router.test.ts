@@ -50,6 +50,11 @@ const EVAL: Array<[string, Route]> = [
   ['write a python function that dedupes contacts by fuzzy name match', 'deep'],
   ['tại sao app của tôi bị chậm?', 'deep'],
   ['estimate how long it takes to pay off a 20k loan at 9%', 'deep'],
+  ['create a report on our Q4 outreach results', 'deep'],
+  ['generate report again for me', 'deep'],
+  ['write a report with charts comparing our traffic channels', 'deep'],
+  ['make a presentation summarizing our launch metrics', 'deep'],
+  ['visualize these sales numbers in a dashboard', 'deep'],
   // long: multi-step, recurring, end-to-end jobs
   ['every morning check my inbox and send me a digest of what matters', 'long'],
   ['build me a website for my coffee shop with a menu and contact form', 'long'],
@@ -113,6 +118,12 @@ test('a live thread upgrades when the turn needs a stronger model', () => {
   assert.equal(d.model, DEFAULT_ROUTE_MODELS.deep);
   assert.equal(d.newConversation, true);
   assert.match(d.reason, /upgraded/);
+
+  const rep = routeTurn({ prompt: 'generate report again for me', now: NOW, thread: live('gemini-4-hydrogen-medium') });
+  assert.equal(rep.route, 'deep');
+  assert.equal(rep.model, DEFAULT_ROUTE_MODELS.deep);
+  assert.equal(rep.newConversation, true);
+  assert.match(rep.reason, /upgraded/);
 });
 
 test('a stale thread is routed fresh, even downward', () => {

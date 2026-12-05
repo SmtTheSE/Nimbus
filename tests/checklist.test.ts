@@ -97,3 +97,8 @@ test('a later fold can continue a list it did not see written', () => {
   assert.equal(next[0].content, "Read today's unread mail");
   assert.equal(next[2].id, 'draft');
 });
+
+test('a checklist written as a code block is hidden too; real code blocks stay', () => {
+  const reply = stripChecklist('```\n- [x] research\n- [x] verify\n- [x] report\n```\n\nDoopie. Here it is.\n\n```js\nconst a = [1];\n```');
+  assert.equal(reply, 'Doopie. Here it is.\n\n```js\nconst a = [1];\n```');
+});

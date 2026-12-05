@@ -53,6 +53,12 @@ contextBridge.exposeInMainWorld('nimbus', {
   removeSkill: (name: string) => ipcRenderer.invoke('nimbus:skills:remove', name),
   captureSkill: (threadId: string, hint?: string) => ipcRenderer.invoke('nimbus:skills:capture', { threadId, hint }),
   promoteSkill: (payload: Payload) => ipcRenderer.invoke('nimbus:skills:promote', payload),
+  getRecorderStatus: () => ipcRenderer.invoke('nimbus:recorder:status'),
+  startRecording: (title?: string) => ipcRenderer.invoke('nimbus:recorder:start', title),
+  stopRecording: (opts?: { title?: string; description?: string; save?: boolean }) => ipcRenderer.invoke('nimbus:recorder:stop', opts ?? {}),
+  cancelRecording: () => ipcRenderer.invoke('nimbus:recorder:cancel'),
+  draftSkillFromThread: (threadId: string, opts?: { title?: string; save?: boolean }) =>
+    ipcRenderer.invoke('nimbus:recorder:draftFromThread', { threadId, ...(opts ?? {}) }),
 
   // Hand-offs between bots
   listHandoffs: () => ipcRenderer.invoke('nimbus:handoffs:list'),
