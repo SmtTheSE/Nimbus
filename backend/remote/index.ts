@@ -18,9 +18,10 @@ export class PhoneRemote {
   readonly voice: VoiceRemote;
   constructor(deps: RemoteDeps) {
     const config = new RemoteConfigFile(deps.store.dataDir);
+    const httpFetch = deps.fetchImpl || fetch;
     this.core = new RemoteCore(deps);
-    this.voice = new VoiceRemote(config, this.core);
-    this.telegram = new TelegramRemote(this.core, config, fetch, undefined, this.voice);
+    this.voice = new VoiceRemote(config, this.core, { fetchImpl: httpFetch });
+    this.telegram = new TelegramRemote(this.core, config, httpFetch, undefined, this.voice);
     this.wifi = new WifiRemote(this.core, config);
   }
 
