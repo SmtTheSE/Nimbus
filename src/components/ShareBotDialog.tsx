@@ -29,6 +29,7 @@ export function ShareBotDialog({
   const [link, setLink] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [peek, setPeek] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
@@ -41,6 +42,7 @@ export function ShareBotDialog({
     setLink('');
     setError('');
     setCopied(false);
+    setPeek(false);
     try {
       const c = cardFromBot(bot, mine);
       setCard(c);
@@ -71,8 +73,8 @@ export function ShareBotDialog({
     else window.open(url, '_blank', 'noopener');
   };
 
-  const action =
-    'flex flex-1 items-center justify-center gap-1.5 rounded-full border-[0.8px] border-hairline bg-surface px-3 py-2 text-[12.5px] font-medium text-fg transition hover:bg-subtle active:scale-[0.98] disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+  const quiet =
+    'inline-flex items-center gap-1 rounded-full px-1 transition hover:text-fg disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
   return (
     <dialog
@@ -129,37 +131,42 @@ export function ShareBotDialog({
             </label>
           )}
 
-          <button type="button" className={`${action} mt-2 w-full`} disabled={!link} onClick={copy} aria-live="polite">
-            {copied ? <Check size={14} className="text-[#16a34a]" aria-hidden /> : <Copy size={14} aria-hidden />} {copied ? 'Copied' : 'Copy link'}
+          <button
+            type="button"
+            disabled={!link}
+            onClick={copy}
+            aria-live="polite"
+            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-full bg-fg px-3 py-2 text-[13px] font-medium text-canvas transition hover:opacity-90 active:scale-[0.98] disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />} {copied ? 'Copied' : 'Copy link'}
           </button>
 
-          <div className="mt-4 flex gap-2">
-            <button type="button" className={action} disabled={!link} onClick={() => openUrl(link)}>
-              <ExternalLink size={14} aria-hidden /> Open page
+          <div className="mt-3 flex items-center justify-center gap-4 text-[12px] text-fg-muted">
+            <button type="button" className={quiet} disabled={!link} onClick={() => openUrl(link)}>
+              <ExternalLink size={12} aria-hidden /> Open page
             </button>
             <button
               type="button"
-              className={action}
+              className={quiet}
               disabled={!link || !card}
               onClick={() => card && openUrl(`${REDDIT_SUBMIT}?${new URLSearchParams({ url: link, title: `My ${card.name} bot for Nimbus: ${card.tagline || 'grab it'}` })}`)}
             >
               Post on Reddit
             </button>
+            {card && (
+              <button type="button" className={quiet} aria-expanded={peek} onClick={() => setPeek((v) => !v)}>
+                What it shares <ChevronDown size={12} className={peek ? 'rotate-180 transition' : 'transition'} aria-hidden />
+              </button>
+            )}
           </div>
 
-          {card && (
-            <details className="group mt-4 border-t-[0.8px] border-hairline pt-3">
-              <summary className="flex cursor-pointer list-none items-center justify-between text-[12px] font-medium text-fg-muted hover:text-fg">
-                What the link shares
-                <ChevronDown size={14} className="transition group-open:rotate-180" aria-hidden />
-              </summary>
-              <div className="mt-2.5 space-y-2">
-                <BotCardView card={card} />
-                <p className="text-[11.5px] leading-snug text-fg-muted">
-                  Not shared: its {leftOut(mine).join(', ')}. Nothing is uploaded; the bot travels inside the link.
-                </p>
-              </div>
-            </details>
+          {card && peek && (
+            <div className="mt-4 space-y-3 border-t-[0.8px] border-hairline pt-4">
+              <BotCardView card={card} />
+              <p className="text-[11.5px] leading-snug text-fg-muted">
+                Not shared: its {leftOut(mine).join(', ')}. Nothing is uploaded; the bot travels inside the link.
+              </p>
+            </div>
           )}
         </div>
       )}
