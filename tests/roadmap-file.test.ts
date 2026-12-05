@@ -50,3 +50,29 @@ test('plain writes to a roadmap file are locked; the roadmap tools are the way t
   );
   assert.equal(denied.code, 'never');
 });
+
+test('packaged app layout loads compiled tasks from dist-node/shared, not a missing app-root shared/', async () => {
+  const { resolveTasksModule } = await import('../mcp-server/roadmap-file.mjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'roadmap-packaged-'));
+  const mcpDir = path.join(dir, 'mcp-server');
+  const compiled = path.join(dir, 'dist-node', 'shared', 'tasks.js');
+  await fs.mkdir(mcpDir);
+  await fs.mkdir(path.dirname(compiled), { recursive: true });
+  await fs.writeFile(compiled, 'export {}\n');
+  assert.equal(resolveTasksModule(mcpDir), compiled);
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+test('emptyRoadmap can be imported without a temporal-dead-zone error (Electron main-process load)', async () => {
+  const mod = await import('../mcp-server/roadmap-file.mjs');
+  assert.equal(typeof mod.emptyRoadmap, 'function');
+  const empty = mod.emptyRoadmap('2026-12-05T00:00:00.000Z');
+  assert.equal(empty.goal, '');
+  assert.equal(empty.tasks.length, 0);
+  const fromDist = await import('../dist-node/mcp-server/roadmap-file.mjs');
+  assert.equal(typeof fromDist.emptyRoadmap, 'function');
+  assert.equal(fromDist.emptyRoadmap('2026-12-05T00:00:00.000Z').goal, '');
+  const shared = await import('../shared/tasks.ts');
+  assert.equal(mod.ROADMAP_LIMIT, shared.ROADMAP_LIMIT);
+  assert.equal(fromDist.ROADMAP_LIMIT, shared.ROADMAP_LIMIT);
+});

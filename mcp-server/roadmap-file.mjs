@@ -9,12 +9,44 @@ import { fileURLToPath } from 'node:url';
 import { readMemoryFile, writeMemoryFile, hashText } from './memory-file.mjs';
 
 const require = createRequire(import.meta.url);
-const tasksDir = path.dirname(fileURLToPath(import.meta.url));
-const tasksTs = path.join(tasksDir, '../shared/tasks.ts');
-const tasksJs = path.join(tasksDir, '../shared/tasks.js');
-const { parseRoadmap, stringifyRoadmap, emptyRoadmap, ROADMAP_LIMIT } = require(fs.existsSync(tasksTs) ? tasksTs : tasksJs);
 
-export { parseRoadmap, stringifyRoadmap, emptyRoadmap, ROADMAP_LIMIT, hashText };
+/**
+ * Load shared/tasks from the repo (TypeScript next to mcp-server/), from dist-node
+ * (compiled JS next to a copied mcp-server/), or from a packaged app where
+ * electron-builder puts mcp-server/ at the app root and compiled JS under dist-node/.
+ */
+export function resolveTasksModule(fromDir = path.dirname(fileURLToPath(import.meta.url))) {
+  // Prefer compiled JS over TypeScript so a dist-node/ (or packaged) copy never
+  // require()s a .ts file, and include dist-node/shared for app-root mcp-server/.
+  const candidates = [
+    path.join(fromDir, '../shared/tasks.js'),
+    path.join(fromDir, '../shared/tasks.ts'),
+    path.join(fromDir, '../dist-node/shared/tasks.js'),
+  ];
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!found) {
+    throw new Error(`Cannot find shared/tasks (tried ${candidates.join(', ')})`);
+  }
+  return found;
+}
+
+// Load tasks lazily. A top-level require() plus `export const` / `export { emptyRoadmap }`
+// hits "Cannot access ... before initialization" in Electron's ESM loader (TDZ / CJS interop).
+function tasks() {
+  return require(resolveTasksModule());
+}
+/** Must match shared/tasks.ts. A literal so this module can finish evaluating without require(). */
+export const ROADMAP_LIMIT = 100_000;
+export function parseRoadmap(raw, now) {
+  return tasks().parseRoadmap(raw, now);
+}
+export function stringifyRoadmap(roadmap) {
+  return tasks().stringifyRoadmap(roadmap);
+}
+export function emptyRoadmap(now) {
+  return tasks().emptyRoadmap(now);
+}
+export { hashText };
 export const ROADMAP_DIR = 'roadmap';
 
 const PROJECT_ID = /^[a-z0-9_-]{1,80}$/i;
