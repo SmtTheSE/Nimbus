@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Loader2, Mic, X } from 'lucide-react';
-import { formatVoiceDuration, normalizeMicLevels } from '../../shared/prompt-voice.ts';
+import { encodePcm16Wav, formatVoiceDuration, normalizeMicLevels } from '../../shared/prompt-voice.ts';
 
 interface Props {
   inputRef: React.RefObject<HTMLTextAreaElement | HTMLInputElement | null>;
@@ -12,58 +12,48 @@ interface Props {
   disabled?: boolean;
 }
 
-interface SpeechRecognitionResultLike {
-  isFinal: boolean;
-  0: { transcript: string };
-}
-
-interface SpeechRecognitionLike {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((ev: { results: ArrayLike<SpeechRecognitionResultLike> }) => void) | null;
-  onerror: ((ev: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
-
-function getWebSpeechCtor(): (new () => SpeechRecognitionLike) | null {
-  if (typeof window === 'undefined') return null;
-  const w = window as unknown as {
-    SpeechRecognition?: new () => SpeechRecognitionLike;
-    webkitSpeechRecognition?: new () => SpeechRecognitionLike;
-  };
-  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
-}
-
-function pickRecorderMime(): string {
-  if (typeof MediaRecorder === 'undefined') return '';
-  for (const cand of ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4']) {
-    if (MediaRecorder.isTypeSupported(cand)) return cand;
+function uint8ToBase64(bytes: Uint8Array): string {
+  const parts: string[] = [];
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    parts.push(String.fromCharCode(...bytes.subarray(i, i + step)));
   }
-  return '';
+  return btoa(parts.join(''));
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const res = String(reader.result || '');
-      const idx = res.indexOf(',');
-      resolve(idx >= 0 ? res.slice(idx + 1) : res);
-    };
-    reader.onerror = () => reject(reader.error || new Error('Could not read audio'));
-    reader.readAsDataURL(blob);
-  });
+function concatFloat32(chunks: Float32Array[]): Float32Array {
+  let total = 0;
+  for (const c of chunks) total += c.length;
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.length;
+  }
+  return out;
 }
+
+const CAPTURE_WORKLET = `
+class NimbusPromptCapture extends AudioWorkletProcessor {
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (ch && ch.length) {
+      const copy = new Float32Array(ch.length);
+      copy.set(ch);
+      this.port.postMessage(copy.buffer, [copy.buffer]);
+    }
+    return true;
+  }
+}
+registerProcessor('nimbus-prompt-capture', NimbusPromptCapture);
+`;
 
 /**
- * In-box voice control for Studio's Composer and the Floating Cloud HUD:
- * - Tap Mic -> inline live waveform + elapsed timer + Cancel / Done controls right in the prompt box.
- * - Uses Gemini audio transcription when a free Google AI Studio key is connected in Settings > Phone > Voice.
- * - Falls back smoothly to Web Speech API or native OS dictation when no key is configured.
+ * Antigravity-style inline voice control for Studio's Composer and the Floating Cloud HUD:
+ * - Click Mic -> live reactive waveform pill + elapsed timer + Cancel (Esc) / Insert (Enter or ✓).
+ * - Captures raw mono PCM via Web Audio AudioWorklet (zero codec fragility) and encodes 16 kHz WAV.
+ * - Transcribes via Gemini when a free Google AI Studio key is connected in Settings > Phone > Voice,
+ *   or via on-device macOS Speech Recognition / Windows System.Speech when no key is configured.
  */
 export function DictateButton({ inputRef, className, onTranscript, compact = false, disabled = false }: Props) {
   const barCount = compact ? 6 : 10;
@@ -74,17 +64,15 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
 
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  const speechRef = useRef<SpeechRecognitionLike | null>(null);
-  const speechTextRef = useRef('');
+  const workletNodeRef = useRef<AudioWorkletNode | null>(null);
+  const pcmChunksRef = useRef<Float32Array[]>([]);
+  const sampleRateRef = useRef<number>(48000);
   const rafRef = useRef<number | null>(null);
   const timerRef = useRef<number | null>(null);
   const startedAtRef = useRef(0);
   const hintTimerRef = useRef<number | null>(null);
-  const cancelFlagRef = useRef(false);
 
-  const flashHint = useCallback((text: string, ms = 5000) => {
+  const flashHint = useCallback((text: string, ms = 6000) => {
     if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
     setHint(text);
     if (text) {
@@ -101,6 +89,15 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
       window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
+    if (workletNodeRef.current) {
+      try {
+        workletNodeRef.current.port.onmessage = null;
+        workletNodeRef.current.disconnect();
+      } catch {
+        /* ignore */
+      }
+      workletNodeRef.current = null;
+    }
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
@@ -114,74 +111,58 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
 
   useEffect(() => {
     return () => {
-      cancelFlagRef.current = true;
-      try {
-        recorderRef.current?.stop();
-      } catch {
-        /* ignore */
-      }
-      try {
-        speechRef.current?.abort();
-      } catch {
-        /* ignore */
-      }
       cleanupMedia();
       if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
     };
   }, [cleanupMedia]);
 
   const cancelRecording = useCallback(() => {
-    cancelFlagRef.current = true;
-    try {
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        recorderRef.current.stop();
-      }
-    } catch {
-      /* ignore */
-    }
-    recorderRef.current = null;
-    chunksRef.current = [];
-    try {
-      speechRef.current?.abort();
-    } catch {
-      /* ignore */
-    }
-    speechRef.current = null;
-    speechTextRef.current = '';
+    pcmChunksRef.current = [];
     cleanupMedia();
     setPhase('idle');
     setElapsedMs(0);
     inputRef.current?.focus();
   }, [cleanupMedia, inputRef]);
 
-  const finishRecording = useCallback(() => {
+  const finishRecording = useCallback(async () => {
     if (phase !== 'recording') return;
-    cancelFlagRef.current = false;
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      setPhase('transcribing');
-      try {
-        recorderRef.current.stop();
-      } catch {
-        cleanupMedia();
-        setPhase('idle');
-      }
+    const chunks = pcmChunksRef.current;
+    const rate = sampleRateRef.current;
+    pcmChunksRef.current = [];
+    cleanupMedia();
+    setElapsedMs(0);
+
+    const merged = concatFloat32(chunks);
+    if (merged.length < rate * 0.15) {
+      setPhase('idle');
+      flashHint('Hold and speak a bit longer before finishing.');
+      inputRef.current?.focus();
       return;
     }
-    if (speechRef.current) {
-      const spoken = speechTextRef.current.trim();
-      try {
-        speechRef.current.stop();
-      } catch {
-        /* ignore */
-      }
-      speechRef.current = null;
-      cleanupMedia();
+
+    if (!window.nimbus?.transcribeVoice) {
       setPhase('idle');
-      setElapsedMs(0);
-      if (spoken && onTranscript) onTranscript(spoken);
-      inputRef.current?.focus();
+      flashHint('Voice transcription is available in the Nimbus desktop app.');
+      return;
     }
-  }, [phase, cleanupMedia, onTranscript, inputRef]);
+
+    setPhase('transcribing');
+    try {
+      const wav = encodePcm16Wav(merged, rate, 16000);
+      const audioBase64 = uint8ToBase64(wav);
+      const res = await window.nimbus.transcribeVoice({ audioBase64, mimeType: 'audio/wav' });
+      if (res.ok && res.text) {
+        onTranscript?.(res.text);
+        requestAnimationFrame(() => inputRef.current?.focus());
+      } else {
+        flashHint(res.error || 'Could not hear speech clearly. Try again.', 7000);
+      }
+    } catch {
+      flashHint('Could not transcribe voice input right now.');
+    } finally {
+      setPhase('idle');
+    }
+  }, [phase, cleanupMedia, flashHint, onTranscript, inputRef]);
 
   useEffect(() => {
     if (phase !== 'recording') return;
@@ -190,81 +171,25 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
         e.preventDefault();
         e.stopPropagation();
         cancelRecording();
+      } else if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        void finishRecording();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [phase, cancelRecording]);
-
-  const startWaveform = useCallback(
-    (stream: MediaStream) => {
-      try {
-        const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const ctx = new AC();
-        audioCtxRef.current = ctx;
-        const source = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.72;
-        source.connect(analyser);
-        const data = new Uint8Array(analyser.fftSize);
-        const tick = () => {
-          if (!audioCtxRef.current) return;
-          analyser.getByteTimeDomainData(data);
-          setBars(normalizeMicLevels(data, barCount));
-          rafRef.current = requestAnimationFrame(tick);
-        };
-        rafRef.current = requestAnimationFrame(tick);
-      } catch {
-        /* waveform is decorative; recording continues without it */
-      }
-    },
-    [barCount],
-  );
+  }, [phase, cancelRecording, finishRecording]);
 
   const startRecording = async () => {
     if (disabled || phase !== 'idle') return;
     setHint('');
 
-    // Check if Gemini voice transcription is available via Settings > Phone > Voice
-    let hasGeminiVoice = false;
-    if (window.nimbus?.remoteStatus && window.nimbus?.transcribeVoice) {
-      try {
-        const st = await window.nimbus.remoteStatus();
-        hasGeminiVoice = Boolean(st?.voice?.on);
-      } catch {
-        hasGeminiVoice = false;
-      }
-    }
-
-    // Inside Electron, Chromium does not ship Google's proprietary Web Speech API key,
-    // so webkitSpeechRecognition always fails with a network/service error.
-    // Only use Web Speech API in a regular browser; in Electron use Gemini (when key is set)
-    // or native OS dictation (macOS on-device dictation / Windows Win+H hint).
-    const isElectron = Boolean(window.nimbus);
-    const SpeechCtor = isElectron ? null : getWebSpeechCtor();
-
-    // If neither Gemini voice nor browser Web Speech API is available, use native OS dictation cleanly
-    if (!hasGeminiVoice && !SpeechCtor) {
-      inputRef.current?.focus();
-      if (window.nimbus?.startDictation) {
-        try {
-          const res = await window.nimbus.startDictation();
-          if (res.hint) flashHint(`${res.hint} — or add a free Gemini key in Settings → Phone → Voice`, 7000);
-        } catch (err) {
-          flashHint((err as Error).message);
-        }
-      } else {
-        flashHint('Add a free Google AI Studio key in Settings → Phone → Voice for voice input.');
-      }
-      return;
-    }
-
-    // Request macOS microphone permission cleanly before getUserMedia
+    // Request macOS native Microphone permission before getUserMedia
     if (window.nimbus?.askMicPermission) {
       const granted = await window.nimbus.askMicPermission().catch(() => false);
       if (!granted) {
-        flashHint('Allow Microphone for Nimbus in System Settings → Privacy & Security.');
+        flashHint('Allow Microphone for Nimbus in System Settings → Privacy & Security → Microphone.', 7500);
         return;
       }
     }
@@ -275,115 +200,63 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
     } catch {
-      flashHint('Microphone access was denied.');
+      flashHint('Microphone access was blocked. Allow Microphone for Nimbus in System Settings.', 7500);
       return;
     }
 
-    streamRef.current = stream;
-    cancelFlagRef.current = false;
-    startedAtRef.current = Date.now();
-    setElapsedMs(0);
-    setPhase('recording');
-    startWaveform(stream);
-    timerRef.current = window.setInterval(() => {
-      setElapsedMs(Date.now() - startedAtRef.current);
-    }, 250);
+    try {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AC();
+      if (ctx.state === 'suspended') await ctx.resume();
+      audioCtxRef.current = ctx;
+      streamRef.current = stream;
+      sampleRateRef.current = ctx.sampleRate || 48000;
+      pcmChunksRef.current = [];
 
-    // Path 1: Gemini transcription via MediaRecorder (works reliably across macOS & Windows and all languages)
-    if (hasGeminiVoice && typeof MediaRecorder !== 'undefined' && window.nimbus?.transcribeVoice) {
-      const mimeType = pickRecorderMime();
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      recorderRef.current = recorder;
-      chunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      recorder.onstop = async () => {
-        const wasCancelled = cancelFlagRef.current;
-        const mime = recorder.mimeType || mimeType || 'audio/webm';
-        const blob = new Blob(chunksRef.current, { type: mime });
-        chunksRef.current = [];
-        recorderRef.current = null;
-        cleanupMedia();
-        setElapsedMs(0);
-
-        if (wasCancelled || blob.size === 0) {
-          setPhase('idle');
-          return;
-        }
-        try {
-          const audioBase64 = await blobToBase64(blob);
-          const res = await window.nimbus!.transcribeVoice!({ audioBase64, mimeType: mime });
-          if (res.ok && res.text) {
-            onTranscript?.(res.text);
-            requestAnimationFrame(() => inputRef.current?.focus());
-          } else {
-            flashHint(res.error || 'Could not hear speech. Try again.');
-          }
-        } catch {
-          flashHint('Could not transcribe voice input.');
-        } finally {
-          setPhase('idle');
-        }
-      };
-      recorder.start(250);
-      return;
-    }
-
-    // Path 2: Browser Web Speech API fallback when no Gemini key is configured yet
-    if (SpeechCtor) {
-      const rec = new SpeechCtor();
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.lang = navigator.language || 'en-US';
-      speechRef.current = rec;
-      speechTextRef.current = '';
-      rec.onresult = (ev) => {
-        const parts: string[] = [];
-        for (let i = 0; i < ev.results.length; i++) {
-          const item = ev.results[i];
-          if (item?.[0]?.transcript) parts.push(item[0].transcript);
-        }
-        speechTextRef.current = parts.join(' ').trim();
-      };
-      rec.onerror = (ev) => {
-        const code = ev?.error || '';
-        cleanupMedia();
-        speechRef.current = null;
-        setPhase('idle');
-        setElapsedMs(0);
-        if (code === 'network' || code === 'service-not-allowed') {
-          // Electron builds without Google Speech keys hit 'network': fall back to macOS dictation cleanly
-          if (window.nimbus?.startDictation) {
-            inputRef.current?.focus();
-            void window.nimbus.startDictation().then((r) => {
-              if (r.hint) flashHint('Add a free Gemini key in Settings → Phone → Voice for in-box voice.', 6500);
-            });
-          } else {
-            flashHint('Add a free Gemini key in Settings → Phone → Voice for in-box voice.', 6500);
-          }
-        } else if (code && code !== 'aborted') {
-          flashHint('Voice capture stopped. Try again or add a Gemini key in Settings → Phone → Voice.');
-        }
-      };
-      rec.onend = () => {
-        if (cancelFlagRef.current) return;
-        const spoken = speechTextRef.current.trim();
-        speechRef.current = null;
-        cleanupMedia();
-        setPhase('idle');
-        setElapsedMs(0);
-        if (spoken) {
-          onTranscript?.(spoken);
-          requestAnimationFrame(() => inputRef.current?.focus());
-        }
-      };
+      const blob = new Blob([CAPTURE_WORKLET], { type: 'application/javascript' });
+      const workletUrl = URL.createObjectURL(blob);
       try {
-        rec.start();
-      } catch {
-        cancelRecording();
-        flashHint('Could not start voice capture.');
+        await ctx.audioWorklet.addModule(workletUrl);
+      } finally {
+        URL.revokeObjectURL(workletUrl);
       }
+
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.smoothingTimeConstant = 0.72;
+
+      const capture = new AudioWorkletNode(ctx, 'nimbus-prompt-capture');
+      workletNodeRef.current = capture;
+      capture.port.onmessage = (ev: MessageEvent<ArrayBuffer>) => {
+        if (ev.data && pcmChunksRef.current.length < 4000) {
+          pcmChunksRef.current.push(new Float32Array(ev.data));
+        }
+      };
+
+      // Route mic -> analyser & capture (never to destination so there is zero feedback echo)
+      source.connect(analyser);
+      source.connect(capture);
+
+      startedAtRef.current = Date.now();
+      setElapsedMs(0);
+      setPhase('recording');
+
+      const bins = new Uint8Array(analyser.fftSize);
+      const tick = () => {
+        if (!audioCtxRef.current) return;
+        analyser.getByteTimeDomainData(bins);
+        setBars(normalizeMicLevels(bins, barCount));
+        rafRef.current = requestAnimationFrame(tick);
+      };
+      rafRef.current = requestAnimationFrame(tick);
+
+      timerRef.current = window.setInterval(() => {
+        setElapsedMs(Date.now() - startedAtRef.current);
+      }, 250);
+    } catch {
+      cleanupMedia();
+      flashHint('Could not start microphone capture. Check your default input device in System Settings.', 7000);
     }
   };
 
@@ -422,9 +295,9 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
         </button>
         <button
           type="button"
-          onClick={finishRecording}
+          onClick={() => void finishRecording()}
           aria-label="Finish and transcribe"
-          title="Insert voice prompt"
+          title="Insert voice prompt (Enter)"
           className="flex h-5 w-5 items-center justify-center rounded-full bg-accent text-on-accent hover:opacity-90 transition cursor-pointer"
         >
           <Check className="h-3 w-3 stroke-[2.25]" />
@@ -454,7 +327,6 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
         type="button"
         disabled={disabled}
         onMouseDown={(e) => {
-          // Keep focus inside the prompt textarea/input so macOS native Dictation attaches immediately.
           e.preventDefault();
         }}
         onClick={() => void startRecording()}
@@ -467,7 +339,7 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
       {hint && (
         <span
           role="status"
-          className="absolute -top-9 right-0 z-30 max-w-[340px] rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-[11px] leading-snug text-fg-muted shadow-md"
+          className="absolute -top-10 right-0 z-30 max-w-[340px] rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-[11px] leading-snug text-fg-muted shadow-md"
         >
           {hint}
         </span>

@@ -39,6 +39,7 @@ import { parseSchedule } from '../shared/schedule.ts';
 import { checkForUpdate, downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
 import { dictationPlan } from '../shared/dictation.ts';
 import { MAX_PROMPT_AUDIO_BYTES } from '../shared/prompt-voice.ts';
+import { transcribeWavLocally } from '../backend/local-speech.ts';
 import { clampCloudWindowPos, cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
 import { antigravityAsk } from '../backend/ask.ts';
 import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
@@ -893,9 +894,6 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('nimbus:voice:transcribe', async (_e: IpcMainInvokeEvent, input: { audioBase64?: unknown; mimeType?: unknown }) => {
-    if (!phoneRemote.voice.hasKey()) {
-      return { ok: false, needsKey: true, error: 'Add a free Google AI Studio key in Settings, Phone, Voice to transcribe voice prompts.' };
-    }
     if (typeof input?.audioBase64 !== 'string' || !input.audioBase64.trim()) {
       return { ok: false, error: 'No audio was captured.' };
     }
@@ -903,13 +901,24 @@ function registerIpc(): void {
     if (!bytes.length || bytes.length > MAX_PROMPT_AUDIO_BYTES) {
       return { ok: false, error: 'Recording is empty or too long.' };
     }
-    const rawMime = typeof input.mimeType === 'string' ? input.mimeType.split(';')[0].trim() : 'audio/webm';
-    try {
-      const text = await phoneRemote.voice.transcribeAudio(bytes, rawMime || 'audio/webm');
-      return { ok: true, text };
-    } catch (err) {
-      return { ok: false, error: (err as Error).message || 'Could not transcribe audio.' };
+    const rawMime = typeof input.mimeType === 'string' ? input.mimeType.split(';')[0].trim() : 'audio/wav';
+    if (phoneRemote.voice.hasKey()) {
+      try {
+        const text = await phoneRemote.voice.transcribeAudio(bytes, rawMime || 'audio/wav');
+        return { ok: true, text };
+      } catch (err) {
+        // If Gemini fails (e.g. quota or offline) and we have WAV audio, fall back to local on-device recognition.
+        if (rawMime === 'audio/wav') {
+          const local = await transcribeWavLocally(bytes);
+          if (local.ok) return local;
+        }
+        return { ok: false, error: (err as Error).message || 'Could not transcribe audio.' };
+      }
     }
+    if (rawMime === 'audio/wav') {
+      return transcribeWavLocally(bytes);
+    }
+    return { ok: false, needsKey: true, error: 'Add a free Google AI Studio key in Settings, Phone, Voice to transcribe voice prompts.' };
   });
 
   // Google Workspace coverage: the free local check, or (opt-in, one fast-model turn) through Antigravity

@@ -49,3 +49,48 @@ export function normalizeMicLevels(samples: ArrayLike<number>, barCount = 10): n
   }
   return out;
 }
+
+/**
+ * Downsamples mono float PCM (-1..1) to 16-bit signed little-endian WAV at `targetRate` (default 16 kHz).
+ * Accepted natively by Gemini audio transcription, macOS SFSpeechRecognizer, and Windows System.Speech.
+ */
+export function encodePcm16Wav(samples: Float32Array, sourceRate: number, targetRate = 16000): Uint8Array {
+  const safeSrc = Number.isFinite(sourceRate) && sourceRate > 0 ? sourceRate : targetRate;
+  const ratio = safeSrc / targetRate;
+  const outLength = Math.max(0, Math.floor(samples.length / ratio));
+  const dataBytes = outLength * 2;
+  const buf = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buf);
+
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, targetRate, true);
+  view.setUint32(28, targetRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let offset = 44;
+  for (let i = 0; i < outLength; i++) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(samples.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    let acc = 0;
+    for (let j = start; j < end; j++) acc += samples[j];
+    const avg = acc / (end - start);
+    const clamped = Math.max(-1, Math.min(1, avg));
+    view.setInt16(offset, clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff), true);
+    offset += 2;
+  }
+
+  return new Uint8Array(buf);
+}

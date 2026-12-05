@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { appendTranscript, formatVoiceDuration, normalizeMicLevels } from '../shared/prompt-voice.ts';
+import { appendTranscript, encodePcm16Wav, formatVoiceDuration, normalizeMicLevels } from '../shared/prompt-voice.ts';
 import { GEMINI_LIVE_MODEL } from '../shared/voice-remote.ts';
 import { RemoteConfigFile } from '../backend/remote/config.ts';
 import { VoiceRemote } from '../backend/remote/voice.ts';
@@ -25,6 +25,19 @@ test('prompt voice helpers append transcripts cleanly, format timers, and normal
 
   const loud = normalizeMicLevels(new Uint8Array(64).fill(255), 8);
   assert.ok(loud.every((v) => v === 1));
+
+  // WAV encoder: 48 kHz -> 16 kHz mono 16-bit PCM with valid RIFF/WAVE header
+  const pcm48k = new Float32Array(48000); // 1 second
+  for (let i = 0; i < pcm48k.length; i++) pcm48k[i] = i % 2 === 0 ? 1.5 : -1.5; // test clamping too
+  const wav = encodePcm16Wav(pcm48k, 48000, 16000);
+  const view = new DataView(wav.buffer);
+  assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF');
+  assert.equal(String.fromCharCode(...wav.slice(8, 12)), 'WAVE');
+  assert.equal(view.getUint16(20, true), 1); // PCM
+  assert.equal(view.getUint16(22, true), 1); // mono
+  assert.equal(view.getUint32(24, true), 16000); // 16 kHz
+  assert.equal(view.getUint32(40, true), 16000 * 2); // 1 second of 16-bit samples
+  assert.equal(wav.length, 44 + 16000 * 2);
 });
 
 test('VoiceRemote transcribes audio/webm clips from the desktop prompt box', async () => {

@@ -25,6 +25,8 @@ mac:
   # Same mascot as build/icon.png, so a drag-installed app matches Launchpad and Spotlight.
   icon: build/icon.png
   category: public.app-category.productivity
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
   target:
     - target: dmg
       arch: [arm64, x64]
@@ -37,6 +39,7 @@ mac:
     NSDownloadsFolderUsageDescription: Nimbus reads and organizes files in Downloads when you ask it to.
     NSScreenCaptureUsageDescription: Nimbus captures your screen only when you ask it to look at something.
     NSMicrophoneUsageDescription: Nimbus uses your microphone when you speak into the agent prompt box.
+    NSSpeechRecognitionUsageDescription: Nimbus uses macOS on-device speech recognition when you speak into the agent prompt box.
 dmg:
   title: Nimbus ${version}
 win:
