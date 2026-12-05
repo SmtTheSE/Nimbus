@@ -3,6 +3,9 @@ import path from 'node:path';
 import type { RemoteSession } from './core.ts';
 
 /** What the phone remote keeps between launches. Holds secrets, so the file is 0600 and never logged. */
+/** One message to the phone: text (with Approve/Deny when asked), or a file sent as a document. */
+export type OutboxItem = { text: string; askApproval: boolean; doc?: undefined } | { doc: string; name: string; caption?: string };
+
 export interface RemoteConfig {
   telegram?: {
     token: string;
@@ -12,7 +15,7 @@ export interface RemoteConfig {
     code?: string;
     session?: RemoteSession;
     /** Messages not yet delivered to the phone, kept so a restart or a failed send loses none. */
-    outbox?: { text: string; askApproval: boolean }[];
+    outbox?: OutboxItem[];
   };
   wifi?: {
     on: boolean;

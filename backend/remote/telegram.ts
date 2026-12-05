@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
-import { FailureLimiter, REMOTE_HELP, RemoteInputError, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, sameSecret } from '../../shared/remote.ts';
-import type { RemoteCore, RemotePush, RemoteSession } from './core.ts';
-import type { RemoteConfigFile } from './config.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { FailureLimiter, REMOTE_HELP, RemoteInputError, cleanRemoteText, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, sameSecret } from '../../shared/remote.ts';
+import { MAX_RECEIVE_BYTES, safeFileName } from '../../shared/remote-files.ts';
+import type { OutFile, RemoteCore, RemotePush, RemoteSession } from './core.ts';
+import type { OutboxItem, RemoteConfigFile } from './config.ts';
 
 /**
  * Telegram remote: your own bot (made with @BotFather) talks to Nimbus on this computer. Nimbus only
@@ -24,7 +28,13 @@ type Fetch = typeof fetch;
 
 interface TgUpdate {
   update_id: number;
-  message?: { chat: { id: number; type: string; first_name?: string; username?: string }; text?: string };
+  message?: {
+    chat: { id: number; type: string; first_name?: string; username?: string };
+    text?: string;
+    caption?: string;
+    document?: { file_id: string; file_name?: string; file_size?: number };
+    photo?: { file_id: string; file_size?: number; width: number; height: number }[];
+  };
   callback_query?: { id: string; data?: string; message?: { chat: { id: number }; message_id: number } };
 }
 
@@ -45,10 +55,14 @@ export class TelegramRemote {
   private config: RemoteConfigFile;
   private fetchImpl: Fetch;
 
-  constructor(core: RemoteCore, config: RemoteConfigFile, fetchImpl: Fetch = fetch) {
+  /** Where files sent from the phone are saved. */
+  readonly inbox: string;
+
+  constructor(core: RemoteCore, config: RemoteConfigFile, fetchImpl: Fetch = fetch, inbox = path.join(os.homedir(), 'Downloads', 'Nimbus from phone')) {
     this.core = core;
     this.config = config;
     this.fetchImpl = fetchImpl;
+    this.inbox = inbox;
     core.on('push', (p: RemotePush) => void this.push(p));
   }
 
@@ -133,11 +147,14 @@ export class TelegramRemote {
       return this.run(token, q.data === 'approve' ? '/approve' : '/deny');
     }
     const m = u.message;
-    if (!m || typeof m.text !== 'string') return;
+    if (!m) return;
     if (cfg.chatId) {
       if (m.chat.id !== cfg.chatId) return; // someone else found the bot: say nothing
-      return this.run(token, m.text);
+      if (m.document || m.photo?.length) return this.receive(token, m);
+      if (typeof m.text === 'string') return this.run(token, m.text);
+      return;
     }
+    if (typeof m.text !== 'string') return;
     // Not paired yet: only a private chat that sends the code shown in Nimbus becomes the remote
     const key = String(m.chat.id);
     if (m.chat.type !== 'private' || this.limiter.blocked(key)) return;
@@ -157,28 +174,67 @@ export class TelegramRemote {
     await this.send(token, m.chat.id, 'Send the 6-digit code shown in Nimbus, under Settings, Phone.');
   }
 
-  private async run(token: string, text: string) {
+  /**
+   * A photo or document from the paired chat: saved on this computer (never over an existing file),
+   * then handed to the current bot with the caption, the way a file dropped on Studio is.
+   */
+  private async receive(token: string, m: NonNullable<TgUpdate['message']>) {
+    const photo = m.photo?.length ? [...m.photo].sort((a, b) => b.width * b.height - a.width * a.height)[0] : null;
+    const file = m.document || photo!;
+    if ((file.file_size || 0) > MAX_RECEIVE_BYTES) return this.deliver(token, 'That file is over 20 MB. Telegram only lets bots download files up to 20 MB.', false);
+    let saved: string;
+    try {
+      const info = await this.call<{ file_path?: string; file_size?: number }>(token, 'getFile', { file_id: file.file_id });
+      if (!info.file_path || (info.file_size || 0) > MAX_RECEIVE_BYTES) throw new Error('Telegram did not give the file.');
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 120_000);
+      let bytes: Buffer;
+      try {
+        const res = await this.fetchImpl(`${API}/file/bot${token}/${info.file_path}`, { signal: ctl.signal });
+        if (!res.ok) throw new Error(`Telegram answered ${res.status}`);
+        bytes = Buffer.from(await res.arrayBuffer());
+      } finally {
+        clearTimeout(timer);
+      }
+      if (bytes.length > MAX_RECEIVE_BYTES) throw new Error('The file is over 20 MB.');
+      const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '');
+      const name = m.document ? safeFileName(m.document.file_name, 'file') : `Photo ${stamp}.jpg`;
+      saved = saveUnique(this.inbox, name, bytes);
+    } catch (err) {
+      return this.deliver(token, `Couldn't get that file: ${scrub((err as Error).message, token)}`, false);
+    }
+    let text = 'Here is a file from my phone.';
+    try {
+      if (m.caption?.trim()) text = cleanRemoteText(m.caption);
+    } catch {
+      /* an unreadable caption: keep the plain one */
+    }
+    return this.run(token, { kind: 'send', text, files: [saved] }, `Saved ${path.basename(saved)} in Downloads/Nimbus from phone. `);
+  }
+
+  private async run(token: string, input: string | Parameters<RemoteCore['handle']>[0], before = '') {
     const cfg = this.config.read().telegram!;
     const session: RemoteSession = { ...(cfg.session || {}) };
     let answer;
     try {
-      answer = await this.core.handle(parseRemoteCommand(text), session, 'telegram');
+      answer = await this.core.handle(typeof input === 'string' ? parseRemoteCommand(input) : input, session, 'telegram');
     } catch (err) {
       return this.deliver(token, err instanceof RemoteInputError ? err.message : 'That did not work.', false);
     }
     this.saveSession(session);
-    await this.deliver(token, answer.text, Boolean(answer.askApproval));
+    await this.deliver(token, before + answer.text, Boolean(answer.askApproval), answer.files);
     if (answer.started) {
       void this.call(token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
       const later = await answer.started;
       if (this.config.read().telegram?.session?.botId === session.botId) this.saveSession(session);
-      await this.deliver(token, later.text, Boolean(later.askApproval));
+      await this.deliver(token, later.text, Boolean(later.askApproval), later.files);
     }
   }
 
   /** Every message to the phone goes through the saved outbox: written down first, then sent. */
-  private async deliver(token: string, text: string, askApproval: boolean) {
-    this.config.update((c) => (c.telegram ? { ...c, telegram: { ...c.telegram, outbox: [...(c.telegram.outbox || []), { text, askApproval }].slice(-50) } } : c));
+  private async deliver(token: string, text: string, askApproval: boolean, files: OutFile[] = []) {
+    const items: OutboxItem[] = [{ text, askApproval }, ...files.map((f) => ({ doc: f.path, name: f.name, caption: f.caption }))];
+    this.config.update((c) => (c.telegram ? { ...c, telegram: { ...c.telegram, outbox: [...(c.telegram.outbox || []), ...items].slice(-50) } } : c));
     await this.flush(token);
   }
 
@@ -191,7 +247,7 @@ export class TelegramRemote {
     if (!cfg?.token || !cfg.chatId) return;
     const mine = cfg.session?.threadId && cfg.session.threadId === p.threadId;
     const text = mine ? p.text : `${p.botName}: ${p.text.length > 600 ? `${p.text.slice(0, 600)}...` : p.text}`;
-    await this.deliver(cfg.token, text, p.askApproval);
+    await this.deliver(cfg.token, text, p.askApproval, p.files);
   }
 
   /**
@@ -206,13 +262,39 @@ export class TelegramRemote {
         const t = this.config.read().telegram;
         const next = t?.chatId ? t.outbox?.[0] : undefined;
         if (!t?.chatId || !next) return;
-        await this.send(token, t.chatId, next.text, next.askApproval);
+        if (next.doc !== undefined) await this.sendDocument(token, t.chatId, next);
+        else await this.send(token, t.chatId, next.text, next.askApproval);
         this.config.update((c) => (c.telegram ? { ...c, telegram: { ...c.telegram, outbox: (c.telegram.outbox || []).slice(1) } } : c));
       }
     } catch {
       /* Telegram not reachable: kept for the next round */
     } finally {
       this.flushing = false;
+    }
+  }
+
+  /** A file as a Telegram document. A file deleted since is skipped, not retried forever. */
+  private async sendDocument(token: string, chatId: number, item: { doc: string; name: string; caption?: string }) {
+    let bytes: Buffer;
+    try {
+      bytes = fs.readFileSync(item.doc);
+    } catch {
+      return;
+    }
+    const form = new FormData();
+    form.append('chat_id', String(chatId));
+    if (item.caption) form.append('caption', item.caption.slice(0, 1000));
+    form.append('document', new Blob([new Uint8Array(bytes)]), item.name);
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 120_000);
+    try {
+      const res = await this.fetchImpl(`${API}/bot${token}/sendDocument`, { method: 'POST', body: form, signal: ctl.signal });
+      const json = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+      if (!json.ok) throw new Error(json.description || `Telegram answered ${res.status}`);
+    } catch (err) {
+      throw new Error(scrub((err as Error).message || 'Telegram is not reachable', token));
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -253,4 +335,21 @@ export class TelegramRemote {
 /** The token must never reach a log or the screen. */
 export function scrub(text: string, token: string): string {
   return token ? text.split(token).join('[token]') : text;
+}
+
+/** Writes a file from the phone without replacing one already there: "a.pdf", then "a (2).pdf". */
+export function saveUnique(dir: string, name: string, bytes: Buffer): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const ext = path.extname(name);
+  const stem = name.slice(0, name.length - ext.length) || 'file';
+  for (let n = 1; n < 1000; n++) {
+    const file = path.join(dir, n === 1 ? `${stem}${ext}` : `${stem} (${n})${ext}`);
+    try {
+      fs.writeFileSync(file, bytes, { flag: 'wx' });
+      return file;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+  }
+  throw new Error('Too many files with that name.');
 }

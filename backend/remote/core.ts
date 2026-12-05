@@ -2,8 +2,10 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { REMOTE_HELP, findBot, type RemoteAction } from '../../shared/remote.ts';
 import { parseFaces, type MascotFace } from '../../shared/mascot-svg.ts';
+import { MAX_FILES_PER_REPLY, pathsInReply, phoneReplyText, reportIdsInReply, safeFileName, whyNotSendable, type FileFacts } from '../../shared/remote-files.ts';
 
 /**
  * The phone remote's one place that touches the app. Telegram and the Wi-Fi page hand it a checked
@@ -42,11 +44,21 @@ export interface RemoteDeps {
     cancelActiveRun(threadId?: string): { stopped: boolean; message?: string };
     activeRuns?: Map<string, unknown>;
     agBot?: { getSession(threadKey: string): { pendingApproval?: { description?: string; target?: string } | null } | null };
+    reports?: { htmlPath(id: string): string | null; get(id: string): { title?: string; share?: { url?: string } | null } | null };
   };
   mcpHub: EventEmitter & {
     getSnapshot(): { pendingApprovals: { id: string; toolName: string; serverId: string; agentName?: string; createdAt: string }[] };
     resolveApproval(id: string, decision: 'allow' | 'deny'): boolean;
   };
+  /** Your home folder: files a bot names may only be sent from inside it (default: this user's). */
+  home?: string;
+}
+
+/** A file going to the phone with a reply. */
+export interface OutFile {
+  path: string;
+  name: string;
+  caption?: string;
 }
 
 /** Where a phone is pointed: one bot, and the chat it is talking in. */
@@ -61,6 +73,8 @@ export interface RemoteAnswer {
   text: string;
   /** Show Approve / Deny buttons under this message. */
   askApproval?: boolean;
+  /** Files and reports that go with this reply. */
+  files?: OutFile[];
   /** A prompt was started; its reply comes later through `onReply`. */
   started?: Promise<RemoteAnswer>;
 }
@@ -71,6 +85,7 @@ export interface RemotePush {
   botName: string;
   text: string;
   askApproval: boolean;
+  files?: OutFile[];
 }
 
 const AUDIT_FILE = 'remote-audit.jsonl';
@@ -210,7 +225,7 @@ export class RemoteCore extends EventEmitter {
       }
       case 'send':
         if (this.running(session)) return { text: 'Still working on the last message. Send /stop to stop it, or wait for the reply.' };
-        return this.prompt(action.text, session);
+        return this.prompt(action.text, session, action.files || []);
     }
   }
 
@@ -238,7 +253,50 @@ export class RemoteCore extends EventEmitter {
     if (!this.awake) this.emit('awake', false);
   }
 
-  private prompt(text: string, session: RemoteSession): RemoteAnswer {
+  /**
+   * A reply as it goes to a phone: its reports (made by Nimbus) and the files it names that are
+   * yours to share (shared/remote-files.ts) come attached; report links become their titles.
+   */
+  outgoing(reply: string): { text: string; files: OutFile[] } {
+    const files: OutFile[] = [];
+    const reports = this.deps.orchestrator.reports;
+    for (const id of reports ? reportIdsInReply(reply) : []) {
+      const file = reports!.htmlPath(id);
+      const meta = reports!.get(id);
+      if (!file || !meta) continue;
+      const title = meta.title || 'Report';
+      files.push({ path: file, name: `${safeFileName(title, 'Report')}.html`, caption: meta.share?.url ? `${title}\n${meta.share.url}` : title });
+    }
+    const home = this.deps.home || os.homedir();
+    // Compared after following links on both sides: a home or data folder reached through a link still counts
+    const realOr = (p: string) => {
+      try {
+        return fs.realpathSync(p);
+      } catch {
+        return p;
+      }
+    };
+    const realHome = realOr(home);
+    const realData = realOr(this.deps.store.dataDir);
+    let named = 0;
+    for (const p of pathsInReply(reply, home)) {
+      if (named >= MAX_FILES_PER_REPLY) break;
+      let facts: FileFacts | null = null;
+      try {
+        const real = fs.realpathSync(p);
+        const st = fs.statSync(real);
+        facts = { real, isFile: st.isFile(), size: st.size };
+      } catch {
+        facts = null;
+      }
+      if (whyNotSendable(facts, realHome, realData) !== null) continue;
+      files.push({ path: facts!.real, name: path.basename(facts!.real) });
+      named++;
+    }
+    return { text: phoneReplyText(reply), files };
+  }
+
+  private prompt(text: string, session: RemoteSession, attached: string[] = []): RemoteAnswer {
     const bot = this.currentBot(session);
     if (!bot) return { text: 'No bots yet. Add one in Nimbus.' };
     session.botId = bot.id;
@@ -248,7 +306,8 @@ export class RemoteCore extends EventEmitter {
     const threadId = session.threadId;
     this.jobStarted(threadId);
     const started = this.deps.orchestrator
-      .runPrompt({ prompt: text, projectId: bot.id, threadId: session.threadId, source: 'remote' })
+      // The same form Studio uses for dropped files, so Nimbus shows them as file cards
+      .runPrompt({ prompt: attached.length ? `[Attached files: ${attached.join(', ')}]\n${text}` : text, projectId: bot.id, threadId: session.threadId, source: 'remote' })
       .then((r): RemoteAnswer => {
         if (r.threadId) session.threadId = r.threadId;
         if (!r.pending) this.jobDone(threadId); // pending: Antigravity keeps working; its reply lands later
@@ -256,7 +315,8 @@ export class RemoteCore extends EventEmitter {
         if (r.pending) return { text: `${bot.name} is on it. The reply comes here when it lands.` };
         const reply = r.assistantMsg?.content || '';
         this.seen(session.threadId, reply);
-        return { text: reply || 'Done.', askApproval: this.heldStep(session.threadId) !== null };
+        const out = this.outgoing(reply);
+        return { text: out.text || 'Done.', askApproval: this.heldStep(session.threadId) !== null, files: out.files };
       })
       .catch((err: Error): RemoteAnswer => {
         this.jobDone(threadId);
@@ -269,7 +329,8 @@ export class RemoteCore extends EventEmitter {
     if (this.seen(threadId, content)) return;
     const thread = this.deps.store.getState().threads.find((t) => t.id === threadId);
     const bot = this.bots().find((b) => b.id === thread?.projectId);
-    this.emit('push', { threadId, botName: bot?.name || 'Nimbus', text: content, askApproval } satisfies RemotePush);
+    const out = this.outgoing(content);
+    this.emit('push', { threadId, botName: bot?.name || 'Nimbus', text: out.text, askApproval, files: out.files } satisfies RemotePush);
   }
 
   /** True when this exact reply was already sent in the last minute (a run's answer and its landed copy). */
@@ -284,7 +345,7 @@ export class RemoteCore extends EventEmitter {
 
   /** Append-only: who asked for what, when. Never the message text or any secret. */
   private audit(who: string, action: RemoteAction) {
-    const line = JSON.stringify({ at: new Date().toISOString(), who, action: action.kind, ...(action.kind === 'send' ? { chars: action.text.length } : {}), ...(action.kind === 'use' ? { bot: action.bot } : {}) });
+    const line = JSON.stringify({ at: new Date().toISOString(), who, action: action.kind, ...(action.kind === 'send' ? { chars: action.text.length, files: action.files?.length || 0 } : {}), ...(action.kind === 'use' ? { bot: action.bot } : {}) });
     try {
       fs.appendFileSync(path.join(this.deps.store.dataDir, AUDIT_FILE), `${line}\n`, { mode: 0o600 });
     } catch {

@@ -13,7 +13,8 @@ export type RemoteAction =
   | { kind: 'stop' }
   | { kind: 'approve' }
   | { kind: 'deny' }
-  | { kind: 'send'; text: string };
+  /** `files`: paths on this computer to hand to the bot (only Telegram sets these, after saving what you sent). */
+  | { kind: 'send'; text: string; files?: string[] };
 
 export class RemoteInputError extends Error {}
 

@@ -10,10 +10,12 @@ import { RemoteConfigFile } from '../backend/remote/config.ts';
 import { TelegramRemote, scrub } from '../backend/remote/telegram.ts';
 import { WifiRemote } from '../backend/remote/wifi.ts';
 import { checkSafeSvg, parseFaces, toStaticSvg } from '../shared/mascot-svg.ts';
+import { pathsInReply, phoneReplyText, safeFileName, whyNotSendable } from '../shared/remote-files.ts';
+import { saveUnique } from '../backend/remote/telegram.ts';
 
 const TOKEN = '123456789:AAEhBP0av28fIsFakeTokenForTests_abcdef';
 
-function app() {
+function app(home?: string) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-remote-'));
   const threads: { id: string; projectId: string; messages: { role: string; content: string }[] }[] = [];
   const runs: { prompt: string; projectId?: string; threadId?: string; source: string }[] = [];
@@ -52,7 +54,7 @@ function app() {
       return t;
     },
   };
-  const core = new RemoteCore({ store, orchestrator, mcpHub });
+  const core = new RemoteCore({ store, orchestrator, mcpHub, home });
   return { dataDir, core, config: new RemoteConfigFile(dataDir), runs, resolved, pending, orchestrator, threads, hold: (h: typeof held) => (held = h) };
 }
 
@@ -131,11 +133,12 @@ test('the core: switch bots, send, stop, and answer whatever is waiting for OK',
 
 function fakeTelegram() {
   const calls: { method: string; body: Record<string, unknown> }[] = [];
-  const fetchImpl = (async (url: string, init: { body: string }) => {
+  const fetchImpl = (async (url: string, init?: { body?: string | FormData }) => {
+    if (String(url).includes('/file/bot')) return new Response('photo-bytes', { status: 200 });
     const method = String(url).split('/').pop()!;
-    const body = JSON.parse(init.body);
+    const body = init?.body instanceof FormData ? Object.fromEntries(init.body) : JSON.parse(String(init?.body));
     calls.push({ method, body });
-    const result = method === 'getMe' ? { username: 'my_nimbus_bot' } : method === 'getUpdates' ? [] : true;
+    const result = method === 'getMe' ? { username: 'my_nimbus_bot' } : method === 'getUpdates' ? [] : method === 'getFile' ? { file_path: 'photos/file_1.jpg', file_size: 11 } : true;
     return new Response(JSON.stringify({ ok: true, result }), { status: 200 });
   }) as unknown as typeof fetch;
   return { calls, fetchImpl, sent: () => calls.filter((c) => c.method === 'sendMessage') };
@@ -308,7 +311,7 @@ test('telegram: a reply that could not be sent is kept, and sent after a restart
   }) as unknown as typeof fetch;
   const offline = new TelegramRemote(a.core, a.config, flaky);
   await offline.onUpdate(TOKEN, { update_id: 2, message: { chat: { id: 10, type: 'private' }, text: 'check my calendar' } });
-  assert.deepEqual(a.config.read().telegram!.outbox!.map((m) => m.text), ['Inbox is on it.', 'Done: check my calendar']);
+  assert.deepEqual(a.config.read().telegram!.outbox!.map((m) => ('text' in m ? m.text : m.doc)), ['Inbox is on it.', 'Done: check my calendar']);
 
   // Nimbus restarts (new objects, same file) and the network is back
   down = false;
@@ -317,4 +320,85 @@ test('telegram: a reply that could not be sent is kept, and sent after a restart
   await restarted['flush'](TOKEN);
   assert.deepEqual(tg.sent().slice(before).map((c) => c.body.text), ['Inbox is on it.', 'Done: check my calendar']);
   assert.deepEqual(new RemoteConfigFile(a.dataDir).read().telegram!.outbox, []);
+});
+
+test('files: a reply sends the files it names that are yours to share, never keys, app data or hidden files', () => {
+  const home = '/Users/sam';
+  assert.deepEqual(
+    pathsInReply('Saved `~/Documents/Q3 report.pdf` and [the chart](/Users/sam/Desktop/chart.png). Also /Users/sam/notes.txt, file:///Users/sam/a%20b.csv', home),
+    ['/Users/sam/Documents/Q3 report.pdf', '/Users/sam/Desktop/chart.png', '/Users/sam/notes.txt', '/Users/sam/a b.csv'],
+  );
+  const ok = (real: string, size = 10) => whyNotSendable({ real, isFile: true, size }, home, '/Users/sam/Library/Application Support/NimbusOrchestrator');
+  assert.equal(ok('/Users/sam/Documents/Q3 report.pdf'), null);
+  assert.equal(ok('/etc/passwd'), 'outside your home folder');
+  assert.equal(ok('/Users/samuel/x.pdf'), 'outside your home folder', 'a neighbour folder with a similar name is not home');
+  assert.equal(ok('/Users/sam/.ssh/config'), 'hidden');
+  assert.equal(ok('/Users/sam/Library/Keychains/login.keychain-db'), 'app data');
+  assert.equal(ok('/Users/sam/Documents/server.pem'), 'looks like a key or password');
+  assert.equal(ok('/Users/sam/Documents/passwords.txt'), 'looks like a key or password');
+  assert.equal(ok('/Users/sam/Documents/.env.local'), 'hidden');
+  assert.equal(ok('/Users/sam/Movies/big.mov', 60 * 1024 * 1024), 'over 50 MB');
+  assert.equal(whyNotSendable({ real: '/Users/sam/Documents', isFile: false, size: 0 }, home, '/x'), 'not a file');
+
+  assert.equal(safeFileName('../../etc/passwd'), 'passwd');
+  assert.equal(safeFileName('.bashrc'), 'bashrc');
+  assert.equal(safeFileName('inv\u202Eoice.pdf'), 'invoice.pdf');
+  assert.equal(safeFileName(''), 'file');
+  assert.equal(phoneReplyText('Done. [Open report: Q3](nimbus://report/rep_abc)'), 'Done. Report: Q3 (attached)');
+});
+
+test('files: the core attaches what may go and skips the rest, real files on disk', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-home-'));
+  const real = fs.realpathSync(home);
+  fs.mkdirSync(path.join(home, 'Documents'));
+  fs.mkdirSync(path.join(home, '.ssh'));
+  fs.writeFileSync(path.join(home, 'Documents', 'invoice.pdf'), 'pdf');
+  fs.writeFileSync(path.join(home, '.ssh', 'id_ed25519'), 'secret');
+  fs.symlinkSync(path.join(home, '.ssh', 'id_ed25519'), path.join(home, 'Documents', 'innocent.pdf'));
+  const a = app(home);
+  const out = a.core.outgoing(`Here: \`${home}/Documents/invoice.pdf\`, \`${home}/.ssh/id_ed25519\`, \`${home}/Documents/innocent.pdf\`, \`${home}/Documents/missing.pdf\``);
+  assert.deepEqual(out.files, [{ path: path.join(real, 'Documents', 'invoice.pdf'), name: 'invoice.pdf' }], 'a link to a key is followed and refused');
+
+  // A file sent from the phone reaches the bot the way a file dropped on Studio does
+  const s = {};
+  await (await a.core.handle({ kind: 'send', text: 'what is this?', files: ['/tmp/x.jpg'] }, s, 'test')).started;
+  assert.equal(a.runs.at(-1)!.prompt, '[Attached files: /tmp/x.jpg]\nwhat is this?');
+});
+
+test('telegram: a photo from the phone is saved and handed to the bot; a file the bot names comes back as a document', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-home-'));
+  fs.mkdirSync(path.join(home, 'Documents'));
+  fs.writeFileSync(path.join(home, 'Documents', 'summary.pdf'), 'pdf');
+  const a = app(home);
+  const tg = fakeTelegram();
+  const inbox = path.join(home, 'Downloads', 'Nimbus from phone');
+  const remote = new TelegramRemote(a.core, a.config, tg.fetchImpl, inbox);
+  const st = await remote.connect(TOKEN);
+  remote.stop();
+  await remote.onUpdate(TOKEN, { update_id: 1, message: { chat: { id: 10, type: 'private' }, text: st.code! } });
+
+  await remote.onUpdate(TOKEN, { update_id: 2, message: { chat: { id: 10, type: 'private' }, caption: 'read the receipt', photo: [{ file_id: 'small', width: 90, height: 90 }, { file_id: 'big', width: 1280, height: 960, file_size: 11 }] } });
+  assert.equal(tg.calls.find((c) => c.method === 'getFile')!.body.file_id, 'big', 'the largest size is downloaded');
+  const saved = fs.readdirSync(inbox);
+  assert.equal(saved.length, 1);
+  assert.equal(fs.readFileSync(path.join(inbox, saved[0]), 'utf8'), 'photo-bytes');
+  assert.equal(a.runs.at(-1)!.prompt, `[Attached files: ${path.join(inbox, saved[0])}]\nread the receipt`);
+  assert.match(String(tg.sent().at(-2)!.body.text), /^Saved Photo .*\.jpg in Downloads\/Nimbus from phone\. Inbox is on it\.$/);
+
+  // Too big: refused before downloading
+  const getFiles = tg.calls.filter((c) => c.method === 'getFile').length;
+  await remote.onUpdate(TOKEN, { update_id: 3, message: { chat: { id: 10, type: 'private' }, document: { file_id: 'huge', file_name: 'video.mov', file_size: 30 * 1024 * 1024 } } });
+  assert.equal(tg.calls.filter((c) => c.method === 'getFile').length, getFiles);
+  assert.match(String(tg.sent().at(-1)!.body.text), /over 20 MB/);
+
+  // The bot names a file in its reply: it arrives as a document after the text
+  await remote.onUpdate(TOKEN, { update_id: 4, message: { chat: { id: 10, type: 'private' }, text: `send me \`${home}/Documents/summary.pdf\`` } });
+  const doc = tg.calls.filter((c) => c.method === 'sendDocument').at(-1)!;
+  assert.equal(doc.body.chat_id, '10');
+  assert.equal((doc.body.document as File).name, 'summary.pdf');
+  assert.equal(await (doc.body.document as File).text(), 'pdf');
+
+  // Saving never replaces a file already there
+  assert.equal(path.basename(saveUnique(inbox, 'a.pdf', Buffer.from('1'))), 'a.pdf');
+  assert.equal(path.basename(saveUnique(inbox, 'a.pdf', Buffer.from('2'))), 'a (2).pdf');
 });
