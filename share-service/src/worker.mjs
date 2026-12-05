@@ -14,6 +14,9 @@
  * keeps a delete token; only its hash is stored.
  */
 
+import { RELAY_ID_RE, RelayRoom, SHA256_HEX_RE } from './relay-room.mjs';
+import { getVoicePage } from './voice-page.mjs';
+
 const SLUG = /^[a-z0-9-]{3,90}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -146,6 +149,59 @@ async function showPage(env, slug) {
   return page(200, row.html, { 'Cache-Control': 'public, max-age=60, s-maxage=60' });
 }
 
+async function registerRelay(request, env) {
+  if (!env.RELAY) return json(503, { ok: false, error: 'Voice relay is not configured on this worker.' });
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json(400, { ok: false, error: 'Send JSON with relayId and secretHash.' });
+  }
+  const relayId = typeof body?.relayId === 'string' ? body.relayId.trim().toLowerCase() : '';
+  const secretHash = typeof body?.secretHash === 'string' ? body.secretHash.trim().toLowerCase() : '';
+  if (!RELAY_ID_RE.test(relayId) || !SHA256_HEX_RE.test(secretHash)) {
+    return json(400, { ok: false, error: 'Invalid relayId or secretHash.' });
+  }
+
+  // Per-network daily rate limit (using D1 when available)
+  if (env.DB) {
+    const now = Date.now();
+    const ipHash = await sha256(`relay-ip:${request.headers.get('CF-Connecting-IP') || 'unknown'}`);
+    const since = now - DAY_MS;
+    try {
+      const byIp = await env.DB.prepare('SELECT COUNT(*) AS n FROM relay_registrations WHERE ip_hash = ? AND created_at > ?')
+        .bind(ipHash, since)
+        .first();
+      if (Number(byIp?.n || 0) >= limit(env, 'MAX_RELAY_REG_PER_IP_PER_DAY', 20)) {
+        return json(429, { ok: false, error: 'Too many voice relay registrations from this network today.' });
+      }
+      await env.DB.prepare('INSERT INTO relay_registrations (relay_id, ip_hash, created_at) VALUES (?, ?, ?)')
+        .bind(relayId, ipHash, now)
+        .run();
+    } catch {
+      /* Older D1 without relay_registrations table: continue without blocking registration */
+    }
+  }
+
+  const stub = env.RELAY.get(env.RELAY.idFromName(relayId));
+  return stub.fetch(
+    new Request('https://relay.internal/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ secretHash }),
+    }),
+  );
+}
+
+async function routeRelaySocket(request, env, relayId, role) {
+  if (!env.RELAY) return json(503, { ok: false, error: 'Voice relay is not configured on this worker.' });
+  if (!RELAY_ID_RE.test(relayId)) return json(404, { ok: false, error: 'Not found.' });
+  const stub = env.RELAY.get(env.RELAY.idFromName(relayId));
+  const internalUrl = new URL(request.url);
+  internalUrl.pathname = `/${role}`;
+  return stub.fetch(new Request(internalUrl.toString(), request));
+}
+
 export async function handle(request, env) {
   const url = new URL(request.url);
   const origin = url.origin;
@@ -158,12 +214,111 @@ export async function handle(request, env) {
       if (!SLUG.test(parts[1])) return page(404, NOT_FOUND);
       return await showPage(env, parts[1]);
     }
+    if ((request.method === 'GET' || request.method === 'HEAD') && url.pathname === '/voice') {
+      const vp = await getVoicePage(origin);
+      return new Response(request.method === 'HEAD' ? null : vp.html, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': vp.csp,
+          'Cache-Control': 'no-store',
+          ...SECURITY_HEADERS,
+        },
+      });
+    }
+    if (request.method === 'POST' && url.pathname === '/relay/register') return await registerRelay(request, env);
+    if (request.method === 'GET' && parts[0] === 'relay' && parts.length === 3 && (parts[2] === 'computer' || parts[2] === 'phone')) {
+      return await routeRelaySocket(request, env, parts[1], parts[2]);
+    }
     if (request.method === 'GET' && url.pathname === '/api/health') return json(200, { ok: true, service: 'nimbus-share' });
     if (request.method === 'GET' && url.pathname === '/') return Response.redirect('https://smtthese.github.io/Nimbus/', 302);
     return json(404, { ok: false, error: 'Not found.' });
   } catch (err) {
     console.error('[nimbus-share]', err);
     return json(500, { ok: false, error: 'Something went wrong on the share service. Try again.' });
+  }
+}
+
+/**
+ * Durable Object (SQLite-backed on Cloudflare Workers free plan): one instance per relay id.
+ * Persists only the SHA-256 hash of the computer's relay secret and forwards small JSON frames
+ * between the computer and the one phone Nimbus admitted.
+ */
+export class VoiceRelay {
+  constructor(ctx, env) {
+    this.ctx = ctx;
+    this.env = env;
+    this.room = new RelayRoom();
+    this.loaded = false;
+  }
+
+  async ensureLoaded() {
+    if (this.loaded) return;
+    const saved = await this.ctx.storage.get('secretHash');
+    if (typeof saved === 'string' && SHA256_HEX_RE.test(saved)) {
+      this.room.secretHash = saved;
+    }
+    this.loaded = true;
+  }
+
+  async fetch(request) {
+    await this.ensureLoaded();
+    const url = new URL(request.url);
+
+    if (request.method === 'POST' && url.pathname === '/register') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return json(400, { ok: false, error: 'Invalid JSON.' });
+      }
+      const res = this.room.register(body?.secretHash);
+      if (!res.ok) return json(res.status, { ok: false, error: res.error });
+      await this.ctx.storage.put('secretHash', this.room.secretHash);
+      return json(res.status, { ok: true });
+    }
+
+    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return json(426, { ok: false, error: 'WebSocket upgrade required.' });
+    }
+
+    if (url.pathname === '/computer') {
+      if (!this.room.secretHash) return json(404, { ok: false, error: 'Relay id is not registered.' });
+      const authHeader = request.headers.get('Authorization') || '';
+      let preAuthed = false;
+      if (authHeader) {
+        const m = /^Bearer\s+([A-Za-z0-9_-]{16,200})$/.exec(authHeader);
+        if (!m || !(await this.room.verifySecret(m[1]))) {
+          return json(403, { ok: false, error: 'Invalid relay secret.' });
+        }
+        preAuthed = true;
+      }
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      server.accept();
+      this.room.attachComputer(server, preAuthed);
+      server.addEventListener('message', (ev) => {
+        void this.room.onComputerMessage(server, ev.data);
+      });
+      server.addEventListener('close', () => this.room.onComputerClose(server));
+      server.addEventListener('error', () => this.room.onComputerClose(server));
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    if (url.pathname === '/phone') {
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      server.accept();
+      const phoneId = this.room.attachPhone(server);
+      if (phoneId) {
+        server.addEventListener('message', (ev) => this.room.onPhoneMessage(server, ev.data));
+        server.addEventListener('close', () => this.room.onPhoneClose(server));
+        server.addEventListener('error', () => this.room.onPhoneClose(server));
+      }
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    return json(404, { ok: false, error: 'Not found.' });
   }
 }
 

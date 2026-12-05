@@ -10,3 +10,12 @@ CREATE TABLE IF NOT EXISTS pages (
 );
 CREATE INDEX IF NOT EXISTS pages_install_time ON pages (install_hash, created_at);
 CREATE INDEX IF NOT EXISTS pages_ip_time ON pages (ip_hash, created_at);
+
+-- Voice relay registration audit for per-network rate limiting (no secrets stored).
+CREATE TABLE IF NOT EXISTS relay_registrations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  relay_id TEXT NOT NULL,
+  ip_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS relay_reg_ip_time ON relay_registrations (ip_hash, created_at);
