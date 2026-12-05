@@ -218,7 +218,7 @@ export interface ThreadMessage {
   /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
   previousContent?: string;
   rewriteMode?: 'shorter' | 'detail';
-  steers?: Array<{ text: string; at: string }>;
+  steers?: Array<{ text: string; at: string; clientId?: string; kind?: 'redirect' | 'add'; offset?: number }>;
 }
 
 export type HandoffEvent = 'sent' | 'received' | 'reply' | 'waiting' | 'failed' | 'refused';
@@ -582,8 +582,8 @@ export interface NimbusBridge {
   createThread: (projectId?: string, title?: string) => Promise<Thread>;
   deleteThread: (threadId: string) => Promise<boolean>;
   forkThread: (threadId: string, messageId: string) => Promise<string>;
-  steerTurn: (threadId: string, text: string) => Promise<
-    | { ok: true; messageId: string; steer: { text: string; at: string } }
+  steerTurn: (threadId: string, text: string, clientId?: string) => Promise<
+    | { ok: true; messageId: string; steer: { text: string; at: string; clientId: string; kind: 'redirect' | 'add'; offset: number } }
     | { ok: false; reason: 'not_running' | 'finishing' | 'unsupported' }
   >;
   runPrompt: (payload: {

@@ -6,6 +6,7 @@ import { legacySchedule, parseSchedule, ScheduleError } from '../shared/schedule
 import { DEFAULT_CLOUD_JOB, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import type { MailCost } from './mail-source.ts';
+import type { SteerKind } from '../shared/classify-steer.ts';
 import type { InitiativeSettings, InitiativeState, Offer } from './initiative.ts';
 import type { Handoff, HandoffNote, HandoffSettings } from './handoffs.ts';
 
@@ -109,7 +110,14 @@ export interface CreateProjectInput {
 }
 
 export type MessageRole = 'user' | 'assistant' | 'system';
-export interface SteerNote { text: string; at: string }
+export interface SteerNote {
+  text: string;
+  at: string;
+  /** Optional only for notes saved by older versions. New notes always carry these fields. */
+  clientId?: string;
+  kind?: SteerKind;
+  offset?: number;
+}
 
 export interface Message {
   id: string;

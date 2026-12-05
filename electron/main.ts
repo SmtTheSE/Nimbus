@@ -1226,8 +1226,8 @@ function registerIpc(): void {
     return result;
   });
 
-  ipcMain.handle('nimbus:orchestrator:steer', (_e: IpcMainInvokeEvent, threadId: string, text: string) => {
-    const result = orchestrator.steerTurn(threadId, text);
+  ipcMain.handle('nimbus:orchestrator:steer', (_e: IpcMainInvokeEvent, threadId: string, text: string, clientId?: string) => {
+    const result = orchestrator.steerTurn(threadId, text, clientId);
     broadcast('nimbus:state:updated', store.getState());
     return result;
   });

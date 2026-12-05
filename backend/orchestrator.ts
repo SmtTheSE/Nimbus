@@ -36,6 +36,7 @@ import { findDisallowedJargon, buildJargonRewritePrompt } from '../shared/jargon
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
+import { classifySteer, buildSteerPrompt } from '../shared/classify-steer.ts';
 
 const FACTUAL_QUERY_RE =
   /\b(?:news|weather|forecast|temperature|price|stock|market|today|tonight|latest|current|currently|recent|score|winner|election|exchange rate|who is|what is|when did|how much|where is)\b/i;
@@ -165,11 +166,13 @@ interface SteeredRun {
   stopped: boolean;
   supported: boolean;
   interrupted: boolean;
+  prefix: string;
+  suppressOutput: boolean;
   interrupt?: () => void;
 }
 
 export type SteerTurnResult =
-  | { ok: true; messageId: string; steer: SteerNote }
+  | { ok: true; messageId: string; steer: SteerNote & Required<Pick<SteerNote, 'clientId' | 'kind' | 'offset'>> }
   | { ok: false; reason: 'not_running' | 'finishing' | 'unsupported' };
 
 export interface RunPromptOptions {
@@ -344,11 +347,15 @@ export class NimbusOrchestrator extends EventEmitter {
     });
     this.agBot.on('usage', (u) => this.emit('antigravity:usage', u));
     this.agBot.on('approval', ({ threadKey, approval }) => {
+      const turn = this._steersMap().get(threadKey);
+      if (turn) { turn.accepting = false; turn.interrupt = undefined; }
       const what = 'Review the action in Nimbus before approving it.';
       this.setMascotState({ mood: 'approval', statusText: 'Needs your OK', lastReplyPreview: what.slice(0, 140) });
       this.emit('bot:notify', { threadId: threadKey, title: 'Needs your OK', body: what.slice(0, 180) });
     });
     this.agBot.on('question', ({ threadKey, questions }) => {
+      const turn = this._steersMap().get(threadKey);
+      if (turn) { turn.accepting = false; turn.interrupt = undefined; }
       this.setMascotState({ mood: 'approval', statusText: 'Needs your decision', lastReplyPreview: questions[0]?.question?.slice(0, 140) || '' });
       this.emit('bot:notify', { threadId: threadKey, title: 'Needs your decision', body: (questions[0]?.question || '').slice(0, 180) });
     });
@@ -384,18 +391,26 @@ export class NimbusOrchestrator extends EventEmitter {
     return this._steeredRuns ??= new Map();
   }
 
-  steerTurn(threadId: string, text: string): SteerTurnResult {
+  steerTurn(threadId: string, text: string, clientId?: string): SteerTurnResult {
     if (typeof threadId !== 'string' || typeof text !== 'string' || !text.trim()) throw new Error('Write a note for the running reply.');
+    if (clientId !== undefined && (typeof clientId !== 'string' || !clientId.trim())) throw new Error('The note ID is invalid.');
     const turn = this._steersMap().get(threadId);
     if (!turn || this._runsMap().get(threadId) !== turn.trace || turn.stopped) return { ok: false, reason: 'not_running' };
     if (!turn.accepting) return { ok: false, reason: 'finishing' };
     if (!turn.supported) return { ok: false, reason: 'unsupported' };
-    const steer = { text: text.trim(), at: new Date().toISOString() };
+    const kind = classifySteer(text);
+    const steer = { text: text.trim(), at: new Date().toISOString(), clientId: clientId ?? crypto.randomUUID(), kind, offset: kind === 'redirect' ? 0 : turn.text.length };
     turn.message ??= this.store.appendMessage(threadId, { role: 'assistant', content: turn.text, orchestration: turn.trace });
     if (!turn.message) return { ok: false, reason: 'not_running' };
     (turn.message.steers ??= []).push(steer);
     turn.pending.push(steer);
+    turn.prefix = kind === 'redirect' ? '' : turn.text;
+    turn.text = turn.prefix;
+    turn.message.content = turn.text;
+    turn.suppressOutput = true;
     this.store.scheduleSave();
+    this.emit('orchestrator:event', { type: 'stream', threadId, text: turn.text, trace: turn.trace });
+    this._interruptForSteer(threadId);
     return { ok: true, messageId: turn.message.id, steer };
   }
 
@@ -403,13 +418,22 @@ export class NimbusOrchestrator extends EventEmitter {
     const turn = this._steersMap().get(threadId);
     if (!turn || turn.trace !== trace) return;
     turn.interrupt = cancel;
+    turn.interrupted = false;
     if (turn.stopped) { cancel(); return; }
     this._cancelsMap().set(threadId, () => { turn.stopped = true; cancel(); });
+    this._interruptForSteer(threadId);
+  }
+
+  private _clearProviderCancel(threadId: string, trace: OrchestrationTrace): void {
+    const turn = this._steersMap().get(threadId);
+    if (!turn || turn.trace !== trace) return;
+    turn.interrupt = undefined;
+    if (!turn.stopped) this._cancelsMap().set(threadId, () => { turn.stopped = true; });
   }
 
   private _interruptForSteer(threadId: string): void {
     const turn = this._steersMap().get(threadId);
-    if (turn?.pending.length && !turn.stopped && !turn.interrupted && turn.interrupt) {
+    if (turn?.pending.length && turn.accepting && !turn.stopped && !turn.interrupted && turn.interrupt) {
       turn.interrupted = true;
       turn.interrupt();
     }
@@ -527,7 +551,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
     this._runsMap().set(thread.id, trace);
     const steered: SteeredRun = {
-      trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false,
+      trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false, prefix: '', suppressOutput: false,
       supported: settings.provider === 'antigravity-pro' || String(settings.provider).startsWith('cli-') || settings.provider === 'ollama' || (settings.provider !== 'local' && Boolean(settings.apiKeys?.[settings.provider as keyof typeof settings.apiKeys])),
     };
     this._steersMap().set(thread.id, steered);
@@ -565,15 +589,14 @@ export class NimbusOrchestrator extends EventEmitter {
       });
 
       let finalReply = '';
-      let completedText = '';
       let continuing = false;
       let currentText = '';
       let ag = trace.antigravity;
       let requests: ReturnType<typeof extractHandoffs>['requests'] = [];
       const emitStream = (partialText: string): void => {
-        if (rewriteOnly) return;
+        if (rewriteOnly || steered.suppressOutput) return;
         currentText = partialText;
-        steered.text = plainReply([completedText, partialText].filter(Boolean).join('\n\n'));
+        steered.text = plainReply([steered.prefix, partialText].filter(Boolean).join('\n\n'));
         if (steered.message) {
           steered.message.content = steered.text;
           this.store.scheduleSave();
@@ -592,6 +615,17 @@ export class NimbusOrchestrator extends EventEmitter {
       const missing = !rewriteOnly && instantReply === null && !bareFanout && !fanoutCmd && USER_SOURCES.has(source)
         ? await this._connectedNames(project).then((names) => findMissingConnector(effectivePrompt, names)).catch(() => null)
         : null;
+
+      const continueWithSteers = (): boolean => {
+        const hold = trace.antigravity;
+        if (!steered.pending.length || steered.stopped || hold?.pending || hold?.approval || hold?.question) return false;
+        const notes = steered.pending.splice(0);
+        effectivePrompt = buildSteerPrompt(notes, prompt, steered.prefix);
+        steered.suppressOutput = false;
+        continuing = true;
+        trace.antigravity = undefined;
+        return true;
+      };
 
       do {
       currentText = '';
@@ -694,7 +728,7 @@ export class NimbusOrchestrator extends EventEmitter {
           const lead = pickCloudLine(summary.succeeded > 0 ? 'agree' : 'oops', summary.markdown.length);
           finalReply = `${lead}. ${summary.markdown}`;
         } finally {
-          this._registerCancel(thread.id, trace, () => {});
+          this._clearProviderCancel(thread.id, trace);
         }
       } else if (String(settings.provider || '').startsWith('cli-')) {
         // Native Signed-In Streaming CLI Bot (Antigravity agy / Gemini / Grok / Claude Code)
@@ -787,7 +821,7 @@ export class NimbusOrchestrator extends EventEmitter {
           },
         });
 
-        this._registerCancel(thread.id, trace, () => {});
+        this._clearProviderCancel(thread.id, trace);
         if (cliRes.sessionId) {
           thread.cliSessions = { ...(thread.cliSessions || {}), [settings.provider]: cliRes.sessionId };
           this.store.scheduleSave();
@@ -896,7 +930,7 @@ export class NimbusOrchestrator extends EventEmitter {
             this._registerCancel(thread.id, trace, fn);
           },
         });
-        this._registerCancel(thread.id, trace, () => {});
+        this._clearProviderCancel(thread.id, trace);
         for (const s of trace.steps) {
           if (s.status === 'running') {
             s.status = 'done';
@@ -940,6 +974,7 @@ export class NimbusOrchestrator extends EventEmitter {
         }
       }
 
+      if (continueWithSteers()) continue;
       if (steered.interrupted && !steered.stopped) finalReply = currentText;
       // Quality Guardian verification pass
       this._runQualityGuardian(trace, startedAt);
@@ -968,17 +1003,10 @@ export class NimbusOrchestrator extends EventEmitter {
       if (!ag?.approval) {
         finalReply = plainReply(finalReply);
       }
-      if (!steered.pending.length || steered.stopped || ag?.pending || ag?.approval || ag?.question) break;
-      const notes = steered.pending.splice(0);
-      completedText = [completedText, finalReply].filter(Boolean).join('\n\n');
-      steered.text = completedText;
-      if (steered.message) steered.message.content = completedText;
-      effectivePrompt = `The user added: ${JSON.stringify(notes.map((note) => note.text))}. Adjust and continue the same reply. Do not repeat completed actions or restart the original task. Keep this continuation instruction private.\nReply so far (context only):\n${completedText}`;
-      continuing = true;
-      trace.antigravity = undefined;
+      if (!continueWithSteers()) break;
       } while (true);
       steered.accepting = false;
-      finalReply = [completedText, finalReply].filter(Boolean).join('\n\n');
+      finalReply = [steered.prefix, finalReply].filter(Boolean).join('\n\n');
       const replaced =
         rewriteOnly && replaceMessageId && typeof this.store.replaceMessageContent === 'function'
           ? this.store.replaceMessageContent(thread.id, replaceMessageId, finalReply, rewriteMode)
@@ -1254,14 +1282,24 @@ export class NimbusOrchestrator extends EventEmitter {
     for (let turn = 0; turn < maxTurns; turn++) {
       if (steered?.stopped) return 'Stopped.';
       const notes = steered?.pending.splice(0) || [];
-      if (notes.length) convMessages.push({ role: 'user', content: `The user added: ${JSON.stringify(notes.map((note) => note.text))}. Adjust and continue. Do not repeat completed actions. Keep these continuation instructions private.` });
+      if (notes.length) {
+        const instruction: LlmMessage = { role: 'user', content: buildSteerPrompt(notes, prompt, steered?.prefix) };
+        if (notes.some((note) => (note.kind || classifySteer(note.text)) === 'redirect')) convMessages.splice(0, convMessages.length, instruction);
+        else convMessages.push(instruction);
+        steered!.suppressOutput = false;
+        steered!.interrupted = false;
+      }
       this.setMascotState({
         mood: turn === 0 ? 'thinking' : 'orchestrating',
         statusText: turn === 0 ? 'Thinking' : 'Working on the next step',
         activeAgent: AGENT_ROSTER[0],
       });
 
-      const response = await callLLMWithTools({
+      const controller = new AbortController();
+      this._registerCancel(thread.id, trace, () => controller.abort());
+      let response: Awaited<ReturnType<typeof callLLMWithTools>>;
+      try {
+      response = await callLLMWithTools({
         provider: settings.provider,
         model: settings.model,
         apiKey: (settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider],
@@ -1271,7 +1309,15 @@ export class NimbusOrchestrator extends EventEmitter {
         tools: availableTools,
         temperature,
         onPartialText,
+        signal: controller.signal,
       });
+      } catch (error) {
+        if (controller.signal.aborted && steered?.pending.length && !steered.stopped) continue;
+        if (steered?.stopped) return 'Stopped.';
+        throw error;
+      } finally {
+        if (!steered?.pending.length) this._clearProviderCancel(thread.id, trace);
+      }
 
       if (!response.toolCalls || response.toolCalls.length === 0) {
         if (steered?.pending.length && !steered.stopped) {

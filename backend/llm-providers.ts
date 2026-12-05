@@ -57,6 +57,7 @@ export interface CallLLMOptions {
   tools: LlmTool[];
   temperature?: number;
   onPartialText?: (text: string) => void;
+  signal?: AbortSignal;
 }
 
 interface ProviderCallOptions {
@@ -66,6 +67,7 @@ interface ProviderCallOptions {
   messages: LlmMessage[];
   tools: LlmTool[];
   temperature?: number;
+  signal?: AbortSignal;
 }
 
 interface OpenAICompatibleOptions extends ProviderCallOptions {
@@ -218,16 +220,18 @@ export async function callLLMWithTools({
   tools,
   temperature,
   onPartialText,
+  signal,
 }: CallLLMOptions): Promise<LlmResponse> {
   if (provider === 'gemini') {
-    return callGemini({ model, apiKey, systemPrompt, messages, tools, temperature });
+    return callGemini({ model, apiKey, systemPrompt, messages, tools, temperature, signal });
   }
   if (provider === 'anthropic') {
-    return callAnthropic({ model, apiKey, systemPrompt, messages, tools, temperature });
+    return callAnthropic({ model, apiKey, systemPrompt, messages, tools, temperature, signal });
   }
   if (provider === 'xai') {
     return callOpenAICompatible({
       baseUrl: 'https://api.x.ai/v1',
+      signal,
       apiKey,
       model,
       systemPrompt,
@@ -240,6 +244,7 @@ export async function callLLMWithTools({
   if (provider === 'openai') {
     return callOpenAICompatible({
       baseUrl: 'https://api.openai.com/v1',
+      signal,
       apiKey,
       model,
       systemPrompt,
@@ -252,6 +257,7 @@ export async function callLLMWithTools({
   if (provider === 'ollama') {
     return callOpenAICompatible({
       baseUrl: ollamaBaseUrl || 'http://localhost:11434/v1',
+      signal,
       apiKey: 'ollama',
       model,
       systemPrompt,
@@ -264,7 +270,7 @@ export async function callLLMWithTools({
   throw new Error(`Unsupported LLM provider: ${provider}`);
 }
 
-async function callGemini({ model, apiKey, systemPrompt, messages, tools, temperature }: ProviderCallOptions): Promise<LlmResponse> {
+async function callGemini({ model, apiKey, systemPrompt, messages, tools, temperature, signal }: ProviderCallOptions): Promise<LlmResponse> {
   if (!apiKey) throw new Error('Gemini API key is missing. Add it in Settings or get one at https://aistudio.google.com/app/api-keys');
   // Gemini REST payload shapes (third-party wire format)
   const contents: Array<{ role: string; parts: Record<string, unknown>[] }> = [];
@@ -314,6 +320,7 @@ async function callGemini({ model, apiKey, systemPrompt, messages, tools, temper
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
   const res = await fetch(url, {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -338,7 +345,7 @@ async function callGemini({ model, apiKey, systemPrompt, messages, tools, temper
   return { text, toolCalls };
 }
 
-async function callAnthropic({ model, apiKey, systemPrompt, messages, tools, temperature }: ProviderCallOptions): Promise<LlmResponse> {
+async function callAnthropic({ model, apiKey, systemPrompt, messages, tools, temperature, signal }: ProviderCallOptions): Promise<LlmResponse> {
   if (!apiKey) throw new Error('Anthropic API key is missing. Add it in Settings.');
   const formatted: Array<{ role: string; content: unknown }> = [];
   for (const m of messages) {
@@ -360,6 +367,7 @@ async function callAnthropic({ model, apiKey, systemPrompt, messages, tools, tem
   }
 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
+    signal,
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -402,6 +410,7 @@ async function callOpenAICompatible({
   tools,
   temperature,
   onPartialText,
+  signal,
 }: OpenAICompatibleOptions): Promise<LlmResponse> {
   if (!apiKey) throw new Error(`API key is missing for ${baseUrl}. Add it in Settings.`);
   const formatted: Record<string, unknown>[] = [{ role: 'system', content: systemPrompt }];
@@ -437,6 +446,7 @@ async function callOpenAICompatible({
   }
 
   const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
+    signal,
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
