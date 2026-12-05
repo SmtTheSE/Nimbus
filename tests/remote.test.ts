@@ -340,6 +340,20 @@ test('files: a reply sends the files it names that are yours to share, never key
   assert.equal(ok('/Users/sam/Movies/big.mov', 60 * 1024 * 1024), 'over 50 MB');
   assert.equal(whyNotSendable({ real: '/Users/sam/Documents', isFile: false, size: 0 }, home, '/x'), 'not a file');
 
+  // Windows: drive paths, either slash, any case
+  const win = 'C:\\Users\\sam';
+  assert.deepEqual(
+    pathsInReply('Saved `C:\\Users\\sam\\Documents\\q3.pdf` and [chart](C:/Users/sam/Desktop/chart.png), file:///C:/Users/sam/a%20b.csv', win),
+    ['C:\\Users\\sam\\Documents\\q3.pdf', 'C:/Users/sam/Desktop/chart.png', 'C:/Users/sam/a b.csv'],
+  );
+  const wok = (real: string) => whyNotSendable({ real, isFile: true, size: 10 }, win, 'C:\\Users\\sam\\AppData\\Roaming\\NimbusOrchestrator');
+  assert.equal(wok('C:\\Users\\sam\\Documents\\q3.pdf'), null);
+  assert.equal(wok('c:\\users\\SAM\\Documents\\q3.pdf'), null);
+  assert.equal(wok('C:\\Users\\samuel\\x.pdf'), 'outside your home folder');
+  assert.equal(wok('C:\\Users\\sam\\AppData\\Local\\x.pdf'), 'app data');
+  assert.equal(wok('C:\\Users\\sam\\.ssh\\config'), 'hidden');
+  assert.equal(wok('C:\\Users\\sam\\Documents\\server.pem'), 'looks like a key or password');
+
   assert.equal(safeFileName('../../etc/passwd'), 'passwd');
   assert.equal(safeFileName('.bashrc'), 'bashrc');
   assert.equal(safeFileName('inv\u202Eoice.pdf'), 'invoice.pdf');
@@ -354,9 +368,13 @@ test('files: the core attaches what may go and skips the rest, real files on dis
   fs.mkdirSync(path.join(home, '.ssh'));
   fs.writeFileSync(path.join(home, 'Documents', 'invoice.pdf'), 'pdf');
   fs.writeFileSync(path.join(home, '.ssh', 'id_ed25519'), 'secret');
-  fs.symlinkSync(path.join(home, '.ssh', 'id_ed25519'), path.join(home, 'Documents', 'innocent.pdf'));
+  try {
+    fs.symlinkSync(path.join(home, '.ssh', 'id_ed25519'), path.join(home, 'Documents', 'innocent.pdf'));
+  } catch {
+    /* Windows without the right to make links: nothing to follow */
+  }
   const a = app(home);
-  const out = a.core.outgoing(`Here: \`${home}/Documents/invoice.pdf\`, \`${home}/.ssh/id_ed25519\`, \`${home}/Documents/innocent.pdf\`, \`${home}/Documents/missing.pdf\``);
+  const out = a.core.outgoing(`Here: \`${path.join(home, 'Documents', 'invoice.pdf')}\`, \`${path.join(home, '.ssh', 'id_ed25519')}\`, \`${path.join(home, 'Documents', 'innocent.pdf')}\`, \`${path.join(home, 'Documents', 'missing.pdf')}\``);
   assert.deepEqual(out.files, [{ path: path.join(real, 'Documents', 'invoice.pdf'), name: 'invoice.pdf' }], 'a link to a key is followed and refused');
 
   // A file sent from the phone reaches the bot the way a file dropped on Studio does
@@ -392,7 +410,7 @@ test('telegram: a photo from the phone is saved and handed to the bot; a file th
   assert.match(String(tg.sent().at(-1)!.body.text), /over 20 MB/);
 
   // The bot names a file in its reply: it arrives as a document after the text
-  await remote.onUpdate(TOKEN, { update_id: 4, message: { chat: { id: 10, type: 'private' }, text: `send me \`${home}/Documents/summary.pdf\`` } });
+  await remote.onUpdate(TOKEN, { update_id: 4, message: { chat: { id: 10, type: 'private' }, text: `send me \`${path.join(home, 'Documents', 'summary.pdf')}\`` } });
   const doc = tg.calls.filter((c) => c.method === 'sendDocument').at(-1)!;
   assert.equal(doc.body.chat_id, '10');
   assert.equal((doc.body.document as File).name, 'summary.pdf');

@@ -14,6 +14,15 @@ export const MAX_FILES_PER_REPLY = 3;
 
 const SECRET_NAME = /(^|[^a-z])(id_(rsa|dsa|ecdsa|ed25519)|credentials?|secrets?|tokens?|passwords?|passwd|keychain)([^a-z]|$)|\.(pem|key|p12|pfx|kdbx|keystore|jks|ovpn|env)$|^\.env/i;
 
+/** A Windows path such as C:\\Users\\sam or C:/Users/sam. */
+const DRIVE = /^[A-Za-z]:[\\/]/;
+
+/** One spelling for comparing paths: forward slashes, no trailing slash, and on Windows drives any case. */
+function samePathForm(p: string): string {
+  const s = p.replace(/\\/g, '/').replace(/\/+$/, '');
+  return DRIVE.test(p) ? s.toLowerCase() : s;
+}
+
 /** Absolute or ~ paths a reply mentions: in `code`, in markdown links, as file:// URLs, or bare. */
 export function pathsInReply(text: string, home: string): string[] {
   const found: string[] = [];
@@ -21,17 +30,17 @@ export function pathsInReply(text: string, home: string): string[] {
     let p = raw.trim().replace(/[.,;:!?]+$/, '');
     if (p.startsWith('file://')) {
       try {
-        p = decodeURIComponent(new URL(p).pathname);
+        p = decodeURIComponent(new URL(p).pathname).replace(/^\/([A-Za-z]:\/)/, '$1');
       } catch {
         return;
       }
     }
-    if (p.startsWith('~/')) p = home + p.slice(1);
-    if (!p.startsWith('/') || p.includes('\n')) return;
+    if (p.startsWith('~/') || p.startsWith('~\\')) p = home + p.slice(1);
+    if (!(p.startsWith('/') || DRIVE.test(p)) || p.includes('\n')) return;
     if (!found.includes(p)) found.push(p);
   };
-  for (const m of text.matchAll(/`((?:~|\/|file:\/\/)[^`\n]+)`/g)) add(m[1]);
-  for (const m of text.matchAll(/\]\(((?:~|\/|file:\/\/)[^)\s]+)\)/g)) add(m[1]);
+  for (const m of text.matchAll(/`((?:~|\/|[A-Za-z]:[\\/]|file:\/\/)[^`\n]+)`/g)) add(m[1]);
+  for (const m of text.matchAll(/\]\(((?:~|\/|[A-Za-z]:[\\/]|file:\/\/)[^)\s]+)\)/g)) add(m[1]);
   for (const m of text.matchAll(/(?:^|[\s(])((?:~|\/Users|\/home|[A-Z]:\\)[^\s`'")\]]*\.[A-Za-z0-9]{1,8})(?=$|[\s.,;:!?)\]])/gm)) add(m[1]);
   for (const m of text.matchAll(/(?:^|[\s(])(file:\/\/\/[^\s`'")\]]+)/gm)) add(m[1]);
   return found;
@@ -48,12 +57,15 @@ export interface FileFacts {
 export function whyNotSendable(facts: FileFacts | null, home: string, dataDir: string): string | null {
   if (!facts) return 'not found';
   if (!facts.isFile) return 'not a file';
-  const real = facts.real;
-  const inside = (dir: string) => real === dir || real.startsWith(dir.endsWith('/') ? dir : `${dir}/`);
+  const real = samePathForm(facts.real);
+  const inside = (dir: string) => {
+    const d = samePathForm(dir);
+    return real === d || real.startsWith(`${d}/`);
+  };
   if (!inside(home)) return 'outside your home folder';
   if (inside(dataDir)) return 'Nimbus data';
-  const rel = real.slice(home.length + 1).split('/');
-  if (rel[0] === 'Library') return 'app data';
+  const rel = facts.real.replace(/\\/g, '/').slice(samePathForm(home).length + 1).split('/');
+  if (rel[0] === 'Library' || rel[0] === 'AppData') return 'app data';
   if (rel.some((part) => part.startsWith('.'))) return 'hidden';
   if (SECRET_NAME.test(rel.at(-1) || '')) return 'looks like a key or password';
   if (facts.size > MAX_SEND_BYTES) return 'over 50 MB';
