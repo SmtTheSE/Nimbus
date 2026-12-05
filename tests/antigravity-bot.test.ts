@@ -55,6 +55,10 @@ const SCENARIOS: Record<string, Scenario> = {
     { planner: { content: 'You have 6 items on your Desktop.' } },
     { idle: true },
   ],
+  next: [
+    { planner: { content: 'Found 3 flights to Tokyo. The cheapest is ANA at $612.\n\n<next>\n- Book the cheapest one\n- Add the trip to my calendar\n- Book the cheapest one\n</next>' } },
+    { idle: true },
+  ],
   quota: [{ planner: { status: 'ERROR', error: 'RESOURCE_EXHAUSTED: You have exceeded your quota for this model.' } }, { idle: true }],
   flaky: [
     { planner: { status: 'ERROR', error: 'API error (attempt 5): request failed: Post "https://x/v1:stream": read tcp: connection reset' } },
@@ -324,6 +328,15 @@ test('a normal turn streams tool calls and returns the final reply with token us
   assert.deepEqual(res.checklist, [], 'a one-step job does not grow a checklist out of the tool call');
   assert.equal(res.tokens.input, 200);
   assert.equal((await bot.status()).usageToday.turns, 1);
+});
+
+test('a finished answer can offer next steps: they come back as a list and never show in the reply', async () => {
+  const bot = makeBot();
+  const res = await turn(bot, 't-next', 'find flights to Tokyo #scenario:next');
+  assert.equal(res.text, 'Found 3 flights to Tokyo. The cheapest is ANA at $612.');
+  assert.deepEqual(res.next, ['Book the cheapest one', 'Add the trip to my calendar'], 'repeats are dropped');
+  const plain = await turn(bot, 't1n', 'how many things on my desktop? #scenario:reply');
+  assert.deepEqual(plain.next, []);
 });
 
 test('a long job reports a checklist and keeps tool names out of the reply', async () => {

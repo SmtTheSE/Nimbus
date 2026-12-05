@@ -38,6 +38,7 @@ import type { ChecklistItem } from './checklist.ts';
 import { parsePlanUsage, planNameFromStatus, usageHasPercent } from '../../shared/plan-usage.ts';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { plainReply } from '../../shared/plain-reply.ts';
+import { splitNextSteps } from '../../shared/next-steps.ts';
 
 export type { Approval, ApprovalDecision, ApprovalRules, AskedQuestion, PendingQuestion, Skill, TokenCounts, TranscriptToolCall, ChecklistItem };
 
@@ -232,6 +233,8 @@ export interface TurnResult {
   routing?: TurnRouting | null;
   /** Parts of a long job. Empty for a one-step turn. */
   checklist: ChecklistItem[];
+  /** Things the bot offers to do next (shared/next-steps.ts); empty unless the answer is finished. */
+  next: string[];
 }
 
 export interface TurnRouting {
@@ -848,7 +851,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       if (edit && result.toolCalls.some((c) => typeof c.args.CommandLine === 'string' && compareToEdit(c.args.CommandLine, edit) === 'exact')) {
         sess.editedCommand = null;
       }
-      const spoken = plainReply(await this._checkReply(threadKey, stripChecklist(result.reply), result, started));
+      const { text: answer, next } = splitNextSteps(stripChecklist(result.reply));
+      const spoken = plainReply(await this._checkReply(threadKey, answer, result, started));
       const base = {
         conversationId: convId,
         reused,
@@ -861,6 +865,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         silent: false,
         routing: turnRouting,
         checklist: result.checklist,
+        next: [] as string[],
       };
       if (cancelled) {
         this._save();
@@ -893,7 +898,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       }
       if (!spoken && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
       if (!spoken) throw new BotError('no_reply', FRIENDLY.no_reply);
-      return { ...base, text: spoken };
+      return { ...base, text: spoken, next };
     } catch (err) {
       if (!(err instanceof BotError)) this.log.error('turn failed', { threadKey, error: (err as Error).message });
       throw err;

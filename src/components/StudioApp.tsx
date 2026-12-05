@@ -104,6 +104,7 @@ import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal } from './Modals';
 import { ReportViewer } from './ReportViewer';
 import { PhoneMascotSync } from './PhoneMascotSync';
+import { nextStepsOf } from '../../shared/next-steps.ts';
 import { ShareBotDialog } from './ShareBotDialog';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
@@ -2102,6 +2103,29 @@ export const StudioApp: React.FC = () => {
                           </span>
                         )}
                       </div>}
+                      {/* What the bot offers to do next: only under the latest answer, gone once you reply */}
+                      {isLatestFinished && idx === messages.length - 1 && !modelBusy && (() => {
+                        const next = nextStepsOf(msg.orchestration);
+                        if (!next.length) return null;
+                        return (
+                          <div role="group" aria-label="Suggested next steps" className="mt-2.5 flex flex-wrap gap-2 animate-nimbus-msg-in">
+                            {next.map((step) => (
+                              <button
+                                key={step}
+                                type="button"
+                                onClick={() => {
+                                  if (isThreadRunning(activeThread?.id)) return;
+                                  void sendPrompt(step, { preserveDraft: true });
+                                }}
+                                className="group/next inline-flex max-w-full items-center gap-1.5 rounded-full border border-hairline bg-surface px-3 py-1.5 text-left text-[13.5px] text-fg transition hover:bg-hover hover:border-fg-faint/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-[0.98] cursor-pointer"
+                              >
+                                <CornerDownRight className="h-3.5 w-3.5 shrink-0 stroke-[1.75] text-fg-muted group-hover/next:text-accent-text" aria-hidden />
+                                <span className="truncate">{step}</span>
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

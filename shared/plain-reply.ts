@@ -5,6 +5,8 @@
  * Code blocks, inline code, and URLs are preserved untouched.
  */
 
+import { stripNextSteps } from './next-steps.ts';
+
 const FENCED_CODE_RE = /```[\s\S]*?```/g;
 const INLINE_CODE_RE = /`[^`\n]+`/g;
 const URL_RE = /(?:https?|nimbus):\/\/[^\s<>)\]"']+/gi;
@@ -36,6 +38,8 @@ function restore(input: string, slots: string[]): string {
 
 export function plainReply(text: string): string {
   if (!text) return '';
+  // Suggested next steps are shown as buttons, never as text (shared/next-steps.ts)
+  text = stripNextSteps(text);
   const slots: string[] = [];
 
   // Protect code blocks, inline code, and URLs first so their symbols stay intact.

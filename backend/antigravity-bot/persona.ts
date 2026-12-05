@@ -1,4 +1,5 @@
 import { CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE } from '../../shared/voice.ts';
+import { NEXT_STEPS_RULE } from '../../shared/next-steps.ts';
 import { SILENT_TOKEN } from './ls-client.ts';
 import { REPORT_GUIDE } from '../../shared/report.ts';
 import type { AskedQuestion } from './ls-client.ts';
@@ -97,6 +98,7 @@ export function buildPersonaPreamble({
     `- ${PREP_VOICE_RULE}`,
     '- Match the user\'s language and brevity: a short casual message gets a short casual reply; if they write in another language, reply naturally in that language.',
     '- Never narrate tool use ("let me check", "I ran", "I have started working on your request") and never paste raw logs or JSON unless asked.',
+    NEXT_STEPS_RULE,
   ]
     .filter(Boolean)
     .join('\n');
