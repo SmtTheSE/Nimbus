@@ -72,6 +72,7 @@ test('actual traced execution humanizes status and preserves raw tool inputs and
     const calls: unknown[][] = [];
     const runner = Object.assign(Object.create(NimbusOrchestrator.prototype) as NimbusOrchestrator, {
       emit: () => true,
+      recorder: { record: () => {} },
       setMascotState: (state: { statusText?: string }) => states.push(state),
       mcpHub: { callTool: async (...args: unknown[]) => { calls.push(args); return result; } },
     });
