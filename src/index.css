@@ -535,7 +535,7 @@ body.mode-studio {
   fill: none;
 }
 
-/* Inline steer note inside a reply (Round 30) */
+/* Inline steer note inside a reply (Round 30 / 31) */
 .nimbus-steer-note {
   display: flex;
   align-items: baseline;
@@ -547,6 +547,17 @@ body.mode-studio {
   background: var(--accent-tint);
   font-size: 13px;
   line-height: 1.45;
+}
+
+/* Redirect steer header above a replaced reply (Round 31) */
+.nimbus-steer-redirect {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--fg-muted);
 }
 
 .nimbus-active-bot-ring {
@@ -1370,3 +1381,42 @@ dialog.nimbus-dialog::backdrop {
     animation: none;
   }
 }
+
+/* Live "Steering: …" line while a steer note is being applied */
+.nimbus-steering-live {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.nimbus-steering-spinner {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  animation: nimbus-spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .nimbus-steering-live, .nimbus-steering-spinner { animation: none; }
+}
+
+/* Branch rows in the chat list (option B: collapsible "N branches") */
+.nimbus-branch-row { margin-top: 2px; margin-bottom: 2px !important; }
+.nimbus-branch-row > div > button { min-height: 30px; padding-top: 4px; padding-bottom: 4px; }
+.nimbus-branch-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 4px 10px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.nimbus-branch-toggle:hover { background: var(--bg-hover); color: var(--fg); }

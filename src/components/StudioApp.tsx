@@ -58,12 +58,19 @@ import {
   AppWindow,
   Pencil,
   MoreHorizontal,
+  ArrowDown,
   CornerDownLeft,
+  CornerDownRight,
   GitBranch,
 } from 'lucide-react';
 import {
+  classifySteerLocal,
+  filterUnpersistedSteers,
   forkThread,
+  makeClientId,
   makeQueuedMessage,
+  resolveSteerKind,
+  splitContentByAddSteers,
   steerTurn,
   type QueuedMessage,
   type SteerNote,
@@ -162,6 +169,49 @@ function extractFileCardsFromText(text: string): FileAttachment[] {
   }
   return list.slice(0, 3);
 }
+
+const ReplyBodyWithSteers: React.FC<{
+  content: string;
+  steers: SteerNote[];
+  streaming?: boolean;
+}> = ({ content, steers, streaming = false }) => {
+  const redirectSteers = steers.filter((s) => resolveSteerKind(s) === 'redirect');
+  const addSteers = steers.filter((s) => resolveSteerKind(s) === 'add');
+  const segments = splitContentByAddSteers(content, addSteers);
+  let lastTextIdx = -1;
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    if (segments[i].type === 'text') {
+      lastTextIdx = i;
+      break;
+    }
+  }
+  return (
+    <>
+      {Boolean(content.trim()) &&
+        redirectSteers.map((steer, idx) => (
+          <div key={steer.clientId || `${steer.at}-r-${idx}`} className="nimbus-steer-redirect">
+            <CornerDownRight className="h-3 w-3 shrink-0 opacity-75 self-center" aria-hidden />
+            <span>Changed to: {steer.text}</span>
+          </div>
+        ))}
+      {segments.length === 0 && content ? (
+        <MarkdownLite content={content} streaming={streaming} />
+      ) : (
+        segments.map((seg, idx) =>
+          seg.type === 'text' ? (
+            <MarkdownLite key={`t-${idx}`} content={seg.content} streaming={streaming && idx === lastTextIdx} />
+          ) : (
+            <div key={seg.steer.clientId || `${seg.steer.at}-a-${idx}`} className="nimbus-steer-note">
+              <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-text self-center" aria-hidden />
+              <span className="font-medium text-fg-muted shrink-0">you:</span>
+              <span className="text-fg break-words">{seg.steer.text}</span>
+            </div>
+          ),
+        )
+      )}
+    </>
+  );
+};
 
 const FileCard: React.FC<{ file: FileAttachment; onOpen?: () => void }> = ({ file, onOpen }) => {
   const ext = (file.ext || file.name.split('.').pop() || '').toLowerCase();
@@ -294,6 +344,12 @@ export const StudioApp: React.FC = () => {
   const [addMcpOpen, setAddMcpOpen] = useState(false);
 
   const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const messageListRef = useRef<HTMLDivElement>(null);
+  const composerDockRef = useRef<HTMLDivElement>(null);
+  const [composerHeight, setComposerHeight] = useState(96);
+  const stickToBottomRef = useRef(true);
+  const [showLatestBtn, setShowLatestBtn] = useState(false);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const dragDepthRef = useRef(0);
   const [modelBusy, setModelBusy] = useState(false);
@@ -312,6 +368,19 @@ export const StudioApp: React.FC = () => {
   const drainingQueueRef = useRef<Set<string>>(new Set());
   const pausedQueueRef = useRef<Set<string>>(new Set());
   const wasRunningByThreadRef = useRef<Record<string, boolean>>({});
+  const runStartMsgCountRef = useRef<Record<string, number>>({});
+  const savedRunUserMsgIdRef = useRef<Record<string, string>>({});
+  const steeredMsgIdByThreadRef = useRef<Record<string, string>>({});
+  const [awaitingRedirectByThread, setAwaitingRedirectByThread] = useState<Record<string, boolean>>({});
+  // A steer note that was sent but has not visibly taken effect yet (shown as "Steering: …").
+  const [steeringByThread, setSteeringByThread] = useState<Record<string, { text: string; kind: 'redirect' | 'add'; offset: number }>>({});
+  const clearSteering = (threadId: string) =>
+    setSteeringByThread((cur) => {
+      if (!cur[threadId]) return cur;
+      const next = { ...cur };
+      delete next[threadId];
+      return next;
+    });
   const showToast = (msg: string) => {
     pushToast({ text: msg });
   };
@@ -671,10 +740,65 @@ export const StudioApp: React.FC = () => {
     setPanelTarget(null);
   }, [panelTarget, drawerTab]);
 
+  const scrollToBottom = React.useCallback((behavior: ScrollBehavior = 'auto') => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (behavior === 'smooth') {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
+
+  const handleStreamScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const nearBottom = distFromBottom <= 120;
+    stickToBottomRef.current = nearBottom;
+    setShowLatestBtn(!nearBottom);
+  };
+
+  // Opening a chat always jumps to the bottom and resumes following.
   useEffect(() => {
-    // The list grows before any reply text arrives. Follow it, or the current part sits under the composer.
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [activeThread?.messages.length, liveStreamText, optimisticUserText, liveTrace]);
+    stickToBottomRef.current = true;
+    setShowLatestBtn(false);
+    requestAnimationFrame(() => scrollToBottom('auto'));
+  }, [activeThread?.id, scrollToBottom]);
+
+  // Follow new turns smoothly only when user is near the bottom.
+  useEffect(() => {
+    if (!stickToBottomRef.current) return;
+    scrollToBottom(isRunning && liveStreamText ? 'auto' : 'smooth');
+  }, [activeThread?.messages.length, optimisticUserText, scrollToBottom]);
+
+  // While streaming text, keep scroll pinned instantaneously when sticking.
+  useEffect(() => {
+    if (!stickToBottomRef.current) return;
+    scrollToBottom('auto');
+  }, [liveStreamText, liveTrace, scrollToBottom]);
+
+  // Measure composer dock height + watch message list & composer height changes.
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const dockEl = composerDockRef.current;
+    const listEl = messageListRef.current;
+    const isEmpty = !activeThread?.messages.length && !isRunning && !optimisticUserText;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === dockEl && !isEmpty) {
+          const nextH = Math.min(Math.ceil(entry.contentRect.height), 320);
+          if (nextH > 0) setComposerHeight((prev) => (prev === nextH ? prev : nextH));
+        }
+      }
+      if (stickToBottomRef.current) {
+        scrollToBottom('auto');
+      }
+    });
+    if (dockEl && !isEmpty) observer.observe(dockEl);
+    if (listEl) observer.observe(listEl);
+    return () => observer.disconnect();
+  }, [activeThread?.id, activeThread?.messages.length, isRunning, optimisticUserText, scrollToBottom]);
 
   const attachFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -759,9 +883,22 @@ export const StudioApp: React.FC = () => {
     if (!preserveDraft) setPendingFiles([], targetDraftKey);
     const optimisticLabel = hideOptimisticUser ? '' : rawText || attachedFiles.map((f) => f.name).join(', ');
     if (targetThreadId) {
+      const targetThread = allThreads.find((t) => t.id === targetThreadId);
+      runStartMsgCountRef.current[targetThreadId] = targetThread?.messages.length ?? 0;
+      delete savedRunUserMsgIdRef.current[targetThreadId];
+      delete steeredMsgIdByThreadRef.current[targetThreadId];
+      setAwaitingRedirectByThread((cur) => {
+        if (!cur[targetThreadId]) return cur;
+        const next = { ...cur };
+        delete next[targetThreadId];
+        return next;
+      });
       inFlightThreadsRef.current.add(targetThreadId);
       setRunsByThread((cur) => startThreadRun(cur, targetThreadId, optimisticLabel));
     }
+    stickToBottomRef.current = true;
+    setShowLatestBtn(false);
+    requestAnimationFrame(() => scrollToBottom('smooth'));
     try {
       const result = await window.nimbus.runPrompt({
         prompt: finalPrompt,
@@ -827,22 +964,113 @@ export const StudioApp: React.FC = () => {
   const activeQueue = activeThread?.id ? queueByThread[activeThread.id] || [] : [];
   const activeLiveSteers = activeThread?.id ? liveSteersByThread[activeThread.id] || [] : [];
 
-  const handleSteer = async () => {
+  const handleSteer = async (overrideText?: string) => {
     const threadId = activeThread?.id;
-    const text = promptInput.trim();
+    const isFromComposer = overrideText === undefined;
+    const text = (overrideText ?? promptInput).trim();
     if (!threadId || !text || !isThreadRunning(threadId)) return;
-    setPromptInput('', activeDraftKey);
-    const optimisticNote: SteerNote = { text, at: new Date().toISOString() };
+    if (isFromComposer) setPromptInput('', activeDraftKey);
+    const clientId = makeClientId();
+    const kind = classifySteerLocal(text);
+    const offset = kind === 'redirect' ? 0 : liveStreamText.length;
+    const optimisticNote: SteerNote = {
+      text,
+      at: new Date().toISOString(),
+      clientId,
+      kind,
+      offset,
+    };
+    if (kind === 'redirect') {
+      setAwaitingRedirectByThread((cur) => ({ ...cur, [threadId]: true }));
+      // Clear stale stream text immediately so the old answer disappears until the new answer starts
+      setRunsByThread((cur) =>
+        cur[threadId] ? { ...cur, [threadId]: { ...cur[threadId], streamText: '' } } : cur,
+      );
+    }
     setLiveSteersByThread((cur) => ({
       ...cur,
       [threadId]: [...(cur[threadId] || []), optimisticNote],
     }));
+    setSteeringByThread((cur) => ({ ...cur, [threadId]: { text, kind: kind === 'redirect' ? 'redirect' : 'add', offset } }));
     try {
-      await steerTurn(threadId, text);
+      const result = await steerTurn(threadId, text, { clientId, offset });
+      if (!result.ok) {
+        clearSteering(threadId);
+        setLiveSteersByThread((cur) => ({
+          ...cur,
+          [threadId]: (cur[threadId] || []).filter((n) => n.clientId !== clientId),
+        }));
+        setAwaitingRedirectByThread((cur) => {
+          if (!cur[threadId]) return cur;
+          const next = { ...cur };
+          delete next[threadId];
+          return next;
+        });
+        if (isFromComposer) setPromptInput((current) => current || text, activeDraftKey);
+        const msg =
+          result.reason === 'finishing'
+            ? 'Reply is finishing — queued instead.'
+            : result.reason === 'unsupported'
+              ? 'Steering is not supported for this model.'
+              : 'No active reply to steer.';
+        showToast(msg);
+        return;
+      }
+      if (result.messageId) {
+        steeredMsgIdByThreadRef.current[threadId] = result.messageId;
+      }
+      if (resolveSteerKind(result.note) === 'redirect') {
+        setAwaitingRedirectByThread((cur) => ({ ...cur, [threadId]: true }));
+      }
+      setLiveSteersByThread((cur) => ({
+        ...cur,
+        [threadId]: (cur[threadId] || []).map((n) => (n.clientId === clientId ? result.note : n)),
+      }));
     } catch {
+      clearSteering(threadId);
+      setLiveSteersByThread((cur) => ({
+        ...cur,
+        [threadId]: (cur[threadId] || []).filter((n) => n.clientId !== clientId),
+      }));
+      setAwaitingRedirectByThread((cur) => {
+        if (!cur[threadId]) return cur;
+        const next = { ...cur };
+        delete next[threadId];
+        return next;
+      });
+      if (isFromComposer) setPromptInput((current) => current || text, activeDraftKey);
       showActionError('Could not send steer note. Try again.');
     }
   };
+
+  const handleSteerQueued = (id: string, text: string) => {
+    handleRemoveQueued(id);
+    void handleSteer(text);
+  };
+
+  // Clear the "Steering: …" indicator once new text shows the note took effect.
+  useEffect(() => {
+    const threadId = activeThread?.id;
+    const steering = threadId ? steeringByThread[threadId] : undefined;
+    if (!threadId || !steering) return;
+    const grown = steering.kind === 'redirect' ? liveStreamText.trim().length > 0 : liveStreamText.length > steering.offset + 40;
+    if (grown) clearSteering(threadId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeThread?.id, liveStreamText, steeringByThread]);
+
+  // Clear "Switching…" state once new streaming text arrives for a redirected turn.
+  useEffect(() => {
+    const threadId = activeThread?.id;
+    if (!threadId || !awaitingRedirectByThread[threadId]) return;
+    if (liveStreamText.trim()) {
+      setAwaitingRedirectByThread((cur) => {
+        if (!cur[threadId]) return cur;
+        const next = { ...cur };
+        delete next[threadId];
+        return next;
+      });
+    }
+  }, [activeThread?.id, liveStreamText, awaitingRedirectByThread]);
 
   const handleQueue = () => {
     const threadId = activeThread?.id;
@@ -963,10 +1191,14 @@ export const StudioApp: React.FC = () => {
       if (pendingSteers && pendingSteers.length > 0) {
         const lastAssistant = [...(activeThread.messages || [])].reverse().find((m) => m.role === 'assistant');
         if (lastAssistant) {
-          setStubSteersByMsgId((cur) => ({
-            ...cur,
-            [lastAssistant.id]: [...(cur[lastAssistant.id] || []), ...pendingSteers],
-          }));
+          const alreadyPersisted = ((lastAssistant as ThreadMessageWithSteers).steers || []);
+          const unpersisted = filterUnpersistedSteers(pendingSteers, alreadyPersisted);
+          if (unpersisted.length > 0) {
+            setStubSteersByMsgId((cur) => ({
+              ...cur,
+              [lastAssistant.id]: [...(cur[lastAssistant.id] || []), ...unpersisted],
+            }));
+          }
         }
         setLiveSteersByThread((cur) => {
           const next = { ...cur };
@@ -974,6 +1206,15 @@ export const StudioApp: React.FC = () => {
           return next;
         });
       }
+      delete steeredMsgIdByThreadRef.current[threadId];
+      delete savedRunUserMsgIdRef.current[threadId];
+      clearSteering(threadId);
+      setAwaitingRedirectByThread((cur) => {
+        if (!cur[threadId]) return cur;
+        const next = { ...cur };
+        delete next[threadId];
+        return next;
+      });
 
       const queued = queueByThread[threadId] || [];
       if (
@@ -1537,8 +1778,13 @@ export const StudioApp: React.FC = () => {
         )}
 
         {/* MESSAGE STREAM (hidden on the empty state, where the composer is centred) */}
-        <div className={isEmptyChat ? 'hidden' : 'flex-1 overflow-y-auto px-6 sm:px-10 py-4'}>
-          <div className="nimbus-message-list max-w-[640px] mx-auto w-full pb-6">
+        <div
+          ref={scrollContainerRef}
+          data-message-stream
+          onScroll={handleStreamScroll}
+          className={isEmptyChat ? 'hidden' : 'flex-1 overflow-y-auto px-6 sm:px-10 py-4'}
+        >
+          <div ref={messageListRef} className="nimbus-message-list max-w-[640px] mx-auto w-full">
 
             <style>{`
               .nimbus-chat-avatar > [data-avatar-state] { width: 100%; height: 100%; min-height: 0; margin-top: 0; }
@@ -1596,6 +1842,14 @@ export const StudioApp: React.FC = () => {
                 ag?.approval ? 'Waiting for your OK' : '',
               ].filter(Boolean);
               const isLatestFinished = !isRunning && idx === latestVisibleAssistantIdx;
+              // A reply still being written (e.g. after a steer) gets no Copy/Retry/Shorter/More actions yet.
+              const replyStillWorking =
+                isRunning &&
+                msg.role === 'assistant' &&
+                Boolean(activeThread?.id) &&
+                (msg.id === steeredMsgIdByThreadRef.current[activeThread!.id] ||
+                  (runStartMsgCountRef.current[activeThread!.id] !== undefined &&
+                    (activeThread?.messages || []).slice(runStartMsgCountRef.current[activeThread!.id]).some((m) => m.id === msg.id)));
               const isLatestUser = msg.role === 'user' && !messages.slice(idx + 1).some((m) => m.role === 'user');
               let prevUserPrompt = '';
               if (msg.role === 'assistant') {
@@ -1732,23 +1986,32 @@ export const StudioApp: React.FC = () => {
                           />
                         ))}
                         {msg.handoff && <HandoffChip note={msg.handoff} />}
-                        <MarkdownLite content={msg.content} />
                         {(() => {
+                          const steeredId = activeThread?.id ? steeredMsgIdByThreadRef.current[activeThread.id] : undefined;
+                          const runStartIdx = activeThread?.id ? runStartMsgCountRef.current[activeThread.id] : undefined;
+                          const inThisRun =
+                            runStartIdx !== undefined &&
+                            (activeThread?.messages || []).slice(runStartIdx).some((m) => m.id === msg.id);
+                          const isInProgressAssistant = Boolean(
+                            isRunning && (msg.id === steeredId || (inThisRun && idx === messages.length - 1)),
+                          );
                           const backendSteers = (msg as ThreadMessageWithSteers).steers || [];
-                          const localSteers = stubSteersByMsgId[msg.id] || [];
-                          const seen = new Set(backendSteers.map((s) => `${s.text}@@${s.at}`));
+                          const localSteers = isInProgressAssistant
+                            ? activeLiveSteers
+                            : stubSteersByMsgId[msg.id] || [];
                           const combinedSteers = [
                             ...backendSteers,
-                            ...localSteers.filter((s) => !seen.has(`${s.text}@@${s.at}`)),
+                            ...filterUnpersistedSteers(localSteers, backendSteers),
                           ];
-                          if (!combinedSteers.length) return null;
-                          return combinedSteers.map((steer, sIdx) => (
-                            <div key={`${steer.at}-${sIdx}`} className="nimbus-steer-note">
-                              <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-text self-center" aria-hidden />
-                              <span className="font-medium text-fg-muted shrink-0">you:</span>
-                              <span className="text-fg break-words">{steer.text}</span>
-                            </div>
-                          ));
+                          const effectiveContent = isInProgressAssistant ? (liveStreamText || msg.content) : msg.content;
+                          if (isInProgressAssistant && !effectiveContent.trim()) return null;
+                          return (
+                            <ReplyBodyWithSteers
+                              content={effectiveContent}
+                              steers={combinedSteers}
+                              streaming={isInProgressAssistant}
+                            />
+                          );
                         })()}
                         {msg.orchestration?.antigravity?.approval && (
                           <ApprovalCard
@@ -1759,7 +2022,7 @@ export const StudioApp: React.FC = () => {
                           />
                         )}
                       </div>
-                      <div
+                      {!replyStillWorking && <div
                         role="toolbar"
                         aria-label="Reply actions"
                         className={`nimbus-reply-actions ${
@@ -1841,20 +2104,42 @@ export const StudioApp: React.FC = () => {
                             {[relTime, ...notes].filter(Boolean).join(' · ')}
                           </span>
                         )}
-                      </div>
+                      </div>}
                     </div>
                   )}
                 </div>
               );
             })}
 
-            {/* Optimistic instant user chip */}
-            {optimisticUserText &&
-              !(
-                messages.length > 0 &&
-                messages[messages.length - 1].role === 'user' &&
-                messages[messages.length - 1].content.endsWith(optimisticUserText)
-              ) && (
+            {/* Optimistic instant user chip — hidden once backend saves the run's user message or any user message after last assistant matches */}
+            {(() => {
+              if (!optimisticUserText) return null;
+              const threadId = activeThread?.id;
+              const trimmedOpt = optimisticUserText.trim();
+              // runStartMsgCountRef counts the full saved list (including hidden internal prompts), so compare against it, not the filtered `messages`.
+              const allMsgs = activeThread?.messages || [];
+              const savedId = threadId ? savedRunUserMsgIdRef.current[threadId] : undefined;
+              if (savedId && allMsgs.some((m) => m.id === savedId)) return null;
+
+              const runStartIdx = threadId ? runStartMsgCountRef.current[threadId] : undefined;
+              const turnMsgs = runStartIdx !== undefined ? allMsgs.slice(runStartIdx) : allMsgs;
+              const matchedInTurn = turnMsgs.find(
+                (m) => m.role === 'user' && m.content.trim().endsWith(trimmedOpt),
+              );
+              if (matchedInTurn) {
+                if (threadId) savedRunUserMsgIdRef.current[threadId] = matchedInTurn.id;
+                return null;
+              }
+
+              // Fallback: steering saves the in-progress reply right after the user message, so also look just behind it.
+              const trailingUserMatch = allMsgs
+                .slice(-3)
+                .find((m) => m.role === 'user' && m.content.trim().endsWith(trimmedOpt));
+              if (trailingUserMatch) {
+                if (threadId) savedRunUserMsgIdRef.current[threadId] = trailingUserMatch.id;
+                return null;
+              }
+              return (
                 <div className="nimbus-density-transition flex justify-end animate-nimbus-msg-in" style={{ marginTop: messages.length ? 'var(--d-turn-gap, 22px)' : 0 }}>
                   <div
                     className="nimbus-density-transition max-w-[82%] whitespace-pre-wrap rounded-[18px] px-3.5 py-2"
@@ -1868,52 +2153,74 @@ export const StudioApp: React.FC = () => {
                     {optimisticUserText}
                   </div>
                 </div>
-              )}
+              );
+            })()}
 
-            {/* Live thinking, searching, working, & streaming response */}
+            {/* Live thinking, searching, switching, working, & streaming response */}
             {isRunning &&
               (() => {
+                const threadId = activeThread?.id;
+                const runStartIdx = threadId ? runStartMsgCountRef.current[threadId] : undefined;
+                const turnMsgs = runStartIdx !== undefined ? (activeThread?.messages || []).slice(runStartIdx) : [];
+                const steeredId = threadId ? steeredMsgIdByThreadRef.current[threadId] : undefined;
+                const persistedRunAssistant =
+                  (steeredId ? messages.find((m) => m.id === steeredId) : undefined) ||
+                  [...turnMsgs].reverse().find((m) => m.role === 'assistant');
+                const persistedRunSteers = ((persistedRunAssistant as ThreadMessageWithSteers | undefined)?.steers || []);
+                const visibleLiveSteers = filterUnpersistedSteers(activeLiveSteers, persistedRunSteers);
+                const awaitingRedirect = Boolean(threadId && awaitingRedirectByThread[threadId] && !liveStreamText.trim());
+                const alreadyRenderedInList = Boolean(persistedRunAssistant);
+
                 const runningStep = liveTrace?.steps.find((s) => s.status === 'running');
                 const liveWorking =
                   Boolean(runningStep) ||
                   Boolean(liveTrace?.checklist?.some((i) => i.status === 'in_progress'));
                 const stepHint = `${runningStep?.label ?? ''} ${runningStep?.toolName ?? ''}`.toLowerCase();
                 const isSearching = /\b(search|web|fetch|browse|read|find|grep|glob|lookup|look up|query)\b/.test(stepHint);
-                const liveMascotMood: MascotState['mood'] = isSearching
+                const liveMascotMood: MascotState['mood'] = awaitingRedirect
                   ? 'thinking'
-                  : liveWorking
-                    ? 'orchestrating'
-                    : liveStreamText
-                      ? 'speaking'
-                      : 'thinking';
-                const liveStatusPhrase = isSearching
-                  ? 'Looking it up…'
-                  : liveWorking
-                    ? 'Working on it…'
-                    : 'Thinking…';
+                  : isSearching
+                    ? 'thinking'
+                    : liveWorking
+                      ? 'orchestrating'
+                      : liveStreamText
+                        ? 'speaking'
+                        : 'thinking';
+                const steering = threadId ? steeringByThread[threadId] : undefined;
+                const steerPreview = steering ? (steering.text.length > 40 ? `${steering.text.slice(0, 40)}…` : steering.text) : '';
+                const liveStatusPhrase = steering
+                  ? steering.kind === 'redirect'
+                    ? `Switching to: ${steerPreview}`
+                    : 'Adding your note…'
+                  : awaitingRedirect
+                  ? 'Switching…'
+                  : isSearching
+                    ? 'Looking it up…'
+                    : liveWorking
+                      ? 'Working on it…'
+                      : 'Thinking…';
                 return (
                   <div className="nimbus-density-transition flex flex-col items-start gap-2 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'var(--d-intra-turn-gap, 12px)' : 'calc(var(--d-intra-turn-gap, 12px) * .75)' }}>
-                    {liveStreamText && (
+                    {!alreadyRenderedInList && !awaitingRedirect && (liveStreamText || visibleLiveSteers.length > 0) && (
                       <div
-                        className="nimbus-density-transition relative w-full bg-transparent p-0 text-fg"
+                        className="nimbus-density-transition relative w-full space-y-1 bg-transparent p-0 text-fg"
                         style={{
                           fontSize: 'var(--d-text, 15px)',
                           lineHeight: 'var(--d-leading, 1.52)',
                         }}
                       >
-                        <MarkdownLite content={liveStreamText} streaming />
-                        <span className="absolute -right-2 bottom-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
+                        <ReplyBodyWithSteers content={liveStreamText} steers={visibleLiveSteers} streaming />
+                        {liveStreamText && (
+                          <span className="absolute -right-2 bottom-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
+                        )}
                       </div>
                     )}
-                    {activeLiveSteers.length > 0 && (
-                      <div className="w-full space-y-1">
-                        {activeLiveSteers.map((steer, sIdx) => (
-                          <div key={`${steer.at}-${sIdx}`} className="nimbus-steer-note">
-                            <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-text self-center" aria-hidden />
-                            <span className="font-medium text-fg-muted shrink-0">you:</span>
-                            <span className="text-fg break-words">{steer.text}</span>
-                          </div>
-                        ))}
+                    {steering && (
+                      <div className="nimbus-steering-live" role="status" aria-live="polite">
+                        <CornerDownRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                        <span className="shrink-0 font-medium">Steering</span>
+                        <span className="min-w-0 truncate">{steering.text}</span>
+                        <span className="nimbus-steering-spinner" aria-hidden />
                       </div>
                     )}
                     <div className="flex items-center gap-2 text-[13px] text-fg-muted">
@@ -1926,30 +2233,41 @@ export const StudioApp: React.FC = () => {
                         bare={false}
                       />
                       <span>{liveStatusPhrase}</span>
-                      <button
-                        type="button"
-                        onClick={handleStop}
-                        className="ml-1 rounded-full border border-hairline px-2 py-0.5 text-[11.5px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-                      >
-                        Stop
-                      </button>
                     </div>
                   </div>
                 );
               })()}
 
-            <div ref={bottomRef} />
+            <div ref={bottomRef} aria-hidden style={{ height: `${composerHeight + 24}px` }} />
           </div>
         </div>
 
         {/* Pill composer and empty-chat greeting */}
         <div
+          ref={composerDockRef}
           className={
             isEmptyChat
-              ? 'flex-1 overflow-y-auto px-6 sm:px-10 pb-5 pt-[12vh] bg-canvas'
-              : 'shrink-0 px-6 sm:px-10 pb-5 pt-2 bg-canvas'
+              ? 'flex-1 overflow-y-auto px-6 sm:px-10 pb-5 pt-[12vh] bg-canvas relative'
+              : 'shrink-0 px-6 sm:px-10 pb-5 pt-2 bg-canvas relative'
           }
         >
+          {showLatestBtn && !isEmptyChat && (
+            <div className="pointer-events-none absolute -top-11 left-0 right-0 z-20 flex justify-center">
+              <button
+                type="button"
+                onClick={() => {
+                  stickToBottomRef.current = true;
+                  setShowLatestBtn(false);
+                  scrollToBottom('smooth');
+                }}
+                aria-label="Scroll to latest messages"
+                className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-hairline bg-surface px-3 text-xs font-medium text-fg shadow-md transition hover:bg-hover active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+              >
+                <ArrowDown className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+                <span>Latest</span>
+              </button>
+            </div>
+          )}
           <div className="max-w-[764px] mx-auto space-y-2">
             {isEmptyChat && (
               <div className="flex flex-col items-center text-center pb-[41px] animate-nimbus-msg-in">
@@ -2059,6 +2377,7 @@ export const StudioApp: React.FC = () => {
               onSend={() => void sendPrompt()}
               onSteer={() => void handleSteer()}
               onQueue={handleQueue}
+              onSteerQueued={handleSteerQueued}
               onStop={handleStop}
               queue={activeQueue}
               onEditQueued={handleEditQueued}

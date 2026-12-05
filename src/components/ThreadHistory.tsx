@@ -119,6 +119,14 @@ function buildGroupedTree(
 export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef, threads, metadata, activeThreadId, botName, disabled, onSelect, onNewChat, onDelete, onError }: Props) {
   const [query, setQuery] = useState('');
   const [archivedOpen, setArchivedOpen] = useState(false);
+  // Chats whose branches are expanded (option B: collapsible "N branches").
+  const [openBranchRoots, setOpenBranchRoots] = useState<Set<string>>(() => new Set());
+  const toggleBranchRoot = (id: string) =>
+    setOpenBranchRoots((cur) => {
+      const next = new Set(cur);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
   const [menuId, setMenuId] = useState<string | null>(null);
   const [menuActiveIdx, setMenuActiveIdx] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -145,9 +153,22 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
     () =>
       groups.flatMap((group) => {
         if (group === 'Archived' && !archivedOpen && !query.trim()) return [];
-        return (groupedTree.get(group) || []).map((n) => n.thread);
+        // Skip branches folded under a closed "N branches" toggle, so arrow keys only land on visible rows.
+        const out: ThreadWithBranch[] = [];
+        let root = '';
+        let rootOpen = false;
+        for (const n of groupedTree.get(group) || []) {
+          if (n.depth === 0) {
+            root = n.thread.id;
+            rootOpen = openBranchRoots.has(root) || Boolean(query.trim());
+            out.push(n.thread);
+          } else if (rootOpen || n.thread.id === activeThreadId) {
+            out.push(n.thread);
+          }
+        }
+        return out;
       }),
-    [groupedTree, archivedOpen, query],
+    [groupedTree, archivedOpen, query, openBranchRoots, activeThreadId],
   );
 
   useEffect(() => { if (open) searchRef.current?.focus(); }, [open, searchRef]);
@@ -247,26 +268,49 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
             const nodes = groupedTree.get(group);
             if (!nodes || !nodes.length) return null;
             const archived = group === 'Archived';
+            // Option B: branches fold under a "N branches" toggle below their chat.
+            const rootOf = new Map<string, string>();
+            const branchCount = new Map<string, number>();
+            let currentRoot = '';
+            for (const n of nodes) {
+              if (n.depth === 0) currentRoot = n.thread.id;
+              else {
+                rootOf.set(n.thread.id, currentRoot);
+                branchCount.set(currentRoot, (branchCount.get(currentRoot) || 0) + 1);
+              }
+            }
+            const activeRoot = activeThreadId ? rootOf.get(activeThreadId) : undefined;
+            const isOpen = (rootId: string | undefined) =>
+              Boolean(rootId && (openBranchRoots.has(rootId) || rootId === activeRoot || query.trim()));
+            const rows = nodes.map((n) => ({
+              ...n,
+              branchTotal: n.depth === 0 ? branchCount.get(n.thread.id) || 0 : 0,
+              open: n.depth === 0 ? isOpen(n.thread.id) : isOpen(rootOf.get(n.thread.id)),
+            }));
             return <section key={group} aria-label={group} className={archived ? 'mt-4 border-t border-hairline pt-2' : 'mt-2'}>
               {archived ? <button type="button" aria-expanded={archivedOpen || !!query.trim()} onClick={() => setArchivedOpen(!archivedOpen)} className={`flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover ${focus}`}><Archive aria-hidden className="h-3.5 w-3.5" />Archived ({nodes.length})<ChevronDown aria-hidden className={`ml-auto h-3.5 w-3.5 ${archivedOpen || query.trim() ? 'rotate-180' : ''}`} /></button> : <h3 className="px-3 py-1.5 text-xs font-medium text-fg-muted">{group}</h3>}
-              {(!archived || archivedOpen || query.trim()) && nodes.map(({ thread, depth }) => {
+              {(!archived || archivedOpen || query.trim()) && rows.map(({ thread, depth, branchTotal, open: branchesOpen }) => {
+                if (depth > 0 && !branchesOpen) return null;
                 const meta = metadata[thread.id] || {};
                 const isBranch = Boolean(thread.parentThreadId);
+                const parent = isBranch ? threads.find((t) => t.id === thread.parentThreadId) : undefined;
+                const parentName = parent ? (metadata[parent.id]?.title?.trim() || threadTitle(parent, metadata[parent.id] || {})) : '';
+                const rawBranchTitle = thread.title?.trim() || '';
                 const name = meta.title?.trim()
                   ? meta.title.trim()
-                  : isBranch && thread.title?.trim()
-                    ? thread.title.trim()
-                    : threadTitle(thread, meta);
+                  : isBranch && rawBranchTitle && !/^new chat\b/i.test(rawBranchTitle)
+                    ? rawBranchTitle
+                    : isBranch && parentName
+                      ? parentName.replace(/\s*\(branch\)\s*$/i, '')
+                      : threadTitle(thread, meta);
                 const relTime = shortRelativeTime(thread.updatedAt || thread.createdAt);
                 const isActive = thread.id === activeThreadId;
                 const indentPx = depth > 0 ? Math.min(depth, 3) * 14 : 0;
-                return <div
-                  key={thread.id}
+                return <React.Fragment key={thread.id}><div
                   data-branch-depth={depth}
                   style={indentPx ? { marginLeft: `${indentPx}px` } : undefined}
-                  className={`group relative mb-0.5 rounded-[var(--d-radius)] nimbus-density-transition ${depth > 0 ? 'border-l border-hairline pl-1' : ''} ${isActive ? 'bg-subtle text-fg' : 'hover:bg-hover'}`}
+                  className={`group relative mb-0.5 rounded-[var(--d-radius)] nimbus-density-transition ${depth > 0 ? 'nimbus-branch-row' : ''} ${isActive ? 'bg-subtle text-fg' : 'hover:bg-hover'}`}
                 >
-                  {isActive && <span aria-hidden className="pointer-events-none absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full bg-accent" />}
                   {editingId === thread.id ? <form className="flex items-center gap-1 p-2" onSubmit={(event) => { event.preventDefault(); saveTitle(thread.id); }}>
                     <input ref={renameRef} aria-label="Chat name" maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setEditingId(null); rowRefs.current.get(thread.id)?.focus(); } }} className={`min-w-0 flex-1 rounded-lg border border-hairline bg-input p-1.5 text-sm ${focus}`} />
                     <button type="submit" className={`rounded-full px-2 py-1 text-xs text-accent-text hover:bg-hover ${focus}`}>Save</button>
@@ -287,8 +331,10 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                     }} className={`flex min-w-0 flex-1 min-h-[var(--d-row-h)] flex-col justify-center rounded-[var(--d-radius)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-left disabled:opacity-50 nimbus-density-transition ${focus}`}>
                       <span className="flex items-center justify-between gap-2 min-w-0">
                         <span className="flex min-w-0 items-center gap-1.5">
-                          {isBranch && <GitBranch aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />}
-                          <span className="truncate text-[var(--d-ui-text)] font-medium nimbus-density-transition" title={name}>{name}</span>
+                          {isBranch && (
+                            <GitBranch aria-label={parentName ? `Branched from ${parentName}` : 'Branch'} className="h-3.5 w-3.5 shrink-0 stroke-[1.75] text-fg-faint" />
+                          )}
+                          <span className={`truncate text-[var(--d-ui-text)] nimbus-density-transition ${isBranch ? (isActive ? 'text-fg' : 'text-fg-muted') : 'font-medium'}`} title={isBranch && parentName ? `${name}, branched from ${parentName}` : name}>{name}</span>
                         </span>
                         {relTime && (
                           <span className="shrink-0 text-[11px] tabular-nums text-fg-faint nimbus-comfortable-only">
@@ -301,7 +347,7 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                           </span>
                         )}
                       </span>
-                      <span className="nimbus-comfortable-only block truncate text-xs text-fg-muted">{stripPreviewMarkdown(threadPreview(thread))}</span>
+                      {!isBranch && <span className="nimbus-comfortable-only block truncate text-xs text-fg-muted">{stripPreviewMarkdown(threadPreview(thread))}</span>}
                     </button>
                     <div
                       data-thread-actions={thread.id}
@@ -330,7 +376,20 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                     <p className="mb-2 text-fg-muted">Delete this chat? You'll have 8 seconds to undo.</p>
                     <div className="flex gap-2"><button type="button" autoFocus className={`rounded-full border border-hairline px-3 py-1.5 hover:bg-hover ${focus}`} onClick={() => { setConfirmId(null); actionRefs.current.get(thread.id)?.focus(); }}>Cancel</button><button type="button" className={`rounded-full bg-danger-tint px-3 py-1.5 text-danger-text hover:bg-hover ${focus}`} onClick={() => { onDelete(thread); setConfirmId(null); searchRef.current?.focus(); }}>Delete chat</button></div>
                   </div>}
-                </div>;
+                </div>
+                {depth === 0 && branchTotal > 0 && (
+                  <button
+                    type="button"
+                    aria-expanded={branchesOpen}
+                    onClick={() => toggleBranchRoot(thread.id)}
+                    className={`nimbus-branch-toggle ${focus}`}
+                  >
+                    <GitBranch aria-hidden className="h-3.5 w-3.5 stroke-[1.75]" />
+                    <span>{branchTotal === 1 ? '1 branch' : `${branchTotal} branches`}</span>
+                    <ChevronDown aria-hidden className={`h-3 w-3 transition-transform ${branchesOpen ? 'rotate-180' : ''}`} />
+                  </button>
+                )}
+                </React.Fragment>;
               })}
             </section>;
           })}

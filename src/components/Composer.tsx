@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, Clock, Paperclip, Pencil, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Clock, CornerDownRight, Paperclip, Pencil, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton } from './DictateButton';
 import type { BotSkill, FileAttachment, ModelOption } from '../types';
 import type { QueuedMessage } from '../lib/turnControls';
@@ -18,6 +18,7 @@ interface Props {
   onSend: () => void;
   onSteer?: () => void;
   onQueue?: () => void;
+  onSteerQueued?: (id: string, text: string) => void;
   onStop: () => void;
   queue?: QueuedMessage[];
   onEditQueued?: (id: string, nextText: string) => void;
@@ -97,6 +98,7 @@ export function Composer({
   onSend,
   onSteer,
   onQueue,
+  onSteerQueued,
   onStop,
   queue = [],
   onEditQueued,
@@ -181,7 +183,7 @@ export function Composer({
 
   const hasText = Boolean(value.trim());
   const canSendIdle = !running && !modelBusy && (hasText || files.length > 0);
-  const canSteerOrQueue = running && hasText;
+  const canQueueWhileRunning = running && hasText;
 
   const startQueueEdit = (item: QueuedMessage) => {
     setEditingQueueId(item.id);
@@ -212,11 +214,11 @@ export function Composer({
       <div
         key={item.id}
         data-queue-chip={item.id}
-        className="nimbus-queue-chip flex items-center gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-xs text-fg"
+        className="nimbus-queue-chip flex min-h-8 w-full items-center gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1 text-[13px] text-fg shadow-xs"
       >
         <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
         {showPrefixLabel && (
-          <span className="shrink-0 font-medium text-fg-muted">Up next</span>
+          <span className="shrink-0 text-xs font-medium text-fg-muted">Up next</span>
         )}
         {isEditing ? (
           <div className="flex min-w-0 flex-1 items-center gap-1.5">
@@ -238,14 +240,14 @@ export function Composer({
                   saveQueueEdit(item.id);
                 }
               }}
-              className="min-w-0 flex-1 rounded-lg border border-accent bg-input px-2 py-0.5 text-xs text-fg focus:outline-none"
+              className="min-w-0 flex-1 rounded-lg border border-accent bg-input px-2 py-0.5 text-[13px] text-fg focus:outline-none"
             />
             <button
               type="button"
               onClick={() => saveQueueEdit(item.id)}
               aria-label="Save queued message"
               title="Save (Enter)"
-              className={`inline-flex h-6 items-center rounded-full bg-accent px-2 text-[11px] font-medium text-on-accent transition hover:opacity-90 cursor-pointer ${focus}`}
+              className={`inline-flex h-6 items-center rounded-full bg-accent px-2.5 text-xs font-medium text-on-accent transition hover:opacity-90 cursor-pointer ${focus}`}
             >
               Save
             </button>
@@ -261,10 +263,26 @@ export function Composer({
           </div>
         ) : (
           <>
-            <span className="min-w-0 flex-1 truncate text-fg" title={item.text}>
+            <button
+              type="button"
+              onClick={() => startQueueEdit(item)}
+              title={`Click to edit: ${item.text}`}
+              className={`min-w-0 flex-1 truncate rounded-md px-1 py-0.5 text-left text-[13px] text-fg transition hover:bg-hover cursor-text ${focus}`}
+            >
               {item.text}
-            </span>
-            <div className="flex shrink-0 items-center gap-0.5">
+            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {running && onSteerQueued && (
+                <button
+                  type="button"
+                  onClick={() => onSteerQueued(item.id, item.text)}
+                  title="Steer the current reply with this message now"
+                  className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-accent-tint px-2.5 text-[11.5px] font-medium text-accent-text transition hover:opacity-90 active:scale-95 cursor-pointer ${focus}`}
+                >
+                  <CornerDownRight aria-hidden className="h-3 w-3 stroke-[1.75]" />
+                  <span>Steer now</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => startQueueEdit(item)}
@@ -272,7 +290,7 @@ export function Composer({
                 title="Edit"
                 className={`flex h-6 w-6 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
               >
-                <Pencil aria-hidden className="h-3 w-3" />
+                <Pencil aria-hidden className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
@@ -292,13 +310,13 @@ export function Composer({
 
   return (
     <div className="mx-auto w-full max-w-[640px] space-y-1.5">
-      {/* Up next queue chips */}
+      {/* Up next queue chips — full width, 32px tall, with Steer now + inline edit + remove */}
       {queue.length > 0 && (
-        <div role="region" aria-label="Queued messages" className="space-y-1">
+        <div role="region" aria-label="Queued messages" className="w-full space-y-1">
           {pausedQueuePrompt && !running && (
             <div
               role="status"
-              className="flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-xs text-fg"
+              className="flex min-h-8 w-full items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1 text-[13px] text-fg"
             >
               <span className="flex items-center gap-1.5 text-fg-muted">
                 <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
@@ -308,14 +326,14 @@ export function Composer({
                 <button
                   type="button"
                   onClick={() => onSendQueuedNow?.()}
-                  className={`rounded-full bg-accent px-2.5 py-0.5 text-[11.5px] font-medium text-on-accent transition hover:opacity-90 cursor-pointer ${focus}`}
+                  className={`rounded-full bg-accent px-2.5 py-0.5 text-xs font-medium text-on-accent transition hover:opacity-90 cursor-pointer ${focus}`}
                 >
                   Yes
                 </button>
                 <button
                   type="button"
                   onClick={() => onClearQueue?.()}
-                  className={`rounded-full border border-hairline bg-raised px-2.5 py-0.5 text-[11.5px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
+                  className={`rounded-full border border-hairline bg-raised px-2.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
                 >
                   Clear
                 </button>
@@ -330,10 +348,10 @@ export function Composer({
               type="button"
               aria-expanded={false}
               onClick={() => setQueueExpanded(true)}
-              className={`nimbus-queue-chip flex w-full items-center gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-left text-xs text-fg transition hover:bg-hover cursor-pointer ${focus}`}
+              className={`nimbus-queue-chip flex min-h-8 w-full items-center gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1 text-left text-[13px] text-fg transition hover:bg-hover cursor-pointer ${focus}`}
             >
               <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-              <span className="shrink-0 font-medium text-fg-muted">Up next · {queue.length}</span>
+              <span className="shrink-0 text-xs font-medium text-fg-muted">Up next · {queue.length}</span>
               <span className="min-w-0 flex-1 truncate text-fg">{queue[0].text}</span>
               <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
             </button>
@@ -343,7 +361,7 @@ export function Composer({
                 type="button"
                 aria-expanded={true}
                 onClick={() => setQueueExpanded(false)}
-                className={`flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left text-[11.5px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
+                className={`flex min-h-8 w-full items-center gap-2 rounded-xl px-2.5 py-1 text-left text-xs font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
               >
                 <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
                 <span>Up next · {queue.length}</span>
@@ -360,7 +378,7 @@ export function Composer({
         onSubmit={(event) => {
           event.preventDefault();
           if (running) {
-            if (canSteerOrQueue) onSteer?.();
+            if (canQueueWhileRunning) onQueue?.();
           } else if (canSendIdle) {
             onSend();
           }
@@ -400,11 +418,11 @@ export function Composer({
             rows={1}
             value={value}
             onChange={(event) => onChange(event.target.value)}
-            aria-label={running ? 'Add a note to steer' : `Message ${botName}`}
-            placeholder={running ? 'Add a note to steer…' : `Message ${botName} (or type / for skills)`}
+            aria-label={running ? 'Add a message' : `Message ${botName}`}
+            placeholder={running ? 'Add a message…' : `Message ${botName} (or type / for skills)`}
             title={
               running
-                ? 'Enter to steer · Alt+Enter to queue · Shift+Enter for a new line'
+                ? 'Enter to queue · Shift+Enter for a new line'
                 : 'Enter to send · Shift+Enter for a new line · / for skills'
             }
             onKeyDown={(event) => {
@@ -440,9 +458,9 @@ export function Composer({
                   event.preventDefault();
                   if (!hasText) return;
                   if (event.altKey) {
-                    onQueue?.();
-                  } else {
                     onSteer?.();
+                  } else {
+                    onQueue?.();
                   }
                 } else if (!event.altKey) {
                   event.preventDefault();
@@ -457,25 +475,15 @@ export function Composer({
               <button type="button" onClick={() => fileRef.current?.click()} aria-label="Attach file" title="Attach files" className={`${iconButton} text-fg-muted hover:text-fg`}><Plus aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)]" /></button>
               <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
             </div>
-            <div className="nimbus-composer-right relative flex shrink-0 items-center gap-1">
+            <div className="nimbus-composer-right relative flex shrink-0 items-center gap-1.5">
               <DictateButton inputRef={inputRef} className={`${iconButton} text-fg-muted hover:text-fg`} />
               {running ? (
                 <>
                   <button
-                    type="button"
-                    disabled={!canSteerOrQueue}
-                    onClick={() => canSteerOrQueue && onQueue?.()}
-                    aria-label="Queue instead"
-                    title="Queue instead (Alt+Enter)"
-                    className={`${iconButton} text-fg-muted hover:text-fg disabled:opacity-40 cursor-pointer disabled:cursor-default`}
-                  >
-                    <Clock aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
-                  </button>
-                  <button
                     type="submit"
-                    disabled={!canSteerOrQueue}
-                    aria-label="Steer reply"
-                    title="Steer reply (Enter)"
+                    disabled={!canQueueWhileRunning}
+                    aria-label="Queue message"
+                    title="Add to queue"
                     className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-accent text-on-accent nimbus-density-transition transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 cursor-pointer disabled:cursor-default ${focus}`}
                   >
                     <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
