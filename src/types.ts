@@ -693,6 +693,10 @@ export interface NimbusBridge {
   pathForFile: (file: File) => string;
   /** Starts OS dictation (macOS) or returns the key to press. */
   startDictation: () => Promise<{ started: boolean; hint?: string }>;
+  /** Requests native microphone permission (macOS) before recording voice in the prompt box. */
+  askMicPermission?: () => Promise<boolean>;
+  /** Transcribes a recorded prompt-box voice clip using the configured Gemini key. */
+  transcribeVoice?: (input: { audioBase64: string; mimeType?: string }) => Promise<{ ok: boolean; text?: string; needsKey?: boolean; error?: string }>;
   setMascotIgnoreMouse: (ignore: boolean) => void;  moveMascotBy: (dx: number, dy: number) => void;
   /** Main process follows the cursor until mascotDragEnd; resolves whether the cloud moved. */
   mascotDragStart?: () => void;

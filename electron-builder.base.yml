@@ -36,6 +36,7 @@ mac:
     NSDocumentsFolderUsageDescription: Nimbus reads and edits files in Documents when you ask it to.
     NSDownloadsFolderUsageDescription: Nimbus reads and organizes files in Downloads when you ask it to.
     NSScreenCaptureUsageDescription: Nimbus captures your screen only when you ask it to look at something.
+    NSMicrophoneUsageDescription: Nimbus uses your microphone when you speak into the agent prompt box.
 dmg:
   title: Nimbus ${version}
 win:

@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Check, ChevronDown, Clock, CornerDownRight, Paperclip, Pencil, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton } from './DictateButton';
+import { appendTranscript } from '../../shared/prompt-voice.ts';
 import type { BotSkill, FileAttachment, ModelOption } from '../types';
 import type { QueuedMessage } from '../lib/turnControls';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
@@ -479,7 +480,11 @@ export function Composer({
               <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
             </div>
             <div className="nimbus-composer-right relative flex shrink-0 items-center gap-1.5">
-              <DictateButton inputRef={inputRef} className={`${iconButton} text-fg-muted hover:text-fg`} />
+              <DictateButton
+                inputRef={inputRef}
+                onTranscript={(spoken) => onChange(appendTranscript(value, spoken))}
+                className={`${iconButton} text-fg-muted hover:text-fg`}
+              />
               {running ? (
                 <>
                   <button
