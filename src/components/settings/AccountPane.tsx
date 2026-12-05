@@ -53,10 +53,10 @@ export interface AccountPaneProps {
 }
 
 const PROVIDER_OPTIONS: SelectMenuOption<ProviderId>[] = [
-  { value: 'cli-agy', label: 'Antigravity', hint: 'Uses your Antigravity sign-in', group: 'On this computer' },
+  { value: 'cli-agy', label: 'Antigravity (background)', hint: 'Runs quietly, no window needed', group: 'On this computer' },
   { value: 'cli-gemini', label: 'Gemini', hint: 'Runs through local Gemini tool', group: 'On this computer' },
   { value: 'cli-claude', label: 'Claude', hint: 'Runs through local Claude tool', group: 'On this computer' },
-  { value: 'antigravity-pro', label: 'The Antigravity app', hint: 'Connects to your open Antigravity app', group: 'On this computer' },
+  { value: 'antigravity-pro', label: 'Antigravity app', hint: 'Uses your open Antigravity window', group: 'On this computer' },
   { value: 'local', label: 'Nimbus quick mode', hint: 'Fast local actions without cloud', group: 'On this computer' },
   { value: 'ollama', label: 'Ollama', hint: 'Private models on this computer', group: 'On this computer' },
   { value: 'openai', label: 'OpenAI', hint: 'Uses your OpenAI key', group: 'With your own key' },
@@ -64,9 +64,41 @@ const PROVIDER_OPTIONS: SelectMenuOption<ProviderId>[] = [
   { value: 'xai', label: 'xAI', hint: 'Uses your xAI key', group: 'With your own key' },
 ];
 
+const ANTIGRAVITY_TIER_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'fast', label: 'Fast' },
+  { value: 'max', label: 'Max' },
+];
+
 /** Drops verbose bridge prefixes like "Antigravity App Bridge · " from the visible model label. */
 function cleanModelLabel(label: string): string {
   return (label || '').replace(/^Antigravity\s+App\s+Bridge\s*[·•–-]\s*/i, '').trim() || label;
+}
+
+/**
+ * Resolves which model option to highlight without mutating the saved setting.
+ * For `antigravity-pro`, backend/orchestrator.ts routes on 'auto' | 'fast' | 'max'
+ * (defaulting legacy/unknown values to 'auto'), while backend/llm-providers.ts still
+ * lists legacy flash_lite/flash/pro IDs. For other engines, falls back to the first
+ * matching or default option when the saved model belongs to another engine.
+ */
+function resolveModelPicker(provider: ProviderId, savedModel: string, models: ModelOption[]): {
+  options: Array<{ value: string; label: string }>;
+  selectedValue: string;
+} {
+  if (provider === 'antigravity-pro') {
+    const selectedValue = savedModel === 'fast' || savedModel === 'max' ? savedModel : 'auto';
+    return { options: ANTIGRAVITY_TIER_OPTIONS, selectedValue };
+  }
+  const options = models.map((m) => ({ value: m.id, label: cleanModelLabel(m.label) }));
+  if (!options.length) return { options, selectedValue: savedModel };
+  const exact = options.find((o) => o.value === savedModel);
+  if (exact) return { options, selectedValue: exact.value };
+  const lower = (savedModel || '').trim().toLowerCase();
+  const ci = options.find((o) => o.value.toLowerCase() === lower || o.label.toLowerCase() === lower);
+  if (ci) return { options, selectedValue: ci.value };
+  const def = options.find((o) => o.value === 'default' || o.value === 'auto');
+  return { options, selectedValue: def ? def.value : options[0].value };
 }
 
 const compactMonoInputClass =
@@ -288,37 +320,46 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
             <Check className="h-3.5 w-3.5 stroke-[2]" />
             <span>Saved</span>
           </span>
-          {models.length > 0 && models.length <= 4 ? (
-            <Segmented
-              label="Model"
-              value={model}
-              options={models.map((m) => ({ value: m.id, label: cleanModelLabel(m.label) }))}
-              onChange={(next) => {
-                onModelChange(next);
-                scheduleAutoSave({ model: next });
-              }}
-            />
-          ) : models.length > 4 ? (
-            <SelectMenu
-              label="Model"
-              value={model}
-              options={models.map((m) => ({ value: m.id, label: cleanModelLabel(m.label) }))}
-              onChange={(next) => {
-                onModelChange(next);
-                scheduleAutoSave({ model: next });
-              }}
-              className="max-w-[240px]"
-            />
-          ) : (
-            <input
-              aria-label="Model"
-              value={model}
-              onChange={(e) => onModelChange(e.target.value)}
-              onBlur={() => void saveImmediately({ model })}
-              placeholder="Model name"
-              className={compactMonoInputClass}
-            />
-          )}
+          {(() => {
+            const resolved = resolveModelPicker(provider, model, models);
+            if (resolved.options.length > 0 && resolved.options.length <= 4) {
+              return (
+                <Segmented
+                  label="Model"
+                  value={resolved.selectedValue}
+                  options={resolved.options}
+                  onChange={(next) => {
+                    onModelChange(next);
+                    scheduleAutoSave({ model: next });
+                  }}
+                />
+              );
+            }
+            if (resolved.options.length > 4) {
+              return (
+                <SelectMenu
+                  label="Model"
+                  value={resolved.selectedValue}
+                  options={resolved.options}
+                  onChange={(next) => {
+                    onModelChange(next);
+                    scheduleAutoSave({ model: next });
+                  }}
+                  className="max-w-[240px]"
+                />
+              );
+            }
+            return (
+              <input
+                aria-label="Model"
+                value={model}
+                onChange={(e) => onModelChange(e.target.value)}
+                onBlur={() => void saveImmediately({ model })}
+                placeholder="Model name"
+                className={compactMonoInputClass}
+              />
+            );
+          })()}
         </SettingRow>
 
         {PROVIDER_OPTIONS.length > 1 && (

@@ -303,16 +303,34 @@ export function SelectMenu<T extends string = string>({
     if (!btn) return;
     const rect = btn.getBoundingClientRect();
     const margin = 8;
-    const spaceBelow = window.innerHeight - rect.bottom - margin;
-    const spaceAbove = rect.top - margin;
-    const estimatedHeight = Math.min(340, filtered.length * 44 + (searchable ? 48 : 16));
-    const upward = spaceBelow < Math.min(estimatedHeight, 220) && spaceAbove > spaceBelow;
-    const maxHeight = Math.max(140, Math.min(360, (upward ? spaceAbove : spaceBelow) - 8));
+    const gap = 6;
+    const spaceBelow = window.innerHeight - rect.bottom - margin - gap;
+    const spaceAbove = rect.top - margin - gap;
+
+    // Measure actual rendered menu height when mounted; fall back to full list estimate on first frame.
+    const menuEl = menuRef.current;
+    let naturalHeight = filtered.length * 52 + (searchable ? 48 : 16);
+    if (menuEl) {
+      const scroller = menuEl.querySelector<HTMLElement>('[data-select-scroll]');
+      const searchH = searchable ? 46 : 0;
+      const chromeH = 14;
+      if (scroller) {
+        naturalHeight = scroller.scrollHeight + searchH + chromeH;
+      } else {
+        naturalHeight = menuEl.scrollHeight;
+      }
+    }
+
+    const desiredHeight = Math.min(naturalHeight, 440);
+    const upward = spaceBelow < desiredHeight && spaceAbove > spaceBelow;
+    const available = Math.max(120, upward ? spaceAbove : spaceBelow);
+    const maxHeight = Math.min(440, available);
     const minWidth = Math.max(rect.width, 220);
-    const estWidth = Math.min(320, Math.max(minWidth, 250));
+    const measuredWidth = menuEl ? menuEl.offsetWidth : 0;
+    const estWidth = measuredWidth > 0 ? measuredWidth : Math.min(320, Math.max(minWidth, 250));
     let left = align === 'end' ? rect.right - estWidth : rect.left;
     left = Math.max(margin, Math.min(left, window.innerWidth - estWidth - margin));
-    const top = upward ? rect.top - 6 : rect.bottom + 6;
+    const top = upward ? rect.top - gap : rect.bottom + gap;
     setPos({ top, left, minWidth, maxHeight, upward });
   }, [align, filtered.length, searchable]);
 
@@ -553,7 +571,7 @@ export function SelectMenu<T extends string = string>({
                 />
               </div>
             )}
-            <div className="overflow-y-auto pr-0.5">
+            <div data-select-scroll className="overflow-y-auto pr-0.5">
               {renderedRows.length > 0 ? (
                 renderedRows
               ) : (
