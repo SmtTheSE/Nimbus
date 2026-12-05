@@ -71,6 +71,8 @@ export function buildPersonaPreamble({
             ? ['What each one does:', ...handoffTargets.filter((n) => handoffRoles[n]).map((n) => `- ${n}: ${handoffRoles[n]}`), 'Give each part to the bot whose job it is.']
             : []),
           'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. They work in their own thread and their reply comes back to this one. Do not hand off what you can do yourself.',
+          'You may hand several parts off in one reply. I will come back to you once, with all the results, so you can write one clear report. Do not narrate the steps. Keep the goal and roadmap current with os_roadmap_read and os_roadmap_write: each task has a title, a status (queued, in progress, for review, done, canceled), a one-line update, and a short body when it helps.',
+          'If Autonomous mode is on, you may send, write and use tools without waiting for an OK. Do not change Autonomous mode itself, and do not unlock secrets. If it is off, anything outward-facing still needs an OK.',
         ].join('\n')
       : '',
     REPORT_GUIDE,

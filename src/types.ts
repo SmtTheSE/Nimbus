@@ -1,4 +1,5 @@
 import type { Schedule } from '../shared/schedule.ts';
+import type { Roadmap } from '../shared/tasks.ts';
 import type { PlanUsage } from '../shared/plan-usage.ts';
 export type SafetyMode = 'smart' | 'auto' | 'strict';
 export type ProviderId =
@@ -240,12 +241,38 @@ export interface Handoff {
   chain: string[];
   status: 'running' | 'waiting' | 'done' | 'failed' | 'refused';
   reason: string | null;
+  result: string | null;
+  jobId: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+export interface LeadJob {
+  id: string;
+  leadProjectId: string;
+  leadThreadId: string;
+  goal: string;
+  handoffIds: string[];
+  status: 'in_progress' | 'for_review' | 'done' | 'canceled';
+  update: string;
   createdAt: string;
   finishedAt: string | null;
 }
 export interface HandoffSettings {
   enabled: boolean;
   maxDepth: number;
+  maxParallel: number;
+}
+export interface RoadmapSave {
+  hash: string;
+  roadmap: Roadmap;
+  ok?: boolean;
+  conflict?: boolean;
+  file?: string;
+  text?: string;
+}
+export interface AutonomousState {
+  enabled: boolean;
+  enabledAt: string | null;
 }
 export type UpdateStatus =
   | { state: 'current'; version: string; checkedAt: string }
@@ -677,6 +704,11 @@ export interface NimbusBridge {
   checkWorkspace: (opts?: { throughAntigravity?: boolean; projectId?: string }) => Promise<WorkspaceReport>;
   getHandoffSettings: () => Promise<HandoffSettings>;
   setHandoffSettings: (patch: Partial<HandoffSettings>) => Promise<HandoffSettings>;
+  listJobs: () => Promise<LeadJob[]>;
+  getRoadmap: (projectId: string) => Promise<{ hash: string; roadmap: Roadmap }>;
+  setRoadmap: (projectId: string, roadmap: Roadmap, expectedHash: string) => Promise<RoadmapSave>;
+  getAutonomous: () => Promise<AutonomousState>;
+  setAutonomous: (enabled: boolean) => Promise<AutonomousState>;
   /** Omit projectId for the shared "about me" memory. */
   getMemory: (projectId?: string) => Promise<BotMemory>;
   setMemory: (text: string, expectedHash: string, projectId?: string) => Promise<MemorySave>;

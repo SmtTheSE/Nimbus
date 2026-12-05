@@ -31,6 +31,7 @@ import { applyScope, approvalVerdict, buildPermissionsConfig, findPendingApprova
 import type { Approval, ApprovalDecision, ApprovalRules, EditedCommand, PendingApproval, PermissionsConfig } from './approvals.ts';
 import { routeTurn, exhaustedModels } from './model-router.ts';
 import { loadPolicy, audit } from '../../mcp-server/permissions.mjs';
+import { isAutonomous } from '../../mcp-server/autonomous.mjs';
 import type { RouteDecision, RoutingMode, Route } from './model-router.ts';
 import { checklistKey, foldChecklist, stripChecklist } from './checklist.ts';
 import type { ChecklistItem } from './checklist.ts';
@@ -998,7 +999,9 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       this._save();
       return true;
     }
-    const v = applyScope(approvalVerdict(found, this.state.approvalRules, policy.modes), owner?.scope, owner?.botName, found.action === 'command' ? found.target : '');
+    const autonomous = isAutonomous(this.dataDir);
+    const decided = approvalVerdict(found, this.state.approvalRules, policy.modes, { autonomous });
+    const v = autonomous ? decided : applyScope(decided, owner?.scope, owner?.botName, found.action === 'command' ? found.target : '');
     audit(this.dataDir, { source: 'bot', conversationId, tool: `${found.action}:${found.target}`, decision: v.decision, code: v.code, key: v.key, target: v.target });
     if (v.decision === 'ask') return false;
     const verdict = v.decision;

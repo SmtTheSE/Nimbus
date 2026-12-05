@@ -171,7 +171,7 @@ In the app, new offers broadcast `nimbus:state:updated` and show a system notifi
 <handoff to="Inbox Bot">Email Ann the three findings (A, B and C) from report.pdf.</handoff>
 ```
 
-You never see the block. The asking thread shows "Handed to Inbox Bot: …", Inbox Bot works in a new thread of its own (`From Files Bot · …`, opened without taking you away from where you are), and its reply is posted back to the asking thread as "Inbox Bot replied: …". If Inbox Bot stops for your OK, a question or background work, the asking thread says it is waiting, and the result follows once it lands or once you answer in Inbox Bot's thread. The asking bot is not woken by the reply, on purpose: the reply can carry content the other bot read from mail or the web, and a human checkpoint between two bots is the safer default (the reply is right there in the thread, and your next message continues it). There is no setting for it.
+You never see the block. The asking thread shows "Handed to Inbox Bot: …", Inbox Bot works in a new thread of its own (`From Files Bot · …`, opened without taking you away from where you are), and its reply is posted back to the asking thread as "Inbox Bot replied: …". If Inbox Bot stops for your OK, a question or background work, the asking thread says it is waiting, and the result follows once it lands or once you answer in Inbox Bot's thread. The asking bot is not woken by the reply, on purpose: the reply can carry content the other bot read from mail or the web, and a human checkpoint between two bots is the safer default (the reply is right there in the thread, and your next message continues it). There is no general auto-continue setting. A **lead run** is the one exception: when the Chief of Staff (or any bot, if Autonomous mode is on) takes a non-trivial request, Nimbus posts a short ack, keeps working in the background, and wakes the lead once after every sibling hand-off has finished, so it can write one clear result. Ordinary @mentions and single hand-offs still do not wake the asking bot. A short single-line question still gets a normal turn.
 
 You can hand off yourself too: type `@Inbox Bot email Ann the findings` in the Files Bot's thread. Inbox Bot gets your message plus the last few messages of that thread, and the Files Bot does not answer. The longest matching bot name wins, so `@Inbox Bot` beats `@Inbox`.
 
@@ -184,7 +184,7 @@ The receiving bot is told who handed the work over, that earlier thread text is 
 | the bot names itself | `a bot cannot hand work to itself` |
 | the receiving bot already worked on this job (a cycle) | `Files Bot already worked on this, so handing it back would go round in a loop` |
 | the job already went through `maxDepth + 1` bots | `this work already passed through 4 bots, the most allowed` |
-| a reply asks for more than 3 | `only 3 hand-offs are started per reply` |
+| a reply asks for more than `maxParallel` | `only 4 hand-offs are started per reply` (the number follows the setting) |
 
 Each handoff is saved before the receiving bot starts, with a key from the message that asked for it, so a reply delivered twice never starts it twice. A handoff still running when Nimbus quits is marked as cut off at the next start, and the asking thread is told.
 
@@ -192,6 +192,7 @@ Each handoff is saved before the receiving bot starts, with a key from the messa
 | --- | --- | --- |
 | `enabled` | `true` | |
 | `maxDepth` | `3` | Hand-offs one job may go through after the first bot (1–5) |
+| `maxParallel` | `4` | Hand-offs started from one reply, run in parallel (1–6) |
 
 **Shared memory.** Next to each bot's own memory (`memory/<bot>.md` in the Nimbus data folder), every bot reads `about-me.md`: facts about you and preferences that hold everywhere (name, time zone, tone, signature, people you work with). Each bot's profile says which file a "remember" goes to: job rules in its own, everything about you in the shared one, and "for all bots" or "everywhere" always means the shared one. A new conversation gets both files. A conversation that is already open gets the shared file once, at the start of your next message, when another bot changed it. Limits: 4,000 characters shared, 6,000 per bot. Every save is a compare-and-swap under a lock: a writer says which version it read, and the write lands only if the file still is that version. Bots use `os_memory_read` and `os_memory_write` (plain file writes to a memory file are refused with a pointer to them); when a save loses the race, nothing is written and the writer gets the current text to merge, so no update is lost, even with several bots saving at once. Studio's editor does the same and shows the newer version beside your edit.
 
@@ -201,12 +202,28 @@ Each handoff is saved before the receiving bot starts, with a key from the messa
 | --- | --- |
 | `listHandoffs()` (`nimbus:handoffs:list`) | Last 200: `{ id, initiator, fromProjectId, fromThreadId, toProjectId, toThreadId, task, chain, status, reason, createdAt, finishedAt }`; `status` is `running`, `waiting`, `done`, `failed` or `refused` |
 | `getHandoffSettings()` / `setHandoffSettings(patch)` (`nimbus:handoffs:getSettings` / `:setSettings`) | Settings above; a bad value is rejected with the reason |
+| `listJobs()` (`nimbus:jobs:list`) | Lead-run sibling groups (last 100) |
+| `getRoadmap(projectId)` / `setRoadmap(projectId, roadmap, expectedHash)` (`nimbus:roadmap:get` / `:set`) | The bot's goal and roadmap; compare-and-swap like memory |
+| `getAutonomous()` / `setAutonomous(enabled)` (`nimbus:autonomous:get` / `:set`) | Autonomous mode (off by default). Turning it off also stops in-flight lead jobs |
 | `getMemory(projectId?)` (`nimbus:memory:get`) | `{ path, text, hash }`; no `projectId` means the shared "about me" memory |
 | `setMemory(text, expectedHash, projectId?)` (`nimbus:memory:set`) | Replaces it if it still has version `expectedHash` (text only, size-checked, atomic). Returns `{ ok: true, hash, ... }`, or `{ ok: false, conflict: true, text, hash }` with the newer version |
 
 Messages that are part of a handoff carry `handoff: { id, event, from, to, otherThreadId }`, with `event` one of `sent`, `received`, `reply`, `waiting`, `failed`, `refused`. A thread that received a handoff has `handoffId`. `setActive(undefined, threadId)` opens a thread and selects its bot.
 
-**First-pass UI, for TK to restyle.** `HandoffChip` (the pill on handoff messages that opens the other thread) and `TeamworkPanel` in the inspector (open offers with Do it / Not now, the two memory editors, the hand-off switch and depth) are new components in the existing styles. TK's files only got the mount points. Mail triggers still have no screen in Studio: set them through `createRoutine` with a `mail` schedule.
+**First-pass UI, for TK to restyle.** `HandoffChip` (the pill on handoff messages that opens the other thread) and `TeamworkPanel` in the inspector (Autonomous toggle and Stop, the goal and roadmap card, open offers with Do it / Not now, the two memory editors, the hand-off switch, depth and parallel cap) are new components in the existing styles. TK's files only got the mount points. Mail triggers still have no screen in Studio: set them through `createRoutine` with a `mail` schedule.
+
+
+## Autonomous mode, lead runs and the roadmap
+
+Nimbus can work the way a desk lead would: a short hello, work in the background, a live goal and roadmap, and one clear result when the pieces are in.
+
+**Lead runs.** A request to the Chief of Staff, or to any bot while Autonomous mode is on, starts a lead run unless it is a short single-line question. Nimbus posts a brief ack, returns the composer so you can leave, and continues the turn in the background. The lead may hand several parts to other bots at once (up to `maxParallel`, default 4). Each finishing worker posts a short milestone in the lead thread. When every sibling has finished, failed, or been canceled, the lead is woken once with the results (the collect prompt is not shown as a user message) and writes the final report. If a worker is waiting for your OK, the job stays for review until that lands. Hitting **Stop** cancels the active turn and every in-flight lead job; a second prompt on the same thread is refused until the job ends or is stopped.
+
+**Goal and roadmap.** Each bot has a persistent goal and roadmap (`roadmap/<projectId>.json` in the Nimbus data folder), compared-and-swapped like memory, through `os_roadmap_read` and `os_roadmap_write` (plain file writes to a roadmap file are refused with a pointer to them). Tasks use the statuses `queued`, `in_progress`, `for_review`, `done`, and `canceled`, plus a one-line update and an optional body (goal, plan, results). Studio's inspector shows the goal, progress, milestones and open tasks.
+
+**Autonomous mode (off by default).** When you want bots to keep working while you are away, turn it on from Studio: open the inspector, under **Automation**, check **Let bots work while I am away**, and confirm the dialog. Bots may then send, write and use tools without a prompt. The permission-guard code is still there; the mode is a single bypass after the locked-path check. Secrets and Nimbus control files stay locked. Recoverable deletes still go to Trash, and a take-over or a password app in front still stops computer-use. Every unasked allow is written to the audit log with code `autonomous`, and Studio's permissions log lists them as **Allowed (unasked)**.
+
+The state lives in `autonomous.json` in the data folder (owner-only), not in `nimbus-state.json`, so the hook and MCP server can read the flag without opening secrets. Bots cannot change this file. **Stop** on the Autonomous card, or the Stop button on a background job, turns the mode off and cancels in-flight work.
 
 ## Channels, reach and updates
 
@@ -308,14 +325,14 @@ Studio's inspector has a **What the bot may do on this computer** panel. Each pe
 | Computer use | See screen and clipboard | Control mouse, keyboard and windows | Ask / Ask |
 
 - **Locked, whatever the settings:** SSH, cloud and package-registry keys, keychains, browser profiles and saved passwords, `.env` and key files. The bot can never read Nimbus's own secrets (`nimbus-state.json` with API keys and MCP settings, `gateway-token`), and never change its permission files, its live state (take-over mark, runner lock, MCP config), its hook in Antigravity or its launch agents. Memory files change only through `os_memory_write`. Paths are resolved through symlinks, and a path counts as locked if either its written form or its real target is locked.
-- **Order:** locked, then Never, then your "never allow" rules, then your "always allow" rules (from Always allow on an approval card), then your "ask first" rules, then Ask, then commands whose code can't be read ahead of time (`eval`, `sh -c`, `curl | sh`, `base64 -d | sh`), which always ask, then the built-in ask-first list (git push, publishing, calendar invites, Drive sharing, bulk deletes). An always-allow rule only applies when it covers every command in the line, and it can never beat Never or a locked path.
+- **Order:** locked first (this still wins when Autonomous mode is on). Then, if Autonomous mode is on, everything else is allowed without asking, including categories set to Never or Ask, and the audit log records the allow as `autonomous`. If Autonomous mode is off: Never, then your "never allow" rules, then your "always allow" rules (from Always allow on an approval card), then your "ask first" rules, then Ask, then commands whose code can't be read ahead of time (`eval`, `sh -c`, `curl | sh`, `base64 -d | sh`), which always ask, then the built-in ask-first list (git push, publishing, calendar invites, Drive sharing, bulk deletes). An always-allow rule only applies when it covers every command in the line, and it can never beat Never or a locked path. Even when Autonomous mode is on, recoverable deletes still go to Trash, and a take-over or a password app in front still stops computer-use.
 - **Where it is enforced:**
   - The Antigravity hook checks every tool the bot calls, including Antigravity's own file editing and MCP calls.
   - Nimbus's OS MCP server checks again at the moment a tool runs, for any client.
   - The Nimbus hub checks tool calls made by Nimbus's own orchestrator.
   - Matching command lines decides when to ask; it is not a sandbox.
 - **Fail-closed:** if `permissions.json` can't be read, everything is Never and every refusal says why. Settings change only in Studio, never over the local HTTP gateway.
-- **Audit log:** decisions go to `logs/permissions.jsonl` in Nimbus's data folder (owner-only). It records what was decided and why, never file contents or message text. Studio shows the latest ones.
+- **Audit log:** decisions go to `logs/permissions.jsonl` in Nimbus's data folder (owner-only). It records what was decided and why, never file contents or message text. Studio shows the latest ones, including actions allowed because Autonomous mode was on.
 - **macOS:** it also has to allow Antigravity itself (System Settings > Privacy & Security: Full Disk Access for Mail and Messages, Accessibility and Screen Recording for computer use). Nimbus settings can only narrow what macOS allows.
 
 #### Model routing

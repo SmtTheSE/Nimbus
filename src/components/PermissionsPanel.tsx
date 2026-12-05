@@ -20,6 +20,7 @@ const CODE_TEXT: Record<string, string> = {
   'locked:mailstore': 'mail or messages database (locked)',
   unclassified: 'no setting covers it',
   always: 'allowed',
+  autonomous: 'allowed because Autonomous mode is on (not asked)',
 };
 
 function timeAgo(iso: string): string {
@@ -84,7 +85,8 @@ export function PermissionsPanel() {
     }
   };
 
-  const recent = perms.recent.filter((e) => e.decision !== 'allow' || e.code === 'rule:allow').slice(0, 15);
+  const bypassed = perms.recent.filter((e) => e.code === 'autonomous');
+  const recent = perms.recent.filter((e) => e.decision !== 'allow' || e.code === 'rule:allow' || e.code === 'autonomous').slice(0, 20);
 
   return (
     <div className="space-y-3.5 rounded-2xl border border-hairline bg-surface p-4">
@@ -186,14 +188,17 @@ export function PermissionsPanel() {
             onClick={() => setShowLog(!showLog)}
             className="rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
           >
-            {showLog ? 'Hide' : 'Show'} recent decisions ({recent.length})
+            {showLog ? 'Hide' : 'Show'} recent decisions ({recent.length}{bypassed.length ? `, ${bypassed.length} unasked` : ''})
           </button>
+          {showLog && bypassed.length > 0 && (
+            <p className="mt-2 text-[10.5px] leading-snug text-fg-faint">Actions allowed because Autonomous mode was on are marked “unasked”.</p>
+          )}
           {showLog && (
             <ul className="mt-2 space-y-1.5 rounded-xl border border-hairline bg-raised p-2.5">
               {recent.map((e: DevicePermissionAuditEntry, i) => (
                 <li key={`${e.at}-${i}`} className="leading-snug">
                   <span className={e.decision === 'deny' ? 'font-semibold text-danger-text' : e.decision === 'ask' ? 'font-semibold text-warning-text' : 'font-semibold text-fg'}>
-                    {e.decision === 'deny' ? 'Blocked' : e.decision === 'ask' ? 'Asked' : 'Allowed'}
+                    {e.decision === 'deny' ? 'Blocked' : e.decision === 'ask' ? 'Asked' : e.code === 'autonomous' ? 'Allowed (unasked)' : 'Allowed'}
                   </span>{' '}
                   {labelFor(e.key)}
                   {e.target ? <span className="font-mono text-fg-muted"> {e.target.slice(0, 60)}</span> : null}

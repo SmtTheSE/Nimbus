@@ -8,7 +8,7 @@ import type { Schedule } from '../shared/schedule.ts';
 import type { MailCost } from './mail-source.ts';
 import type { SteerKind } from '../shared/classify-steer.ts';
 import type { InitiativeSettings, InitiativeState, Offer } from './initiative.ts';
-import type { Handoff, HandoffNote, HandoffSettings } from './handoffs.ts';
+import type { Handoff, HandoffNote, HandoffSettings, LeadJob } from './handoffs.ts';
 
 export type SafetyMode = 'auto' | 'smart' | 'strict';
 
@@ -226,6 +226,8 @@ export interface AppState {
   initiative?: InitiativeState;
   /** Hand-offs between bots, newest last (the last 200). */
   handoffs?: Handoff[];
+  /** Lead-run sibling groups, newest last (the last 100). */
+  jobs?: LeadJob[];
   /** Last time the user used Studio or the mascot; routines pause when the user is away. */
   lastUserActivityAt?: string;
 }

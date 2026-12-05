@@ -18,6 +18,7 @@
  * credential and control files, and the user's own allow / ask / deny rules on top.
  */
 import { classifyCommand, classifyMcpCall, classifyToolCall, decide, shellWords, unsafeToRemember, DEFAULT_MODES } from '../../mcp-server/permissions.mjs';
+import { isAutonomous } from '../../mcp-server/autonomous.mjs';
 import type { PermissionAction, PermissionDecision, PermissionModes } from '../../mcp-server/permissions.mjs';
 import { planShellDelete, trashCommand } from '../../mcp-server/safe-delete.mjs';
 import { controlRefusal, markDriving } from '../../mcp-server/computer-use.mjs';
@@ -173,8 +174,8 @@ export function matchRules(call: RuleTarget, rules: ApprovalRules = {}): { rule:
 const describeRule = (p: string): string => p.replace(/^(command|mcp)\((.+)\)$/, '$2');
 
 /** Decides one call with the category settings and the user's rules. */
-export function evaluateCall(actions: PermissionAction[], call: RuleTarget, rules: ApprovalRules = {}, modes: PermissionModes = DEFAULT_MODES): CallVerdict {
-  const verdict = decide(actions, modes, matchRules(call, rules));
+export function evaluateCall(actions: PermissionAction[], call: RuleTarget, rules: ApprovalRules = {}, modes: PermissionModes = DEFAULT_MODES, extra: { autonomous?: boolean } = {}): CallVerdict {
+  const verdict = decide(actions, modes, { ...matchRules(call, rules), autonomous: extra.autonomous });
   return { ...verdict, actions, noRemember: unsafeToRemember(actions) };
 }
 
@@ -182,14 +183,14 @@ export function evaluateCall(actions: PermissionAction[], call: RuleTarget, rule
  * What to do with a step Antigravity is holding: 'allow' or 'deny' by settings and rules, or 'ask'
  * the user. The bot never approves on its own judgment.
  */
-export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'target'>, rules: ApprovalRules = {}, modes: PermissionModes = DEFAULT_MODES): CallVerdict {
+export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'target'>, rules: ApprovalRules = {}, modes: PermissionModes = DEFAULT_MODES, extra: { autonomous?: boolean } = {}): CallVerdict {
   const call: RuleTarget = { kind: approval.action === 'mcp' ? 'mcp' : approval.action === 'command' ? 'command' : 'other', target: approval.target };
   let actions: PermissionAction[] = [];
   if (call.kind === 'mcp') {
     const [server, tool = ''] = approval.target.split('/');
     actions = classifyMcpCall(server, tool, {});
   } else if (call.kind === 'command') actions = classifyCommand(approval.target);
-  const v = evaluateCall(actions, call, rules, modes);
+  const v = evaluateCall(actions, call, rules, modes, extra);
   // Antigravity held this step for a reason: with nothing that says "allow", the user decides
   if (v.decision === 'allow' && !actions.length && v.code !== 'rule:allow') return { ...v, decision: 'ask', code: 'unclassified', reason: 'Nimbus has no setting for this action, so it asks.', agentReason: 'Nimbus has no setting for this action, so it asks.' };
   return v;
@@ -623,7 +624,7 @@ export function hookVerdict(
   payload: HookPayload,
   state: HookState,
   modes: PermissionModes = DEFAULT_MODES,
-  ctx: { dataDir?: string; home?: string; platform?: string; frontApp?: () => string } = {},
+  ctx: { dataDir?: string; home?: string; platform?: string; frontApp?: () => string; autonomous?: boolean } = {},
 ): CallVerdict | null {
   const name = String(payload.toolCall?.name || 'run_command');
   const args = (payload.toolCall?.args || {}) as Record<string, unknown>;
@@ -637,7 +638,8 @@ export function hookVerdict(
       ? { kind: 'mcp', target: `${String(args.ServerName || args.serverName || '')}/${String(args.ToolName || args.toolName || '')}` }
       : { kind: 'other', target: '' };
   const { scope, botName } = scopeOf(state, payload.conversationId);
-  const base = evaluateCall(actions, call, state.approvalRules || {}, modes);
+  const autonomous = Boolean(ctx.autonomous) || (ctx.dataDir ? isAutonomous(ctx.dataDir) : false);
+  const base = evaluateCall(actions, call, state.approvalRules || {}, modes, { autonomous });
   // After an "Edit draft", only the exact edited command may run, and it needs no second OK
   const edit = line ? editedCommandOf(state, payload.conversationId) : null;
   if (edit && base.decision !== 'deny') {
@@ -649,7 +651,7 @@ export function hookVerdict(
       return { ...base, decision: 'deny', code: 'edited', reason: 'Only the edited text may go out.', agentReason: reason };
     }
   }
-  const v = applyScope(base, scope, botName, line);
+  const v = autonomous ? base : applyScope(base, scope, botName, line);
   // The folder the command runs in: run_command's own Cwd first, then the workspace; null when neither is known
   const cwd = String(args.Cwd || args.cwd || payload.cwd || '') || null;
   return controlVerdict(trashInstead(v, line, { platform: ctx.platform, cwd, home: ctx.home }), actions, ctx);
@@ -660,7 +662,7 @@ export function hookVerdict(
  * Only conversations the bot owns are gated; anything else gets {} (no opinion). Allowed calls also
  * get {}: Antigravity's own settings still apply on top.
  */
-export function hookDecision(payload: HookPayload = {}, state: HookState = {}, modes: PermissionModes = DEFAULT_MODES, ctx: { dataDir?: string; home?: string } = {}): HookResult {
+export function hookDecision(payload: HookPayload = {}, state: HookState = {}, modes: PermissionModes = DEFAULT_MODES, ctx: { dataDir?: string; home?: string; autonomous?: boolean } = {}): HookResult {
   if (!ownsConversation(state, payload.conversationId)) return {};
   const v = hookVerdict(payload, state, modes, ctx);
   if (!v || v.decision === 'allow') return {};

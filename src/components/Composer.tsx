@@ -14,6 +14,8 @@ interface Props {
   onFiles: (files: FileList | null) => void;
   onRemoveFile: (index: number) => void;
   running: boolean;
+  /** Show a Stop control even when the composer is free (background lead run). */
+  canStop?: boolean;
   dragging: boolean;
   onSend: () => void;
   onSteer?: () => void;
@@ -94,6 +96,7 @@ export function Composer({
   onFiles,
   onRemoveFile,
   running,
+  canStop,
   dragging,
   onSend,
   onSteer,
@@ -510,6 +513,17 @@ export function Composer({
                   className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-accent text-on-accent nimbus-density-transition transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 cursor-pointer ${focus}`}
                 >
                   <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
+                </button>
+              )}
+              {!running && canStop && (
+                <button
+                  type="button"
+                  onClick={onStop}
+                  aria-label="Stop background work"
+                  title="Stop background work"
+                  className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full border border-hairline bg-raised text-fg nimbus-density-transition transition hover:bg-hover active:scale-95 cursor-pointer ${focus}`}
+                >
+                  <Square aria-hidden className="h-3 w-3 fill-current" />
                 </button>
               )}
             </div>

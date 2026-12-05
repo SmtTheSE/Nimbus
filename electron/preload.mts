@@ -68,6 +68,12 @@ contextBridge.exposeInMainWorld('nimbus', {
   checkWorkspace: (opts?: { throughAntigravity?: boolean; projectId?: string }) => ipcRenderer.invoke('nimbus:workspace:check', opts ?? {}),
   getHandoffSettings: () => ipcRenderer.invoke('nimbus:handoffs:getSettings'),
   setHandoffSettings: (patch: Payload) => ipcRenderer.invoke('nimbus:handoffs:setSettings', patch),
+  listJobs: () => ipcRenderer.invoke('nimbus:jobs:list'),
+  getRoadmap: (projectId: string) => ipcRenderer.invoke('nimbus:roadmap:get', projectId),
+  setRoadmap: (projectId: string, roadmap: Payload, expectedHash: string) =>
+    ipcRenderer.invoke('nimbus:roadmap:set', { projectId, roadmap, expectedHash }),
+  getAutonomous: () => ipcRenderer.invoke('nimbus:autonomous:get'),
+  setAutonomous: (enabled: boolean) => ipcRenderer.invoke('nimbus:autonomous:set', enabled),
   // Memory: omit projectId for the shared "about me" memory
   getMemory: (projectId?: string) => ipcRenderer.invoke('nimbus:memory:get', projectId ?? null),
   setMemory: (text: string, expectedHash: string, projectId?: string) => ipcRenderer.invoke('nimbus:memory:set', { projectId: projectId ?? null, text, expectedHash }),

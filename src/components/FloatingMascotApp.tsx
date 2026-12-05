@@ -166,6 +166,8 @@ export const FloatingMascotApp: React.FC = () => {
   const [dropping, setDropping] = useState(false);
   const [runsByThread, setRunsByThread] = useState<Record<string, ThreadRunState>>({});
   const inFlightThreadsRef = useRef<Set<string>>(new Set());
+  // Threads whose lead bot acknowledged and is now working in the background (not "busy" in the HUD).
+  const backgroundLeadThreadsRef = useRef<Set<string>>(new Set());
   const [mascotState, setMascotState] = useState<MascotState>({
     mood: 'idle',
     statusText: 'Ready',
@@ -356,6 +358,19 @@ export const FloatingMascotApp: React.FC = () => {
         }
       }),
       api.onOrchestratorEvent((ev) => {
+        if (ev.type === 'lead_ack') {
+          if (ev.threadId) {
+            backgroundLeadThreadsRef.current.add(ev.threadId);
+            setRunsByThread((cur) => finishThreadRun(cur, ev.threadId));
+          }
+          return;
+        }
+        if (ev.type === 'lead_done') {
+          if (ev.threadId) backgroundLeadThreadsRef.current.delete(ev.threadId);
+          return;
+        }
+        // Background lead work keeps the floating cloud free instead of looking busy.
+        if (ev.threadId && backgroundLeadThreadsRef.current.has(ev.threadId) && ev.type !== 'run_complete' && ev.type !== 'run_error') return;
         setRunsByThread((cur) => applyOrchestratorEventToRuns(cur, ev));
         if (ev.threadId && (ev.type === 'run_complete' || ev.type === 'run_error')) {
           const content = ev.assistantMsg?.content;

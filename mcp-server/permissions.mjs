@@ -28,6 +28,8 @@
  * TypeScript backend. Types live in permissions.d.mts.
  */
 import { memoryKind } from './memory-file.mjs';
+import { roadmapKind } from './roadmap-file.mjs';
+import { AUTONOMOUS_FILE } from './autonomous.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -256,6 +258,7 @@ export function credentialPaths(home = os.homedir()) {
 export function controlPaths(dataDir = defaultDataDir(), home = os.homedir()) {
   return [
     path.join(dataDir, POLICY_FILE),
+    path.join(dataDir, AUTONOMOUS_FILE),
     path.join(dataDir, 'antigravity-bot.json'),
     path.join(dataDir, 'logs'),
     path.join(dataDir, 'driving.json'),
@@ -301,6 +304,9 @@ export function classifyPath(rawPath, kind, ctx = {}) {
   }
   if (kind === 'change' && !ctx.memoryWrite && candidates.some((c) => memoryKind(dataDir, c))) {
     return [{ key: 'files.change', target, locked: 'memory' }];
+  }
+  if (kind === 'change' && !ctx.roadmapWrite && candidates.some((c) => roadmapKind(dataDir, c))) {
+    return [{ key: 'files.change', target, locked: 'roadmap' }];
   }
   if (any(MAIL_DATA(home))) {
     return kind === 'read' ? [{ key: 'mail.read', target }] : [{ key: 'mail.send', target, locked: 'mailstore' }];
@@ -639,6 +645,8 @@ const OS_TOOLS = {
   os_fs_write: (a, ctx) => classifyPath(a?.filePath || '', 'change', ctx),
   os_memory_read: (a, ctx) => classifyPath(a?.filePath || '', 'read', ctx),
   os_memory_write: (a, ctx) => classifyPath(a?.filePath || '', 'change', { ...ctx, memoryWrite: true }),
+  os_roadmap_read: (a, ctx) => classifyPath(roadmapTarget(a, ctx), 'read', ctx),
+  os_roadmap_write: (a, ctx) => classifyPath(roadmapTarget(a, ctx), 'change', { ...ctx, roadmapWrite: true }),
   os_shell_exec: (a, ctx) => classifyCommand(a?.command || '', { ...ctx, cwd: a?.cwd ? expandPath(a.cwd, { home: ctx.home }) : ctx.cwd || ctx.home || os.homedir() }),
   os_run_automation_script: (a) => {
     const script = String(a?.script || '');
@@ -649,6 +657,13 @@ const OS_TOOLS = {
 };
 
 /** Classifies an MCP tool call: exact rules for Nimbus's OS server, name hints for others. */
+function roadmapTarget(args, ctx) {
+  const dataDir = ctx?.dataDir || defaultDataDir();
+  const id = String(args?.projectId || '').trim();
+  if (!/^[a-z0-9_-]{1,80}$/i.test(id)) return path.join(dataDir, 'roadmap', '_missing.json');
+  return path.join(dataDir, 'roadmap', `${id}.json`);
+}
+
 export function classifyMcpCall(server, tool, args = {}, ctx = {}) {
   const s = String(server || '').toLowerCase();
   const t = String(tool || '').toLowerCase();
@@ -676,17 +691,19 @@ const LOCKED_TEXT = {
   control: (_verb, target) => `Nimbus never lets the bot change ${target}: that file decides what the bot is allowed to do.`,
   mailstore: (_verb, target) => `Nimbus never lets the bot change ${target} directly: that is your mail or messages database.`,
   memory: (_verb, target) => `${target} is a memory file other bots may be changing at the same moment, so it is only changed through os_memory_write.`,
+  roadmap: (_verb, target) => `${target} is a roadmap file other bots may be changing at the same moment, so it is only changed through os_roadmap_write.`,
 };
 /** What the bot should do instead, for locks that have a safe route. */
 const LOCKED_INSTEAD = {
   memory: 'Read it with os_memory_read, then write the complete new text with os_memory_write and the hash you got.',
+  roadmap: 'Read it with os_roadmap_read, then write the complete new JSON with os_roadmap_write and the hash you got.',
 };
 
 /**
  * Decides a set of actions.
  * @param {Array<{key: string, target: string, locked?: string, opaque?: string|boolean}>} actions
  * @param {Record<string, string>} modes
- * @param {{rule?: 'allow'|'deny'|'ask'|null, ruleName?: string, builtinAsk?: string|null}} [extra]
+ * @param {{rule?: 'allow'|'deny'|'ask'|null, ruleName?: string, builtinAsk?: string|null, autonomous?: boolean}} [extra]
  *   `rule`: the user's own rule that matched this call (allow / ask / deny), `builtinAsk`: a built-in ask-first pattern that matched.
  * @returns {{decision: 'allow'|'ask'|'deny', code: string, key: string|null, target: string, reason: string, agentReason: string}}
  */
@@ -711,6 +728,11 @@ export function decide(actions, modes = DEFAULT_MODES, extra = {}) {
 
   const locked = list.find((a) => a.locked);
   if (locked) return res('deny', `locked:${locked.locked}`, locked, LOCKED_TEXT[locked.locked](actionInfo(locked.key).verb, locked.target));
+
+  // Autonomous mode bypasses Ask / Never / rules / opaque / built-in asks. Locked paths already returned above.
+  if (extra.autonomous) {
+    return res('allow', 'autonomous', list[0], 'Allowed because Autonomous mode is on. This was not asked.');
+  }
 
   const never = list.find((a) => mode(a.key) === 'never');
   if (never) {

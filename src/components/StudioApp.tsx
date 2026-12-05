@@ -22,7 +22,7 @@ import { TitleStrip } from './TitleStrip';
 import { SettingsPage, type SettingsSection } from './SettingsPage';
 import { BotAvatar } from './BotAvatar';
 import { botStatus } from '../lib/botStatus';
-import { useRunningThreads } from '../lib/useRunningThreads';
+import { useBackgroundThreads, useRunningThreads } from '../lib/useRunningThreads';
 import {
   applyOrchestratorEventToRuns,
   draftKeyFor,
@@ -323,6 +323,10 @@ export const StudioApp: React.FC = () => {
   const deleteTimers = useRef(new Map<string, { timer: number; toastId: string }>());
   const routineTimers = useRef(new Map<string, { timer: number; toastId: string }>());
   const serverTimers = useRef(new Map<string, { timer: number; toastId: string }>());
+  // Bich's lead runs: a lead that acknowledged works in the background and leaves the chat free.
+  const backgroundThreads = useBackgroundThreads();
+  // Updated synchronously in the event handler so events right after lead_ack are already filtered.
+  const backgroundThreadsRef = useRef<Set<string>>(new Set());
   /** Threads with a turn running now, across every bot (drives each bot's status). */
   const runningThreads = useRunningThreads();
   const runningThreadsRef = useRef(runningThreads);
@@ -508,6 +512,16 @@ export const StudioApp: React.FC = () => {
       api.onMcpStatus((snap) => setMcp({ ...snap })),
       api.onMascotState((ms) => setMascotState({ ...ms })),
       api.onOrchestratorEvent((ev) => {
+        if (ev.type === 'lead_ack' && ev.threadId) {
+          const id = ev.threadId;
+          backgroundThreadsRef.current.add(id);
+          inFlightThreadsRef.current.delete(id);
+          setRunsByThread((cur) => finishThreadRun(cur, id));
+          return;
+        }
+        if (ev.type === 'lead_done') { if (ev.threadId) backgroundThreadsRef.current.delete(ev.threadId); return; }
+        // Events from a background lead run don't make its chat look busy again.
+        if (ev.threadId && backgroundThreadsRef.current.has(ev.threadId) && ev.type !== 'run_complete' && ev.type !== 'run_error') return;
         if (ev.type === 'run_complete' && ev.threadId) {
           pendingFinishThreadsRef.current.add(ev.threadId);
         }
@@ -2364,6 +2378,18 @@ export const StudioApp: React.FC = () => {
                 </div>
               </div>
             )}
+            {activeThread?.id && backgroundThreads.has(activeThread.id) && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-2 text-[11px] leading-snug text-fg-muted">
+                <span>Working in the background. You can keep talking, or stop this job.</span>
+                <button
+                  type="button"
+                  className="rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover cursor-pointer"
+                  onClick={() => { window.nimbus?.cancelRun().catch(() => showToast('Could not stop the reply. Try again.')); }}
+                >
+                  Stop
+                </button>
+              </div>
+            )}
             <Composer
               inputRef={composerRef}
               value={promptInput}
@@ -2373,6 +2399,7 @@ export const StudioApp: React.FC = () => {
               onFiles={attachFiles}
               onRemoveFile={(index) => setPendingFiles((files) => files.filter((_, i) => i !== index))}
               running={isRunning}
+              canStop={Boolean(activeThread?.id && backgroundThreads.has(activeThread.id))}
               dragging={isDraggingFile}
               onSend={() => void sendPrompt()}
               onSteer={() => void handleSteer()}

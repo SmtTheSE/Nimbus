@@ -57,6 +57,8 @@ import type { SettingsPatch } from '../backend/store.ts';
 import { startDrivingOverlay } from './driving-overlay.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
+import { readRoadmapFile, writeRoadmapFile } from '../mcp-server/roadmap-file.mjs';
+import { readAutonomous, writeAutonomous } from '../mcp-server/autonomous.mjs';
 
 type WindowMode = 'studio' | 'mascot';
 type SafetyMode = 'smart' | 'auto' | 'strict';
@@ -859,6 +861,31 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:handoffs:list', () => orchestrator.handoffs.list());
   ipcMain.handle('nimbus:handoffs:getSettings', () => orchestrator.handoffs.settings());
   ipcMain.handle('nimbus:handoffs:setSettings', (_e: IpcMainInvokeEvent, patch: unknown) => orchestrator.handoffs.setSettings(patch));
+  ipcMain.handle('nimbus:jobs:list', () => orchestrator.handoffs.listJobs());
+
+  const requireProject = (projectId: unknown) => {
+    if (typeof projectId !== 'string' || !store.getState().projects.some((p) => p.id === projectId)) {
+      throw new Error('That bot no longer exists.');
+    }
+    return projectId;
+  };
+  ipcMain.handle('nimbus:roadmap:get', async (_e: IpcMainInvokeEvent, projectId: unknown) => {
+    const id = requireProject(projectId);
+    const { hash, roadmap } = await readRoadmapFile(store.dataDir, id);
+    return { hash, roadmap };
+  });
+  ipcMain.handle('nimbus:roadmap:set', async (_e: IpcMainInvokeEvent, payload: { projectId?: unknown; roadmap?: unknown; expectedHash?: unknown }) => {
+    const id = requireProject(payload?.projectId);
+    const expectedHash = typeof payload?.expectedHash === 'string' ? payload.expectedHash : '';
+    return writeRoadmapFile(store.dataDir, id, payload?.roadmap, expectedHash);
+  });
+
+  ipcMain.handle('nimbus:autonomous:get', () => readAutonomous(store.dataDir));
+  ipcMain.handle('nimbus:autonomous:set', (_e: IpcMainInvokeEvent, enabled: unknown) => {
+    const next = writeAutonomous(store.dataDir, Boolean(enabled));
+    if (!next.enabled) orchestrator.cancelActiveRun();
+    return next;
+  });
 
   // Memory: the "about me" file every bot reads, and each bot's own file. Bots write them too
   // (os_memory_write); every write is a compare-and-swap on the hash the writer loaded.
