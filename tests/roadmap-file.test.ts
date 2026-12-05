@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { classifyMcpCall, classifyPath, decide, DEFAULT_MODES } from '../mcp-server/permissions.mjs';
+import { pathToFileURL } from 'node:url';
 import { readRoadmapFile, writeRoadmapFile, roadmapKind, roadmapFile, safeProjectId } from '../mcp-server/roadmap-file.mjs';
 
 test('roadmap id is a safe basename and the file sits under dataDir/roadmap', () => {
@@ -69,7 +70,11 @@ test('emptyRoadmap can be imported without a temporal-dead-zone error (Electron 
   const empty = mod.emptyRoadmap('2026-12-05T00:00:00.000Z');
   assert.equal(empty.goal, '');
   assert.equal(empty.tasks.length, 0);
-  const fromDist = await import('../dist-node/mcp-server/roadmap-file.mjs');
+  // Computed path so typecheck does not require a gitignored dist-node tree
+  // (CI runs tsc before build:node). test:bot runs after build:node.
+  const distCopy = path.join(import.meta.dirname, '..', 'dist-node', 'mcp-server', 'roadmap-file.mjs');
+  await fs.access(distCopy);
+  const fromDist = await import(pathToFileURL(distCopy).href);
   assert.equal(typeof fromDist.emptyRoadmap, 'function');
   assert.equal(fromDist.emptyRoadmap('2026-12-05T00:00:00.000Z').goal, '');
   const shared = await import('../shared/tasks.ts');
