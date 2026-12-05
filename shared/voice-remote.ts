@@ -338,3 +338,70 @@ export function chunkString(text: string, maxChars = 10_000): string[] {
   }
   return out;
 }
+
+/** Parses Gemini Live's goAway.timeLeft protobuf duration (e.g. "60s", "45.5s", or { seconds: 60 }) to ms. */
+export function parseGoAwayMs(goAway: unknown): number | null {
+  if (!goAway || typeof goAway !== 'object') return null;
+  const tl = (goAway as { timeLeft?: unknown; time_left?: unknown }).timeLeft ?? (goAway as { time_left?: unknown }).time_left;
+  if (typeof tl === 'string') {
+    const m = /^(\d+(?:\.\d+)?)s$/i.exec(tl.trim());
+    if (!m) return null;
+    const ms = Math.round(Number(m[1]) * 1000);
+    return Number.isFinite(ms) && ms >= 0 ? ms : null;
+  }
+  if (tl && typeof tl === 'object' && typeof (tl as { seconds?: unknown }).seconds === 'number') {
+    const ms = Math.round((tl as { seconds: number }).seconds * 1000);
+    return Number.isFinite(ms) && ms >= 0 ? ms : null;
+  }
+  return null;
+}
+
+export interface VoiceDisconnectNotice {
+  stateLabel: string;
+  message: string;
+  recoverable: boolean;
+}
+
+/** Maps a relay or Live WebSocket disconnect code + online status to plain on-screen / spoken copy. */
+export function classifyVoiceDisconnect(code: number, online = true): VoiceDisconnectNotice {
+  if (!online) {
+    return {
+      stateLabel: 'No network',
+      message: 'No internet connection. Reconnect and reopen Voice; typing works when you are back online.',
+      recoverable: true,
+    };
+  }
+  if (code === 4404) {
+    return {
+      stateLabel: 'Computer offline',
+      message: 'Your computer is asleep or Nimbus is closed. Wake your computer and reopen Voice.',
+      recoverable: false,
+    };
+  }
+  if (code === 4029) {
+    return {
+      stateLabel: 'Quota reached',
+      message: 'Free quota used up for today. Typing still works in Telegram.',
+      recoverable: false,
+    };
+  }
+  if (code === 1008 || code === 4003) {
+    return {
+      stateLabel: 'Key not accepted',
+      message: 'Your Google AI Studio key was revoked or rejected. Update it in Nimbus under Settings, Phone, Voice. Typing still works.',
+      recoverable: false,
+    };
+  }
+  if (code === 4009) {
+    return {
+      stateLabel: 'Ended',
+      message: 'Voice was opened on another device.',
+      recoverable: false,
+    };
+  }
+  return {
+    stateLabel: 'Reconnecting',
+    message: 'Connection interrupted. Reconnecting your voice session.',
+    recoverable: true,
+  };
+}

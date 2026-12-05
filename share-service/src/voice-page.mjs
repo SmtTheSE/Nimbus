@@ -106,10 +106,10 @@ var DEFAULT_SVG=${JSON.stringify(DEFAULT_ORB_SVG)};
 var MARK={completed:'\\u2713',in_progress:'\\u25B6',pending:'\\u25CB',cancelled:'\\u2013'};
 var RECONNECT_MS=8.5*60*1000;
 
-var relayWs=null,liveWs=null,muted=false,ended=false,working=false,micReady=false;
+var relayWs=null,liveWs=null,nextLiveWs=null,muted=false,ended=false,working=false,micReady=false;
 var currentBot={id:'',name:'Nimbus'},faces={idle:DEFAULT_SVG,thinking:DEFAULT_SVG};
 var faceTransfers={},screenTransfers={};
-var resumeHandle=null,reconnectTimer=null,sessionStartedAt=0,reconnecting=false,pendingToken=null;
+var resumeHandle=null,reconnectTimer=null,sessionStartedAt=0,reconnecting=false,pendingToken=null,reconnectAttempts=0;
 var audioCtx=null,micStream=null,micNode=null,wakeLock=null;
 var playQueue=[],nextPlayAt=0,outRms=0,inRms=0,speaking=false;
 var curUserCap=null,curBotCap=null,lastProgressSummary='';
@@ -133,11 +133,23 @@ function setMood(m,label){
   if(stateEl&&label)stateEl.textContent=label;
   setOrbFace();
 }
-function showNotice(msg){
+function speakNotice(msg){
+  if(!msg||muted)return;
+  try{
+    if(window.speechSynthesis&&typeof SpeechSynthesisUtterance==='function'){
+      window.speechSynthesis.cancel();
+      var u=new SpeechSynthesisUtterance(msg);
+      u.rate=1.02;
+      window.speechSynthesis.speak(u);
+    }
+  }catch(_e){}
+}
+function showNotice(msg,spoken){
   if(!noticeEl)return;
   if(!msg){noticeEl.classList.remove('on');noticeEl.textContent='';return;}
   noticeEl.textContent=msg;
   noticeEl.classList.add('on');
+  if(spoken)speakNotice(msg);
 }
 function addCaption(role,text,append){
   if(!feedEl||!text)return;
@@ -330,12 +342,12 @@ function sendLiveTextNote(text){
   }));
 }
 
-function scheduleSessionRefresh(){
+function scheduleSessionRefresh(delayMs){
   clearTimeout(reconnectTimer);
   reconnectTimer=setTimeout(function(){
     if(ended||reconnecting)return;
-    requestSessionRefresh('Refreshing voice session...');
-  },RECONNECT_MS);
+    requestSessionRefresh('');
+  },typeof delayMs==='number'&&delayMs>=0?delayMs:RECONNECT_MS);
 }
 
 function requestSessionRefresh(reason){
@@ -347,66 +359,94 @@ function requestSessionRefresh(reason){
 
 function connectGeminiLive(tok){
   if(ended)return;
-  var prev=liveWs;
+  var isOverlap=Boolean(liveWs&&liveWs.readyState===1);
   var ws=new WebSocket(tok.wsUrl);
-  liveWs=ws;
+  if(isOverlap){
+    if(nextLiveWs){try{nextLiveWs.close(1000,'Superseded');}catch(_e){}}
+    nextLiveWs=ws;
+  }else{
+    liveWs=ws;
+  }
   sessionStartedAt=Date.now();
   reconnecting=false;
 
   ws.addEventListener('open',function(){
-    if(prev&&prev!==ws){try{prev.close(1000,'Resumed');}catch(_e){}}
-    // Minimal setup frame (model, prompt, tools, and resumption handle are locked in the ephemeral token)
     var setup={model:'models/'+tok.model,generationConfig:{responseModalities:['AUDIO']},inputAudioTranscription:{},outputAudioTranscription:{}};
     if(resumeHandle)setup.sessionResumption={handle:resumeHandle};
     ws.send(JSON.stringify({setup:setup}));
-    scheduleSessionRefresh();
   });
 
   ws.addEventListener('message',function(ev){
     var raw=ev.data;
-    if(raw instanceof Blob){raw.text().then(handleLiveJson).catch(function(){});return;}
-    handleLiveJson(String(raw||''));
+    if(raw instanceof Blob){raw.text().then(function(s){handleLiveJson(ws,s);}).catch(function(){});return;}
+    handleLiveJson(ws,String(raw||''));
   });
 
   ws.addEventListener('close',function(ev){
-    if(liveWs!==ws)return;
-    clearTimeout(reconnectTimer);
-    if(ended)return;
-    if(ev.code===1008||ev.code===4003){
-      showNotice('Your Google AI Studio key was rejected or quota is used up. Typing still works in Telegram.');
-      setMood('error','Key error');
+    if(nextLiveWs===ws){
+      nextLiveWs=null;
       return;
     }
-    // Unexpected drop: attempt seamless resumption through relay
-    if(relayWs&&relayWs.readyState===1){
+    if(liveWs!==ws)return;
+    liveWs=null;
+    clearTimeout(reconnectTimer);
+    if(ended)return;
+    if(!navigator.onLine){
+      showNotice('No internet connection. Reconnect and reopen Voice; typing works when you are back online.',true);
+      setMood('error','No network');
+      return;
+    }
+    if(ev.code===4029){
+      showNotice('Free quota used up for today. Typing still works in Telegram.',true);
+      setMood('error','Quota reached');
+      return;
+    }
+    if(ev.code===1008||ev.code===4003){
+      showNotice('Your Google AI Studio key was revoked or rejected. Update it in Settings, Phone, Voice. Typing still works.',true);
+      setMood('error','Key not accepted');
+      return;
+    }
+    if(relayWs&&relayWs.readyState===1&&reconnectAttempts<5){
+      reconnectAttempts++;
       requestSessionRefresh('Reconnecting voice...');
     }else{
-      showNotice('Voice connection dropped. Check your network and reopen Voice.');
+      showNotice('Voice connection dropped. Check your network and reopen Voice.',true);
       setMood('error','Offline');
     }
   });
 
   ws.addEventListener('error',function(){
     if(!ended&&!navigator.onLine){
-      showNotice('No internet connection. Reconnect and try again.');
+      showNotice('No internet connection. Reconnect and try again.',true);
       setMood('error','No network');
     }
   });
 }
 
-function handleLiveJson(str){
+function handleLiveJson(ws,str){
   var d;
   try{d=JSON.parse(str);}catch(_e){return;}
   if(d.setupComplete){
+    // Seamless handoff: swap to the resumed socket only after setupComplete, then close the old one quietly.
+    if(nextLiveWs===ws){
+      var oldWs=liveWs;
+      liveWs=ws;
+      nextLiveWs=null;
+      if(oldWs&&oldWs!==ws){try{oldWs.close(1000,'Resumed');}catch(_e){}}
+    }
+    reconnectAttempts=0;
+    scheduleSessionRefresh(RECONNECT_MS);
     showNotice('');
     setMood(working?'working':muted?'idle':'listening',working?'Working':muted?'Muted':'Listening');
     void startMic();
     return;
   }
+  if(ws!==liveWs)return;
   if(d.sessionResumptionUpdate&&d.sessionResumptionUpdate.resumable&&d.sessionResumptionUpdate.newHandle){
     resumeHandle=d.sessionResumptionUpdate.newHandle;
   }
   if(d.goAway){
+    // Server warned this connection is about to hit the 10-minute cap: overlap-reconnect immediately.
     requestSessionRefresh('');
   }
   if(d.toolCall&&Array.isArray(d.toolCall.functionCalls)){
@@ -458,8 +498,9 @@ function handleRelayJson(str){
     return;
   }
   if(d.type==='voice_error'){
-    showNotice((d.message||'Could not start voice.')+' Typing still works in Telegram.');
-    setMood('error',d.code==='quota'?'Quota reached':'Unavailable');
+    reconnecting=false;
+    showNotice((d.message||'Could not start voice.')+' Typing still works in Telegram.',true);
+    setMood('error',d.code==='quota'?'Quota reached':d.code==='key_invalid'?'Key not accepted':'Unavailable');
     return;
   }
   if(d.type==='face'){
@@ -565,6 +606,7 @@ function hangUp(){
   if(micNode){try{micNode.disconnect();}catch(_e){}micNode=null;}
   if(micStream){micStream.getTracks().forEach(function(t){t.stop();});micStream=null;}
   if(audioCtx){try{audioCtx.close();}catch(_e){}audioCtx=null;}
+  if(nextLiveWs){try{nextLiveWs.close(1000,'User hung up');}catch(_e){}nextLiveWs=null;}
   if(liveWs){try{liveWs.close(1000,'User hung up');}catch(_e){}liveWs=null;}
   if(relayWs){try{relayWs.close(1000,'User hung up');}catch(_e){}relayWs=null;}
   setMood('idle','Ended');
@@ -610,16 +652,16 @@ relayWs.addEventListener('close',function(ev){
   stopPlaybackImmediately();
   if(liveWs){try{liveWs.close(1000,'Relay closed');}catch(_e){}liveWs=null;}
   if(ev.code===4404){
-    showNotice('Your computer is asleep or Nimbus is closed. Wake your computer and reopen Voice.');
+    showNotice('Your computer is asleep or Nimbus is closed. Wake your computer and reopen Voice.',true);
     setMood('error','Computer offline');
   }else if(ev.code===4003){
-    showNotice('This chat is not paired with Nimbus.');
+    showNotice('This chat is not paired with Nimbus.',true);
     setMood('error','Not allowed');
   }else if(ev.code===4009){
-    showNotice('Voice was opened on another device.');
+    showNotice('Voice was opened on another device.',false);
     setMood('idle','Ended');
   }else{
-    showNotice('Disconnected from Nimbus. Reopen Voice from Telegram to talk again.');
+    showNotice('Disconnected from Nimbus. Reopen Voice from Telegram to talk again.',true);
     setMood('error','Disconnected');
   }
 });

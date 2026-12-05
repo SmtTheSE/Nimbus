@@ -13,10 +13,12 @@ import {
   buildTranscribeRequest,
   buildVoiceSystemPrompt,
   classifyGeminiError,
+  classifyVoiceDisconnect,
   extractTranscript,
   isGeminiApiKey,
   mapVoiceToolToAction,
   maskApiKey,
+  parseGoAwayMs,
   scrubSecrets,
   verifyTelegramInitData,
 } from '../shared/voice-remote.ts';
@@ -548,4 +550,107 @@ test('Telegram Voice web_app keyboard button appears only when a voice key is co
     message: { chat: { id: 42, type: 'private' }, text: '/status' },
   });
   assert.equal(sentBodies.at(-1)?.reply_markup, undefined);
+});
+
+test('long sessions: goAway duration parsing, disconnect messages, and live token resumption over the relay', async () => {
+  assert.equal(parseGoAwayMs({ timeLeft: '60s' }), 60_000);
+  assert.equal(parseGoAwayMs({ timeLeft: '12.5s' }), 12_500);
+  assert.equal(parseGoAwayMs({ time_left: { seconds: 45 } }), 45_000);
+  assert.equal(parseGoAwayMs({}), null);
+
+  assert.equal(classifyVoiceDisconnect(1006, false).stateLabel, 'No network');
+  assert.equal(classifyVoiceDisconnect(4404, true).stateLabel, 'Computer offline');
+  assert.equal(classifyVoiceDisconnect(4029, true).stateLabel, 'Quota reached');
+  assert.equal(classifyVoiceDisconnect(1008, true).stateLabel, 'Key not accepted');
+  assert.equal(classifyVoiceDisconnect(4009, true).stateLabel, 'Ended');
+  assert.equal(classifyVoiceDisconnect(1006, true).recoverable, true);
+
+  const srv = await startDevServer({ port: 0, dbFile: ':memory:' });
+  const { core, config } = makeApp();
+  config.update((c) => ({ ...c, telegram: { token: TG_TOKEN, chatId: 42, chatName: 'Sam', session: {} } }));
+
+  const tokenBodies: any[] = [];
+  let tokenMode: 'ok' | 'quota' | 'revoked' = 'ok';
+  const smartFetch = (async (url: string, init?: RequestInit) => {
+    const u = String(url);
+    if (u.startsWith(srv.url)) return fetch(url, init);
+    if (u.includes('/v1alpha/auth_tokens')) {
+      tokenBodies.push(JSON.parse(String(init?.body || '{}')));
+      if (tokenMode === 'quota') return new Response(JSON.stringify({ error: { status: 'RESOURCE_EXHAUSTED' } }), { status: 429 });
+      if (tokenMode === 'revoked') return new Response(`API_KEY_INVALID ${GEMINI_KEY}`, { status: 403 });
+      return new Response(JSON.stringify({ name: `auth_tokens/ephemeral_${tokenBodies.length}` }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ name: `models/${GEMINI_LIVE_MODEL}` }), { status: 200 });
+  }) as unknown as typeof fetch;
+
+  const nowMs = Date.now();
+  const voice = new VoiceRemote(config, core, {
+    fetchImpl: smartFetch,
+    serviceUrl: () => srv.url,
+    pingIntervalMs: 60_000,
+    now: () => nowMs,
+  });
+
+  try {
+    await voice.connect(GEMINI_KEY);
+    for (let i = 0; i < 40 && !voice.status().relayReady; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const relayId = voice.status().relayId!;
+    const ws = new WebSocket(`${srv.wsUrl}/relay/${relayId}/phone`);
+    const q: any[] = [];
+    const w: Array<(v: any) => void> = [];
+    ws.addEventListener('message', (ev) => {
+      const d = JSON.parse(String(ev.data));
+      const f = w.shift();
+      if (f) f(d);
+      else q.push(d);
+    });
+    await new Promise((res, rej) => {
+      ws.addEventListener('open', res);
+      ws.addEventListener('error', rej);
+    });
+    const next = () => (q.length ? Promise.resolve(q.shift()) : new Promise((res) => w.push(res)));
+
+    ws.send(JSON.stringify({ type: 'join', initData: signInitData(42, TG_TOKEN, Math.floor(nowMs / 1000)) }));
+    let initial: any = null;
+    for (let i = 0; i < 6; i++) {
+      const m = await next();
+      if (m.type === 'session_token') {
+        initial = m;
+        break;
+      }
+    }
+    assert.equal(initial.resumed, false);
+
+    // 1. Phone requests a resumed token before the 10-minute Live cap
+    ws.send(JSON.stringify({ type: 'request_token', resumeHandle: 'handle_before_cap_99' }));
+    const resumed = await next();
+    assert.equal(resumed.type, 'session_token');
+    assert.equal(resumed.resumed, true);
+    assert.equal(resumed.token, 'auth_tokens/ephemeral_2');
+    assert.deepEqual(tokenBodies[1].bidiGenerateContentSetup.sessionResumption, { handle: 'handle_before_cap_99' });
+
+    // 2. Quota exhausted sends plain voice_error (code: quota)
+    tokenMode = 'quota';
+    ws.send(JSON.stringify({ type: 'request_token', resumeHandle: 'handle_before_cap_99' }));
+    const quotaErr = await next();
+    assert.equal(quotaErr.type, 'voice_error');
+    assert.equal(quotaErr.code, 'quota');
+    assert.match(quotaErr.message, /Free quota used up for today/);
+
+    // 3. Revoked key sends plain voice_error (code: key_invalid) and scrubs the key
+    tokenMode = 'revoked';
+    ws.send(JSON.stringify({ type: 'request_token' }));
+    const keyErr = await next();
+    assert.equal(keyErr.type, 'voice_error');
+    assert.equal(keyErr.code, 'key_invalid');
+    assert.match(keyErr.message, /That key was not accepted/);
+    assert.ok(!keyErr.message.includes(GEMINI_KEY));
+
+    ws.close();
+  } finally {
+    voice.stop();
+    await srv.close();
+  }
 });
