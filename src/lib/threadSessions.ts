@@ -1,0 +1,143 @@
+import type { ChecklistItem, FileAttachment, OrchestrationTrace } from '../types.ts';
+
+export interface ThreadDraft {
+  text: string;
+  files: FileAttachment[];
+}
+
+export interface ThreadRunState {
+  running: boolean;
+  startedAt: number;
+  trace: OrchestrationTrace | null;
+  streamText: string;
+  optimisticUserText: string | null;
+}
+
+export const EMPTY_DRAFT: ThreadDraft = { text: '', files: [] };
+
+export function draftKeyFor(threadId?: string | null, botId?: string | null): string {
+  if (threadId) return `thread:${threadId}`;
+  if (botId) return `bot:${botId}`;
+  return 'default';
+}
+
+export function getDraft(drafts: Record<string, ThreadDraft>, key: string): ThreadDraft {
+  return drafts[key] ?? EMPTY_DRAFT;
+}
+
+export function updateDraftText(
+  drafts: Record<string, ThreadDraft>,
+  key: string,
+  next: string | ((current: string) => string),
+): Record<string, ThreadDraft> {
+  const cur = drafts[key] ?? EMPTY_DRAFT;
+  const text = typeof next === 'function' ? next(cur.text) : next;
+  if (text === cur.text) return drafts;
+  if (!text && cur.files.length === 0) {
+    if (!(key in drafts)) return drafts;
+    const copy = { ...drafts };
+    delete copy[key];
+    return copy;
+  }
+  return { ...drafts, [key]: { text, files: cur.files } };
+}
+
+export function updateDraftFiles(
+  drafts: Record<string, ThreadDraft>,
+  key: string,
+  next: FileAttachment[] | ((current: FileAttachment[]) => FileAttachment[]),
+): Record<string, ThreadDraft> {
+  const cur = drafts[key] ?? EMPTY_DRAFT;
+  const files = typeof next === 'function' ? next(cur.files) : next;
+  if (files === cur.files) return drafts;
+  if (!cur.text && files.length === 0) {
+    if (!(key in drafts)) return drafts;
+    const copy = { ...drafts };
+    delete copy[key];
+    return copy;
+  }
+  return { ...drafts, [key]: { text: cur.text, files } };
+}
+
+export function startThreadRun(
+  runs: Record<string, ThreadRunState>,
+  threadId: string,
+  optimisticUserText: string,
+  now = Date.now(),
+): Record<string, ThreadRunState> {
+  return {
+    ...runs,
+    [threadId]: {
+      running: true,
+      startedAt: now,
+      trace: null,
+      streamText: '',
+      optimisticUserText,
+    },
+  };
+}
+
+export function finishThreadRun(
+  runs: Record<string, ThreadRunState>,
+  threadId: string,
+): Record<string, ThreadRunState> {
+  if (!(threadId in runs)) return runs;
+  const copy = { ...runs };
+  delete copy[threadId];
+  return copy;
+}
+
+export function applyOrchestratorEventToRuns(
+  runs: Record<string, ThreadRunState>,
+  ev: {
+    type?: string;
+    threadId?: string;
+    trace?: OrchestrationTrace;
+    text?: string;
+  },
+  now = Date.now(),
+): Record<string, ThreadRunState> {
+  const threadId = ev?.threadId;
+  if (!threadId) return runs;
+
+  if (ev.type === 'run_start' || ev.type === 'step_start' || ev.type === 'step_complete' || ev.type === 'checklist') {
+    const prev = runs[threadId];
+    const trace = ev.trace
+      ? {
+          ...ev.trace,
+          steps: [...(ev.trace.steps || [])],
+          checklist: ev.trace.checklist?.map((item: ChecklistItem) => ({ ...item })),
+        }
+      : prev?.trace ?? null;
+    return {
+      ...runs,
+      [threadId]: {
+        running: true,
+        startedAt: ev.type === 'run_start' ? now : prev?.startedAt ?? now,
+        trace,
+        streamText: prev?.streamText ?? '',
+        optimisticUserText: prev?.optimisticUserText ?? null,
+      },
+    };
+  }
+
+  if (ev.type === 'stream') {
+    const prev = runs[threadId];
+    return {
+      ...runs,
+      [threadId]: {
+        running: true,
+        startedAt: prev?.startedAt ?? now,
+        trace: prev?.trace ?? null,
+        streamText: ev.text || '',
+        optimisticUserText: prev?.optimisticUserText ?? null,
+      },
+    };
+  }
+
+  if (ev.type === 'run_complete' || ev.type === 'run_error') {
+    return finishThreadRun(runs, threadId);
+  }
+
+  return runs;
+}

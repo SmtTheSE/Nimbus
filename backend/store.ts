@@ -121,6 +121,9 @@ export interface Message {
   proactive?: true;
   /** This message sends, receives or reports a handoff between bots. */
   handoff?: HandoffNote;
+  /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
+  previousContent?: string;
+  rewriteMode?: 'shorter' | 'detail';
 }
 
 export interface MessageInput {
@@ -393,12 +396,14 @@ export class NimbusStore {
   filePath: string;
   state: AppState;
   _saveTimer: ReturnType<typeof setTimeout> | null;
+  _writing: Promise<void>;
 
   constructor(dataDir: string = getDataDir()) {
     this.dataDir = dataDir;
     this.filePath = path.join(this.dataDir, 'nimbus-state.json');
     this.state = createDefaultState();
     this._saveTimer = null;
+    this._writing = Promise.resolve();
   }
 
   async load(): Promise<AppState> {
@@ -476,9 +481,18 @@ export class NimbusStore {
     }, 150);
   }
 
-  async saveNow(): Promise<void> {
+  saveNow(): Promise<void> {
+    clearTimeout(this._saveTimer ?? undefined);
+    const write = this._writing.then(() => this._writeAtomic());
+    this._writing = write.catch(() => {});
+    return write;
+  }
+
+  private async _writeAtomic(): Promise<void> {
     await fs.mkdir(this.dataDir, { recursive: true });
-    await fs.writeFile(this.filePath, JSON.stringify(this.state, null, 2), 'utf8');
+    const tmp = `${this.filePath}.${process.pid}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(this.state, null, 2), 'utf8');
+    await fs.rename(tmp, this.filePath);
   }
 
   getState(): AppState {
@@ -573,7 +587,7 @@ export class NimbusStore {
     this.state.threads = this.state.threads.filter((t) => t.id !== threadId);
     const sameProject = this.state.threads.filter((t) => t.projectId === target.projectId);
     if (sameProject.length === 0) {
-      this.createThread(target.projectId, 'New Thread');
+      this.createThread(target.projectId, 'New Thread', { activate: this.state.activeThreadId === threadId });
     } else if (this.state.activeThreadId === threadId) {
       this.state.activeThreadId = sameProject[0].id;
     }
@@ -583,11 +597,11 @@ export class NimbusStore {
 
   setActive(projectId?: string | null, threadId?: string | null): void {
     if (projectId) this.state.activeProjectId = projectId;
-    if (threadId) {
-      this.state.activeThreadId = threadId;
-      // A thread alone (e.g. "open the thread this was handed to") also selects its bot
-      const owner = this.state.threads.find((t) => t.id === threadId)?.projectId;
-      if (!projectId && owner) this.state.activeProjectId = owner;
+    const requestedThread = threadId ? this.state.threads.find((t) => t.id === threadId) : undefined;
+    const threadMatchesProject = requestedThread && (!projectId || requestedThread.projectId === projectId);
+    if (threadMatchesProject) {
+      this.state.activeThreadId = requestedThread.id;
+      if (!projectId) this.state.activeProjectId = requestedThread.projectId;
     } else if (projectId) {
       const first = this.state.threads.find((t) => t.projectId === projectId);
       if (first) this.state.activeThreadId = first.id;
@@ -614,6 +628,37 @@ export class NimbusStore {
     if (thread.messages.length === 1 && msg.role === 'user' && (thread.title === 'New Thread' || thread.title.endsWith('Thread 1'))) {
       thread.title = msg.content.slice(0, 44).trim() + (msg.content.length > 44 ? '…' : '');
     }
+    this.scheduleSave();
+    return msg;
+  }
+
+  replaceMessageContent(
+    threadId: string,
+    messageId: string,
+    content: string,
+    rewriteMode?: 'shorter' | 'detail',
+  ): Message | null {
+    const thread = this.state.threads.find((t) => t.id === threadId);
+    if (!thread) return null;
+    const msg = thread.messages.find((m) => m.id === messageId && m.role === 'assistant');
+    if (!msg) return null;
+    if (msg.previousContent === undefined) msg.previousContent = msg.content;
+    msg.content = content;
+    if (rewriteMode) msg.rewriteMode = rewriteMode;
+    thread.updatedAt = new Date().toISOString();
+    this.scheduleSave();
+    return msg;
+  }
+
+  undoMessageRewrite(threadId: string, messageId: string): Message | null {
+    const thread = this.state.threads.find((t) => t.id === threadId);
+    if (!thread) return null;
+    const msg = thread.messages.find((m) => m.id === messageId && m.role === 'assistant');
+    if (!msg || msg.previousContent === undefined) return null;
+    msg.content = msg.previousContent;
+    delete msg.previousContent;
+    delete msg.rewriteMode;
+    thread.updatedAt = new Date().toISOString();
     this.scheduleSave();
     return msg;
   }

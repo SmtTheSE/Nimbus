@@ -3,8 +3,10 @@ import type { MascotMood } from '../types';
 import { luminance, shade, type MascotLook } from '../mascot/looks';
 import { FACE_ORIGIN, SHAPES_BY_ID } from '../mascot/shapes';
 
+export type CloudMascotMood = MascotMood | 'searching' | 'waiting';
+
 interface Props {
-  mood?: MascotMood;
+  mood?: CloudMascotMood;
   size?: number;
   className?: string;
   /** Enables playful cursor eye-tracking and click squish/blush reaction. */
@@ -31,6 +33,23 @@ interface Props {
   blink?: boolean;
   /** Disables idle periodic blinking (used for older finished reply avatars). Defaults to false. */
   noBlink?: boolean;
+  /** Enables gentle CSS idle loop when mood is idle (e.g. sidebar rail, top bar, Bots pane). */
+  idleLoop?: boolean;
+  /** Slightly livelier idle motion (e.g. active bot in sidebar rail). */
+  lively?: boolean;
+  /** Deterministic seed (e.g. botId) so multiple mascots don't animate in lockstep. */
+  seed?: string;
+}
+
+function seedDelay(seed?: string): string | undefined {
+  if (!seed) return undefined;
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const sec = ((h >>> 0) % 4500) / 1000;
+  return `-${sec.toFixed(2)}s`;
 }
 
 interface MoodPalette {
@@ -44,12 +63,14 @@ interface MoodPalette {
 // Antigravity brand colours via CSS tokens (defined in src/index.css).
 const BRAND_RING = ['var(--accent)', 'var(--success)', 'var(--warning)', 'var(--danger)'];
 
-const MOOD_PALETTES: Record<MascotMood, MoodPalette> = {
+const MOOD_PALETTES: Record<CloudMascotMood, MoodPalette> = {
   idle: { auraFrom: 'var(--mascot-idle-from)', auraTo: 'var(--mascot-idle-to)', cheek: 'var(--danger)', spark: 'var(--accent)', rim: 'var(--mascot-idle-rim)' },
   listening: { auraFrom: 'var(--mascot-listening-from)', auraTo: 'var(--mascot-listening-to)', cheek: 'var(--danger)', spark: 'var(--accent-light)', rim: 'var(--mascot-listening-rim)' },
   thinking: { auraFrom: 'var(--mascot-thinking-from)', auraTo: 'var(--mascot-thinking-to)', cheek: 'var(--danger)', spark: 'var(--accent)', rim: 'var(--mascot-thinking-rim)' },
+  searching: { auraFrom: 'var(--mascot-thinking-from)', auraTo: 'var(--mascot-thinking-to)', cheek: 'var(--danger)', spark: 'var(--accent)', rim: 'var(--mascot-thinking-rim)' },
   orchestrating: { auraFrom: 'var(--mascot-orchestrating-from)', auraTo: 'var(--mascot-orchestrating-to)', cheek: 'var(--danger)', spark: 'var(--success)', rim: 'var(--mascot-orchestrating-rim)' },
   approval: { auraFrom: 'var(--mascot-approval-from)', auraTo: 'var(--mascot-approval-to)', cheek: 'var(--warning)', spark: 'var(--warning)', rim: 'var(--mascot-approval-rim)' },
+  waiting: { auraFrom: 'var(--mascot-approval-from)', auraTo: 'var(--mascot-approval-to)', cheek: 'var(--warning)', spark: 'var(--warning)', rim: 'var(--mascot-approval-rim)' },
   speaking: { auraFrom: 'var(--mascot-speaking-from)', auraTo: 'var(--mascot-speaking-to)', cheek: 'var(--danger)', spark: 'var(--success)', rim: 'var(--mascot-speaking-rim)' },
   success: { auraFrom: 'var(--mascot-success-from)', auraTo: 'var(--mascot-success-to)', cheek: 'var(--danger)', spark: 'var(--success)', rim: 'var(--mascot-success-rim)' },
   error: { auraFrom: 'var(--mascot-error-from)', auraTo: 'var(--mascot-error-to)', cheek: 'var(--danger)', spark: 'var(--danger)', rim: 'var(--mascot-error-rim)' },
@@ -79,6 +100,9 @@ export const CloudMascotAvatar: React.FC<Props> = ({
   staticBody = false,
   blink = false,
   noBlink = false,
+  idleLoop = false,
+  lively = false,
+  seed,
 }) => {
   const uid = useId().replace(/:/g, '');
   const svgRef = useRef<SVGSVGElement>(null);
@@ -130,16 +154,28 @@ export const CloudMascotAvatar: React.FC<Props> = ({
     ? ({ '--m-ink': '#f4f3f1', '--m-iris-1': '#e6e5e3', '--m-iris-2': '#cfcfcc', '--m-glint': '#1e1d1d' } as React.CSSProperties)
     : undefined;
 
-  const effectiveMood: MascotMood = petted ? 'success' : mood;
+  const effectiveMood: CloudMascotMood = petted ? 'success' : mood;
   const isThinking = effectiveMood === 'thinking';
+  const isSearching = effectiveMood === 'searching';
   const isOrchestrating = effectiveMood === 'orchestrating';
-  const isBusy = isThinking || isOrchestrating;
-  const isAlert = effectiveMood === 'approval' || effectiveMood === 'error';
+  const isBusy = isThinking || isSearching || isOrchestrating;
+  const isAlert = effectiveMood === 'approval' || effectiveMood === 'waiting' || effectiveMood === 'error';
   const isHappy = effectiveMood === 'success' || effectiveMood === 'speaking';
+  const shouldGlance = (glance || isSearching || isThinking) && !eyeOffset;
+  const delay = seedDelay(seed);
+  const idleClass = idleLoop && effectiveMood === 'idle'
+    ? lively
+      ? 'nimbus-mascot-idle nimbus-mascot-idle--lively'
+      : 'nimbus-mascot-idle'
+    : '';
+  const svgStyle: React.CSSProperties | undefined =
+    faceVars || delay
+      ? ({ ...faceVars, ...(delay ? { '--mascot-delay': delay } : {}) } as React.CSSProperties)
+      : undefined;
 
-  // Compute eye offset: explicit eyeOffset > glance (CSS driven) > thinking > listening > cursor gaze
-  const eyeX = eyeOffset ? eyeOffset.x : glance ? 0 : isThinking ? 2.4 : interactive ? gaze.x : 0;
-  const eyeY = eyeOffset ? eyeOffset.y : glance ? 0 : isThinking ? -2.2 : effectiveMood === 'listening' ? -1.1 : interactive ? gaze.y : 0;
+  // Compute eye offset: explicit eyeOffset > glance/scanning (CSS driven) > listening > cursor gaze
+  const eyeX = eyeOffset ? eyeOffset.x : shouldGlance ? 0 : interactive ? gaze.x : 0;
+  const eyeY = eyeOffset ? eyeOffset.y : shouldGlance ? 0 : effectiveMood === 'listening' ? -1.1 : interactive ? gaze.y : 0;
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     // Skip eye-tracking re-renders while a mouse button is held down (dragging) so drag stays 120fps smooth.
@@ -180,8 +216,8 @@ export const CloudMascotAvatar: React.FC<Props> = ({
       onPointerMove={handlePointerMove}
       onPointerLeave={handlePointerLeave}
       onClick={handleClick}
-      className={`select-none overflow-visible ${interactive ? 'cursor-pointer' : ''} ${className}`}
-      style={faceVars}
+      className={`select-none overflow-visible ${interactive ? 'cursor-pointer' : ''} ${idleClass} ${className}`}
+      style={svgStyle}
       aria-label={`Nimbus cloud mascot (${effectiveMood})`}
     >
       <defs>
@@ -290,11 +326,20 @@ export const CloudMascotAvatar: React.FC<Props> = ({
         />
       )}
 
-      {/* Squish wrapper (re-triggers cleanly on click/pet) */}
-      <g key={squishKey} className={squishKey > 0 ? 'animate-nimbus-squish' : undefined}>
+      {/* Squish wrapper (re-triggers cleanly on click/pet or success pop) */}
+      <g key={squishKey} className={squishKey > 0 || effectiveMood === 'success' ? 'animate-nimbus-squish' : undefined}>
         {/* Floating Cloud Character */}
         <g
-          className={staticBody ? undefined : isBusy ? 'animate-nimbus-float-busy' : 'animate-nimbus-float'}
+          className={
+            staticBody
+              ? undefined
+              : isOrchestrating
+                ? 'nimbus-working-bob'
+                : isThinking || isSearching
+                  ? 'nimbus-thinking-bob'
+                  : 'animate-nimbus-float'
+          }
+          style={delay && !staticBody ? { animationDelay: delay } : undefined}
           filter={compact ? undefined : `url(#shadow-${uid})`}
         >
           {hasImage ? (
@@ -449,9 +494,9 @@ export const CloudMascotAvatar: React.FC<Props> = ({
             >
               {/* Left eye */}
               <g
-                className={glance && !eyeOffset ? 'nimbus-eye-glance' : undefined}
+                className={shouldGlance ? 'nimbus-eye-glance' : undefined}
                 style={
-                  glance && !eyeOffset
+                  shouldGlance
                     ? undefined
                     : { transform: `translate(${eyeX}px, ${eyeY}px)`, transition: hovered ? 'none' : 'transform 160ms ease-out' }
                 }
@@ -474,9 +519,9 @@ export const CloudMascotAvatar: React.FC<Props> = ({
 
               {/* Right eye */}
               <g
-                className={glance && !eyeOffset ? 'nimbus-eye-glance' : undefined}
+                className={shouldGlance ? 'nimbus-eye-glance' : undefined}
                 style={
-                  glance && !eyeOffset
+                  shouldGlance
                     ? undefined
                     : { transform: `translate(${eyeX}px, ${eyeY}px)`, transition: hovered ? 'none' : 'transform 160ms ease-out' }
                 }
@@ -565,43 +610,43 @@ export const CloudMascotAvatar: React.FC<Props> = ({
 
         {/* FLOATING MOOD DECORATIONS (outside main drop shadow so they stay airy) */}
 
-        {/* 3 Cute Rising Thought Puffs when thinking */}
-        {isThinking && !compact && decorations && (
-          <g>
+        {/* 3 Cute Rising Thought Puffs when thinking (clearly visible at chat-responding sizes) */}
+        {isThinking && !staticBody && decorations && (
+          <g aria-hidden>
             <circle
-              cx="88"
-              cy="32"
-              r="3.2"
-              fill="var(--mascot-highlight)"
-              stroke="var(--mascot-thinking-rim)"
-              strokeWidth="1.3"
+              cx="86"
+              cy="34"
+              r={compact ? '5.2' : '4.0'}
+              fill="var(--accent)"
+              stroke="var(--mascot-highlight)"
+              strokeWidth="1.5"
               className="animate-nimbus-puff"
               style={{ animationDelay: '0s' }}
             />
             <circle
               cx="96"
               cy="22"
-              r="4.7"
-              fill="var(--mascot-highlight)"
-              stroke="var(--mascot-thinking-rim)"
-              strokeWidth="1.3"
+              r={compact ? '6.8' : '5.5'}
+              fill="var(--accent-light)"
+              stroke="var(--mascot-highlight)"
+              strokeWidth="1.5"
               className="animate-nimbus-puff"
-              style={{ animationDelay: '0.28s' }}
+              style={{ animationDelay: '0.26s' }}
             />
-            <g className="animate-nimbus-puff" style={{ animationDelay: '0.56s' }}>
+            <g className="animate-nimbus-puff" style={{ animationDelay: '0.52s' }}>
               <path
-                d="M99 16H109C111.4 16 113 14.3 113 12.2C113 10.2 111.4 8.7 109.4 8.5C108.9 6.2 106.8 4.5 104.3 4.5C101.8 4.5 99.8 6.1 99.2 8.4C97.1 8.7 95.5 10.4 95.5 12.4C95.5 14.5 97 16 99 16Z"
-                fill="var(--mascot-highlight)"
-                stroke="var(--accent-light)"
-                strokeWidth="1.25"
+                d="M99 16H110.5C113.2 16 115 14 115 11.6C115 9.3 113.2 7.6 110.9 7.4C110.3 4.8 108 2.8 105.1 2.8C102.2 2.8 99.9 4.7 99.3 7.3C96.9 7.6 95 9.5 95 11.8C95 14.2 96.8 16 99 16Z"
+                fill="var(--accent)"
+                stroke="var(--mascot-highlight)"
+                strokeWidth="1.4"
               />
             </g>
           </g>
         )}
 
-        {/* Twinkling pastel sparkles while orchestrating or celebrating */}
-        {(isOrchestrating || effectiveMood === 'success' || petted) && !compact && decorations && (
-          <g>
+        {/* Twinkling pastel sparkles while orchestrating or celebrating (visible at 28-36px too) */}
+        {(isOrchestrating || effectiveMood === 'success' || petted) && !staticBody && decorations && (
+          <g aria-hidden>
             <path
               d="M20 26L21.6 30.4L26 32L21.6 33.6L20 38L18.4 33.6L14 32L18.4 30.4Z"
               fill={sparkColor}
@@ -614,14 +659,25 @@ export const CloudMascotAvatar: React.FC<Props> = ({
               className="animate-nimbus-sparkle"
               style={{ animationDelay: '0.35s' }}
             />
-            <circle
-              cx="104"
-              cy="43"
-              r="2.4"
-              fill="var(--accent)"
-              className="animate-nimbus-sparkle"
-              style={{ animationDelay: '0.65s' }}
-            />
+            {!compact && (
+              <circle
+                cx="104"
+                cy="43"
+                r="2.4"
+                fill="var(--accent)"
+                className="animate-nimbus-sparkle"
+                style={{ animationDelay: '0.65s' }}
+              />
+            )}
+          </g>
+        )}
+
+        {/* Working rain drops below cloud (clearly visible at 28-36px chat & rail sizes) */}
+        {isOrchestrating && !staticBody && decorations && (
+          <g aria-hidden>
+            <rect x="40" y="94" width="5.5" height="14" rx="2.75" fill="var(--accent)" className="nimbus-rain-drop" style={{ animationDelay: '0s' }} />
+            <rect x="57.25" y="96" width="5.5" height="14" rx="2.75" fill="var(--success)" className="nimbus-rain-drop" style={{ animationDelay: '0.22s' }} />
+            <rect x="74.5" y="94" width="5.5" height="14" rx="2.75" fill="var(--accent)" className="nimbus-rain-drop" style={{ animationDelay: '0.44s' }} />
           </g>
         )}
 

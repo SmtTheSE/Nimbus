@@ -94,7 +94,7 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
     window.setTimeout(() => setCopied(false), 1600);
   };
   return (
-    <div className="my-2 overflow-hidden rounded-2xl border border-hairline bg-canvas">
+    <div className="my-2 overflow-hidden rounded-[10px] border border-hairline bg-canvas">
       <div className="flex items-center justify-between border-b border-hairline bg-raised px-3.5 py-1.5 text-xs text-fg-muted">
         <span className="font-mono uppercase tracking-wider">{lang || 'text'}</span>
         <button
@@ -338,7 +338,7 @@ export const MarkdownLite: React.FC<{ content: string; streaming?: boolean }> = 
   }
 
   return (
-    <div className="nimbus-density-transition space-y-2" style={{ fontFamily: 'var(--d-chat-font)', fontSize: 'var(--d-text, 16px)', lineHeight: 'var(--d-leading, 1.52)', color: 'inherit' }}>
+    <div className="nimbus-density-transition text-fg space-y-2" style={{ fontFamily: 'var(--d-chat-font)', fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.52)' }}>
       <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-1">{blocks}</div>
       {isVeryLongProse && (
         <button

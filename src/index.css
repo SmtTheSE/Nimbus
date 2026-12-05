@@ -11,15 +11,21 @@
   --bg-canvas: #ffffff;
   --bg-rail: #f7f7f6;
   --bg-surface: #ffffff;
+  --bg-elevated: #fcfcfc;
   --bg-raised: #f4f4f3;
   --bg-input: #f4f4f3;
   --bg-bubble-user: #e9e9e6;
   --bubble-reply-bg: #f2f2f2;
   --bubble-reply-fg: #0a0a0a;
-  --bubble-user-bg: #0a0a0a;
-  --bubble-user-fg: #ffffff;
+  --bubble-user-bg: #f1f2f5;
+  --bubble-user-fg: #14161a;
   --bg-subtle: rgba(0, 0, 0, 0.05);
   --bg-hover: rgba(0, 0, 0, 0.07);
+  --segmented-track-bg: #edeef1;
+  --segmented-track-border: rgba(0, 0, 0, 0.06);
+  --segmented-pill-bg: #ffffff;
+  --segmented-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --segmented-hover-bg: rgba(0, 0, 0, 0.04);
   --border-hairline: #e4e4e2;
   --fg: #1e1d1d;
   --fg-muted: #6b6a67;
@@ -66,7 +72,8 @@
   --d-pad-x: 14px;
   --d-pad-y: 10px;
   --d-gap: 12px;
-  --d-turn-gap: 20px;
+  --d-turn-gap: 22px;
+  --d-intra-turn-gap: 12px;
   --d-radius: 14px;
   --d-composer-min-h: 56px;
   --d-chat-font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -119,15 +126,21 @@
     --bg-canvas: #1e1d1d;
     --bg-rail: #1a1919;
     --bg-surface: #1e1d1d;
+    --bg-elevated: #1b1d22;
     --bg-raised: #262524;
     --bg-input: #191919;
   --bg-bubble-user: #343332;
     --bubble-reply-bg: #232326;
     --bubble-reply-fg: #f3f3f4;
-    --bubble-user-bg: #f3f3f4;
-    --bubble-user-fg: #0a0a0a;
+    --bubble-user-bg: #22252c;
+    --bubble-user-fg: #eef0f4;
     --bg-subtle: rgba(255, 255, 255, 0.08);
     --bg-hover: rgba(255, 255, 255, 0.1);
+    --segmented-track-bg: rgba(255, 255, 255, 0.06);
+    --segmented-track-border: rgba(255, 255, 255, 0.08);
+    --segmented-pill-bg: rgba(255, 255, 255, 0.14);
+    --segmented-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --segmented-hover-bg: rgba(255, 255, 255, 0.06);
     --border-hairline: #383836;
     --fg: #e6e5e3;
     --fg-muted: rgba(230, 229, 227, 0.65);
@@ -151,15 +164,21 @@
   --bg-canvas: #1e1d1d;
   --bg-rail: #1a1919;
   --bg-surface: #1e1d1d;
+  --bg-elevated: #1b1d22;
   --bg-raised: #262524;
   --bg-input: #191919;
   --bg-bubble-user: #343332;
   --bubble-reply-bg: #232326;
   --bubble-reply-fg: #f3f3f4;
-  --bubble-user-bg: #f3f3f4;
-  --bubble-user-fg: #0a0a0a;
+  --bubble-user-bg: #22252c;
+  --bubble-user-fg: #eef0f4;
   --bg-subtle: rgba(255, 255, 255, 0.08);
   --bg-hover: rgba(255, 255, 255, 0.1);
+  --segmented-track-bg: rgba(255, 255, 255, 0.06);
+  --segmented-track-border: rgba(255, 255, 255, 0.08);
+  --segmented-pill-bg: rgba(255, 255, 255, 0.14);
+  --segmented-pill-shadow: 0 1px 2px rgba(0, 0, 0, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --segmented-hover-bg: rgba(255, 255, 255, 0.06);
   --border-hairline: #383836;
   --fg: #e6e5e3;
   --fg-muted: rgba(230, 229, 227, 0.65);
@@ -243,7 +262,8 @@ body.mode-studio {
   --d-pad-x: 10px;
   --d-pad-y: 6px;
   --d-gap: 8px;
-  --d-turn-gap: 12px;
+  --d-turn-gap: 14px;
+  --d-intra-turn-gap: 8px;
   --d-radius: 10px;
   --d-composer-min-h: 42px;
   --density-pad-y: var(--d-pad-y);
@@ -387,11 +407,11 @@ body.mode-studio {
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 30px;
-  min-width: 30px;
+  height: 28px;
+  min-width: 28px;
   padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--fg-muted);
   font-size: 12px;
@@ -424,6 +444,40 @@ body.mode-studio {
   color: var(--success-text);
 }
 
+@keyframes nimbus-mascot-idle-bob {
+  0%, 100% {
+    transform: translateY(0px) scale(1, 1);
+  }
+  28% {
+    transform: translateY(-2px) rotate(1.2deg) scale(1, 1);
+  }
+  56% {
+    transform: translateY(0px) rotate(-1deg) scale(1, 1);
+  }
+  82% {
+    transform: translateY(-1.5px) scale(1.04, 0.96);
+  }
+  90% {
+    transform: translateY(0px) scale(0.98, 1.02);
+  }
+}
+
+.nimbus-mascot-idle {
+  display: inline-flex;
+  animation: nimbus-mascot-idle-bob 5.4s ease-in-out infinite;
+  animation-delay: var(--mascot-delay, 0s);
+  will-change: transform;
+}
+
+.nimbus-mascot-idle--lively {
+  animation-duration: 3.8s;
+}
+
+.nimbus-window-hidden .nimbus-mascot-idle,
+.nimbus-window-hidden .nimbus-mascot-anim {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nimbus-density-transition,
   .nimbus-info-tip-bubble,
@@ -432,13 +486,53 @@ body.mode-studio {
   .nimbus-reply-action-btn {
     transition: none;
   }
+  .nimbus-mascot-idle,
+  .nimbus-mascot-idle--lively,
+  .nimbus-mascot-anim {
+    animation: none !important;
+  }
 }
 
-/* Brand gradient reserved strictly for the running send/stop button and active bot ring */
-.nimbus-brand-running {
-  background: var(--brand-gradient);
-  background-size: 200% 200%;
-  animation: nimbus-shimmer 2.2s linear infinite;
+/* Quiet single-colour progress ring for the running Stop button (Option A) */
+@keyframes nimbus-stop-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.nimbus-stop-btn {
+  position: relative;
+  background: var(--bg-surface);
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--border-hairline);
+}
+
+.nimbus-stop-btn:hover {
+  background: #fc413d;
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.nimbus-stop-ring {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  pointer-events: none;
+  animation: nimbus-stop-spin 1.2s linear infinite;
+  transition: opacity 150ms ease;
+}
+
+.nimbus-stop-btn:hover .nimbus-stop-ring {
+  opacity: 0;
+}
+
+.nimbus-stop-ring-arc {
+  stroke: #3186ff;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 28 76;
+  fill: none;
 }
 
 .nimbus-active-bot-ring {
@@ -600,11 +694,21 @@ dialog.nimbus-dialog::backdrop {
   transition: transform 180ms ease;
 }
 
+/* Shared settings Segmented control sliding pill (150ms; disabled for reduced motion) */
+.nimbus-segmented-pill {
+  transition:
+    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nimbus-rollout {
     animation: none;
   }
   .nimbus-theme-thumb {
+    transition: none;
+  }
+  .nimbus-segmented-pill {
     transition: none;
   }
 }
@@ -1181,10 +1285,13 @@ dialog.nimbus-dialog::backdrop {
   .animate-nimbus-wizard-back,
   .animate-nimbus-hud-in,
   .animate-nimbus-hud-out,
-  .nimbus-brand-running,
+  .nimbus-stop-ring,
   dialog.nimbus-dialog[open],
   dialog.nimbus-dialog[data-closing="true"] {
     animation: none;
+  }
+  .nimbus-stop-ring-arc {
+    stroke-dasharray: none;
   }
   .nimbus-rain-container,
   .nimbus-puffs-container,

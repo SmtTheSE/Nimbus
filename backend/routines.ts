@@ -12,7 +12,7 @@ export type { Routine, RoutineRun, RoutineRunSource } from './store.ts';
 export interface RoutineStore {
   getState(): RoutineStoreState;
   scheduleSave(): void;
-  createThread?(projectId: string, title: string): Pick<Thread, 'id'> | null | undefined;
+  createThread?(projectId: string, title: string, options?: { activate?: boolean }): Pick<Thread, 'id'> | null | undefined;
 }
 
 export type RoutineStoreState = Pick<AppState, 'activeProjectId' | 'lastUserActivityAt'> & {
@@ -499,7 +499,7 @@ export class RoutineScheduler extends EventEmitter {
     const state = this.store.getState();
     if (routine.threadId && state.threads.some((t) => t.id === routine.threadId)) return routine.threadId;
     if (typeof this.store.createThread !== 'function') return undefined;
-    const thread = this.store.createThread(routine.projectId, `Routine · ${routine.name}`);
+    const thread = this.store.createThread(routine.projectId, `Routine · ${routine.name}`, { activate: false });
     routine.threadId = thread?.id || null;
     return routine.threadId || undefined;
   }

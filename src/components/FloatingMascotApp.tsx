@@ -16,6 +16,17 @@ import type { FileAttachment, MascotMood, MascotState, McpSnapshot, NimbusState,
 import { BotAvatar } from './BotAvatar';
 import { botStatus } from '../lib/botStatus';
 import { useRunningThreads } from '../lib/useRunningThreads';
+import {
+  applyOrchestratorEventToRuns,
+  draftKeyFor,
+  finishThreadRun,
+  getDraft,
+  startThreadRun,
+  updateDraftFiles,
+  updateDraftText,
+  type ThreadDraft,
+  type ThreadRunState,
+} from '../lib/threadSessions';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { LiveThinkingStatus, OrchestrationCard, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
 import { isBareCloudAck } from '../../shared/humanize-tool';
@@ -151,12 +162,10 @@ function computePlacement(anchor: MascotAnchor, cloudRect: DOMRect | null, popW:
 export const FloatingMascotApp: React.FC = () => {
   useFollowSavedTheme();
   const [hudOpen, setHudOpen] = useState(false);
-  const [command, setCommand] = useState('');
-  const [files, setFiles] = useState<FileAttachment[]>([]);
+  const [draftsByKey, setDraftsByKey] = useState<Record<string, ThreadDraft>>({});
   const [dropping, setDropping] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [runStartedAt, setRunStartedAt] = useState<number>(Date.now());
-  const [liveTrace, setLiveTrace] = useState<OrchestrationTrace | null>(null);
+  const [runsByThread, setRunsByThread] = useState<Record<string, ThreadRunState>>({});
+  const inFlightThreadsRef = useRef<Set<string>>(new Set());
   const [mascotState, setMascotState] = useState<MascotState>({
     mood: 'idle',
     statusText: 'Ready',
@@ -167,10 +176,37 @@ export const FloatingMascotApp: React.FC = () => {
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   const [nimbusState, setNimbusState] = useState<NimbusState | null>(null);
   const runningThreads = useRunningThreads();
+  const runningThreadsRef = useRef(runningThreads);
+  runningThreadsRef.current = runningThreads;
   const [toolCount, setToolCount] = useState(0);
-  const [lastPrompt, setLastPrompt] = useState('');
-  const [replyText, setReplyText] = useState('');
+  const [lastPromptByThread, setLastPromptByThread] = useState<Record<string, string>>({});
+  const [replyTextByThread, setReplyTextByThread] = useState<Record<string, string>>({});
   const [whisperText, setWhisperText] = useState('');
+
+  const bots = nimbusState?.projects || [];
+  const activeBot = bots.find((p) => p.id === nimbusState?.activeProjectId) || bots[0];
+  const activeBotThreads = (nimbusState?.threads || []).filter((t) => t.projectId === activeBot?.id);
+  const activeThread = activeBotThreads.find((t) => t.id === nimbusState?.activeThreadId) || activeBotThreads[0];
+  const activeThreadId = activeThread?.id ?? nimbusState?.activeThreadId;
+  const activeDraftKey = draftKeyFor(activeThreadId, activeBot?.id);
+  const activeDraft = getDraft(draftsByKey, activeDraftKey);
+  const command = activeDraft.text;
+  const files = activeDraft.files;
+  const setCommand = (next: string | ((cur: string) => string), key = activeDraftKey) => {
+    setDraftsByKey((cur) => updateDraftText(cur, key, next));
+  };
+  const setFiles = (next: FileAttachment[] | ((cur: FileAttachment[]) => FileAttachment[]), key = activeDraftKey) => {
+    setDraftsByKey((cur) => updateDraftFiles(cur, key, next));
+  };
+  const activeRun = activeThreadId ? runsByThread[activeThreadId] : undefined;
+  const busy = Boolean(
+    activeRun?.running ||
+      (activeThreadId && (inFlightThreadsRef.current.has(activeThreadId) || runningThreads.has(activeThreadId))),
+  );
+  const runStartedAt = activeRun?.startedAt ?? Date.now();
+  const liveTrace = activeRun?.trace ?? null;
+  const lastPrompt = (activeThreadId && (activeRun?.optimisticUserText || lastPromptByThread[activeThreadId])) || '';
+  const replyText = (activeThreadId && (activeRun?.streamText.slice(-260) || replyTextByThread[activeThreadId])) || '';
   const [isDragging, setIsDragging] = useState(false);
   const [cloudHovered, setCloudHovered] = useState(false);
   const [hoverTagVisible, setHoverTagVisible] = useState(false);
@@ -314,29 +350,18 @@ export const FloatingMascotApp: React.FC = () => {
       api.onMascotState((ms) => {
         setMascotState({ ...ms });
         if (ms.lastReplyPreview) {
-          setReplyText(ms.lastReplyPreview);
           if (ms.mood === 'success' || ms.mood === 'speaking') {
             flashWhisper(ms.lastReplyPreview.slice(0, 96), 6000);
           }
         }
       }),
       api.onOrchestratorEvent((ev) => {
-        if (ev.type === 'run_start' || ev.type === 'step_start' || ev.type === 'step_complete' || ev.type === 'checklist') {
-          setBusy(true);
-          if (ev.type === 'run_start') setRunStartedAt(Date.now());
-          if (ev.trace) {
-            setLiveTrace({
-              ...ev.trace,
-              steps: [...(ev.trace.steps || [])],
-              checklist: ev.trace.checklist?.map((item: { id: string; content: string; status: 'pending' | 'in_progress' | 'completed' | 'cancelled' }) => ({ ...item })),
-            });
+        setRunsByThread((cur) => applyOrchestratorEventToRuns(cur, ev));
+        if (ev.threadId && (ev.type === 'run_complete' || ev.type === 'run_error')) {
+          const content = ev.assistantMsg?.content;
+          if (typeof content === 'string' && content.trim()) {
+            setReplyTextByThread((cur) => ({ ...cur, [ev.threadId]: content.slice(-260) }));
           }
-        } else if (ev.type === 'stream' && ev.text) {
-          setBusy(true);
-          setReplyText(ev.text.slice(-260));
-        } else if (ev.type === 'run_complete' || ev.type === 'run_error') {
-          setBusy(false);
-          setLiveTrace(null);
         }
       }),
       api.onMcpStatus((snap: McpSnapshot) => {
@@ -455,24 +480,46 @@ export const FloatingMascotApp: React.FC = () => {
   };
 
   const runQuick = async (text: string) => {
+    const targetProjectId = activeBot?.id;
+    const targetThreadId = activeThreadId;
+    const targetDraftKey = draftKeyFor(targetThreadId, targetProjectId);
+    const targetDraft = getDraft(draftsByKey, targetDraftKey);
     const trimmed = text.trim();
-    if ((!trimmed && files.length === 0) || busy || !window.nimbus) return;
-    const attached = files;
+    const attached = targetDraft.files;
+    const targetBusy = Boolean(
+      targetThreadId &&
+        (inFlightThreadsRef.current.has(targetThreadId) ||
+          runsByThread[targetThreadId]?.running ||
+          runningThreadsRef.current.has(targetThreadId)),
+    );
+    if ((!trimmed && attached.length === 0) || targetBusy || !window.nimbus) return;
     const prompt = `${attachedFilesLine(attached)}${trimmed || 'Inspect the attached file(s).'}`.trim();
-    setBusy(true);
-    setRunStartedAt(Date.now());
-    setLastPrompt(trimmed || attached.map((f) => f.name).join(', '));
-    setCommand('');
-    setFiles([]);
-    setReplyText('');
+    const label = trimmed || attached.map((f) => f.name).join(', ');
+    setCommand('', targetDraftKey);
+    setFiles([], targetDraftKey);
+    if (targetThreadId) {
+      inFlightThreadsRef.current.add(targetThreadId);
+      setLastPromptByThread((cur) => ({ ...cur, [targetThreadId]: label }));
+      setReplyTextByThread((cur) => ({ ...cur, [targetThreadId]: '' }));
+      setRunsByThread((cur) => startThreadRun(cur, targetThreadId, label));
+    }
     try {
-      const res = await window.nimbus.runPrompt({ prompt, source: 'mascot' });
+      const res = await window.nimbus.runPrompt({
+        prompt,
+        projectId: targetProjectId,
+        threadId: targetThreadId,
+        source: 'mascot',
+      });
       if (!res.ok && res.error) {
-        setReplyText(res.error);
-        setFiles(attached); // keep them so the user can try again
+        const errThreadId = res.threadId || targetThreadId;
+        if (errThreadId) setReplyTextByThread((cur) => ({ ...cur, [errThreadId]: res.error! }));
+        if (attached.length > 0) setFiles((cur) => [...attached, ...cur], targetDraftKey);
       }
     } finally {
-      setBusy(false);
+      if (targetThreadId) {
+        inFlightThreadsRef.current.delete(targetThreadId);
+        setRunsByThread((cur) => finishThreadRun(cur, targetThreadId));
+      }
     }
   };
 
@@ -597,17 +644,25 @@ export const FloatingMascotApp: React.FC = () => {
   const onPointerUpCloud = () => { void finishDrag(true); };
   const onPointerCancelCloud = () => { void finishDrag(false); };
 
-  const effectiveMood: MascotMood =
-    !busy && command.trim().length > 0 && mascotState.mood === 'idle' ? 'listening' : mascotState.mood;
+  const effectiveMood: MascotMood = busy
+    ? activeRun?.streamText
+      ? 'speaking'
+      : liveTrace?.steps.some((s) => s.status === 'running') ||
+          liveTrace?.checklist?.some((i) => i.status === 'in_progress')
+        ? 'orchestrating'
+        : 'thinking'
+    : approvals.length > 0
+      ? 'approval'
+      : command.trim().length > 0
+        ? 'listening'
+        : 'idle';
 
-  const bots = nimbusState?.projects || [];
-  const activeBot = bots.find((p) => p.id === nimbusState?.activeProjectId) || bots[0];
   // Per-bot mascot look and name (set in the Mascot customizer; updates live via the storage event).
   const allMascotLooks = useAllMascotLooks();
   const mascotLook = useMascotLook(activeBot?.id);
   const botName = mascotLook?.name || activeBot?.name || 'Nimbus';
 
-  const isWorkingMood = busy || mascotState.mood === 'thinking' || mascotState.mood === 'orchestrating';
+  const isWorkingMood = busy;
   const showWhisper = !isDragging && !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
 
   // K2: re-measure and report cloud rect after anchor or whisper layout changes commit
@@ -783,7 +838,7 @@ export const FloatingMascotApp: React.FC = () => {
                             startedAt={runStartedAt}
                             compact
                             onStop={() => {
-                              window.nimbus?.cancelRun?.().catch(() => {});
+                              window.nimbus?.cancelRun?.(activeThreadId).catch(() => {});
                             }}
                           />
                         )}
@@ -857,7 +912,7 @@ export const FloatingMascotApp: React.FC = () => {
               {busy ? (
                 <button
                   type="button"
-                  onClick={() => window.nimbus?.cancelRun()}
+                  onClick={() => window.nimbus?.cancelRun(nimbusState?.activeThreadId)}
                   aria-label="Stop"
                   className="h-7 w-7 rounded-full bg-danger hover:opacity-90 text-on-accent flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer"
                 >

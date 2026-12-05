@@ -25,6 +25,23 @@ const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:rin
 const iconButton = `h-8 w-8 shrink-0 rounded-full inline-flex items-center justify-center text-fg-muted hover:bg-hover hover:text-fg ${focus}`;
 const groups = ['Pinned', 'Today', 'Yesterday', 'Previous 7 days', 'Older', 'Archived'];
 
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+
+function stripPreviewMarkdown(text: string): string {
+  return text
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/(\*|_)(.*?)\1/g, '$2')
+    .replace(/\*\*|__|~~/g, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function shortRelativeTime(iso?: string): string {
   if (!iso) return '';
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -133,15 +150,15 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
         <div className="flex h-[var(--d-header-h)] shrink-0 items-center justify-between px-3 nimbus-density-transition">
           <h2 className="truncate text-[var(--d-ui-text)] font-medium">Chats</h2>
           <div className="flex gap-1">
+            <button type="button" disabled={disabled} className={`${iconButton} disabled:opacity-50`} aria-label="New chat" title={isMac ? 'New chat (⌘⇧O)' : 'New chat (Ctrl+Shift+O)'} onClick={onNewChat}><SquarePen aria-hidden className="h-4 w-4" /></button>
             <button type="button" className={iconButton} aria-label={pinned ? 'Unpin history sidebar' : 'Keep history sidebar open'} aria-pressed={pinned} title={pinned ? 'Unpin sidebar' : 'Keep sidebar open'} onClick={() => onPinnedChange(!pinned)}><Pin aria-hidden className={`h-4 w-4 ${pinned ? 'text-accent-text fill-accent-tint' : ''}`} /></button>
-            <button type="button" className={iconButton} aria-label="Close chat history" onClick={onClose}><PanelLeftClose aria-hidden className="h-4 w-4" /></button>
+            <button type="button" className={iconButton} aria-label="Close chat history" title="Close sidebar" onClick={onClose}><PanelLeftClose aria-hidden className="h-4 w-4" /></button>
           </div>
         </div>
-        <div className="space-y-2 px-3 pb-3">
-          <button type="button" disabled={disabled} onClick={onNewChat} className={`flex w-full items-center gap-2 rounded-full border border-hairline px-3 py-[var(--d-pad-y)] text-[var(--d-ui-text)] hover:bg-hover disabled:opacity-50 nimbus-density-transition ${focus}`}><SquarePen aria-hidden className="h-4 w-4" />New chat<span className="nimbus-comfortable-only ml-auto text-xs text-fg-muted">Ctrl+Shift+O</span></button>
-          <div className="flex items-center gap-2 rounded-full border border-hairline bg-input px-3 focus-within:ring-2 focus-within:ring-accent">
-            <Search aria-hidden className="h-4 w-4 shrink-0 text-fg-muted" />
-            <input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search chats" placeholder="Search chats · Ctrl+K" className="min-w-0 flex-1 bg-transparent py-[var(--d-pad-y)] text-[var(--d-ui-text)] text-fg placeholder:text-fg-muted focus:outline-none nimbus-density-transition" onKeyDown={(event) => {
+        <div className="px-3 pb-2.5">
+          <div className="flex items-center gap-2 rounded-xl bg-subtle px-2.5 transition-[box-shadow] focus-within:ring-2 focus-within:ring-accent">
+            <Search aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
+            <input ref={searchRef} value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search chats" title={isMac ? 'Search chats (⌘K)' : 'Search chats (Ctrl+K)'} placeholder="Search chats" className="min-w-0 flex-1 bg-transparent py-[var(--d-pad-y)] text-[var(--d-ui-text)] text-fg placeholder:text-fg-muted focus:outline-none nimbus-density-transition" onKeyDown={(event) => {
               if (event.key === 'ArrowDown') { event.preventDefault(); rowRefs.current.get(shown[0]?.id)?.focus(); }
             }} />
             {query && <button type="button" className={`rounded-full text-fg-muted ${focus}`} aria-label="Clear chat search" onClick={() => { setQuery(''); searchRef.current?.focus(); }}><X aria-hidden className="h-3.5 w-3.5" /></button>}
@@ -151,7 +168,7 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
           {visible.length === 0 && <div role="status" className="px-3 py-6 text-center text-sm text-fg-muted"><MessageSquare aria-hidden className="mx-auto mb-2 h-5 w-5" />{query ? 'No chats match your search.' : 'Your conversations will appear here.'}</div>}
           {groups.map((group) => {
             const items = visible.filter((thread) => threadGroup(thread, metadata[thread.id]) === group);
-            if (!items.length && group !== 'Archived') return null;
+            if (!items.length) return null;
             const archived = group === 'Archived';
             return <section key={group} aria-label={group} className={archived ? 'mt-4 border-t border-hairline pt-2' : 'mt-2'}>
               {archived ? <button type="button" aria-expanded={archivedOpen || !!query.trim()} onClick={() => setArchivedOpen(!archivedOpen)} className={`flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover ${focus}`}><Archive aria-hidden className="h-3.5 w-3.5" />Archived ({items.length})<ChevronDown aria-hidden className={`ml-auto h-3.5 w-3.5 ${archivedOpen || query.trim() ? 'rotate-180' : ''}`} /></button> : <h3 className="px-3 py-1.5 text-xs font-medium text-fg-muted">{group}</h3>}
@@ -159,12 +176,14 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                 const meta = metadata[thread.id] || {};
                 const name = threadTitle(thread, meta);
                 const relTime = shortRelativeTime(thread.updatedAt || thread.createdAt);
-                return <div key={thread.id} className={`group relative mb-0.5 rounded-[var(--d-radius)] nimbus-density-transition ${thread.id === activeThreadId ? 'bg-accent-tint' : 'hover:bg-hover'}`}>
+                const isActive = thread.id === activeThreadId;
+                return <div key={thread.id} className={`group relative mb-0.5 rounded-[var(--d-radius)] nimbus-density-transition ${isActive ? 'bg-subtle text-fg' : 'hover:bg-hover'}`}>
+                  {isActive && <span aria-hidden className="pointer-events-none absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full bg-accent" />}
                   {editingId === thread.id ? <form className="flex items-center gap-1 p-2" onSubmit={(event) => { event.preventDefault(); saveTitle(thread.id); }}>
                     <input ref={renameRef} aria-label="Chat name" maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setEditingId(null); rowRefs.current.get(thread.id)?.focus(); } }} className={`min-w-0 flex-1 rounded-lg border border-hairline bg-input p-1.5 text-sm ${focus}`} />
                     <button type="submit" className={`rounded-full px-2 py-1 text-xs text-accent-text hover:bg-hover ${focus}`}>Save</button>
                     <button type="button" aria-label="Cancel rename" className={iconButton} onClick={() => { setEditingId(null); searchRef.current?.focus(); }}><X aria-hidden className="h-3.5 w-3.5" /></button>
-                  </form> : <div className="flex items-center">
+                  </form> : <div className="flex items-start">
                     <button type="button" ref={(el) => { if (el) rowRefs.current.set(thread.id, el); else rowRefs.current.delete(thread.id); }} aria-current={thread.id === activeThreadId ? 'page' : undefined} disabled={disabled || selecting} onClick={async () => {
                       setSelecting(true);
                       try { await onSelect(thread); if (!pinned) onClose(); }
@@ -177,7 +196,7 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                         const next = event.key === 'Home' ? 0 : event.key === 'End' ? shown.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length;
                         rowRefs.current.get(shown[next]?.id)?.focus();
                       }
-                    }} className={`flex min-w-0 min-h-[var(--d-row-h)] flex-1 flex-col justify-center rounded-[var(--d-radius)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-left disabled:opacity-50 nimbus-density-transition ${focus}`}>
+                    }} className={`flex min-w-0 flex-1 min-h-[var(--d-row-h)] flex-col justify-center rounded-[var(--d-radius)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-left disabled:opacity-50 nimbus-density-transition ${focus}`}>
                       <span className="flex items-center justify-between gap-2 min-w-0">
                         <span className="truncate text-[var(--d-ui-text)] font-medium nimbus-density-transition" title={name}>{name}</span>
                         {relTime && (
@@ -191,10 +210,13 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                           </span>
                         )}
                       </span>
-                      <span className="nimbus-comfortable-only block truncate text-xs text-fg-muted">{threadPreview(thread)}</span>
+                      <span className="nimbus-comfortable-only block truncate text-xs text-fg-muted">{stripPreviewMarkdown(threadPreview(thread))}</span>
                     </button>
-                    <div data-thread-actions={thread.id} className="mr-1 shrink-0">
-                      <button type="button" ref={(el) => { if (el) actionRefs.current.set(thread.id, el); else actionRefs.current.delete(thread.id); }} disabled={disabled} aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menuId === thread.id} onClick={() => { setConfirmId(null); setMenuActiveIdx(0); setMenuId(menuId === thread.id ? null : thread.id); }} className={`${iconButton} opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 disabled:opacity-50`}><MoreHorizontal aria-hidden className="h-4 w-4" /></button>
+                    <div
+                      data-thread-actions={thread.id}
+                      className={`shrink-0 items-center pr-1.5 pt-[calc(var(--d-pad-y)-3px)] ${menuId === thread.id ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'}`}
+                    >
+                      <button type="button" ref={(el) => { if (el) actionRefs.current.set(thread.id, el); else actionRefs.current.delete(thread.id); }} disabled={disabled} aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menuId === thread.id} onClick={() => { setConfirmId(null); setMenuActiveIdx(0); setMenuId(menuId === thread.id ? null : thread.id); }} className="flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50"><MoreHorizontal aria-hidden className="h-4 w-4" /></button>
                       {menuId === thread.id && <div ref={menuRef} role="menu" aria-label={`Actions for ${name}`} className="absolute right-2 top-10 z-20 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg" onKeyDown={(event) => {
                         if (event.nativeEvent.isComposing) return;
                         const count = event.currentTarget.querySelectorAll('[role="menuitem"]').length;

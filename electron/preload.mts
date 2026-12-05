@@ -38,7 +38,8 @@ contextBridge.exposeInMainWorld('nimbus', {
 
   // Agent Orchestrator & Routines
   runPrompt: (payload: Payload) => ipcRenderer.invoke('nimbus:orchestrator:run', payload),
-  cancelRun: () => ipcRenderer.invoke('nimbus:orchestrator:cancel'),
+  cancelRun: (threadId?: string) => ipcRenderer.invoke('nimbus:orchestrator:cancel', threadId),
+  undoMessageRewrite: (threadId: string, messageId: string) => ipcRenderer.invoke('nimbus:message:undoRewrite', threadId, messageId),
   createRoutine: (payload: Payload) => ipcRenderer.invoke('nimbus:routines:create', payload),
   updateRoutine: (id: string, patch: Payload) => ipcRenderer.invoke('nimbus:routines:update', { id, patch }),
   removeRoutine: (id: string) => ipcRenderer.invoke('nimbus:routines:remove', id),

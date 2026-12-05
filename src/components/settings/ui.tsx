@@ -115,45 +115,107 @@ export function Segmented<T extends string>({
   options: { value: T; label: string; Icon: LucideIcon; hint?: string }[];
   onChange: (value: T) => void;
 }) {
+  const trackRef = React.useRef<HTMLDivElement>(null);
+  const itemRefs = React.useRef<(HTMLButtonElement | null)[]>([]);
+  const [pill, setPill] = React.useState<{ left: number; width: number } | null>(null);
+  const [animate, setAnimate] = React.useState(false);
+
+  const activeIndex = options.findIndex((option) => option.value === value);
+
+  const measure = React.useCallback(() => {
+    const activeEl = activeIndex >= 0 ? itemRefs.current[activeIndex] : null;
+    if (!activeEl) {
+      setPill(null);
+      return;
+    }
+    const left = activeEl.offsetLeft;
+    const width = activeEl.offsetWidth;
+    setPill((prev) => (prev && prev.left === left && prev.width === width ? prev : { left, width }));
+  }, [activeIndex]);
+
+  React.useLayoutEffect(() => {
+    measure();
+  }, [measure, options]);
+
+  React.useEffect(() => {
+    if (!pill || animate) return;
+    const frame = requestAnimationFrame(() => setAnimate(true));
+    return () => cancelAnimationFrame(frame);
+  }, [pill, animate]);
+
+  React.useEffect(() => {
+    const track = trackRef.current;
+    if (!track || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => measure());
+    observer.observe(track);
+    itemRefs.current.forEach((el) => {
+      if (el) observer.observe(el);
+    });
+    return () => observer.disconnect();
+  }, [measure, options]);
+
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-full bg-subtle p-0.5">
-      {options.map(({ value: id, label: text, Icon, hint }, index) => (
-        <button
-          key={id}
-          type="button"
-          role="radio"
-          aria-checked={value === id}
-          tabIndex={value === id ? 0 : -1}
-          title={hint}
-          onClick={() => onChange(id)}
-          onKeyDown={(event) => {
-            const offset =
-              event.key === 'ArrowRight' || event.key === 'ArrowDown'
-                ? 1
-                : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
-                  ? -1
-                  : 0;
-            if (!offset && event.key !== 'Home' && event.key !== 'End') return;
-            event.preventDefault();
-            const next =
-              event.key === 'Home'
-                ? 0
-                : event.key === 'End'
-                  ? options.length - 1
-                  : (index + offset + options.length) % options.length;
-            onChange(options[next].value);
-            event.currentTarget.parentElement
-              ?.querySelectorAll<HTMLButtonElement>('[role="radio"]')
-              [next]?.focus();
+    <div
+      ref={trackRef}
+      role="radiogroup"
+      aria-label={label}
+      className="relative inline-flex items-center rounded-full border border-[var(--segmented-track-border)] bg-[var(--segmented-track-bg)] p-[3px]"
+    >
+      {pill && (
+        <span
+          aria-hidden
+          style={{
+            width: `${pill.width}px`,
+            transform: `translateX(${pill.left}px)`,
           }}
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-            value === id ? 'bg-raised text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
+          className={`pointer-events-none absolute top-[3px] bottom-[3px] left-0 rounded-full bg-[var(--segmented-pill-bg)] [box-shadow:var(--segmented-pill-shadow)] ${
+            animate ? 'nimbus-segmented-pill' : ''
           }`}
-        >
-          <Icon aria-hidden size={14} />
-          <span>{text}</span>
-        </button>
-      ))}
+        />
+      )}
+      {options.map(({ value: id, label: text, Icon, hint }, index) => {
+        const selected = value === id;
+        return (
+          <button
+            key={id}
+            ref={(el) => {
+              itemRefs.current[index] = el;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            tabIndex={selected ? 0 : -1}
+            title={hint}
+            onClick={() => onChange(id)}
+            onKeyDown={(event) => {
+              const offset =
+                event.key === 'ArrowRight' || event.key === 'ArrowDown'
+                  ? 1
+                  : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+                    ? -1
+                    : 0;
+              if (!offset && event.key !== 'Home' && event.key !== 'End') return;
+              event.preventDefault();
+              const next =
+                event.key === 'Home'
+                  ? 0
+                  : event.key === 'End'
+                    ? options.length - 1
+                    : (index + offset + options.length) % options.length;
+              onChange(options[next].value);
+              itemRefs.current[next]?.focus();
+            }}
+            className={`relative z-10 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs transition-colors focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+              selected
+                ? 'font-semibold text-fg'
+                : 'font-normal text-fg-muted hover:bg-[var(--segmented-hover-bg)] hover:text-fg'
+            }`}
+          >
+            <Icon aria-hidden size={14} className={selected ? 'text-accent' : ''} />
+            <span>{text}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }

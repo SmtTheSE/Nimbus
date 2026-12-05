@@ -381,7 +381,7 @@ test('ask_question comes back as a readable question, and the next message answe
   const res = await turn(bot, 't5', 'book my flight #scenario:ask');
   assert.ok(res.question);
   assert.match(res.text, /Which flight should I book\?/);
-  assert.match(res.text, /9:05 nonstop _\(recommended\)_/);
+  assert.match(res.text, /9:05 nonstop \(recommended\)/);
   assert.ok(bot.getSession('t5')!.pendingQuestion);
 
   const cancelsBefore = fake.callsTo('CancelCascadeInvocation').length;
@@ -774,7 +774,7 @@ test('a send whose id cannot be found afterwards is marked not confirmed', async
   try {
     const res = await turn(bot, 'gs1', 'tell bob friday works #scenario:ghostsend');
     assert.deepEqual(readBackCalls.slice(before).map((c) => c.slice(1)), [['readonly', 'get', '18c2f0a1b2c3d4e5', '--json']]);
-    assert.match(res.text, /I've sent the email to Bob\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail/);
+    assert.match(res.text, /I've sent the email to Bob\.\n\n⚠️ Not confirmed:\n• the email is not in Gmail/);
   } finally {
     readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
   }
@@ -792,7 +792,7 @@ test('background work delivered by the inbox is read back too', async () => {
     assert.equal(res.pending, true);
     bot.startInbox();
     const ev = await waitFor(() => landed.find((e) => e.threadKey === 'gb1'), 6000);
-    assert.match(ev.text, /I've sent Ann the summary\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail: looking up message 18cbackground01/);
+    assert.match(ev.text, /I've sent Ann the summary\.\n\n⚠️ Not confirmed:\n• the email is not in Gmail: looking up message 18cbackground01/);
   } finally {
     bot.stopInbox();
     readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
@@ -817,7 +817,7 @@ test('background work that finishes while the inbox looks is delivered whole, wi
     };
     bot.startInbox();
     const ev = await waitFor(() => landed.find((e) => e.threadKey === 'sb1'), 6000);
-    assert.match(ev.text, /I've sent Ann the summary\.\n\n⚠️ Not confirmed:\n- the email is not in Gmail: looking up message 18cbackground01/);
+    assert.match(ev.text, /I've sent Ann the summary\.\n\n⚠️ Not confirmed:\n• the email is not in Gmail: looking up message 18cbackground01/);
     assert.equal(landed.filter((e) => e.threadKey === 'sb1').length, 1, 'delivered once');
   } finally {
     bot.stopInbox();

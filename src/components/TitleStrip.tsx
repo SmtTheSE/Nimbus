@@ -42,22 +42,22 @@ export const TitleStrip: React.FC<TitleStripProps> = ({
       }}
       className="app-drag nimbus-density-transition shrink-0 flex items-center bg-canvas text-fg select-none"
     >
-      <div className="flex min-w-0 items-center gap-1.5 text-[var(--d-ui-text)] nimbus-density-transition">
-        {/* Nimbus mark: mascot + "Nimbus" (icon-only in compact mode; opens active bot's mascot popover) */}
+      <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-fg-muted nimbus-density-transition">
+        {/* Nimbus mark: animated mascot + "Nimbus" (icon-only in compact mode; opens active bot's mascot popover) */}
         <button
           type="button"
           onClick={onOpenMascot}
           title="Customize mascot"
           aria-label="Customize mascot"
-          className="app-no-drag nimbus-density-transition inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[var(--d-ui-text)] font-medium tracking-tight text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          className="app-no-drag nimbus-density-transition inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[12px] font-medium tracking-tight text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
         >
-          <span className="inline-flex h-[var(--d-icon)] w-[var(--d-icon)] shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full nimbus-density-transition">
+          <span className="nimbus-mascot-idle inline-flex h-[var(--d-icon)] w-[var(--d-icon)] shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full nimbus-density-transition">
             <CloudMascotAvatar size={18} bare accent={botAccent} look={look} />
           </span>
           <span className="nimbus-comfortable-only">Nimbus</span>
         </button>
 
-        <span aria-hidden className="text-fg-muted select-none">/</span>
+        <span aria-hidden className="text-fg-faint select-none">/</span>
 
         {/* Bot name: opens Bots dialog (icon-only in compact mode) */}
         <button
@@ -65,7 +65,7 @@ export const TitleStrip: React.FC<TitleStripProps> = ({
           onClick={onOpenBots}
           title={`Open Bots (${botName})`}
           aria-label={`Open Bots (current: ${botName})`}
-          className="app-no-drag nimbus-density-transition inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[var(--d-ui-text)] font-normal text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+          className="app-no-drag nimbus-density-transition inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[12px] font-normal text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
         >
           <Bot aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] shrink-0 nimbus-density-transition" />
           <span className="nimbus-comfortable-only">{botName}</span>
@@ -73,8 +73,8 @@ export const TitleStrip: React.FC<TitleStripProps> = ({
 
         {chatTitle && (
           <>
-            <span aria-hidden className="text-fg-muted select-none">/</span>
-            <span className="max-w-[40vw] truncate text-[var(--d-ui-text)] text-fg nimbus-density-transition">{chatTitle}</span>
+            <span aria-hidden className="text-fg-faint select-none">/</span>
+            <span className="max-w-[40vw] truncate text-[12px] text-fg-muted nimbus-density-transition">{chatTitle}</span>
           </>
         )}
       </div>

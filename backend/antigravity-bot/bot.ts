@@ -36,6 +36,7 @@ import { checklistKey, foldChecklist, stripChecklist } from './checklist.ts';
 import type { ChecklistItem } from './checklist.ts';
 import { parsePlanUsage, planNameFromStatus, usageHasPercent } from '../../shared/plan-usage.ts';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
+import { plainReply } from '../../shared/plain-reply.ts';
 
 export type { Approval, ApprovalDecision, ApprovalRules, AskedQuestion, PendingQuestion, Skill, TokenCounts, TranscriptToolCall, ChecklistItem };
 
@@ -846,7 +847,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       if (edit && result.toolCalls.some((c) => typeof c.args.CommandLine === 'string' && compareToEdit(c.args.CommandLine, edit) === 'exact')) {
         sess.editedCommand = null;
       }
-      const spoken = await this._checkReply(threadKey, stripChecklist(result.reply), result, started);
+      const spoken = plainReply(await this._checkReply(threadKey, stripChecklist(result.reply), result, started));
       const base = {
         conversationId: convId,
         reused,
@@ -862,7 +863,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       };
       if (cancelled) {
         this._save();
-        return { ...base, text: spoken || '_Stopped._' };
+        return { ...base, text: spoken || 'Stopped.' };
       }
 
       if (result.pendingApproval) {
@@ -877,7 +878,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         sess.deliveredStep = result.maxStep;
         this._save();
         this.emit('question', { threadKey, questions: result.pendingQuestion.questions });
-        return { ...base, text: formatQuestions(spoken, result.pendingQuestion.questions), question: result.pendingQuestion };
+        return { ...base, text: plainReply(formatQuestions(spoken, result.pendingQuestion.questions)), question: result.pendingQuestion };
       }
 
       this._save();
@@ -886,7 +887,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       }
       if (result.pending) {
         this.startInbox();
-        const interim = spoken ? `${spoken}\n\n_${FRIENDLY.timeout}_` : FRIENDLY.timeout;
+        const interim = spoken ? `${spoken}\n\n${FRIENDLY.timeout}` : FRIENDLY.timeout;
         return { ...base, text: interim, pending: true };
       }
       if (!spoken && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
@@ -1155,7 +1156,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         lastChecklistKey = key;
         onChecklist?.(checklist);
       }
-      const spoken = stripChecklist(t.reply);
+      const spoken = plainReply(stripChecklist(t.reply));
       if (spoken && spoken !== lastText && !isSilentReply(t.reply)) {
         lastText = spoken;
         idleStreak = 0;
@@ -1319,13 +1320,13 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         let text = '';
         if (t.pendingQuestion) {
           sess.pendingQuestion = t.pendingQuestion;
-          text = formatQuestions(stripChecklist(t.reply), t.pendingQuestion.questions);
+          text = plainReply(formatQuestions(stripChecklist(t.reply), t.pendingQuestion.questions));
         } else if (t.error && !t.reply) {
           text = FRIENDLY[t.error.kind] || FRIENDLY.model;
         } else if (t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply)) {
           // Background work is checked like a live turn: it may have written files or sent things too
           const since = sess.updatedAt ? Date.parse(sess.updatedAt) - 60_000 : Date.now() - maxAge;
-          text = await this._checkReply(threadKey, stripChecklist(t.reply), t, since);
+          text = plainReply(await this._checkReply(threadKey, stripChecklist(t.reply), t, since));
         }
         this._save();
         if (!text) continue;

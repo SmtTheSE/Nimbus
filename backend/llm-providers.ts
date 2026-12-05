@@ -55,6 +55,7 @@ export interface CallLLMOptions {
   systemPrompt: string;
   messages: LlmMessage[];
   tools: LlmTool[];
+  temperature?: number;
   onPartialText?: (text: string) => void;
 }
 
@@ -64,6 +65,7 @@ interface ProviderCallOptions {
   systemPrompt: string;
   messages: LlmMessage[];
   tools: LlmTool[];
+  temperature?: number;
 }
 
 interface OpenAICompatibleOptions extends ProviderCallOptions {
@@ -214,13 +216,14 @@ export async function callLLMWithTools({
   systemPrompt,
   messages,
   tools,
+  temperature,
   onPartialText,
 }: CallLLMOptions): Promise<LlmResponse> {
   if (provider === 'gemini') {
-    return callGemini({ model, apiKey, systemPrompt, messages, tools });
+    return callGemini({ model, apiKey, systemPrompt, messages, tools, temperature });
   }
   if (provider === 'anthropic') {
-    return callAnthropic({ model, apiKey, systemPrompt, messages, tools });
+    return callAnthropic({ model, apiKey, systemPrompt, messages, tools, temperature });
   }
   if (provider === 'xai') {
     return callOpenAICompatible({
@@ -230,6 +233,7 @@ export async function callLLMWithTools({
       systemPrompt,
       messages,
       tools,
+      temperature,
       onPartialText,
     });
   }
@@ -241,6 +245,7 @@ export async function callLLMWithTools({
       systemPrompt,
       messages,
       tools,
+      temperature,
       onPartialText,
     });
   }
@@ -252,13 +257,14 @@ export async function callLLMWithTools({
       systemPrompt,
       messages,
       tools,
+      temperature,
       onPartialText,
     });
   }
   throw new Error(`Unsupported LLM provider: ${provider}`);
 }
 
-async function callGemini({ model, apiKey, systemPrompt, messages, tools }: ProviderCallOptions): Promise<LlmResponse> {
+async function callGemini({ model, apiKey, systemPrompt, messages, tools, temperature }: ProviderCallOptions): Promise<LlmResponse> {
   if (!apiKey) throw new Error('Gemini API key is missing. Add it in Settings or get one at https://aistudio.google.com/app/api-keys');
   // Gemini REST payload shapes (third-party wire format)
   const contents: Array<{ role: string; parts: Record<string, unknown>[] }> = [];
@@ -292,7 +298,7 @@ async function callGemini({ model, apiKey, systemPrompt, messages, tools }: Prov
   const body: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: systemPrompt }] },
     contents,
-    generationConfig: { temperature: 0.4 },
+    generationConfig: { temperature: temperature ?? 0.4 },
   };
   if (tools.length > 0) {
     body.tools = [
@@ -332,7 +338,7 @@ async function callGemini({ model, apiKey, systemPrompt, messages, tools }: Prov
   return { text, toolCalls };
 }
 
-async function callAnthropic({ model, apiKey, systemPrompt, messages, tools }: ProviderCallOptions): Promise<LlmResponse> {
+async function callAnthropic({ model, apiKey, systemPrompt, messages, tools, temperature }: ProviderCallOptions): Promise<LlmResponse> {
   if (!apiKey) throw new Error('Anthropic API key is missing. Add it in Settings.');
   const formatted: Array<{ role: string; content: unknown }> = [];
   for (const m of messages) {
@@ -363,6 +369,7 @@ async function callAnthropic({ model, apiKey, systemPrompt, messages, tools }: P
     body: JSON.stringify({
       model,
       max_tokens: 4096,
+      ...(temperature !== undefined ? { temperature } : {}),
       system: systemPrompt,
       messages: formatted,
       tools: tools.map((t) => ({
@@ -393,6 +400,7 @@ async function callOpenAICompatible({
   systemPrompt,
   messages,
   tools,
+  temperature,
   onPartialText,
 }: OpenAICompatibleOptions): Promise<LlmResponse> {
   if (!apiKey) throw new Error(`API key is missing for ${baseUrl}. Add it in Settings.`);
@@ -416,7 +424,7 @@ async function callOpenAICompatible({
   }
 
   const useStream = typeof onPartialText === 'function';
-  const body: Record<string, unknown> = { model, messages: formatted, temperature: 0.3, stream: useStream };
+  const body: Record<string, unknown> = { model, messages: formatted, temperature: temperature ?? 0.3, stream: useStream };
   if (tools.length > 0) {
     body.tools = tools.map((t) => ({
       type: 'function',

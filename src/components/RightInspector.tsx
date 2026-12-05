@@ -152,6 +152,15 @@ export const RightInspector: React.FC<Props> = ({
     setInstructionsDraft(project.instructions || '');
   }, [project.id, project.instructions]);
 
+  useEffect(() => {
+    setNoteTitle('');
+    setNoteContent('');
+    setPinPathDraft('');
+    setRtnName('');
+    setRtnPrompt('');
+    setRtnSchedule(null);
+  }, [project.id]);
+
   const loadDirectory = async (dirPath: string) => {
     setFsLoading(true);
     setFsStatus('Loading…');

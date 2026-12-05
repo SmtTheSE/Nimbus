@@ -30,10 +30,19 @@ import type { HandoffNote, HandoffRunResult } from './handoffs.ts';
 import { parseSlashSkill } from '../shared/skill-slash.ts';
 import { parseFanoutCommand, runFanout } from './fanout.ts';
 import { WorkflowRecorder } from './workflow-recorder.ts';
-import { pickCloudLine, CLOUD_VOICE_RULE, PREP_VOICE_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
+import { pickCloudLine, CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
+import { plainReply } from '../shared/plain-reply.ts';
+import { findDisallowedJargon, buildJargonRewritePrompt } from '../shared/jargon.ts';
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
+
+const FACTUAL_QUERY_RE =
+  /\b(?:news|weather|forecast|temperature|price|stock|market|today|tonight|latest|current|currently|recent|score|winner|election|exchange rate|who is|what is|when did|how much|where is)\b/i;
+
+function isFactualQuery(prompt: string): boolean {
+  return FACTUAL_QUERY_RE.test(prompt);
+}
 
 /** Messages the user typed; only these can @mention another bot. */
 const USER_SOURCES = new Set(['studio', 'mascot']);
@@ -154,6 +163,9 @@ export interface RunPromptOptions {
   source?: string;
   /** Set when another bot handed this prompt over; stored on the prompt's message. */
   handoff?: HandoffNote;
+  /** For Shorter / More detail rewrites: replace this assistant message in place instead of adding a new turn. */
+  replaceMessageId?: string;
+  rewriteMode?: 'shorter' | 'detail';
 }
 
 export type RunPromptResult =
@@ -265,6 +277,8 @@ function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[
     `3. For everyday OS tasks, execute smoothly and confirm what changed in 1-3 crisp lines.`,
     `4. Never invent tool outputs. If a tool was denied by Smart Guard or errored, state it clearly and offer the next step.`,
     `\nAvailable MCP Tools (${tools.length}):\n${toolSummary || '(none connected)'}`,
+    RESEARCH_FIRST_RULE,
+    CLOUD_VOICE_EXAMPLES,
     CLOUD_VOICE_RULE,
   ]
     .filter(Boolean)
@@ -274,8 +288,8 @@ function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[
 export class NimbusOrchestrator extends EventEmitter {
   store: NimbusStore;
   mcpHub: McpHub;
-  activeRun: OrchestrationTrace | null;
-  _cancelActive: (() => void) | null;
+  activeRuns: Map<string, OrchestrationTrace>;
+  _cancelByThread: Map<string, () => void>;
   mascotState: MascotState;
   agBot: AntigravityBot;
   handoffs: Handoffs;
@@ -287,8 +301,8 @@ export class NimbusOrchestrator extends EventEmitter {
     super();
     this.store = store;
     this.mcpHub = mcpHub;
-    this.activeRun = null;
-    this._cancelActive = null;
+    this.activeRuns = new Map();
+    this._cancelByThread = new Map();
     this.mascotState = {
       mood: 'idle', // idle | listening | thinking | orchestrating | approval | speaking | success | error
       statusText: 'Ready on your desktop',
@@ -339,18 +353,51 @@ export class NimbusOrchestrator extends EventEmitter {
     });
   }
 
+  private _runsMap(): Map<string, OrchestrationTrace> {
+    if (!this.activeRuns) this.activeRuns = new Map();
+    return this.activeRuns;
+  }
+
+  private _cancelsMap(): Map<string, () => void> {
+    if (!this._cancelByThread) this._cancelByThread = new Map();
+    return this._cancelByThread;
+  }
+
+  /** Most recent active run (backwards-compatible view over `activeRuns`). */
+  get activeRun(): OrchestrationTrace | null {
+    let last: OrchestrationTrace | null = null;
+    for (const trace of this._runsMap().values()) last = trace;
+    return last;
+  }
+
   getMascotState(): MascotState {
     return this.mascotState;
   }
 
-  cancelActiveRun(): boolean {
-    if (typeof this._cancelActive === 'function') {
-      this._cancelActive();
-      this._cancelActive = null;
-      this.setMascotState({ mood: 'idle', statusText: 'Stopped' });
+  cancelActiveRun(threadId?: string): boolean {
+    const cancels = this._cancelsMap();
+    if (threadId) {
+      const cancel = cancels.get(threadId);
+      if (typeof cancel !== 'function') return false;
+      cancels.delete(threadId);
+      cancel();
+      if (this._runsMap().size <= 1) {
+        this.setMascotState({ mood: 'idle', statusText: 'Stopped' });
+      }
       return true;
     }
-    return false;
+    if (cancels.size === 0) return false;
+    const fns = Array.from(cancels.values());
+    cancels.clear();
+    for (const fn of fns) {
+      try {
+        fn();
+      } catch {
+        // best-effort cancel all active runs
+      }
+    }
+    this.setMascotState({ mood: 'idle', statusText: 'Stopped' });
+    return true;
   }
 
   setMascotState(patch: Partial<MascotState>): void {
@@ -361,11 +408,18 @@ export class NimbusOrchestrator extends EventEmitter {
   /**
    * Main entrypoint for both Studio IDE and Floating Cloud Mascot.
    */
-  async runPrompt({ prompt, threadId, projectId, source = 'studio', handoff }: RunPromptOptions): Promise<RunPromptResult> {
+  async runPrompt({ prompt, threadId, projectId, source = 'studio', handoff, replaceMessageId, rewriteMode }: RunPromptOptions): Promise<RunPromptResult> {
     const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
-    const resolvedThreadId = threadId || state.activeThreadId;
-    const thread: OrchestratorThread = state.threads.find((t) => t.id === resolvedThreadId) || state.threads[0];
+    const resolvedThread =
+      (threadId ? state.threads.find((t) => t.id === threadId) : undefined) ||
+      (projectId
+        ? state.threads.find((t) => t.projectId === projectId) ||
+          this.store.createThread(projectId, 'New Thread', { activate: false })
+        : undefined) ||
+      state.threads.find((t) => t.id === state.activeThreadId) ||
+      state.threads[0];
+    const thread: OrchestratorThread = resolvedThread;
     const project: OrchestratorProject =
       state.projects.find((p) => p.id === (projectId || thread?.projectId || state.activeProjectId)) ||
       state.projects[0];
@@ -383,11 +437,13 @@ export class NimbusOrchestrator extends EventEmitter {
     const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
     const startedAt = Date.now();
 
-    const userMsg = this.store.appendMessage(thread.id, {
-      role: 'user',
-      content: prompt,
-      ...(handoff ? { handoff } : {}),
-    });
+    const userMsg = rewriteOnly
+      ? null
+      : this.store.appendMessage(thread.id, {
+          role: 'user',
+          content: prompt,
+          ...(handoff ? { handoff } : {}),
+        });
 
     const trace: OrchestrationTrace = {
       runId,
@@ -406,7 +462,7 @@ export class NimbusOrchestrator extends EventEmitter {
       },
     };
 
-    this.activeRun = trace;
+    this._runsMap().set(thread.id, trace);
     this.emit('orchestrator:event', { type: 'run_start', threadId: thread.id, trace, userMsg });
     this.setMascotState({
       mood: 'thinking',
@@ -419,7 +475,7 @@ export class NimbusOrchestrator extends EventEmitter {
     const handedOff = !rewriteOnly && USER_SOURCES.has(source) && userMsg ? this.handoffs.fromUser({ threadId: thread.id, projectId: project.id, prompt, messageId: userMsg.id }) : null;
     if (handedOff) {
       trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
-      this.activeRun = null;
+      if (this._runsMap().get(thread.id) === trace) this._runsMap().delete(thread.id);
       const assistantMsg = thread.messages[thread.messages.length - 1] ?? null;
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       this.setMascotState({ mood: 'success', statusText: handedOff.status === 'refused' ? 'Not handed off' : 'Handed off', activeTool: null });
@@ -441,7 +497,8 @@ export class NimbusOrchestrator extends EventEmitter {
 
       let finalReply = '';
       const emitStream = (partialText: string): void => {
-        this.emit('orchestrator:event', { type: 'stream', threadId: thread.id, text: partialText, trace });
+        if (rewriteOnly) return;
+        this.emit('orchestrator:event', { type: 'stream', threadId: thread.id, text: plainReply(partialText), trace });
       };
 
       // Resolve `/skill-name [args]` against saved nimbus-* skills (keeping the user's raw message in chat)
@@ -477,12 +534,12 @@ export class NimbusOrchestrator extends EventEmitter {
 
         let cancelled = false;
         const cancelFns: Array<() => void> = [];
-        this._cancelActive = () => {
+        this._cancelsMap().set(thread.id, () => {
           cancelled = true;
           for (const fn of cancelFns) {
             try { fn(); } catch { /* ignore */ }
           }
-        };
+        });
 
         const activeIntegrations =
           settings.provider === 'antigravity-pro'
@@ -554,7 +611,7 @@ export class NimbusOrchestrator extends EventEmitter {
           const lead = pickCloudLine(summary.succeeded > 0 ? 'agree' : 'oops', summary.markdown.length);
           finalReply = `${lead}. ${summary.markdown}`;
         } finally {
-          this._cancelActive = null;
+          this._cancelsMap().delete(thread.id);
         }
       } else if (String(settings.provider || '').startsWith('cli-')) {
         // Native Signed-In Streaming CLI Bot (Antigravity agy / Gemini / Grok / Claude Code)
@@ -642,11 +699,11 @@ export class NimbusOrchestrator extends EventEmitter {
             }
           },
           registerCancel: (fn: () => void) => {
-            this._cancelActive = fn;
+            this._cancelsMap().set(thread.id, fn);
           },
         });
 
-        this._cancelActive = null;
+        this._cancelsMap().delete(thread.id);
         if (cliRes.sessionId) {
           thread.cliSessions = { ...(thread.cliSessions || {}), [settings.provider]: cliRes.sessionId };
           this.store.scheduleSave();
@@ -751,10 +808,10 @@ export class NimbusOrchestrator extends EventEmitter {
             }
           },
           registerCancel: (fn: () => void) => {
-            this._cancelActive = fn;
+            this._cancelsMap().set(thread.id, fn);
           },
         });
-        this._cancelActive = null;
+        this._cancelsMap().delete(thread.id);
         for (const s of trace.steps) {
           if (s.status === 'running') {
             s.status = 'done';
@@ -804,19 +861,43 @@ export class NimbusOrchestrator extends EventEmitter {
       // Hand-off blocks are for Nimbus, not the user: post the reply without them, then start them
       const { text: shownReply, requests } = rewriteOnly ? { text: finalReply, requests: [] } : extractHandoffs(finalReply);
       finalReply = shownReply || (requests.length ? 'Passing this on.' : finalReply);
+      const ag = trace.antigravity;
+      // One quiet jargon rewrite if the drafted reply uses technical words the user didn't use first.
+      if (!rewriteOnly && !ag?.approval && !ag?.question && !ag?.silent && finalReply) {
+        const jargon = findDisallowedJargon(finalReply, prompt);
+        if (jargon.length > 0) {
+          const rewritten = await this._rewriteJargonOnce({
+            reply: finalReply,
+            jargon,
+            project,
+            thread,
+            settings,
+          });
+          if (rewritten) finalReply = rewritten;
+        }
+      }
       // Report blocks become stored pages with an "Open report" link
       finalReply = this._publishReports(finalReply, project.id, thread.id);
-      const assistantMsg = this.store.appendMessage(thread.id, {
-        role: 'assistant',
-        content: finalReply,
-        orchestration: trace,
-      });
+      if (!ag?.approval) {
+        finalReply = plainReply(finalReply);
+      }
+      const replaced =
+        rewriteOnly && replaceMessageId && typeof this.store.replaceMessageContent === 'function'
+          ? this.store.replaceMessageContent(thread.id, replaceMessageId, finalReply, rewriteMode)
+          : null;
+      const assistantMsg =
+        replaced ||
+        this.store.appendMessage(thread.id, {
+          role: 'assistant',
+          content: finalReply,
+          orchestration: trace,
+        });
       if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: project.id, requests, messageId: assistantMsg.id });
       // The user answered a handed-off thread's approval or question here: the asking thread gets the result
-      const ag = trace.antigravity;
       if (!rewriteOnly && source !== 'handoff' && !ag?.pending && !ag?.approval && !ag?.question) this.handoffs.landed(thread.id, finalReply);
 
-      this.activeRun = null;
+      if (this._runsMap().get(thread.id) === trace) this._runsMap().delete(thread.id);
+      this._cancelsMap().delete(thread.id);
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
 
       const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Done';
@@ -829,7 +910,7 @@ export class NimbusOrchestrator extends EventEmitter {
       });
 
       setTimeout(() => {
-        if (!this.activeRun) {
+        if (this._runsMap().size === 0) {
           this.setMascotState({
             mood: 'idle',
             statusText: 'Ready on your desktop',
@@ -848,16 +929,18 @@ export class NimbusOrchestrator extends EventEmitter {
         durationMs: Date.now() - startedAt,
       };
       // Antigravity Bot errors are already written for the user (quota, signed out, not running, ...)
-      const content =
+      const content = plainReply(
         err instanceof BotError
           ? err.message
-          : plainFailureMessage(errorMessage);
+          : plainFailureMessage(errorMessage),
+      );
       const assistantMsg = this.store.appendMessage(thread.id, {
         role: 'assistant',
         content,
         orchestration: trace,
       });
-      this.activeRun = null;
+      if (this._runsMap().get(thread.id) === trace) this._runsMap().delete(thread.id);
+      this._cancelsMap().delete(thread.id);
       this.emit('orchestrator:event', { type: 'run_error', threadId: thread.id, trace, assistantMsg, error: errorMessage });
       this.setMascotState({
         mood: 'error',
@@ -882,7 +965,8 @@ export class NimbusOrchestrator extends EventEmitter {
     const request = thread.messages.slice(0, originIndex < 0 ? undefined : originIndex).findLast((message) => message.role === 'user');
     const rewriteOnly = (origin?.orchestration as OrchestrationTrace | null | undefined)?.source === 'reply-rewrite' || isReplyRewritePrompt(request?.content || '');
     const { text: shown, requests } = rewriteOnly ? { text, requests: [] } : extractHandoffs(text);
-    const content = (rewriteOnly ? shown : this._publishReports(shown, thread.projectId, thread.id)) || 'Passing this on.';
+    const rawContent = (rewriteOnly ? shown : this._publishReports(shown, thread.projectId, thread.id)) || 'Passing this on.';
+    const content = approval ? rawContent : plainReply(rawContent);
     const last = thread.messages[thread.messages.length - 1];
     if (last?.role === 'assistant' && last.content === content) return;
     const assistantMsg = this.store.appendMessage(thread.id, {
@@ -906,7 +990,7 @@ export class NimbusOrchestrator extends EventEmitter {
     if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id });
     if (!rewriteOnly && shown && !approval) this.handoffs.landed(thread.id, shown); // a bot that was handed this work finished it in the background
     const preview = content.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Done';
-    if (!this.activeRun) {
+    if (this._runsMap().size === 0) {
       this.setMascotState({ mood: 'success', statusText: 'Done', lastReplyPreview: preview.slice(0, 140) });
     }
     if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180) }); // approvals notify on their own
@@ -982,7 +1066,68 @@ export class NimbusOrchestrator extends EventEmitter {
     return this.agBot.status();
   }
 
-  async _runAutonomousLlmLoop({ thread, project, settings, availableTools, trace, onPartialText, prepNote = '' }: LlmLoopOptions): Promise<string> {
+  /**
+   * Quietly asks the active model once to rewrite a drafted reply in everyday words when it
+   * contains technical jargon the user did not use. Never loops; returns null on failure.
+   */
+  async _rewriteJargonOnce({
+    reply,
+    jargon,
+    project,
+    thread,
+    settings,
+  }: {
+    reply: string;
+    jargon: string[];
+    project: OrchestratorProject;
+    thread: OrchestratorThread;
+    settings: Settings;
+  }): Promise<string | null> {
+    const rewritePrompt = buildJargonRewritePrompt(reply, jargon);
+    try {
+      if (settings.provider === 'antigravity-pro' && this.agBot && typeof this.agBot.runTurn === 'function') {
+        const res = await this.agBot.runTurn({
+          threadKey: `jargon-rewrite:${thread.id}`,
+          prompt: rewritePrompt,
+          botName: project.name || 'Nimbus',
+          routing: 'fast',
+          title: `Plain rewrite · ${project.name || 'Nimbus'}`,
+        });
+        return res.text && !res.silent ? plainReply(res.text) : null;
+      }
+      if (String(settings.provider || '').startsWith('cli-')) {
+        const cliRes = await runNativeCliAgent({
+          engineId: settings.provider,
+          prompt: rewritePrompt,
+          systemInstructions: CLOUD_VOICE_RULE,
+          safetyMode: 'strict',
+          model: settings.model || 'default',
+        });
+        return cliRes.text ? plainReply(cliRes.text) : null;
+      }
+      const hasLlmKey =
+        settings.provider === 'ollama' ||
+        (settings.provider !== 'local' && Boolean((settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider]));
+      if (hasLlmKey) {
+        const res = await callLLMWithTools({
+          provider: settings.provider,
+          model: settings.model,
+          apiKey: (settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider],
+          ollamaBaseUrl: settings.ollamaBaseUrl,
+          systemPrompt: CLOUD_VOICE_RULE,
+          messages: [{ role: 'user', content: rewritePrompt }],
+          tools: [],
+          temperature: 0.2,
+        });
+        return res.text ? plainReply(res.text) : null;
+      }
+    } catch {
+      // Quiet fallback: keep the cleaned original reply if the one-time rewrite fails.
+    }
+    return null;
+  }
+
+  async _runAutonomousLlmLoop({ prompt, thread, project, settings, availableTools, trace, onPartialText, prepNote = '' }: LlmLoopOptions): Promise<string> {
     const systemPrompt = buildSystemPrompt(project, settings, availableTools, prepNote);
     // Use recent conversation history (last 14 messages)
     // Stored messages are user/assistant turns; tool turns only exist inside this loop.
@@ -990,9 +1135,14 @@ export class NimbusOrchestrator extends EventEmitter {
       role: m.role as 'user' | 'assistant',
       content: m.content,
     }));
+    const lastMsg = convMessages[convMessages.length - 1];
+    if (!lastMsg || lastMsg.role !== 'user' || lastMsg.content !== prompt) {
+      convMessages.push({ role: 'user', content: prompt });
+    }
 
     const toolLookup = new Map(availableTools.map((t) => [t.fullName, t]));
     const maxTurns = 8;
+    const temperature = isFactualQuery(prompt) ? 0.1 : undefined;
 
     for (let turn = 0; turn < maxTurns; turn++) {
       this.setMascotState({
@@ -1009,6 +1159,7 @@ export class NimbusOrchestrator extends EventEmitter {
         systemPrompt,
         messages: convMessages,
         tools: availableTools,
+        temperature,
         onPartialText,
       });
 

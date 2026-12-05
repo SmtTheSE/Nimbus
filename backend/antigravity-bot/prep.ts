@@ -21,7 +21,7 @@ export interface PrepInput {
 }
 
 export interface PrepItem {
-  id: 'memory' | 'about-you' | 'tools' | 'job-list' | 'hold' | 'verify' | 'already-done';
+  id: 'memory' | 'about-you' | 'tools' | 'job-list' | 'hold' | 'research' | 'verify' | 'already-done';
   state: 'done' | 'open';
   detail: string;
 }
@@ -99,6 +99,11 @@ export function buildPrep(input: PrepInput = {}): PrepItem[] {
     },
     { id: 'job-list', state: jobState, detail: jobDetail },
     { id: 'hold', state: input.pendingApproval || input.pendingQuestion ? 'open' : 'done', detail: holdDetail },
+    {
+      id: 'research',
+      state: 'open',
+      detail: 'for anything factual, recent, or local, look it up first with search or tools and answer only from what you read; if unconfirmed, say so',
+    },
     {
       id: 'verify',
       state: 'open',

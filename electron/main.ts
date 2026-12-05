@@ -1226,7 +1226,13 @@ function registerIpc(): void {
     return result;
   });
 
-  ipcMain.handle('nimbus:orchestrator:cancel', () => orchestrator.cancelActiveRun());
+  ipcMain.handle('nimbus:orchestrator:cancel', (_e: IpcMainInvokeEvent, threadId?: string) => orchestrator.cancelActiveRun(threadId));
+
+  ipcMain.handle('nimbus:message:undoRewrite', (_e: IpcMainInvokeEvent, threadId: string, messageId: string) => {
+    const msg = store.undoMessageRewrite(threadId, messageId);
+    broadcast('nimbus:state:updated', store.getState());
+    return msg;
+  });
 
   ipcMain.handle('nimbus:mcp:snapshot', () => mcpHub.getSnapshot());
 

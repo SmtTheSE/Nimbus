@@ -12,6 +12,8 @@ interface Props {
   header?: boolean;
   /** Draws an inset accent ring when active. Defaults to true; pass false in the rail where an outer ring is used. */
   ring?: boolean;
+  /** Enables gentle idle motion when status is idle. */
+  idleLoop?: boolean;
 }
 
 /** Hex colour to rgba with alpha (falls back to a neutral tint). */
@@ -25,7 +27,7 @@ export function tint(hex: string | undefined, alpha: number): string {
 const DOT: Record<BotStatus, string> = { waiting: 'bg-warning', working: 'bg-accent', idle: '' };
 
 /** A bot's face: the mascot on its own colour, wearing its status. */
-export function BotAvatar({ botId, accent, status, size = 40, active = false, ring = true, header = false }: Props) {
+export function BotAvatar({ botId, accent, status, size = 40, active = false, ring = true, header = false, idleLoop = false }: Props) {
   const look = useMascotLook(botId);
 
   return (
@@ -44,6 +46,9 @@ export function BotAvatar({ botId, accent, status, size = 40, active = false, ri
         accent={accent}
         look={look}
         bare={size <= 48}
+        idleLoop={idleLoop && status === 'idle'}
+        lively={active}
+        seed={botId}
       />
       {status !== 'idle' && (
         <span className={`absolute z-20 flex pointer-events-none ${header ? '-right-0.5 -bottom-0.5 h-[9px] w-[9px]' : '-right-1 -top-1 h-3 w-3'}`}>

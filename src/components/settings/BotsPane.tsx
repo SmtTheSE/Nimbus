@@ -118,6 +118,7 @@ export const BotsPane: React.FC<BotsPaneProps> = ({
                   status="idle"
                   size={32}
                   ring={false}
+                  idleLoop
                 />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium text-fg">{displayName}</div>

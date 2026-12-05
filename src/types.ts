@@ -215,6 +215,9 @@ export interface ThreadMessage {
   proactive?: boolean;
   /** This message sends, receives or reports a handoff between bots. */
   handoff?: HandoffNote;
+  /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
+  previousContent?: string;
+  rewriteMode?: 'shorter' | 'detail';
 }
 
 export type HandoffEvent = 'sent' | 'received' | 'reply' | 'waiting' | 'failed' | 'refused';
@@ -580,8 +583,11 @@ export interface NimbusBridge {
     threadId?: string;
     projectId?: string;
     source?: 'studio' | 'mascot';
+    replaceMessageId?: string;
+    rewriteMode?: 'shorter' | 'detail';
   }) => Promise<{ ok: boolean; error?: string; threadId: string; trace: OrchestrationTrace }>;
-  cancelRun: () => Promise<boolean>;
+  cancelRun: (threadId?: string) => Promise<boolean>;
+  undoMessageRewrite?: (threadId: string, messageId: string) => Promise<ThreadMessage | null>;
   createRoutine: (payload: { name: string; prompt: string; projectId?: string; schedule: Schedule; enabled?: boolean }) => Promise<Routine>;
   updateRoutine: (id: string, patch: Partial<Routine>) => Promise<Routine>;
   removeRoutine: (id: string) => Promise<boolean>;
