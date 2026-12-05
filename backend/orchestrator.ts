@@ -16,7 +16,7 @@ import {
   ensureGrokCliMcpRegistered,
 } from './cli-agent-runner.ts';
 import type { CliToolStart, CliToolEnd } from './cli-agent-runner.ts';
-import type { NimbusStore, Thread, Project, Settings, Message } from './store.ts';
+import type { NimbusStore, Thread, Project, Settings, Message, SteerNote } from './store.ts';
 import type { McpHub, HubTool, ToolRisk } from './mcp-hub.ts';
 // @ts-ignore -- mcp-server/ stays plain JS without declarations (TS7016); typed via ToolRisk below.
 import { classifyToolRisk as classifyToolRiskUntyped } from '../mcp-server/tool-risk.mjs';
@@ -156,6 +156,22 @@ export interface BotNotification {
   body: string;
 }
 
+interface SteeredRun {
+  trace: OrchestrationTrace;
+  message: Message | null;
+  pending: SteerNote[];
+  text: string;
+  accepting: boolean;
+  stopped: boolean;
+  supported: boolean;
+  interrupted: boolean;
+  interrupt?: () => void;
+}
+
+export type SteerTurnResult =
+  | { ok: true; messageId: string; steer: SteerNote }
+  | { ok: false; reason: 'not_running' | 'finishing' | 'unsupported' };
+
 export interface RunPromptOptions {
   prompt: string;
   threadId?: string | null;
@@ -290,6 +306,7 @@ export class NimbusOrchestrator extends EventEmitter {
   mcpHub: McpHub;
   activeRuns: Map<string, OrchestrationTrace>;
   _cancelByThread: Map<string, () => void>;
+  private _steeredRuns?: Map<string, SteeredRun>;
   mascotState: MascotState;
   agBot: AntigravityBot;
   handoffs: Handoffs;
@@ -363,6 +380,48 @@ export class NimbusOrchestrator extends EventEmitter {
     return this._cancelByThread;
   }
 
+  private _steersMap(): Map<string, SteeredRun> {
+    return this._steeredRuns ??= new Map();
+  }
+
+  steerTurn(threadId: string, text: string): SteerTurnResult {
+    if (typeof threadId !== 'string' || typeof text !== 'string' || !text.trim()) throw new Error('Write a note for the running reply.');
+    const turn = this._steersMap().get(threadId);
+    if (!turn || this._runsMap().get(threadId) !== turn.trace || turn.stopped) return { ok: false, reason: 'not_running' };
+    if (!turn.accepting) return { ok: false, reason: 'finishing' };
+    if (!turn.supported) return { ok: false, reason: 'unsupported' };
+    const steer = { text: text.trim(), at: new Date().toISOString() };
+    turn.message ??= this.store.appendMessage(threadId, { role: 'assistant', content: turn.text, orchestration: turn.trace });
+    if (!turn.message) return { ok: false, reason: 'not_running' };
+    (turn.message.steers ??= []).push(steer);
+    turn.pending.push(steer);
+    this.store.scheduleSave();
+    return { ok: true, messageId: turn.message.id, steer };
+  }
+
+  private _registerCancel(threadId: string, trace: OrchestrationTrace, cancel: () => void): void {
+    const turn = this._steersMap().get(threadId);
+    if (!turn || turn.trace !== trace) return;
+    turn.interrupt = cancel;
+    if (turn.stopped) { cancel(); return; }
+    this._cancelsMap().set(threadId, () => { turn.stopped = true; cancel(); });
+  }
+
+  private _interruptForSteer(threadId: string): void {
+    const turn = this._steersMap().get(threadId);
+    if (turn?.pending.length && !turn.stopped && !turn.interrupted && turn.interrupt) {
+      turn.interrupted = true;
+      turn.interrupt();
+    }
+  }
+
+  private _finishRun(threadId: string, trace: OrchestrationTrace): void {
+    if (this._runsMap().get(threadId) !== trace) return;
+    this._runsMap().delete(threadId);
+    this._cancelsMap().delete(threadId);
+    this._steersMap().delete(threadId);
+  }
+
   /** Most recent active run (backwards-compatible view over `activeRuns`). */
   get activeRun(): OrchestrationTrace | null {
     let last: OrchestrationTrace | null = null;
@@ -377,6 +436,8 @@ export class NimbusOrchestrator extends EventEmitter {
   cancelActiveRun(threadId?: string): boolean {
     const cancels = this._cancelsMap();
     if (threadId) {
+      const turn = this._steersMap().get(threadId);
+      if (turn) turn.stopped = true;
       const cancel = cancels.get(threadId);
       if (typeof cancel !== 'function') return false;
       cancels.delete(threadId);
@@ -388,6 +449,7 @@ export class NimbusOrchestrator extends EventEmitter {
     }
     if (cancels.size === 0) return false;
     const fns = Array.from(cancels.values());
+    for (const turn of this._steersMap().values()) turn.stopped = true;
     cancels.clear();
     for (const fn of fns) {
       try {
@@ -425,6 +487,7 @@ export class NimbusOrchestrator extends EventEmitter {
       state.projects[0];
 
     const settings = state.settings;
+    if (this._runsMap().has(thread.id)) throw new Error('A reply is already running in this chat. Add a note or queue your message.');
     if (source === 'studio' || source === 'mascot') {
       state.lastUserActivityAt = new Date().toISOString(); // routines pause when the user is away
       // The user took over the computer earlier; a new message from them hands the controls back
@@ -463,6 +526,12 @@ export class NimbusOrchestrator extends EventEmitter {
     };
 
     this._runsMap().set(thread.id, trace);
+    const steered: SteeredRun = {
+      trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false,
+      supported: settings.provider === 'antigravity-pro' || String(settings.provider).startsWith('cli-') || settings.provider === 'ollama' || (settings.provider !== 'local' && Boolean(settings.apiKeys?.[settings.provider as keyof typeof settings.apiKeys])),
+    };
+    this._steersMap().set(thread.id, steered);
+    this._cancelsMap().set(thread.id, () => { steered.stopped = true; });
     this.emit('orchestrator:event', { type: 'run_start', threadId: thread.id, trace, userMsg });
     this.setMascotState({
       mood: 'thinking',
@@ -475,10 +544,10 @@ export class NimbusOrchestrator extends EventEmitter {
     const handedOff = !rewriteOnly && USER_SOURCES.has(source) && userMsg ? this.handoffs.fromUser({ threadId: thread.id, projectId: project.id, prompt, messageId: userMsg.id }) : null;
     if (handedOff) {
       trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
-      if (this._runsMap().get(thread.id) === trace) this._runsMap().delete(thread.id);
+      this._finishRun(thread.id, trace);
       const assistantMsg = thread.messages[thread.messages.length - 1] ?? null;
-      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       this.setMascotState({ mood: 'success', statusText: handedOff.status === 'refused' ? 'Not handed off' : 'Handed off', activeTool: null });
+      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     }
 
@@ -496,14 +565,25 @@ export class NimbusOrchestrator extends EventEmitter {
       });
 
       let finalReply = '';
+      let completedText = '';
+      let continuing = false;
+      let currentText = '';
+      let ag = trace.antigravity;
+      let requests: ReturnType<typeof extractHandoffs>['requests'] = [];
       const emitStream = (partialText: string): void => {
         if (rewriteOnly) return;
-        this.emit('orchestrator:event', { type: 'stream', threadId: thread.id, text: plainReply(partialText), trace });
+        currentText = partialText;
+        steered.text = plainReply([completedText, partialText].filter(Boolean).join('\n\n'));
+        if (steered.message) {
+          steered.message.content = steered.text;
+          this.store.scheduleSave();
+        }
+        this.emit('orchestrator:event', { type: 'stream', threadId: thread.id, text: steered.text, trace });
       };
 
       // Resolve `/skill-name [args]` against saved nimbus-* skills (keeping the user's raw message in chat)
       const slashSkill = !rewriteOnly && instantReply === null && prompt.trimStart().startsWith('/') ? parseSlashSkill(prompt, await this.agBot.skills.list().catch(() => [])) : null;
-      const effectivePrompt = slashSkill ? slashSkill.expandedPrompt : prompt;
+      let effectivePrompt = slashSkill ? slashSkill.expandedPrompt : prompt;
       const bareFanout = instantReply === null && !slashSkill && /^\/fanout\s*$/i.test(prompt.trim());
       const fanoutCmd = instantReply === null && !slashSkill && !bareFanout ? parseFanoutCommand(prompt) : null;
 
@@ -513,14 +593,17 @@ export class NimbusOrchestrator extends EventEmitter {
         ? await this._connectedNames(project).then((names) => findMissingConnector(effectivePrompt, names)).catch(() => null)
         : null;
 
-      if (instantReply !== null) {
+      do {
+      currentText = '';
+      steered.interrupted = false;
+      if (!continuing && instantReply !== null) {
         finalReply = instantReply;
-      } else if (bareFanout) {
+      } else if (!continuing && bareFanout) {
         finalReply = `${pickCloudLine('agree', 12)}. Try \`/fanout <topic>\` or \`/fanout task 1; task 2; task 3\` (up to 4 parallel read-only tracks).`;
-      } else if (missing) {
+      } else if (!continuing && missing) {
         finalReply = missing.reply;
         this.setMascotState({ mood: 'idle', statusText: `Connect ${missing.service.label}`, activeTool: null });
-      } else if (fanoutCmd) {
+      } else if (!continuing && fanoutCmd) {
         // Optional parallel read-only fan-out: runs up to MAX_FANOUT isolated read-only workers concurrently
         // and merges their findings while keeping Nimbus's human checkpoint before any outward write.
         this.setMascotState({
@@ -534,7 +617,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
         let cancelled = false;
         const cancelFns: Array<() => void> = [];
-        this._cancelsMap().set(thread.id, () => {
+        this._registerCancel(thread.id, trace, () => {
           cancelled = true;
           for (const fn of cancelFns) {
             try { fn(); } catch { /* ignore */ }
@@ -611,7 +694,7 @@ export class NimbusOrchestrator extends EventEmitter {
           const lead = pickCloudLine(summary.succeeded > 0 ? 'agree' : 'oops', summary.markdown.length);
           finalReply = `${lead}. ${summary.markdown}`;
         } finally {
-          this._cancelsMap().delete(thread.id);
+          this._registerCancel(thread.id, trace, () => {});
         }
       } else if (String(settings.provider || '').startsWith('cli-')) {
         // Native Signed-In Streaming CLI Bot (Antigravity agy / Gemini / Grok / Claude Code)
@@ -696,14 +779,15 @@ export class NimbusOrchestrator extends EventEmitter {
               delete step._startedAt;
               if (step.status === 'done') this.recorder.record({ toolName: step.toolName, label: step.label, args: step.args, risk: step.risk });
               this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step });
+              this._interruptForSteer(thread.id);
             }
           },
           registerCancel: (fn: () => void) => {
-            this._cancelsMap().set(thread.id, fn);
+            this._registerCancel(thread.id, trace, fn);
           },
         });
 
-        this._cancelsMap().delete(thread.id);
+        this._registerCancel(thread.id, trace, () => {});
         if (cliRes.sessionId) {
           thread.cliSessions = { ...(thread.cliSessions || {}), [settings.provider]: cliRes.sessionId };
           this.store.scheduleSave();
@@ -722,7 +806,7 @@ export class NimbusOrchestrator extends EventEmitter {
           .map((i) => (i.cli ? `${i.name} (${i.cli})` : i.name));
 
         // Include last 6 turns of Nimbus thread history so Antigravity Pro keeps natural multi-turn memory
-        const priorMessages = (thread.messages || []).slice(0, -1).slice(-6);
+        const priorMessages = (thread.messages || []).filter((message) => message.id !== userMsg?.id && message.id !== steered.message?.id).slice(-6);
         const historyContext = priorMessages
           .map((m) => `${m.role === 'user' ? 'User' : 'Nimbus'}: ${m.content.slice(0, 350)}`)
           .join('\n');
@@ -798,6 +882,7 @@ export class NimbusOrchestrator extends EventEmitter {
             delete running._startedAt;
             if (running.status === 'done') this.recorder.record({ toolName: running.toolName, label: running.label, args: running.args, risk: running.risk });
             this.emit('orchestrator:event', { type: 'step_complete', threadId: thread.id, trace, step: running });
+            this._interruptForSteer(thread.id);
           },
           onChecklist: (items) => {
             trace.checklist = items.map((item) => ({ ...item, content: plainProgressLabel(item.content, item.status !== 'completed') }));
@@ -808,10 +893,10 @@ export class NimbusOrchestrator extends EventEmitter {
             }
           },
           registerCancel: (fn: () => void) => {
-            this._cancelsMap().set(thread.id, fn);
+            this._registerCancel(thread.id, trace, fn);
           },
         });
-        this._cancelsMap().delete(thread.id);
+        this._registerCancel(thread.id, trace, () => {});
         for (const s of trace.steps) {
           if (s.status === 'running') {
             s.status = 'done';
@@ -855,16 +940,18 @@ export class NimbusOrchestrator extends EventEmitter {
         }
       }
 
+      if (steered.interrupted && !steered.stopped) finalReply = currentText;
       // Quality Guardian verification pass
       this._runQualityGuardian(trace, startedAt);
 
       // Hand-off blocks are for Nimbus, not the user: post the reply without them, then start them
-      const { text: shownReply, requests } = rewriteOnly ? { text: finalReply, requests: [] } : extractHandoffs(finalReply);
-      finalReply = shownReply || (requests.length ? 'Passing this on.' : finalReply);
-      const ag = trace.antigravity;
+      const parsedHandoffs = rewriteOnly ? { text: finalReply, requests: [] } : extractHandoffs(finalReply);
+      requests = parsedHandoffs.requests;
+      finalReply = parsedHandoffs.text || (requests.length ? 'Passing this on.' : finalReply);
+      ag = trace.antigravity;
       // One quiet jargon rewrite if the drafted reply uses technical words the user didn't use first.
       if (!rewriteOnly && !ag?.approval && !ag?.question && !ag?.silent && finalReply) {
-        const jargon = findDisallowedJargon(finalReply, prompt);
+        const jargon = findDisallowedJargon(finalReply, [prompt, ...(steered.message?.steers || []).map((note) => note.text)].join('\n'));
         if (jargon.length > 0) {
           const rewritten = await this._rewriteJargonOnce({
             reply: finalReply,
@@ -881,12 +968,28 @@ export class NimbusOrchestrator extends EventEmitter {
       if (!ag?.approval) {
         finalReply = plainReply(finalReply);
       }
+      if (!steered.pending.length || steered.stopped || ag?.pending || ag?.approval || ag?.question) break;
+      const notes = steered.pending.splice(0);
+      completedText = [completedText, finalReply].filter(Boolean).join('\n\n');
+      steered.text = completedText;
+      if (steered.message) steered.message.content = completedText;
+      effectivePrompt = `The user added: ${JSON.stringify(notes.map((note) => note.text))}. Adjust and continue the same reply. Do not repeat completed actions or restart the original task. Keep this continuation instruction private.\nReply so far (context only):\n${completedText}`;
+      continuing = true;
+      trace.antigravity = undefined;
+      } while (true);
+      steered.accepting = false;
+      finalReply = [completedText, finalReply].filter(Boolean).join('\n\n');
       const replaced =
         rewriteOnly && replaceMessageId && typeof this.store.replaceMessageContent === 'function'
           ? this.store.replaceMessageContent(thread.id, replaceMessageId, finalReply, rewriteMode)
           : null;
+      if (steered.message) {
+        steered.message.content = finalReply;
+        steered.message.orchestration = trace;
+        this.store.scheduleSave();
+      }
       const assistantMsg =
-        replaced ||
+        replaced || steered.message ||
         this.store.appendMessage(thread.id, {
           role: 'assistant',
           content: finalReply,
@@ -896,9 +999,7 @@ export class NimbusOrchestrator extends EventEmitter {
       // The user answered a handed-off thread's approval or question here: the asking thread gets the result
       if (!rewriteOnly && source !== 'handoff' && !ag?.pending && !ag?.approval && !ag?.question) this.handoffs.landed(thread.id, finalReply);
 
-      if (this._runsMap().get(thread.id) === trace) this._runsMap().delete(thread.id);
-      this._cancelsMap().delete(thread.id);
-      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
+      this._finishRun(thread.id, trace);
 
       const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Done';
       this.setMascotState({
@@ -919,6 +1020,7 @@ export class NimbusOrchestrator extends EventEmitter {
         }
       }, 4500);
 
+      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     } catch (err) {
       const errorMessage = (err as Error | undefined)?.message || String(err);
@@ -934,19 +1036,23 @@ export class NimbusOrchestrator extends EventEmitter {
           ? err.message
           : plainFailureMessage(errorMessage),
       );
-      const assistantMsg = this.store.appendMessage(thread.id, {
+      if (steered.message) {
+        steered.message.content = content;
+        steered.message.orchestration = trace;
+        this.store.scheduleSave();
+      }
+      const assistantMsg = steered.message || this.store.appendMessage(thread.id, {
         role: 'assistant',
         content,
         orchestration: trace,
       });
-      if (this._runsMap().get(thread.id) === trace) this._runsMap().delete(thread.id);
-      this._cancelsMap().delete(thread.id);
-      this.emit('orchestrator:event', { type: 'run_error', threadId: thread.id, trace, assistantMsg, error: errorMessage });
+      this._finishRun(thread.id, trace);
       this.setMascotState({
         mood: 'error',
         statusText: 'Could not finish',
         lastReplyPreview: content.slice(0, 120),
       });
+      this.emit('orchestrator:event', { type: 'run_error', threadId: thread.id, trace, assistantMsg, error: errorMessage });
       return { ok: false, error: errorMessage, threadId: thread.id, userMsg, assistantMsg, trace };
     }
   }
@@ -1131,7 +1237,8 @@ export class NimbusOrchestrator extends EventEmitter {
     const systemPrompt = buildSystemPrompt(project, settings, availableTools, prepNote);
     // Use recent conversation history (last 14 messages)
     // Stored messages are user/assistant turns; tool turns only exist inside this loop.
-    const convMessages: LlmMessage[] = thread.messages.slice(-14).map((m) => ({
+    const steered = this._steersMap().get(thread.id);
+    const convMessages: LlmMessage[] = thread.messages.filter((message) => message !== steered?.message).slice(-14).map((m) => ({
       role: m.role as 'user' | 'assistant',
       content: m.content,
     }));
@@ -1145,6 +1252,9 @@ export class NimbusOrchestrator extends EventEmitter {
     const temperature = isFactualQuery(prompt) ? 0.1 : undefined;
 
     for (let turn = 0; turn < maxTurns; turn++) {
+      if (steered?.stopped) return 'Stopped.';
+      const notes = steered?.pending.splice(0) || [];
+      if (notes.length) convMessages.push({ role: 'user', content: `The user added: ${JSON.stringify(notes.map((note) => note.text))}. Adjust and continue. Do not repeat completed actions. Keep these continuation instructions private.` });
       this.setMascotState({
         mood: turn === 0 ? 'thinking' : 'orchestrating',
         statusText: turn === 0 ? 'Thinking' : 'Working on the next step',
@@ -1164,6 +1274,10 @@ export class NimbusOrchestrator extends EventEmitter {
       });
 
       if (!response.toolCalls || response.toolCalls.length === 0) {
+        if (steered?.pending.length && !steered.stopped) {
+          convMessages.push({ role: 'assistant', content: response.text || '' });
+          continue;
+        }
         return response.text || 'Completed.';
       }
 
@@ -1174,6 +1288,10 @@ export class NimbusOrchestrator extends EventEmitter {
       });
 
       for (const tc of response.toolCalls) {
+        if (steered?.pending.length || steered?.stopped) {
+          convMessages.push({ role: 'tool', toolCallId: tc.id, name: tc.name, content: 'Not executed: the user changed direction or stopped. Reconsider the next step.' });
+          continue;
+        }
         const meta = toolLookup.get(tc.name);
         if (!meta) {
           convMessages.push({

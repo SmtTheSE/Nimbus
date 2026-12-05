@@ -109,6 +109,7 @@ export interface CreateProjectInput {
 }
 
 export type MessageRole = 'user' | 'assistant' | 'system';
+export interface SteerNote { text: string; at: string }
 
 export interface Message {
   id: string;
@@ -124,6 +125,7 @@ export interface Message {
   /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
   previousContent?: string;
   rewriteMode?: 'shorter' | 'detail';
+  steers?: SteerNote[];
 }
 
 export interface MessageInput {
@@ -146,6 +148,8 @@ export interface Thread {
   messages: Message[];
   /** Set on a thread another bot handed work to. */
   handoffId?: string;
+  parentThreadId?: string;
+  forkedFromMessageId?: string;
 }
 
 export type RoutineRunStatus = 'running' | 'succeeded' | 'quiet' | 'needs_approval' | 'failed';
@@ -593,6 +597,35 @@ export class NimbusStore {
     }
     this.scheduleSave();
     return true;
+  }
+
+  /** A branch is a snapshot, never another handle to the original messages or agent session. */
+  forkThread(threadId: string, messageId: string): string {
+    const parent = this.state.threads.find((thread) => thread.id === threadId);
+    if (!parent) throw new Error('Chat not found.');
+    const index = parent.messages.findIndex((message) => message.id === messageId);
+    if (index < 0) throw new Error('Message not found in this chat.');
+    const messages = structuredClone(parent.messages.slice(0, index + 1));
+    for (const message of messages) {
+      message.id = uid('msg');
+      // Historical approvals are context, not actionable permissions in the new conversation.
+      if (message.orchestration && typeof message.orchestration === 'object') {
+        const trace = message.orchestration as { runId?: string; antigravity?: Record<string, unknown> };
+        trace.runId = uid('run');
+        if (trace.antigravity) {
+          delete trace.antigravity.conversationId;
+          trace.antigravity.pending = false;
+          trace.antigravity.question = false;
+          trace.antigravity.approval = null;
+        }
+      }
+    }
+    const branch = this.createThread(parent.projectId, `${parent.title} (branch)`);
+    branch.parentThreadId = parent.id;
+    branch.forkedFromMessageId = messageId;
+    branch.messages = messages;
+    this.scheduleSave();
+    return branch.id;
   }
 
   setActive(projectId?: string | null, threadId?: string | null): void {

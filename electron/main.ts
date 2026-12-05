@@ -1226,6 +1226,19 @@ function registerIpc(): void {
     return result;
   });
 
+  ipcMain.handle('nimbus:orchestrator:steer', (_e: IpcMainInvokeEvent, threadId: string, text: string) => {
+    const result = orchestrator.steerTurn(threadId, text);
+    broadcast('nimbus:state:updated', store.getState());
+    return result;
+  });
+
+  ipcMain.handle('nimbus:thread:fork', (_e: IpcMainInvokeEvent, threadId: string, messageId: string) => {
+    if (typeof threadId !== 'string' || typeof messageId !== 'string') throw new Error('Choose a chat and message to branch.');
+    const newThreadId = store.forkThread(threadId, messageId);
+    broadcast('nimbus:state:updated', store.getState());
+    return newThreadId;
+  });
+
   ipcMain.handle('nimbus:orchestrator:cancel', (_e: IpcMainInvokeEvent, threadId?: string) => orchestrator.cancelActiveRun(threadId));
 
   ipcMain.handle('nimbus:message:undoRewrite', (_e: IpcMainInvokeEvent, threadId: string, messageId: string) => {

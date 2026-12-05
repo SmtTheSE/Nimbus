@@ -218,6 +218,7 @@ export interface ThreadMessage {
   /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
   previousContent?: string;
   rewriteMode?: 'shorter' | 'detail';
+  steers?: Array<{ text: string; at: string }>;
 }
 
 export type HandoffEvent = 'sent' | 'received' | 'reply' | 'waiting' | 'failed' | 'refused';
@@ -291,6 +292,8 @@ export interface Thread {
   createdAt: string;
   updatedAt: string;
   messages: ThreadMessage[];
+  parentThreadId?: string;
+  forkedFromMessageId?: string;
 }
 
 export interface McpToolInfo {
@@ -578,6 +581,11 @@ export interface NimbusBridge {
   deleteProject: (projectId: string) => Promise<boolean>;
   createThread: (projectId?: string, title?: string) => Promise<Thread>;
   deleteThread: (threadId: string) => Promise<boolean>;
+  forkThread: (threadId: string, messageId: string) => Promise<string>;
+  steerTurn: (threadId: string, text: string) => Promise<
+    | { ok: true; messageId: string; steer: { text: string; at: string } }
+    | { ok: false; reason: 'not_running' | 'finishing' | 'unsupported' }
+  >;
   runPrompt: (payload: {
     prompt: string;
     threadId?: string;
