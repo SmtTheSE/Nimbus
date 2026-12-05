@@ -12,6 +12,7 @@ import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { classifyToolRisk as classifyToolRiskJs, requiresApproval as requiresApprovalJs } from '../mcp-server/tool-risk.mjs';
 import { nodeRuntime, projectRoot } from '../shared/paths.ts';
 import { classifyMcpCall, decide, loadPolicy, audit } from '../mcp-server/permissions.mjs';
+import { isAutonomous } from '../mcp-server/autonomous.mjs';
 import { getDataDir } from './store.ts';
 import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from './store.ts';
 import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
@@ -448,8 +449,8 @@ export class McpHub extends EventEmitter {
     // Device permissions first: Never and locked files stop the call; Ask always shows the approval card
     const dataDir = getDataDir();
     const actions = classifyMcpCall(serverId, toolName, args || {}, { dataDir });
-    const verdict = actions.length ? decide(actions, loadPolicy(dataDir).modes) : null;
-    if (verdict && verdict.decision !== 'allow') {
+    const verdict = actions.length ? decide(actions, loadPolicy(dataDir).modes, { autonomous: isAutonomous(dataDir) }) : null;
+    if (verdict && (verdict.decision !== 'allow' || verdict.code === 'autonomous')) {
       audit(dataDir, { source: 'hub', tool: toolKey, decision: verdict.decision, code: verdict.code, key: verdict.key, target: verdict.target });
     }
     if (verdict?.decision === 'deny') {

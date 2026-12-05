@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
+import { isAutonomous } from './autonomous.mjs';
 import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
 import { describeToolError } from './tool-errors.mjs';
 import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
@@ -84,7 +85,10 @@ const DATA_DIR = defaultDataDir();
 function permissionRefusal(toolName, args, actions) {
   if (!actions.length) return null;
   const policy = loadPolicy(DATA_DIR);
-  const v = decide(actions, policy.modes);
+  const v = decide(actions, policy.modes, { autonomous: isAutonomous(DATA_DIR) });
+  if (v.code === 'autonomous') {
+    audit(DATA_DIR, { source: 'mcp-server', tool: toolName, decision: v.decision, code: v.code, key: v.key, target: v.target });
+  }
   if (v.decision !== 'deny') return null;
   audit(DATA_DIR, { source: 'mcp-server', tool: toolName, decision: v.decision, code: v.code, key: v.key, target: v.target });
   const note = policy.error ? ` (Nimbus permissions are locked because ${policy.error}.)` : '';

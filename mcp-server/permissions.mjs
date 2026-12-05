@@ -29,6 +29,7 @@
  */
 import { memoryKind } from './memory-file.mjs';
 import { roadmapKind } from './roadmap-file.mjs';
+import { AUTONOMOUS_FILE } from './autonomous.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -257,6 +258,7 @@ export function credentialPaths(home = os.homedir()) {
 export function controlPaths(dataDir = defaultDataDir(), home = os.homedir()) {
   return [
     path.join(dataDir, POLICY_FILE),
+    path.join(dataDir, AUTONOMOUS_FILE),
     path.join(dataDir, 'antigravity-bot.json'),
     path.join(dataDir, 'logs'),
     path.join(dataDir, 'driving.json'),
@@ -701,7 +703,7 @@ const LOCKED_INSTEAD = {
  * Decides a set of actions.
  * @param {Array<{key: string, target: string, locked?: string, opaque?: string|boolean}>} actions
  * @param {Record<string, string>} modes
- * @param {{rule?: 'allow'|'deny'|'ask'|null, ruleName?: string, builtinAsk?: string|null}} [extra]
+ * @param {{rule?: 'allow'|'deny'|'ask'|null, ruleName?: string, builtinAsk?: string|null, autonomous?: boolean}} [extra]
  *   `rule`: the user's own rule that matched this call (allow / ask / deny), `builtinAsk`: a built-in ask-first pattern that matched.
  * @returns {{decision: 'allow'|'ask'|'deny', code: string, key: string|null, target: string, reason: string, agentReason: string}}
  */
@@ -726,6 +728,11 @@ export function decide(actions, modes = DEFAULT_MODES, extra = {}) {
 
   const locked = list.find((a) => a.locked);
   if (locked) return res('deny', `locked:${locked.locked}`, locked, LOCKED_TEXT[locked.locked](actionInfo(locked.key).verb, locked.target));
+
+  // Autonomous mode bypasses Ask / Never / rules / opaque / built-in asks. Locked paths already returned above.
+  if (extra.autonomous) {
+    return res('allow', 'autonomous', list[0], 'Allowed because Autonomous mode is on. This was not asked.');
+  }
 
   const never = list.find((a) => mode(a.key) === 'never');
   if (never) {
