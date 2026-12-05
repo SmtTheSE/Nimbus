@@ -183,7 +183,7 @@ test('telegram: only the chat that sends the code shown in Nimbus can control it
 
 test('wifi: the phone page needs the key from the QR code, and only runs its own script', async () => {
   const a = app();
-  const wifi = new WifiRemote(a.core, a.config, () => '127.0.0.1');
+  const wifi = new WifiRemote(a.core, a.config, () => '127.0.0.1', 0);
   const st = await wifi.setOn(true);
   try {
     assert.ok(st.on && st.url);
@@ -255,7 +255,7 @@ test("each bot's own mascot reaches the phone as a plain drawing, never as code"
   });
   assert.equal(relaunched.faces().version, v, 'kept for the next launch');
 
-  const wifi = new WifiRemote(a.core, a.config, () => '127.0.0.1');
+  const wifi = new WifiRemote(a.core, a.config, () => '127.0.0.1', 0);
   const st = await wifi.setOn(true);
   try {
     const base = `http://127.0.0.1:${wifi.listeningPort}`;

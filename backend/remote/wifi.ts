@@ -33,11 +33,14 @@ export class WifiRemote {
   private core: RemoteCore;
   private config: RemoteConfigFile;
   private host: () => string | null;
+  private preferredPort: number;
 
-  constructor(core: RemoteCore, config: RemoteConfigFile, host: () => string | null = lanAddress) {
+  /** `preferredPort` 0 picks a free port (tests: no two servers, or pooled connections, share one). */
+  constructor(core: RemoteCore, config: RemoteConfigFile, host: () => string | null = lanAddress, preferredPort = PREFERRED_PORT) {
     this.core = core;
     this.config = config;
     this.host = host;
+    this.preferredPort = preferredPort;
   }
 
   status(): WifiStatus {
@@ -79,7 +82,7 @@ export class WifiRemote {
         });
       });
     try {
-      this.port = await listen(w.port || PREFERRED_PORT).catch(() => listen(0));
+      this.port = await listen(w.port || this.preferredPort).catch(() => listen(0));
       this.server = server;
       this.error = null;
       if (this.port !== w.port) this.config.update((c) => ({ ...c, wifi: { ...c.wifi!, port: this.port! } }));
