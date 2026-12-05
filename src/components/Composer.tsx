@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, Paperclip, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Clock, Paperclip, Pencil, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton } from './DictateButton';
 import type { BotSkill, FileAttachment, ModelOption } from '../types';
+import type { QueuedMessage } from '../lib/turnControls';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
 
 interface Props {
@@ -15,7 +16,15 @@ interface Props {
   running: boolean;
   dragging: boolean;
   onSend: () => void;
+  onSteer?: () => void;
+  onQueue?: () => void;
   onStop: () => void;
+  queue?: QueuedMessage[];
+  onEditQueued?: (id: string, nextText: string) => void;
+  onRemoveQueued?: (id: string) => void;
+  pausedQueuePrompt?: boolean;
+  onSendQueuedNow?: () => void;
+  onClearQueue?: () => void;
   model: string;
   models: Pick<ModelOption, 'id' | 'label'>[];
   onModelChange: (model: string) => void;
@@ -75,11 +84,39 @@ function ModelPicker({ model, models, onModelChange, running, modelBusy }: Pick<
   </div>;
 }
 
-export function Composer({ inputRef, value, onChange, botName, files, onFiles, onRemoveFile, running, dragging, onSend, onStop, model, models, onModelChange, modelBusy }: Props) {
+export function Composer({
+  inputRef,
+  value,
+  onChange,
+  botName,
+  files,
+  onFiles,
+  onRemoveFile,
+  running,
+  dragging,
+  onSend,
+  onSteer,
+  onQueue,
+  onStop,
+  queue = [],
+  onEditQueued,
+  onRemoveQueued,
+  pausedQueuePrompt = false,
+  onSendQueuedNow,
+  onClearQueue,
+  model,
+  models,
+  onModelChange,
+  modelBusy,
+}: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const queueEditRef = useRef<HTMLInputElement>(null);
   const [skills, setSkills] = useState<Pick<BotSkill, 'name' | 'description'>[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
+  const [queueExpanded, setQueueExpanded] = useState(false);
+  const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
+  const [editingQueueText, setEditingQueueText] = useState('');
 
   useEffect(() => {
     window.nimbus?.listSkills?.().then((list) => Array.isArray(list) && setSkills(list)).catch(() => {});
@@ -93,6 +130,21 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
       }
     }
   }, [value]);
+
+  useEffect(() => {
+    if (queue.length <= 1) setQueueExpanded(false);
+    if (editingQueueId && !queue.some((item) => item.id === editingQueueId)) {
+      setEditingQueueId(null);
+      setEditingQueueText('');
+    }
+  }, [queue, editingQueueId]);
+
+  useEffect(() => {
+    if (editingQueueId) {
+      queueEditRef.current?.focus();
+      queueEditRef.current?.select();
+    }
+  }, [editingQueueId]);
 
   const slashSuggestions = useMemo(
     () => (running || slashDismissed ? [] : matchSlashSuggestions(value, skills)),
@@ -108,6 +160,7 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
     setSlashDismissed(true);
     requestAnimationFrame(() => inputRef.current?.focus());
   };
+
   useLayoutEffect(() => {
     const input = inputRef.current;
     if (!input) return;
@@ -126,88 +179,335 @@ export function Composer({ inputRef, value, onChange, botName, files, onFiles, o
     return () => observer.disconnect();
   }, [value, inputRef]);
 
-  return <form aria-label="Message composer" onSubmit={(event) => { event.preventDefault(); if (!running && !modelBusy && (value.trim() || files.length)) onSend(); }} className={`nimbus-composer-form nimbus-density-transition relative mx-auto w-full max-w-[640px] rounded-[22px] border bg-raised transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint ${dragging ? 'border-accent ring-2 ring-accent-tint' : 'border-hairline'}`}>
-    {slashSuggestions.length > 0 && (
-      <div role="listbox" aria-label="Slash skills and commands" className="nimbus-rollout absolute bottom-full left-0 right-0 z-50 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
-        {slashSuggestions.map((item, idx) => (
-          <button
-            key={item.command}
-            type="button"
-            role="option"
-            aria-selected={idx === slashIndex}
-            onMouseEnter={() => setSlashIndex(idx)}
-            onMouseDown={(e) => { e.preventDefault(); applySlash(item.command); }}
-            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition cursor-pointer ${idx === slashIndex ? 'bg-accent-tint text-fg' : 'text-fg hover:bg-hover'}`}
-          >
-            <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-            <span className="font-mono font-semibold text-accent-text">{item.command}</span>
-            <span className="min-w-0 flex-1 truncate text-fg-muted">{item.description}</span>
-          </button>
-        ))}
-      </div>
-    )}
-    <input ref={fileRef} type="file" multiple className="hidden" onChange={(event) => { onFiles(event.target.files); event.target.value = ''; }} />
-    {files.length > 0 && <ul aria-label="Attachments" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
-      {files.map((file, index) => <li key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1.5 rounded-full border border-hairline bg-surface py-1 pl-2.5 pr-1 text-xs text-fg">
-        <Paperclip aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" /><span className="max-w-44 truncate" title={file.name}>{file.name}</span>
-        <button type="button" aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(index)} className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg ${focus}`}><X aria-hidden className="h-3.5 w-3.5" /></button>
-      </li>)}
-    </ul>}
-    {dragging && <p role="status" className="mb-2 px-2 text-sm text-accent-text">Drop files to attach</p>}
-    <div className="nimbus-composer-body">
-      <textarea ref={inputRef} rows={1} value={value} onChange={(event) => onChange(event.target.value)} aria-label={`Message ${botName}`} placeholder={`Message ${botName} (or type / for skills)`} title="Enter to send · Shift+Enter for a new line · / for skills" onKeyDown={(event) => {
-        if (slashSuggestions.length > 0 && !event.nativeEvent.isComposing) {
-          if (event.key === 'ArrowDown') {
-            event.preventDefault();
-            setSlashIndex((i) => (i + 1) % slashSuggestions.length);
-            return;
-          }
-          if (event.key === 'ArrowUp') {
-            event.preventDefault();
-            setSlashIndex((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
-            return;
-          }
-          if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
-            event.preventDefault();
-            applySlash(slashSuggestions[slashIndex]?.command || slashSuggestions[0].command);
-            return;
-          }
-          if (event.key === 'Escape') {
-            event.preventDefault();
-            setSlashDismissed(true);
-            return;
-          }
-        }
-        if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && !running) {
-          event.preventDefault();
-          if (!modelBusy && (value.trim() || files.length)) onSend();
-        }
-      }} className="nimbus-composer-input nimbus-density-transition block min-h-7 max-h-40 w-full resize-none bg-transparent px-2 py-1 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none" />
-      <div className="nimbus-composer-toolbar">
-        <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
-          <button type="button" onClick={() => fileRef.current?.click()} aria-label="Attach file" title="Attach files" className={`${iconButton} text-fg-muted hover:text-fg`}><Plus aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)]" /></button>
-          <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
-        </div>
-        <div className="nimbus-composer-right relative flex shrink-0 items-center gap-1">
-          <DictateButton inputRef={inputRef} className={`${iconButton} text-fg-muted hover:text-fg`} />
-          {running ? (
+  const hasText = Boolean(value.trim());
+  const canSendIdle = !running && !modelBusy && (hasText || files.length > 0);
+  const canSteerOrQueue = running && hasText;
+
+  const startQueueEdit = (item: QueuedMessage) => {
+    setEditingQueueId(item.id);
+    setEditingQueueText(item.text);
+  };
+
+  const closeQueueEdit = () => {
+    setEditingQueueId(null);
+    setEditingQueueText('');
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const saveQueueEdit = (id: string) => {
+    const trimmed = editingQueueText.trim();
+    if (!trimmed) {
+      onRemoveQueued?.(id);
+    } else {
+      onEditQueued?.(id, trimmed);
+    }
+    setEditingQueueId(null);
+    setEditingQueueText('');
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const renderQueueItemRow = (item: QueuedMessage, showPrefixLabel: boolean) => {
+    const isEditing = editingQueueId === item.id;
+    return (
+      <div
+        key={item.id}
+        data-queue-chip={item.id}
+        className="nimbus-queue-chip flex items-center gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-xs text-fg"
+      >
+        <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
+        {showPrefixLabel && (
+          <span className="shrink-0 font-medium text-fg-muted">Up next</span>
+        )}
+        {isEditing ? (
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <input
+              ref={queueEditRef}
+              type="text"
+              aria-label="Edit queued message"
+              value={editingQueueText}
+              onChange={(event) => setEditingQueueText(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  closeQueueEdit();
+                } else if (event.key === 'Enter') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  saveQueueEdit(item.id);
+                }
+              }}
+              className="min-w-0 flex-1 rounded-lg border border-accent bg-input px-2 py-0.5 text-xs text-fg focus:outline-none"
+            />
             <button
               type="button"
-              onClick={onStop}
-              aria-label="Stop"
-              title="Stop"
-              className={`nimbus-stop-btn flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full nimbus-density-transition transition active:scale-95 cursor-pointer ${focus}`}
+              onClick={() => saveQueueEdit(item.id)}
+              aria-label="Save queued message"
+              title="Save (Enter)"
+              className={`inline-flex h-6 items-center rounded-full bg-accent px-2 text-[11px] font-medium text-on-accent transition hover:opacity-90 cursor-pointer ${focus}`}
             >
-              <svg className="nimbus-stop-ring" viewBox="0 0 36 36" aria-hidden>
-                <circle className="nimbus-stop-ring-arc" cx="18" cy="18" r="16.5" />
-              </svg>
-              <Square aria-hidden className="relative h-3 w-3 fill-current" />
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={closeQueueEdit}
+              aria-label="Cancel editing queued message"
+              title="Cancel (Esc)"
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
+            >
+              <X aria-hidden className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <>
+            <span className="min-w-0 flex-1 truncate text-fg" title={item.text}>
+              {item.text}
+            </span>
+            <div className="flex shrink-0 items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => startQueueEdit(item)}
+                aria-label="Edit queued message"
+                title="Edit"
+                className={`flex h-6 w-6 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
+              >
+                <Pencil aria-hidden className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onRemoveQueued?.(item.id)}
+                aria-label="Remove queued message"
+                title="Remove"
+                className={`flex h-6 w-6 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
+              >
+                <X aria-hidden className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-[640px] space-y-1.5">
+      {/* Up next queue chips */}
+      {queue.length > 0 && (
+        <div role="region" aria-label="Queued messages" className="space-y-1">
+          {pausedQueuePrompt && !running && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-xs text-fg"
+            >
+              <span className="flex items-center gap-1.5 text-fg-muted">
+                <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
+                <span>Send queued?</span>
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onSendQueuedNow?.()}
+                  className={`rounded-full bg-accent px-2.5 py-0.5 text-[11.5px] font-medium text-on-accent transition hover:opacity-90 cursor-pointer ${focus}`}
+                >
+                  Yes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onClearQueue?.()}
+                  className={`rounded-full border border-hairline bg-raised px-2.5 py-0.5 text-[11.5px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
+          {queue.length === 1 ? (
+            renderQueueItemRow(queue[0], true)
+          ) : !queueExpanded ? (
+            <button
+              type="button"
+              aria-expanded={false}
+              onClick={() => setQueueExpanded(true)}
+              className={`nimbus-queue-chip flex w-full items-center gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-left text-xs text-fg transition hover:bg-hover cursor-pointer ${focus}`}
+            >
+              <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
+              <span className="shrink-0 font-medium text-fg-muted">Up next · {queue.length}</span>
+              <span className="min-w-0 flex-1 truncate text-fg">{queue[0].text}</span>
+              <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
             </button>
           ) : (
-            <button type="submit" disabled={modelBusy || (!value.trim() && !files.length)} aria-label="Send" title="Send message" className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-accent text-on-accent nimbus-density-transition transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 cursor-pointer ${focus}`}><ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" /></button>
+            <div className="space-y-1">
+              <button
+                type="button"
+                aria-expanded={true}
+                onClick={() => setQueueExpanded(false)}
+                className={`flex w-full items-center gap-2 rounded-xl px-2 py-1 text-left text-[11.5px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
+              >
+                <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
+                <span>Up next · {queue.length}</span>
+                <ChevronDown aria-hidden className="ml-auto h-3.5 w-3.5 shrink-0 rotate-180" />
+              </button>
+              {queue.map((item) => renderQueueItemRow(item, false))}
+            </div>
           )}
         </div>
-      </div>
+      )}
+
+      <form
+        aria-label="Message composer"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (running) {
+            if (canSteerOrQueue) onSteer?.();
+          } else if (canSendIdle) {
+            onSend();
+          }
+        }}
+        className={`nimbus-composer-form nimbus-density-transition relative w-full rounded-[22px] border bg-raised transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint ${dragging ? 'border-accent ring-2 ring-accent-tint' : 'border-hairline'}`}
+      >
+        {slashSuggestions.length > 0 && (
+          <div role="listbox" aria-label="Slash skills and commands" className="nimbus-rollout absolute bottom-full left-0 right-0 z-50 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
+            {slashSuggestions.map((item, idx) => (
+              <button
+                key={item.command}
+                type="button"
+                role="option"
+                aria-selected={idx === slashIndex}
+                onMouseEnter={() => setSlashIndex(idx)}
+                onMouseDown={(e) => { e.preventDefault(); applySlash(item.command); }}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition cursor-pointer ${idx === slashIndex ? 'bg-accent-tint text-fg' : 'text-fg hover:bg-hover'}`}
+              >
+                <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
+                <span className="font-mono font-semibold text-accent-text">{item.command}</span>
+                <span className="min-w-0 flex-1 truncate text-fg-muted">{item.description}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        <input ref={fileRef} type="file" multiple className="hidden" onChange={(event) => { onFiles(event.target.files); event.target.value = ''; }} />
+        {files.length > 0 && <ul aria-label="Attachments" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
+          {files.map((file, index) => <li key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1.5 rounded-full border border-hairline bg-surface py-1 pl-2.5 pr-1 text-xs text-fg">
+            <Paperclip aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" /><span className="max-w-44 truncate" title={file.name}>{file.name}</span>
+            <button type="button" aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(index)} className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg ${focus}`}><X aria-hidden className="h-3.5 w-3.5" /></button>
+          </li>)}
+        </ul>}
+        {dragging && <p role="status" className="mb-2 px-2 text-sm text-accent-text">Drop files to attach</p>}
+        <div className="nimbus-composer-body">
+          <textarea
+            ref={inputRef}
+            rows={1}
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            aria-label={running ? 'Add a note to steer' : `Message ${botName}`}
+            placeholder={running ? 'Add a note to steer…' : `Message ${botName} (or type / for skills)`}
+            title={
+              running
+                ? 'Enter to steer · Alt+Enter to queue · Shift+Enter for a new line'
+                : 'Enter to send · Shift+Enter for a new line · / for skills'
+            }
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && editingQueueId) {
+                event.preventDefault();
+                closeQueueEdit();
+                return;
+              }
+              if (slashSuggestions.length > 0 && !event.nativeEvent.isComposing) {
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault();
+                  setSlashIndex((i) => (i + 1) % slashSuggestions.length);
+                  return;
+                }
+                if (event.key === 'ArrowUp') {
+                  event.preventDefault();
+                  setSlashIndex((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
+                  return;
+                }
+                if (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey)) {
+                  event.preventDefault();
+                  applySlash(slashSuggestions[slashIndex]?.command || slashSuggestions[0].command);
+                  return;
+                }
+                if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setSlashDismissed(true);
+                  return;
+                }
+              }
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                if (running) {
+                  event.preventDefault();
+                  if (!hasText) return;
+                  if (event.altKey) {
+                    onQueue?.();
+                  } else {
+                    onSteer?.();
+                  }
+                } else if (!event.altKey) {
+                  event.preventDefault();
+                  if (canSendIdle) onSend();
+                }
+              }
+            }}
+            className="nimbus-composer-input nimbus-density-transition block min-h-7 max-h-40 w-full resize-none bg-transparent px-2 py-1 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none"
+          />
+          <div className="nimbus-composer-toolbar">
+            <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
+              <button type="button" onClick={() => fileRef.current?.click()} aria-label="Attach file" title="Attach files" className={`${iconButton} text-fg-muted hover:text-fg`}><Plus aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)]" /></button>
+              <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
+            </div>
+            <div className="nimbus-composer-right relative flex shrink-0 items-center gap-1">
+              <DictateButton inputRef={inputRef} className={`${iconButton} text-fg-muted hover:text-fg`} />
+              {running ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={!canSteerOrQueue}
+                    onClick={() => canSteerOrQueue && onQueue?.()}
+                    aria-label="Queue instead"
+                    title="Queue instead (Alt+Enter)"
+                    className={`${iconButton} text-fg-muted hover:text-fg disabled:opacity-40 cursor-pointer disabled:cursor-default`}
+                  >
+                    <Clock aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={!canSteerOrQueue}
+                    aria-label="Steer reply"
+                    title="Steer reply (Enter)"
+                    className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-accent text-on-accent nimbus-density-transition transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 cursor-pointer disabled:cursor-default ${focus}`}
+                  >
+                    <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onStop}
+                    aria-label="Stop"
+                    title="Stop"
+                    className={`nimbus-stop-btn flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full nimbus-density-transition transition active:scale-95 cursor-pointer ${focus}`}
+                  >
+                    <svg className="nimbus-stop-ring" viewBox="0 0 36 36" aria-hidden>
+                      <circle className="nimbus-stop-ring-arc" cx="18" cy="18" r="16.5" />
+                    </svg>
+                    <Square aria-hidden className="relative h-3 w-3 fill-current" />
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!canSendIdle}
+                  aria-label="Send"
+                  title="Send message"
+                  className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-accent text-on-accent nimbus-density-transition transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 cursor-pointer ${focus}`}
+                >
+                  <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </form>
     </div>
-  </form>;
+  );
 }

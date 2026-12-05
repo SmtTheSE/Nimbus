@@ -535,6 +535,20 @@ body.mode-studio {
   fill: none;
 }
 
+/* Inline steer note inside a reply (Round 30) */
+.nimbus-steer-note {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 8px 0;
+  padding: 4px 10px;
+  border-left: 2px solid #3186ff;
+  border-radius: 0 8px 8px 0;
+  background: var(--accent-tint);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .nimbus-active-bot-ring {
   box-shadow:
     0 0 0 2px var(--bg-rail),

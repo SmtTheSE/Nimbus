@@ -58,7 +58,18 @@ import {
   AppWindow,
   Pencil,
   MoreHorizontal,
+  CornerDownLeft,
+  GitBranch,
 } from 'lucide-react';
+import {
+  forkThread,
+  makeQueuedMessage,
+  steerTurn,
+  type QueuedMessage,
+  type SteerNote,
+  type ThreadMessageWithSteers,
+  type ThreadWithBranch,
+} from '../lib/turnControls';
 import type {
   AgentProfile,
   AntigravityStatus,
@@ -292,6 +303,15 @@ export const StudioApp: React.FC = () => {
   const inspectorRef = useRef<HTMLDivElement>(null);
 
   const [reportId, setReportId] = useState<string | null>(null);
+  const [queueByThread, setQueueByThread] = useState<Record<string, QueuedMessage[]>>({});
+  const [pausedQueueByThread, setPausedQueueByThread] = useState<Record<string, boolean>>({});
+  const [liveSteersByThread, setLiveSteersByThread] = useState<Record<string, SteerNote[]>>({});
+  const [stubSteersByMsgId, setStubSteersByMsgId] = useState<Record<string, SteerNote[]>>({});
+  const [stubThreads, setStubThreads] = useState<ThreadWithBranch[]>([]);
+  const [activeStubThreadId, setActiveStubThreadId] = useState<string | null>(null);
+  const drainingQueueRef = useRef<Set<string>>(new Set());
+  const pausedQueueRef = useRef<Set<string>>(new Set());
+  const wasRunningByThreadRef = useRef<Record<string, boolean>>({});
   const showToast = (msg: string) => {
     pushToast({ text: msg });
   };
@@ -433,8 +453,19 @@ export const StudioApp: React.FC = () => {
   const allMascotLooks = useAllMascotLooks();
   const activeLook = useMascotLook(activeBot?.id);
   const displayNameOf = (bot: { id: string; name: string }) => allMascotLooks[bot.id]?.name || bot.name;
-  const botThreads = (state?.threads || []).filter((t) => t.projectId === activeBot?.id);
-  const activeThread = botThreads.find((t) => t.id === state?.activeThreadId) || botThreads[0];
+  const allThreads: ThreadWithBranch[] = React.useMemo(() => {
+    const real = ((state?.threads || []) as ThreadWithBranch[]);
+    const realIds = new Set(real.map((t) => t.id));
+    return [...real, ...stubThreads.filter((t) => !realIds.has(t.id))];
+  }, [state?.threads, stubThreads]);
+  const botThreads = allThreads.filter((t) => t.projectId === activeBot?.id);
+  const activeThread: ThreadWithBranch | undefined =
+    (activeStubThreadId ? botThreads.find((t) => t.id === activeStubThreadId) : undefined) ||
+    botThreads.find((t) => t.id === state?.activeThreadId) ||
+    botThreads[0];
+  const parentThread: ThreadWithBranch | null = activeThread?.parentThreadId
+    ? allThreads.find((t) => t.id === activeThread.parentThreadId) || null
+    : null;
   const activeDraftKey = draftKeyFor(activeThread?.id, activeBot?.id);
   const activeDraft = getDraft(draftsByKey, activeDraftKey);
   const promptInput = activeDraft.text;
@@ -546,6 +577,7 @@ export const StudioApp: React.FC = () => {
   };
   const switchBot = async (id: string) => {
     if (creatingThread || !window.nimbus) throw new Error('Bot switching is unavailable');
+    setActiveStubThreadId(null);
     const lastThreadId = loadLastThreadsByBot()[id];
     setState(await window.nimbus.setActive(id, lastThreadId));
   };
@@ -553,6 +585,7 @@ export const StudioApp: React.FC = () => {
     if (creatingThread || !window.nimbus || !activeBot) return;
     setCreatingThread(true);
     try {
+      setActiveStubThreadId(null);
       await window.nimbus.createThread(activeBot.id, 'New chat');
       if (!historyPinned) setHistoryOpen(false);
       composerRef.current?.focus();
@@ -560,10 +593,21 @@ export const StudioApp: React.FC = () => {
     finally { setCreatingThread(false); }
   };
   const selectChat = async (thread: Thread) => {
+    if (stubThreads.some((t) => t.id === thread.id)) {
+      setActiveStubThreadId(thread.id);
+      return;
+    }
     if (!window.nimbus) throw new Error('Nimbus is unavailable');
+    setActiveStubThreadId(null);
     setState(await window.nimbus.setActive(thread.projectId, thread.id));
   };
   const scheduleDelete = (thread: Thread) => {
+    if (stubThreads.some((t) => t.id === thread.id)) {
+      setStubThreads((prev) => prev.filter((t) => t.id !== thread.id));
+      if (activeStubThreadId === thread.id) setActiveStubThreadId(null);
+      showToast(`Deleted “${threadTitle(thread, metadata[thread.id])}”`);
+      return;
+    }
     if (deleteTimers.current.has(thread.id) || isThreadRunning(thread.id)) return;
     setPendingThreadIds((ids) => new Set(ids).add(thread.id));
     const restore = () => setPendingThreadIds((ids) => { const next = new Set(ids); next.delete(thread.id); return next; });
@@ -779,6 +823,181 @@ export const StudioApp: React.FC = () => {
       });
     }
   };
+
+  const activeQueue = activeThread?.id ? queueByThread[activeThread.id] || [] : [];
+  const activeLiveSteers = activeThread?.id ? liveSteersByThread[activeThread.id] || [] : [];
+
+  const handleSteer = async () => {
+    const threadId = activeThread?.id;
+    const text = promptInput.trim();
+    if (!threadId || !text || !isThreadRunning(threadId)) return;
+    setPromptInput('', activeDraftKey);
+    const optimisticNote: SteerNote = { text, at: new Date().toISOString() };
+    setLiveSteersByThread((cur) => ({
+      ...cur,
+      [threadId]: [...(cur[threadId] || []), optimisticNote],
+    }));
+    try {
+      await steerTurn(threadId, text);
+    } catch {
+      showActionError('Could not send steer note. Try again.');
+    }
+  };
+
+  const handleQueue = () => {
+    const threadId = activeThread?.id;
+    const text = promptInput.trim();
+    if (!threadId || !text) return;
+    setPromptInput('', activeDraftKey);
+    const item = makeQueuedMessage(text);
+    setQueueByThread((cur) => ({
+      ...cur,
+      [threadId]: [...(cur[threadId] || []), item],
+    }));
+    pausedQueueRef.current.delete(threadId);
+    setPausedQueueByThread((cur) => {
+      if (!cur[threadId]) return cur;
+      const next = { ...cur };
+      delete next[threadId];
+      return next;
+    });
+  };
+
+  const handleEditQueued = (id: string, nextText: string) => {
+    const threadId = activeThread?.id;
+    if (!threadId) return;
+    setQueueByThread((cur) => ({
+      ...cur,
+      [threadId]: (cur[threadId] || []).map((item) => (item.id === id ? { ...item, text: nextText } : item)),
+    }));
+  };
+
+  const handleRemoveQueued = (id: string) => {
+    const threadId = activeThread?.id;
+    if (!threadId) return;
+    setQueueByThread((cur) => {
+      const remaining = (cur[threadId] || []).filter((item) => item.id !== id);
+      if (remaining.length === 0) {
+        pausedQueueRef.current.delete(threadId);
+        setPausedQueueByThread((p) => {
+          if (!p[threadId]) return p;
+          const next = { ...p };
+          delete next[threadId];
+          return next;
+        });
+      }
+      return { ...cur, [threadId]: remaining };
+    });
+  };
+
+  const handleStop = () => {
+    const threadId = activeThread?.id;
+    if (threadId && (queueByThread[threadId]?.length || 0) > 0) {
+      pausedQueueRef.current.add(threadId);
+      setPausedQueueByThread((cur) => ({ ...cur, [threadId]: true }));
+    }
+    window.nimbus?.cancelRun(threadId).catch(() => showToast('Could not stop the reply. Try again.'));
+  };
+
+  const handleSendQueuedNow = () => {
+    const threadId = activeThread?.id;
+    const projectId = activeBot?.id;
+    if (!threadId || isThreadRunning(threadId)) return;
+    const currentQueue = queueByThread[threadId] || [];
+    if (!currentQueue.length) return;
+    const [nextItem, ...rest] = currentQueue;
+    pausedQueueRef.current.delete(threadId);
+    setPausedQueueByThread((cur) => {
+      const next = { ...cur };
+      delete next[threadId];
+      return next;
+    });
+    setQueueByThread((cur) => ({ ...cur, [threadId]: rest }));
+    void sendPrompt(nextItem.text, { threadId, projectId, preserveDraft: true });
+  };
+
+  const handleClearQueue = () => {
+    const threadId = activeThread?.id;
+    if (!threadId) return;
+    pausedQueueRef.current.delete(threadId);
+    setQueueByThread((cur) => {
+      const next = { ...cur };
+      delete next[threadId];
+      return next;
+    });
+    setPausedQueueByThread((cur) => {
+      const next = { ...cur };
+      delete next[threadId];
+      return next;
+    });
+  };
+
+  const handleBranch = async (messageId: string) => {
+    if (!activeThread) return;
+    try {
+      const resolvedTitle = threadTitle(activeThread, metadata[activeThread.id]);
+      const { newThreadId, stubThread } = await forkThread(activeThread, messageId, resolvedTitle);
+      if (stubThread) {
+        setStubThreads((prev) => [stubThread, ...prev]);
+        setActiveStubThreadId(stubThread.id);
+      } else if (newThreadId && window.nimbus) {
+        setActiveStubThreadId(null);
+        setState(await window.nimbus.setActive(activeThread.projectId, newThreadId));
+      }
+      showToast('Branched chat');
+      requestAnimationFrame(() => composerRef.current?.focus());
+    } catch {
+      showActionError('Could not branch this chat. Try again.');
+    }
+  };
+
+  // Persist live steer notes onto the finished assistant reply (for stubbed backend) & auto-send queued messages when a turn finishes.
+  useEffect(() => {
+    const threadId = activeThread?.id;
+    if (!threadId) return;
+    const wasRunning = Boolean(wasRunningByThreadRef.current[threadId]);
+    wasRunningByThreadRef.current[threadId] = isRunning;
+
+    if (wasRunning && !isRunning) {
+      const pendingSteers = liveSteersByThread[threadId];
+      if (pendingSteers && pendingSteers.length > 0) {
+        const lastAssistant = [...(activeThread.messages || [])].reverse().find((m) => m.role === 'assistant');
+        if (lastAssistant) {
+          setStubSteersByMsgId((cur) => ({
+            ...cur,
+            [lastAssistant.id]: [...(cur[lastAssistant.id] || []), ...pendingSteers],
+          }));
+        }
+        setLiveSteersByThread((cur) => {
+          const next = { ...cur };
+          delete next[threadId];
+          return next;
+        });
+      }
+
+      const queued = queueByThread[threadId] || [];
+      if (
+        queued.length > 0 &&
+        !pausedQueueByThread[threadId] &&
+        !pausedQueueRef.current.has(threadId) &&
+        !drainingQueueRef.current.has(threadId)
+      ) {
+        const [nextItem, ...rest] = queued;
+        const targetProjectId = activeThread.projectId || activeBot?.id;
+        drainingQueueRef.current.add(threadId);
+        setQueueByThread((cur) => ({ ...cur, [threadId]: rest }));
+        window.setTimeout(() => {
+          drainingQueueRef.current.delete(threadId);
+          void sendPrompt(nextItem.text, {
+            threadId,
+            projectId: targetProjectId,
+            preserveDraft: true,
+          });
+        }, 80);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeThread?.id, isRunning, queueByThread, pausedQueueByThread, liveSteersByThread]);
 
   const handleRegisterAntigravity = async () => {
     if (!window.nimbus) return;
@@ -1327,6 +1546,22 @@ export const StudioApp: React.FC = () => {
               .nimbus-chat-avatar [data-avatar-state] > span:nth-child(-n+2) { width: 1.4em; height: 1.4em; top: -.2em; left: -.2em; }
               .nimbus-chat-avatar .nimbus-rain-container { top: .9em; }
             `}</style>
+            {activeThread?.parentThreadId && (
+              <div className="mb-3 flex items-center">
+                <button
+                  type="button"
+                  disabled={!parentThread}
+                  onClick={() => parentThread && void selectChat(parentThread)}
+                  title={parentThread ? `Go back to ${threadTitle(parentThread, metadata[parentThread.id])}` : 'Original chat'}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-2.5 py-1 text-xs font-medium text-fg-muted transition hover:bg-hover hover:text-fg disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                >
+                  <GitBranch className="h-3.5 w-3.5 shrink-0 text-accent-text" aria-hidden />
+                  <span className="truncate max-w-[320px]">
+                    Branched from {parentThread ? threadTitle(parentThread, metadata[parentThread.id]) : 'original chat'}
+                  </span>
+                </button>
+              </div>
+            )}
             {messages.map((msg, idx) => {
               const prev = idx > 0 ? messages[idx - 1] : null;
               const showDivider =
@@ -1467,6 +1702,15 @@ export const StudioApp: React.FC = () => {
                         >
                           <RotateCw className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleBranch(msg.id)}
+                          title="Branch"
+                          aria-label="Branch from this message"
+                          className="nimbus-reply-action-btn"
+                        >
+                          <GitBranch className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+                        </button>
                       </div>
                     </div>
                   ) : (
@@ -1489,6 +1733,23 @@ export const StudioApp: React.FC = () => {
                         ))}
                         {msg.handoff && <HandoffChip note={msg.handoff} />}
                         <MarkdownLite content={msg.content} />
+                        {(() => {
+                          const backendSteers = (msg as ThreadMessageWithSteers).steers || [];
+                          const localSteers = stubSteersByMsgId[msg.id] || [];
+                          const seen = new Set(backendSteers.map((s) => `${s.text}@@${s.at}`));
+                          const combinedSteers = [
+                            ...backendSteers,
+                            ...localSteers.filter((s) => !seen.has(`${s.text}@@${s.at}`)),
+                          ];
+                          if (!combinedSteers.length) return null;
+                          return combinedSteers.map((steer, sIdx) => (
+                            <div key={`${steer.at}-${sIdx}`} className="nimbus-steer-note">
+                              <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-text self-center" aria-hidden />
+                              <span className="font-medium text-fg-muted shrink-0">you:</span>
+                              <span className="text-fg break-words">{steer.text}</span>
+                            </div>
+                          ));
+                        })()}
                         {msg.orchestration?.antigravity?.approval && (
                           <ApprovalCard
                             approval={msg.orchestration.antigravity.approval}
@@ -1552,6 +1813,15 @@ export const StudioApp: React.FC = () => {
                           className="nimbus-reply-action-btn"
                         >
                           <Maximize2 className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleBranch(msg.id)}
+                          title="Branch"
+                          aria-label="Branch from this message"
+                          className="nimbus-reply-action-btn"
+                        >
+                          <GitBranch className="h-4 w-4 stroke-[1.75]" aria-hidden />
                         </button>
                         {msg.previousContent !== undefined && activeThread?.id && (
                           <span className="ml-1.5 inline-flex items-center gap-1 text-[12px] text-fg-muted select-none">
@@ -1635,6 +1905,17 @@ export const StudioApp: React.FC = () => {
                         <span className="absolute -right-2 bottom-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
                       </div>
                     )}
+                    {activeLiveSteers.length > 0 && (
+                      <div className="w-full space-y-1">
+                        {activeLiveSteers.map((steer, sIdx) => (
+                          <div key={`${steer.at}-${sIdx}`} className="nimbus-steer-note">
+                            <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-text self-center" aria-hidden />
+                            <span className="font-medium text-fg-muted shrink-0">you:</span>
+                            <span className="text-fg break-words">{steer.text}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <div className="flex items-center gap-2 text-[13px] text-fg-muted">
                       <CloudMascotAvatar
                         size={34}
@@ -1647,9 +1928,7 @@ export const StudioApp: React.FC = () => {
                       <span>{liveStatusPhrase}</span>
                       <button
                         type="button"
-                        onClick={() => {
-                          window.nimbus?.cancelRun(activeThread?.id).catch(() => showActionError('Could not stop the reply.'));
-                        }}
+                        onClick={handleStop}
                         className="ml-1 rounded-full border border-hairline px-2 py-0.5 text-[11.5px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                       >
                         Stop
@@ -1778,7 +2057,15 @@ export const StudioApp: React.FC = () => {
               running={isRunning}
               dragging={isDraggingFile}
               onSend={() => void sendPrompt()}
-              onStop={() => { window.nimbus?.cancelRun(activeThread?.id).catch(() => showToast('Could not stop the reply. Try again.')); }}
+              onSteer={() => void handleSteer()}
+              onQueue={handleQueue}
+              onStop={handleStop}
+              queue={activeQueue}
+              onEditQueued={handleEditQueued}
+              onRemoveQueued={handleRemoveQueued}
+              pausedQueuePrompt={Boolean(activeThread?.id && pausedQueueByThread[activeThread.id])}
+              onSendQueuedNow={handleSendQueuedNow}
+              onClearQueue={handleClearQueue}
               model={state.settings.model}
               models={state.settings.provider === 'antigravity-pro' ? [
                 { id: 'auto', label: 'Auto · task routing' },

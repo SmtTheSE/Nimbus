@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Archive, ChevronDown, MessageSquare, MoreHorizontal, PanelLeftClose, Pin, Search, SquarePen, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Archive, ChevronDown, GitBranch, MessageSquare, MoreHorizontal, PanelLeftClose, Pin, Search, SquarePen, X } from 'lucide-react';
 import type { Thread } from '../types';
+import type { ThreadWithBranch } from '../lib/turnControls';
 import { searchThreads, threadGroup, threadPreview, threadTitle, updateThreadMeta, type ThreadMetadata } from '../threadMeta';
 import { showToast } from './Toast';
 
@@ -10,7 +11,7 @@ interface Props {
   onPinnedChange: (pinned: boolean) => void;
   onClose: () => void;
   searchRef: React.RefObject<HTMLInputElement | null>;
-  threads: Thread[];
+  threads: ThreadWithBranch[];
   metadata: ThreadMetadata;
   activeThreadId?: string;
   botName: string;
@@ -55,6 +56,66 @@ function shortRelativeTime(iso?: string): string {
   return `${Math.floor(days / 30)}mo`;
 }
 
+interface ThreadNode {
+  thread: ThreadWithBranch;
+  depth: number;
+}
+
+function buildGroupedTree(
+  visible: ThreadWithBranch[],
+  metadata: ThreadMetadata,
+): Map<string, ThreadNode[]> {
+  const byId = new Map<string, ThreadWithBranch>(visible.map((t) => [t.id, t]));
+  const childrenByParent = new Map<string, ThreadWithBranch[]>();
+  const attachedIds = new Set<string>();
+
+  for (const thread of visible) {
+    const parentId = thread.parentThreadId;
+    if (!parentId || parentId === thread.id) continue;
+    const parent = byId.get(parentId);
+    if (!parent) continue;
+    const threadArchived = Boolean(metadata[thread.id]?.archived);
+    const parentArchived = Boolean(metadata[parent.id]?.archived);
+    if (threadArchived !== parentArchived) continue;
+    // Cycle guard
+    let cur: ThreadWithBranch | undefined = parent;
+    let hasCycle = false;
+    const seen = new Set<string>([thread.id]);
+    while (cur?.parentThreadId) {
+      if (seen.has(cur.parentThreadId)) { hasCycle = true; break; }
+      seen.add(cur.parentThreadId);
+      cur = byId.get(cur.parentThreadId);
+    }
+    if (hasCycle) continue;
+    attachedIds.add(thread.id);
+    const list = childrenByParent.get(parentId) || [];
+    list.push(thread);
+    childrenByParent.set(parentId, list);
+  }
+
+  const flattenFrom = (root: ThreadWithBranch, depth: number, out: ThreadNode[]) => {
+    out.push({ thread: root, depth });
+    const kids = childrenByParent.get(root.id);
+    if (!kids) return;
+    for (const child of kids) {
+      flattenFrom(child, depth + 1, out);
+    }
+  };
+
+  const result = new Map<string, ThreadNode[]>();
+  for (const group of groups) {
+    const roots = visible.filter(
+      (thread) => !attachedIds.has(thread.id) && threadGroup(thread, metadata[thread.id]) === group,
+    );
+    const nodes: ThreadNode[] = [];
+    for (const root of roots) {
+      flattenFrom(root, 0, nodes);
+    }
+    if (nodes.length) result.set(group, nodes);
+  }
+  return result;
+}
+
 export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef, threads, metadata, activeThreadId, botName, disabled, onSelect, onNewChat, onDelete, onError }: Props) {
   const [query, setQuery] = useState('');
   const [archivedOpen, setArchivedOpen] = useState(false);
@@ -69,9 +130,25 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
   const menuRef = useRef<HTMLDivElement>(null);
   const actionRefs = useRef(new Map<string, HTMLButtonElement>());
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
-  const visible = searchThreads(threads.filter((thread) => thread.messages.length || thread.id === activeThreadId), metadata, query);
-  const shown = groups.flatMap((group) => visible.filter((thread) => threadGroup(thread, metadata[thread.id]) === group))
-    .filter((thread) => !metadata[thread.id]?.archived || archivedOpen || query.trim());
+
+  const visible = useMemo(
+    () => searchThreads(threads.filter((thread) => thread.messages.length || thread.id === activeThreadId), metadata, query) as ThreadWithBranch[],
+    [threads, activeThreadId, metadata, query],
+  );
+
+  const groupedTree = useMemo(
+    () => buildGroupedTree(visible, metadata),
+    [visible, metadata],
+  );
+
+  const shown = useMemo(
+    () =>
+      groups.flatMap((group) => {
+        if (group === 'Archived' && !archivedOpen && !query.trim()) return [];
+        return (groupedTree.get(group) || []).map((n) => n.thread);
+      }),
+    [groupedTree, archivedOpen, query],
+  );
 
   useEffect(() => { if (open) searchRef.current?.focus(); }, [open, searchRef]);
   useEffect(() => { if (editingId) { renameRef.current?.focus(); renameRef.current?.select(); } }, [editingId]);
@@ -167,17 +244,28 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
         <nav aria-label="Chats" aria-busy={selecting} className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           {visible.length === 0 && <div role="status" className="px-3 py-6 text-center text-sm text-fg-muted"><MessageSquare aria-hidden className="mx-auto mb-2 h-5 w-5" />{query ? 'No chats match your search.' : 'Your conversations will appear here.'}</div>}
           {groups.map((group) => {
-            const items = visible.filter((thread) => threadGroup(thread, metadata[thread.id]) === group);
-            if (!items.length) return null;
+            const nodes = groupedTree.get(group);
+            if (!nodes || !nodes.length) return null;
             const archived = group === 'Archived';
             return <section key={group} aria-label={group} className={archived ? 'mt-4 border-t border-hairline pt-2' : 'mt-2'}>
-              {archived ? <button type="button" aria-expanded={archivedOpen || !!query.trim()} onClick={() => setArchivedOpen(!archivedOpen)} className={`flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover ${focus}`}><Archive aria-hidden className="h-3.5 w-3.5" />Archived ({items.length})<ChevronDown aria-hidden className={`ml-auto h-3.5 w-3.5 ${archivedOpen || query.trim() ? 'rotate-180' : ''}`} /></button> : <h3 className="px-3 py-1.5 text-xs font-medium text-fg-muted">{group}</h3>}
-              {(!archived || archivedOpen || query.trim()) && items.map((thread) => {
+              {archived ? <button type="button" aria-expanded={archivedOpen || !!query.trim()} onClick={() => setArchivedOpen(!archivedOpen)} className={`flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover ${focus}`}><Archive aria-hidden className="h-3.5 w-3.5" />Archived ({nodes.length})<ChevronDown aria-hidden className={`ml-auto h-3.5 w-3.5 ${archivedOpen || query.trim() ? 'rotate-180' : ''}`} /></button> : <h3 className="px-3 py-1.5 text-xs font-medium text-fg-muted">{group}</h3>}
+              {(!archived || archivedOpen || query.trim()) && nodes.map(({ thread, depth }) => {
                 const meta = metadata[thread.id] || {};
-                const name = threadTitle(thread, meta);
+                const isBranch = Boolean(thread.parentThreadId);
+                const name = meta.title?.trim()
+                  ? meta.title.trim()
+                  : isBranch && thread.title?.trim()
+                    ? thread.title.trim()
+                    : threadTitle(thread, meta);
                 const relTime = shortRelativeTime(thread.updatedAt || thread.createdAt);
                 const isActive = thread.id === activeThreadId;
-                return <div key={thread.id} className={`group relative mb-0.5 rounded-[var(--d-radius)] nimbus-density-transition ${isActive ? 'bg-subtle text-fg' : 'hover:bg-hover'}`}>
+                const indentPx = depth > 0 ? Math.min(depth, 3) * 14 : 0;
+                return <div
+                  key={thread.id}
+                  data-branch-depth={depth}
+                  style={indentPx ? { marginLeft: `${indentPx}px` } : undefined}
+                  className={`group relative mb-0.5 rounded-[var(--d-radius)] nimbus-density-transition ${depth > 0 ? 'border-l border-hairline pl-1' : ''} ${isActive ? 'bg-subtle text-fg' : 'hover:bg-hover'}`}
+                >
                   {isActive && <span aria-hidden className="pointer-events-none absolute left-0 top-2 bottom-2 w-[2.5px] rounded-full bg-accent" />}
                   {editingId === thread.id ? <form className="flex items-center gap-1 p-2" onSubmit={(event) => { event.preventDefault(); saveTitle(thread.id); }}>
                     <input ref={renameRef} aria-label="Chat name" maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setEditingId(null); rowRefs.current.get(thread.id)?.focus(); } }} className={`min-w-0 flex-1 rounded-lg border border-hairline bg-input p-1.5 text-sm ${focus}`} />
@@ -198,7 +286,10 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                       }
                     }} className={`flex min-w-0 flex-1 min-h-[var(--d-row-h)] flex-col justify-center rounded-[var(--d-radius)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-left disabled:opacity-50 nimbus-density-transition ${focus}`}>
                       <span className="flex items-center justify-between gap-2 min-w-0">
-                        <span className="truncate text-[var(--d-ui-text)] font-medium nimbus-density-transition" title={name}>{name}</span>
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          {isBranch && <GitBranch aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />}
+                          <span className="truncate text-[var(--d-ui-text)] font-medium nimbus-density-transition" title={name}>{name}</span>
+                        </span>
                         {relTime && (
                           <span className="shrink-0 text-[11px] tabular-nums text-fg-faint nimbus-comfortable-only">
                             {relTime}
