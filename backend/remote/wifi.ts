@@ -7,6 +7,7 @@ import { FailureLimiter, RemoteInputError, parseRemoteRequest, sameSecret } from
 import type { RemoteCore, RemoteSession } from './core.ts';
 import type { RemoteConfigFile } from './config.ts';
 import { PHONE_CSP, PHONE_PAGE } from './phone-page.ts';
+import { describeSchedule } from '../../shared/schedule.ts';
 
 /**
  * Wi-Fi remote: while it is on, a small page for your phone is served on this computer's local
@@ -147,7 +148,7 @@ export class WifiRemote {
         const answer = await this.core.handle(action, session, 'wifi');
         this.saveSession(session);
         answer.started?.then(() => this.saveThread(session)).catch(() => {});
-        return send(res, 200, { text: answer.text, state: this.snapshot(session) });
+        return send(res, 200, { text: answer.text, started: Boolean(answer.started), state: this.snapshot(session) });
       }
       return send(res, 404, { error: 'Not found' });
     } catch (err) {
@@ -177,6 +178,7 @@ export class WifiRemote {
       bot,
       running: this.core.running(session),
       progress: this.core.progressFor(thread?.id),
+      tasks: this.core.tasks().map((t) => ({ name: t.name, when: describeSchedule(t.schedule), on: t.enabled && !t.pausedReason })),
       ask: held ? `${bot?.name || 'The bot'} wants your OK:\n${held}` : tool ? `${tool.agentName || 'A bot'} wants to use ${tool.toolName}.` : null,
       messages: (thread?.messages || []).slice(-30).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content.slice(0, 8000) })),
     };

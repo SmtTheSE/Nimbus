@@ -15,6 +15,12 @@ export type RemoteAction =
   | { kind: 'deny' }
   /** A picture of this computer's screen right now, sent only to the phone that asked. */
   | { kind: 'screen' }
+  /** A repeating task ("every morning at 8, brief me"); see shared/remote-tasks.ts. */
+  | { kind: 'task'; text: string }
+  | { kind: 'tasks' }
+  /** Stop task number `n` (as /tasks numbers them) or run it now. */
+  | { kind: 'cancel'; n: number }
+  | { kind: 'run'; n: number }
   /** `files`: paths on this computer to hand to the bot (only Telegram sets these, after saving what you sent). */
   | { kind: 'send'; text: string; files?: string[] };
 
@@ -50,6 +56,10 @@ const COMMANDS: Record<string, RemoteAction['kind']> = {
   deny: 'deny',
   no: 'deny',
   screen: 'screen',
+  task: 'task',
+  tasks: 'tasks',
+  cancel: 'cancel',
+  run: 'run',
 };
 
 /**
@@ -67,18 +77,35 @@ export function parseRemoteCommand(raw: unknown): RemoteAction {
     if (!arg) throw new RemoteInputError('Say which bot: /use Inbox');
     return { kind: 'use', bot: arg.slice(0, 80) };
   }
+  if (kind === 'task') {
+    if (!arg) throw new RemoteInputError('Say when and what: /task every morning at 8, brief me on my calendar and mail');
+    return { kind: 'task', text: arg };
+  }
+  if (kind === 'cancel' || kind === 'run') return { kind, n: taskNumber(arg, kind) };
   return { kind } as RemoteAction;
+}
+
+function taskNumber(raw: unknown, kind: 'cancel' | 'run'): number {
+  const n = Number(String(raw ?? '').trim());
+  if (!Number.isInteger(n) || n < 1 || n > 999) throw new RemoteInputError(`Say which task, by its number in /tasks: /${kind} 1`);
+  return n;
 }
 
 /** What a Wi-Fi page request body may contain; anything else is refused. */
 export function parseRemoteRequest(body: unknown): RemoteAction {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new RemoteInputError('Send a JSON object.');
-  const { action, text, bot } = body as Record<string, unknown>;
+  const { action, text, bot, n } = body as Record<string, unknown>;
   switch (action) {
     case 'send':
       return { kind: 'send', text: cleanRemoteText(text) };
     case 'use':
       return { kind: 'use', bot: cleanRemoteText(bot).slice(0, 80) };
+    case 'task':
+      return { kind: 'task', text: cleanRemoteText(text) };
+    case 'cancel':
+    case 'run':
+      return { kind: action, n: taskNumber(n, action) };
+    case 'tasks':
     case 'bots':
     case 'status':
     case 'new':
@@ -117,6 +144,8 @@ export const REMOTE_HELP = [
   '/status  what it is doing',
   '/stop  stop the current job',
   '/screen  see your computer screen now',
+  '/tasks  your repeating tasks; /cancel 2 stops one, /run 2 runs it now',
+  'Start a message with "every" to make one: every morning at 8, brief me on my calendar and mail',
   '/approve or /deny  answer a step that needs your OK',
 ].join('\n');
 

@@ -81,6 +81,15 @@ textarea::placeholder{color:var(--mut)}
 .see{margin-left:auto;font-size:13px;font-weight:600;color:var(--fg);padding:4px 12px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line)}
 .see:active{background:var(--sub)}
 .sheetbtn{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:12px 14px;border-radius:16px;font-size:16px;margin-top:6px;border-top:1px solid var(--line)}
+#sheet h2.tk{margin-top:10px;border-top:1px solid var(--line);padding-top:14px}
+.task{display:flex;align-items:center;gap:10px;padding:8px 14px}
+.task div{flex:1;min-width:0}
+.task b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.task small{color:var(--mut);font-size:13px}
+.task button{font-size:13px;font-weight:600;padding:5px 11px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line)}
+.tkhint{color:var(--mut);font-size:14px;padding:2px 14px 6px}
+#toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 96px);transform:translate(-50%,12px);max-width:88%;background:var(--btn);color:var(--btnfg);font-size:14px;line-height:1.4;padding:10px 16px;border-radius:16px;white-space:pre-wrap;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s}
+#toast.on{opacity:1;transform:translate(-50%,0)}
 #shot{position:fixed;inset:0;background:rgba(0,0,0,.92);display:none;align-items:center;justify-content:center;padding:calc(env(safe-area-inset-top) + 12px) 8px calc(env(safe-area-inset-bottom) + 12px);flex-direction:column;gap:12px;color:#fff;font-size:14px}
 #shot.on{display:flex}
 #shot img{max-width:100%;max-height:85dvh;border-radius:10px;object-fit:contain}
@@ -126,7 +135,11 @@ var shotUrl='';
 function screen(){close();var o=$('shot'),im=$('shotimg'),cap=$('shotcap');o.classList.add('on');im.style.display='none';cap.textContent='Looking at your screen\u2026';
   fetch('/api/screen',{headers:{authorization:'Bearer '+key},cache:'no-store'}).then(function(r){if(!r.ok)return r.json().then(function(j){throw new Error(j.error||'Could not see the screen.')});return r.blob()}).then(function(b){if(shotUrl)URL.revokeObjectURL(shotUrl);shotUrl=URL.createObjectURL(b);im.src=shotUrl;im.style.display='block';cap.textContent='Your screen now. Tap to close.'}).catch(function(e){cap.textContent=e.message+' Tap to close.'})}
 function renderSheet(s){var list=$('list');list.innerHTML='';s.bots.forEach(function(b){var cur=s.bot&&b.id===s.bot.id;var x=document.createElement('button');x.type='button';x.className='bot'+(cur?' cur':'');var av=svg(face(b.id).small,'e');av.style.background=tint(b.accent,cur?.22:.13);x.append(av,txt('span','n',b.name));if(cur)x.append(svg('<svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M4 9.5 7.5 13 14 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>').firstChild);x.addEventListener('click',function(){close();if(!cur)act({action:'use',bot:b.id})});list.append(x)})}
-function open(){if(state)renderSheet(state);veil.classList.add('on');sheet.classList.add('on')}
+function renderTasks(s){var box=$('tasks');box.innerHTML='';var list=s.tasks||[];
+  if(!list.length){box.append(txt('p','tkhint','Start a message with \u201cevery\u201d to make one, like: every morning at 8, brief me on my calendar and mail'));return}
+  list.forEach(function(t,i){var row=document.createElement('div');row.className='task';var d=document.createElement('div');d.append(txt('b','',t.name),txt('small','',t.when+(t.on?'':' \u00b7 off')));var run=txt('button','','Run');run.type='button';run.addEventListener('click',function(){close();act({action:'run',n:i+1})});var stop=txt('button','','Stop');stop.type='button';stop.addEventListener('click',function(){if(confirm('Stop \u201c'+t.name+'\u201d?')){close();act({action:'cancel',n:i+1})}});row.append(d,run,stop);box.append(row)})}
+var toastTimer=0;function toast(m){var t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(toastTimer);toastTimer=setTimeout(function(){t.classList.remove('on')},5000)}
+function open(){if(state){renderSheet(state);renderTasks(state)}veil.classList.add('on');sheet.classList.add('on')}
 function close(){veil.classList.remove('on');sheet.classList.remove('on')}
 function render(s){
   state=s;var name=s.bot?s.bot.name:'Nimbus',bid=s.bot?s.bot.id:'';
@@ -145,12 +158,12 @@ function render(s){
   go.disabled=!s.running&&!box.value.trim();
 }
 function refresh(){return api('GET').then(render).catch(function(){})}
-function act(body){return api('POST',body).then(function(r){if(r.state)render(r.state)}).catch(function(e){if(e.message!=='401')alert(e.message)})}
+function act(body){return api('POST',body).then(function(r){if(r.state)render(r.state);if(r.text&&!r.started&&body.action!=='stop'&&body.action!=='new'&&body.action!=='use')toast(r.text);return r}).catch(function(e){if(e.message!=='401')alert(e.message)})}
 $('f').addEventListener('submit',function(ev){ev.preventDefault();
   if(state&&state.running){act({action:'stop'});return}
   var text=box.value.trim();if(!text)return;box.value='';box.style.height='';sending=true;
   if(state){state.messages.push({role:'user',content:text});render(state)}
-  act({action:'send',text:text}).then(function(){sending=false;refresh()})});
+  act({action:'send',text:text}).then(function(r){sending=false;if(r&&!r.started&&state){state.messages.pop();last=''}refresh()})});
 box.addEventListener('input',function(){box.style.height='';box.style.height=Math.min(box.scrollHeight,160)+'px';go.disabled=!(state&&state.running)&&!box.value.trim()});
 box.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&matchMedia('(pointer:fine)').matches){e.preventDefault();$('f').requestSubmit()}});
 $('menu').addEventListener('click',open);$('who').addEventListener('click',open);$('chip').addEventListener('click',open);veil.addEventListener('click',close);
@@ -176,7 +189,8 @@ const BODY = `<header>
 <div class="bar"><button id="chip" type="button" aria-label="Choose bot"><span id="cn">Nimbus</span></button><button id="go" type="submit" aria-label="Send" disabled></button></div></form>
 </footer>
 <div id="veil"></div>
-<div id="sheet" role="dialog" aria-label="Bots"><div class="grab"></div><h2>Bots</h2><div id="list"></div><button id="seescreen" class="sheetbtn" type="button"><svg width="22" height="22" viewBox="0 0 22 22" fill="none"><rect x="3" y="4" width="16" height="11" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 18.5h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>See your screen</button></div>
+<div id="sheet" role="dialog" aria-label="Bots"><div class="grab"></div><h2>Bots</h2><div id="list"></div><h2 class="tk">Tasks</h2><div id="tasks"></div><button id="seescreen" class="sheetbtn" type="button"><svg width="22" height="22" viewBox="0 0 22 22" fill="none"><rect x="3" y="4" width="16" height="11" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 18.5h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>See your screen</button></div>
+<div id="toast" role="status"></div>
 <div id="shot" role="dialog" aria-label="Your screen"><img id="shotimg" alt="Your computer screen"><p id="shotcap"></p></div>`;
 
 const sha = (s: string) => `'sha256-${crypto.createHash('sha256').update(s).digest('base64')}'`;

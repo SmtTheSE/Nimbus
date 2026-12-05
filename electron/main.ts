@@ -376,6 +376,7 @@ const phoneRemote = new PhoneRemote({
   store,
   orchestrator,
   mcpHub,
+  routines,
   // Use Chromium's network stack so macOS/Windows system proxies and Keychain root certificates work reliably.
   fetchImpl: ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
     net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1])) as unknown as typeof fetch,

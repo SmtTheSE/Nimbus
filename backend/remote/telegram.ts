@@ -306,7 +306,7 @@ export class TelegramRemote {
       return this.deliver(token, err instanceof RemoteInputError ? err.message : 'That did not work.', false);
     }
     this.saveSession(session);
-    await this.deliver(token, before + answer.text, Boolean(answer.askApproval), answer.files);
+    await this.deliver(token, before + answer.text + (answer.hint ? `\n${answer.hint}` : ''), Boolean(answer.askApproval), answer.files);
     if (answer.started) {
       // "typing..." lasts about 5 seconds in Telegram: keep it up for as long as the bot works
       const typing = () => void this.call(token, 'sendChatAction', { chat_id: cfg.chatId, action: 'typing' }).catch(() => {});
@@ -340,7 +340,7 @@ export class TelegramRemote {
     if (!cfg?.token || !cfg.chatId) return;
     const mine = cfg.session?.threadId && cfg.session.threadId === p.threadId;
     if (p.threadId) await this.endLive(cfg.token, p.threadId, 'finished');
-    const text = mine ? p.text : `${p.botName}: ${p.text.length > 600 ? `${p.text.slice(0, 600)}...` : p.text}`;
+    const text = mine ? p.text : p.full ? `${p.botName}\n\n${p.text}` : `${p.botName}: ${p.text.length > 600 ? `${p.text.slice(0, 600)}...` : p.text}`;
     await this.deliver(cfg.token, text, p.askApproval, p.files);
   }
 

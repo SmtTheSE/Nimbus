@@ -5,6 +5,8 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import { REMOTE_HELP, findBot, type ProgressItem, type RemoteAction } from '../../shared/remote.ts';
 import { parseFaces, type MascotFace } from '../../shared/mascot-svg.ts';
+import { MAX_PHONE_TASKS, parseTaskRequest, taskLines } from '../../shared/remote-tasks.ts';
+import { describeSchedule, type Schedule } from '../../shared/schedule.ts';
 import { MAX_FILES_PER_REPLY, pathsInReply, phoneReplyText, reportIdsInReply, safeFileName, whyNotSendable, type FileFacts } from '../../shared/remote-files.ts';
 
 /**
@@ -52,10 +54,34 @@ export interface RemoteDeps {
   };
   /** Your home folder: files a bot names may only be sent from inside it (default: this user's). */
   home?: string;
+  /** Nimbus routines: a phone task is a routine whose results come back to the phone. */
+  routines?: EventEmitter & {
+    list(): RemoteRoutine[];
+    create(input: { name: string; prompt: string; projectId: string; schedule: Schedule; enabled: boolean }): RemoteRoutine;
+    update(id: string, patch: { enabled: boolean }): RemoteRoutine | null;
+    runNow(id: string, source?: 'routine' | 'test'): Promise<unknown>;
+  };
   /** A JPEG of the screen right now, or null when this computer won't allow it (macOS: Screen Recording). */
   screenshot?: () => Promise<Buffer | null>;
   /** Optional HTTP fetch implementation (Electron passes net.fetch so system proxies & root certs work). */
   fetchImpl?: typeof fetch;
+}
+
+/** The parts of a Nimbus routine the phone needs. */
+export interface RemoteRoutine {
+  id: string;
+  name: string;
+  projectId: string;
+  schedule: Schedule;
+  enabled: boolean;
+  pausedReason?: string | null;
+  threadId?: string | null;
+}
+
+/** A routine run as the scheduler reports it ('run' event). */
+interface RoutineRunEvent {
+  routine: RemoteRoutine;
+  run: { status: string; reason?: string; threadId?: string };
 }
 
 /** A file going to the phone with a reply. */
@@ -81,6 +107,8 @@ export interface RemoteAnswer {
   askApproval?: boolean;
   /** Files and reports that go with this reply. */
   files?: OutFile[];
+  /** Commands to try next, for phones that type commands (Telegram); the Wi-Fi page has buttons. */
+  hint?: string;
   /** The bot could not do it (the job ended without a reply). */
   failed?: boolean;
   /** The bot is still working in the background; its reply arrives later as a push. */
@@ -96,6 +124,8 @@ export interface RemotePush {
   text: string;
   askApproval: boolean;
   files?: OutFile[];
+  /** Send the whole reply (a task result), not a short preview. */
+  full?: boolean;
 }
 
 const AUDIT_FILE = 'remote-audit.jsonl';
@@ -103,6 +133,8 @@ const AUDIT_FILE = 'remote-audit.jsonl';
 export const AWAKE_CAP_MS = 2 * 60 * 60 * 1000;
 const FACES_FILE = 'remote-faces.json';
 const SCREENS_DIR = 'remote-screens';
+/** Which routines were made from a phone, in the order /tasks numbers them. */
+const TASKS_FILE = 'remote-tasks.json';
 
 /** A job's checklist changed: the phone that started it shows the new state. */
 export interface RemoteProgress {
@@ -132,6 +164,7 @@ export class RemoteCore extends EventEmitter {
       const bot = this.bots().find((b) => b.id === thread?.projectId);
       this.emit('progress', { threadId: ev.threadId, botName: bot?.name || 'Nimbus', items } satisfies RemoteProgress);
     });
+    deps.routines?.on('run', (ev: RoutineRunEvent) => this.taskRan(ev));
     deps.mcpHub.on('approval:request', (req: { toolName: string; serverId: string; agentName?: string }) => {
       this.emit('push', { threadId: '', botName: req.agentName || 'Nimbus', text: `Wants to use ${req.toolName} (${req.serverId}). Allow it?`, askApproval: true } satisfies RemotePush);
     });
@@ -261,7 +294,19 @@ export class RemoteCore extends EventEmitter {
       }
       case 'screen':
         return this.screen();
+      case 'task':
+        return this.makeTask(action.text, session) || { text: 'That does not read as a repeating task. Start with when, then what:\nevery morning at 8, brief me on my calendar and mail\nevery weekday at 9am, summarise unread mail\nevery 2 hours, check flight prices to Tokyo\n(at most every 15 minutes)' };
+      case 'tasks':
+        return { text: taskLines(this.tasks()) };
+      case 'cancel':
+      case 'run':
+        return this.taskAction(action.kind, action.n);
       case 'send':
+        // "every morning at 8, ..." is a task, not a one-off job
+        if (!action.files?.length) {
+          const made = this.makeTask(action.text, session);
+          if (made) return made;
+        }
         if (this.running(session)) return { text: 'Still working on the last message. Send /stop to stop it, or wait for the reply.' };
         return this.prompt(action.text, session, action.files || []);
     }
@@ -334,6 +379,86 @@ export class RemoteCore extends EventEmitter {
     return { text: phoneReplyText(reply), files };
   }
 
+  /** The phone's tasks, in the order /tasks numbers them (routines deleted in Nimbus drop out). */
+  tasks(): RemoteRoutine[] {
+    const all = this.deps.routines?.list() || [];
+    return this.taskIds()
+      .map((id) => all.find((r) => r.id === id))
+      .filter((r): r is RemoteRoutine => Boolean(r));
+  }
+
+  private taskIds(): string[] {
+    try {
+      const ids = JSON.parse(fs.readFileSync(path.join(this.deps.store.dataDir, TASKS_FILE), 'utf8'));
+      return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private saveTaskIds(ids: string[]) {
+    fs.writeFileSync(path.join(this.deps.store.dataDir, TASKS_FILE), JSON.stringify(ids), { mode: 0o600 });
+  }
+
+  /** A routine from the phone's words, run by the bot the phone is talking to. Null when they are not a task. */
+  private makeTask(text: string, session: RemoteSession): RemoteAnswer | null {
+    const req = parseTaskRequest(text);
+    if (!req) return null;
+    const routines = this.deps.routines;
+    if (!routines) return { text: 'Tasks are not available in this version of Nimbus.' };
+    const bot = this.currentBot(session);
+    if (!bot) return { text: 'No bots yet. Add one in Nimbus.' };
+    const mine = this.tasks();
+    if (mine.filter((t) => t.enabled).length >= MAX_PHONE_TASKS) return { text: `You already have ${MAX_PHONE_TASKS} tasks on. Stop one first: /tasks, then /cancel 1` };
+    const r = routines.create({ name: req.name, prompt: req.prompt, projectId: bot.id, schedule: req.schedule, enabled: true });
+    const ids = [...mine.map((t) => t.id), r.id];
+    this.saveTaskIds(ids);
+    return {
+      text: `Task ${ids.length}: ${req.name}\n${describeWhen(req.schedule)}, by ${bot.name}. Each result comes here while this computer is on.`,
+      hint: `/run ${ids.length} tries it now, /cancel ${ids.length} stops it.`,
+    };
+  }
+
+  private async taskAction(kind: 'cancel' | 'run', n: number): Promise<RemoteAnswer> {
+    const list = this.tasks();
+    const t = list[n - 1];
+    if (!t) return { text: list.length ? `There is no task ${n}. ${list.length === 1 ? 'You have 1 task.' : `You have ${list.length} tasks.`} Send /tasks to see them.` : taskLines([]) };
+    const routines = this.deps.routines!;
+    if (kind === 'cancel') {
+      routines.update(t.id, { enabled: false });
+      this.saveTaskIds(list.filter((x) => x.id !== t.id).map((x) => x.id));
+      return { text: `Stopped: ${t.name}. It stays in Nimbus under Routines, switched off, if you want it back.` };
+    }
+    // The result arrives through the run event, like a scheduled run
+    void routines.runNow(t.id, 'test').catch(() => {});
+    return { text: `Running now: ${t.name}. The result comes here.` };
+  }
+
+  /** A phone task ran: its result goes to the phone in full; a quiet run (nothing new) sends nothing. */
+  private taskRan({ routine, run }: RoutineRunEvent) {
+    if (!this.taskIds().includes(routine.id)) return;
+    const threadId = run.threadId || routine.threadId || '';
+    const name = `Task: ${routine.name}`;
+    if (run.status === 'quiet') return;
+    if (run.status === 'failed') {
+      this.emit('push', { threadId: '', botName: name, text: `Did not finish: ${run.reason || 'unknown error'}`, askApproval: false, full: true } satisfies RemotePush);
+      return;
+    }
+    if (run.status === 'needs_approval') {
+      this.emit('push', { threadId, botName: name, text: `Waiting for your OK:\n${run.reason || 'A step'}`, askApproval: true, full: true } satisfies RemotePush);
+      return;
+    }
+    // Still finishing in the background: its reply lands later and is pushed then
+    if (/background/i.test(run.reason || '')) return;
+    const reply = this.deps.store.getState().threads.find((t) => t.id === threadId)?.messages.filter((m) => m.role === 'assistant').at(-1)?.content;
+    if (reply) this.push(threadId, reply, false);
+  }
+
+  /** The task a chat belongs to, if a phone made it. */
+  private taskFor(threadId: string): RemoteRoutine | null {
+    return this.tasks().find((t) => t.threadId === threadId) || null;
+  }
+
   /** The screen as a picture, kept only for the last few asks (the folder never grows). */
   private async screen(): Promise<RemoteAnswer> {
     let jpeg: Buffer | null = null;
@@ -386,7 +511,8 @@ export class RemoteCore extends EventEmitter {
     const thread = this.deps.store.getState().threads.find((t) => t.id === threadId);
     const bot = this.bots().find((b) => b.id === thread?.projectId);
     const out = this.outgoing(content);
-    this.emit('push', { threadId, botName: bot?.name || 'Nimbus', text: out.text, askApproval, files: out.files } satisfies RemotePush);
+    const task = this.taskFor(threadId);
+    this.emit('push', { threadId, botName: task ? `Task: ${task.name}` : bot?.name || 'Nimbus', text: out.text, askApproval, files: out.files, full: Boolean(task) } satisfies RemotePush);
   }
 
   /** True when this exact reply was already sent in the last minute (a run's answer and its landed copy). */
@@ -408,6 +534,12 @@ export class RemoteCore extends EventEmitter {
       /* the remote still works if the log can't be written */
     }
   }
+}
+
+/** "Daily at 08:00" reads as "Every day at 08:00" in a sentence. */
+function describeWhen(s: Schedule): string {
+  const d = describeSchedule(s);
+  return d.replace(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\b/, 'Every $1').replace(/^Daily/, 'Every day').replace(/^Weekdays/, 'Every weekday').replace(/^Every (\d+)h$/, 'Every $1 hours').replace(/^Every (\d+)m$/, 'Every $1 minutes').replace(/^Every 1 hours$/, 'Every hour');
 }
 
 function hashOf(v: unknown): string {

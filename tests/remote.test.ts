@@ -12,6 +12,7 @@ import { WifiRemote } from '../backend/remote/wifi.ts';
 import { checkSafeSvg, parseFaces, toStaticSvg } from '../shared/mascot-svg.ts';
 import { pathsInReply, phoneReplyText, safeFileName, whyNotSendable } from '../shared/remote-files.ts';
 import { saveUnique } from '../backend/remote/telegram.ts';
+import { parseTaskRequest, readTime, taskLines } from '../shared/remote-tasks.ts';
 
 const TOKEN = '123456789:AAEhBP0av28fIsFakeTokenForTests_abcdef';
 
@@ -54,8 +55,26 @@ function app(home?: string, screenshot?: () => Promise<Buffer | null>) {
       return t;
     },
   };
-  const core = new RemoteCore({ store, orchestrator, mcpHub, home, screenshot });
-  return { dataDir, core, config: new RemoteConfigFile(dataDir), runs, resolved, pending, orchestrator, threads, hold: (h: typeof held) => (held = h) };
+  // Nimbus routines, as far as the phone uses them: a run writes its reply in the routine's chat
+  const routineList: { id: string; name: string; prompt: string; projectId: string; schedule: never; enabled: boolean; threadId?: string | null }[] = [];
+  const routines = Object.assign(new EventEmitter(), {
+    list: () => routineList,
+    create: (input: { name: string; prompt: string; projectId: string; schedule: never; enabled: boolean }) => {
+      const r = { id: `rtn_${routineList.length + 1}`, threadId: null as string | null, ...input };
+      routineList.push(r);
+      return r;
+    },
+    update: (id: string, patch: { enabled: boolean }) => Object.assign(routineList.find((r) => r.id === id)!, patch),
+    async runNow(id: string, _source?: string, status = 'succeeded', reply = '') {
+      const r = routineList.find((x) => x.id === id)!;
+      r.threadId ||= `rt_${id}`;
+      if (!threads.find((t) => t.id === r.threadId)) threads.push({ id: r.threadId, projectId: r.projectId, messages: [] });
+      threads.find((t) => t.id === r.threadId)!.messages.push({ role: 'assistant', content: reply || `Result of ${r.prompt}` });
+      routines.emit('run', { routine: r, run: { status, threadId: r.threadId, reason: status === 'failed' ? 'Antigravity is signed out' : '' } });
+    },
+  });
+  const core = new RemoteCore({ store, orchestrator, mcpHub, home, screenshot, routines } as never);
+  return { dataDir, core, routines, routineList, config: new RemoteConfigFile(dataDir), runs, resolved, pending, orchestrator, threads, hold: (h: typeof held) => (held = h) };
 }
 
 test('a phone message becomes one checked action, or a plain refusal', () => {
@@ -532,6 +551,96 @@ test('live work on the Wi-Fi page: the state carries the checklist and the scree
     const shot = await fetch(`${base}/api/screen`, { headers: auth });
     assert.equal(shot.headers.get('content-type'), 'image/jpeg');
     assert.equal(await shot.text(), 'jpeg-bytes');
+  } finally {
+    await wifi.setOn(false);
+  }
+});
+
+test('tasks: "every ..." reads as one clear schedule, or not as a task at all', () => {
+  const t = (text: string) => {
+    const r = parseTaskRequest(text);
+    return r && [r.schedule, r.prompt];
+  };
+  assert.deepEqual(t('every morning at 8, brief me on my calendar and mail'), [{ kind: 'weekly', days: [0, 1, 2, 3, 4, 5, 6], at: '08:00' }, 'brief me on my calendar and mail']);
+  assert.deepEqual(t('Every weekday at 9am summarise unread mail'), [{ kind: 'weekly', days: [1, 2, 3, 4, 5], at: '09:00' }, 'summarise unread mail']);
+  assert.deepEqual(t('every evening at 7 plan tomorrow'), [{ kind: 'weekly', days: [0, 1, 2, 3, 4, 5, 6], at: '19:00' }, 'plan tomorrow']);
+  assert.deepEqual(t('every Monday, Wednesday & Friday at 6:15 am gym plan'), [{ kind: 'weekly', days: [1, 3, 5], at: '06:15' }, 'gym plan']);
+  assert.deepEqual(t('each friday at 5pm send my timesheet'), [{ kind: 'weekly', days: [5], at: '17:00' }, 'send my timesheet']);
+  assert.deepEqual(t('every weekend at 10 suggest a hike'), [{ kind: 'weekly', days: [0, 6], at: '10:00' }, 'suggest a hike']);
+  assert.deepEqual(t('daily at noon lunch ideas'), [{ kind: 'weekly', days: [0, 1, 2, 3, 4, 5, 6], at: '12:00' }, 'lunch ideas']);
+  assert.deepEqual(t('every 2 hours: check flight prices to Tokyo'), [{ kind: 'every', minutes: 120 }, 'check flight prices to Tokyo']);
+  assert.deepEqual(t('every hour check mail'), [{ kind: 'every', minutes: 60 }, 'check mail']);
+  // Not tasks: these go to the bot as normal messages
+  for (const no of ['every file in downloads, rename it', 'every day I want a joke', 'every 5 minutes ping', 'every minute ping', 'every day at 25 x', 'every morning', 'summarise my inbox', 'every monday 2 reports'])
+    assert.equal(parseTaskRequest(no), null, no);
+  assert.deepEqual([readTime('12am'), readTime('12pm'), readTime('7', 'evening'), readTime('13pm'), readTime('9.30')], ['00:00', '12:00', '19:00', null, '09:30']);
+  assert.match(taskLines([]), /No tasks yet/);
+  assert.equal(taskLines([{ name: 'Brief me', schedule: { kind: 'weekly', days: [1, 2, 3, 4, 5], at: '09:00' } as never, enabled: false }]), '1. Brief me\n   Weekdays at 09:00 (off)');
+  assert.deepEqual(parseRemoteCommand('/cancel 2'), { kind: 'cancel', n: 2 });
+  assert.throws(() => parseRemoteCommand('/run x'), /by its number/);
+  assert.deepEqual(parseRemoteRequest({ action: 'run', n: 1 }), { kind: 'run', n: 1 });
+});
+
+test('tasks: the phone makes, lists, runs and stops them, and every result comes back in full', async () => {
+  const a = app();
+  const pushes: { botName: string; text: string; full?: boolean; askApproval: boolean }[] = [];
+  a.core.on('push', (p) => pushes.push(p));
+  const s = { botId: 'p2' };
+  const made = await a.core.handle({ kind: 'send', text: 'every morning at 8, brief me on my calendar and mail' }, s, 'test');
+  assert.equal(made.started, undefined, 'a task is made, not run as a one-off job');
+  assert.match(made.text, /^Task 1: Brief me on my calendar and mail\nEvery day at 08:00, by Research\./);
+  assert.equal(a.runs.length, 0);
+  assert.deepEqual(a.routineList.map((r) => [r.prompt, r.projectId, r.enabled]), [['brief me on my calendar and mail', 'p2', true]]);
+  await a.core.handle({ kind: 'task', text: 'every weekday at 9am summarise unread mail' }, s, 'test');
+  assert.match((await a.core.handle({ kind: 'task', text: 'tidy my desktop' }, s, 'test')).text, /does not read as a repeating task/);
+  assert.equal((await a.core.handle({ kind: 'tasks' }, s, 'test')).text, '1. Brief me on my calendar and mail\n   Daily at 08:00\n2. Summarise unread mail\n   Weekdays at 09:00');
+
+  // A run's whole reply reaches the phone under the task's name
+  const long = `Morning brief. ${'x'.repeat(900)}`;
+  await a.routines.runNow('rtn_1', 'routine', 'succeeded', long);
+  assert.deepEqual(pushes.at(-1), { threadId: 'rt_rtn_1', botName: 'Task: Brief me on my calendar and mail', text: long, askApproval: false, files: [], full: true });
+  const before = pushes.length;
+  await a.routines.runNow('rtn_1', 'routine', 'quiet');
+  assert.equal(pushes.length, before, 'a quiet run (nothing new) sends nothing');
+  await a.routines.runNow('rtn_2', 'routine', 'failed');
+  assert.equal(pushes.at(-1)!.text, 'Did not finish: Antigravity is signed out');
+
+  // A routine made in Nimbus (not from the phone) never pushes
+  const desk = a.routines.create({ name: 'Desk', prompt: 'x', projectId: 'p1', schedule: {} as never, enabled: true });
+  const n = pushes.length;
+  await a.routines.runNow(desk.id);
+  assert.equal(pushes.length, n);
+
+  assert.match((await a.core.handle({ kind: 'run', n: 2 }, s, 'test')).text, /^Running now: Summarise unread mail/);
+  assert.match((await a.core.handle({ kind: 'cancel', n: 1 }, s, 'test')).text, /^Stopped: Brief me/);
+  assert.equal(a.routineList[0].enabled, false, 'stopping switches the routine off; it is not deleted');
+  assert.match((await a.core.handle({ kind: 'tasks' }, s, 'test')).text, /^1\. Summarise unread mail/);
+  assert.match((await a.core.handle({ kind: 'cancel', n: 5 }, s, 'test')).text, /There is no task 5\. You have 1 task\./);
+});
+
+test('tasks on Telegram and the Wi-Fi page', async () => {
+  const a = app();
+  const tg = fakeTelegram();
+  const remote = new TelegramRemote(a.core, a.config, tg.fetchImpl);
+  const st = await remote.connect(TOKEN);
+  remote.stop();
+  await remote.onUpdate(TOKEN, { update_id: 1, message: { chat: { id: 10, type: 'private' }, text: st.code! } });
+  await remote.onUpdate(TOKEN, { update_id: 2, message: { chat: { id: 10, type: 'private' }, text: 'every day at 18:30 check my inbox for invoices' } });
+  assert.match(String(tg.sent().at(-1)!.body.text), /^Task 1: Check my inbox for invoices\nEvery day at 18:30, by Inbox\. .*\n\/run 1 tries it now, \/cancel 1 stops it\.$/);
+  const long = `Found 2 invoices. ${'y'.repeat(900)}`;
+  await a.routines.runNow('rtn_1', 'routine', 'succeeded', long);
+  await sleep(20);
+  assert.equal(tg.sent().at(-1)!.body.text, `Task: Check my inbox for invoices\n\n${long}`, 'a task result is not cut to a preview');
+
+  const wifi = new WifiRemote(a.core, a.config, () => '127.0.0.1', 0);
+  const w = await wifi.setOn(true);
+  try {
+    const auth = { authorization: `Bearer ${/#k=([0-9a-f]{64})$/.exec(w.url!)![1]}`, 'content-type': 'application/json' };
+    const base = `http://127.0.0.1:${wifi.listeningPort}`;
+    const made = (await (await fetch(`${base}/api/do`, { method: 'POST', headers: auth, body: JSON.stringify({ action: 'send', text: 'every weekday at 9 send me the news' }) })).json()) as { text: string; started: boolean; state: { tasks: unknown } };
+    assert.equal(made.started, false);
+    assert.equal(made.text, 'Task 2: Send me the news\nEvery weekday at 09:00, by Inbox. Each result comes here while this computer is on.');
+    assert.deepEqual(made.state.tasks, [{ name: 'Check my inbox for invoices', when: 'Daily at 18:30', on: true }, { name: 'Send me the news', when: 'Weekdays at 09:00', on: true }]);
   } finally {
     await wifi.setOn(false);
   }
