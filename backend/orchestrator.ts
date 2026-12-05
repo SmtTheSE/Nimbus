@@ -445,7 +445,7 @@ export class NimbusOrchestrator extends EventEmitter {
       };
 
       // Resolve `/skill-name [args]` against saved nimbus-* skills (keeping the user's raw message in chat)
-      const slashSkill = instantReply === null ? parseSlashSkill(prompt, await this.agBot.skills.list().catch(() => [])) : null;
+      const slashSkill = !rewriteOnly && instantReply === null && prompt.trimStart().startsWith('/') ? parseSlashSkill(prompt, await this.agBot.skills.list().catch(() => [])) : null;
       const effectivePrompt = slashSkill ? slashSkill.expandedPrompt : prompt;
       const bareFanout = instantReply === null && !slashSkill && /^\/fanout\s*$/i.test(prompt.trim());
       const fanoutCmd = instantReply === null && !slashSkill && !bareFanout ? parseFanoutCommand(prompt) : null;
