@@ -1,4 +1,5 @@
 import { mergeSources, sourcesInToolCall, sourcesInToolOutput, type WebSource } from '../../shared/sources.ts';
+import { followUpBody, modelRefsFrom, type ModelRef } from './model-switch.ts';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
@@ -311,14 +312,28 @@ export class AntigravityLsClient {
     return this.call(CONV_SVC, 'ListConversations', { pageSize, includeArchived, ...(tags?.length ? { tags } : {}) });
   }
 
-  /** Follow-up turn in an existing conversation (internal LS API: best-effort). */
-  sendFollowUp(conversationId: string, text: string, { permissions }: { permissions?: unknown } = {}): Promise<LsJson> {
-    return this.call(
-      LS_SVC,
-      'SendUserCascadeMessage',
-      { cascadeId: conversationId, items: [{ text }], ...(permissions ? { permissionsConfig: permissions } : {}) },
-      { timeoutMs: 20000 }
-    );
+  private _modelRefs: Promise<Record<string, ModelRef>> | null = null;
+
+  /** The models this Antigravity can be told per message (read once; none when it can't say). */
+  modelRefs(): Promise<Record<string, ModelRef>> {
+    this._modelRefs ??= this.call(LS_SVC, 'GetCascadeModelConfigData', {}, { timeoutMs: 5000 })
+      .then(modelRefsFrom)
+      .catch(() => ({}));
+    return this._modelRefs;
+  }
+
+  /** True when a message can run on `model` inside an existing conversation. */
+  async canSetModel(model: string): Promise<boolean> {
+    return Boolean((await this.modelRefs())[model]);
+  }
+
+  /**
+   * A turn in an existing conversation (internal LS API: best-effort). `model` runs this one message
+   * on that model, the way Antigravity's own model picker does; unknown models are left to the default.
+   */
+  async sendFollowUp(conversationId: string, text: string, { permissions, model }: { permissions?: unknown; model?: string } = {}): Promise<LsJson> {
+    const ref = model ? (await this.modelRefs())[model] || null : null;
+    return this.call(LS_SVC, 'SendUserCascadeMessage', followUpBody(conversationId, text, { permissions, model: ref }), { timeoutMs: 20000 });
   }
 
   /** Live trajectory steps (includes steps waiting on a permission decision, which transcripts never record). */

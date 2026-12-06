@@ -86,6 +86,8 @@ export interface FakeOptions {
   beforeRunState?: (conv: FakeConversation) => Promise<void>;
   /** RetrieveUserQuotaSummary body. 'fail' answers 503 so the bot falls back to GetUserStatus. */
   quotaSummary?: unknown;
+  /** GetCascadeModelConfigData body: models a message can be switched to. Unset answers 404, like an older Antigravity. */
+  modelConfigs?: unknown;
   /** Replaces the default GetUserStatus body when a test needs quota fractions. */
   userStatus?: unknown;
 }
@@ -356,6 +358,9 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 }: Fake
         case 'RetrieveUserQuotaSummary':
           if (options.quotaSummary === 'fail') return send(503, { error: 'unavailable' });
           return send(200, options.quotaSummary ?? { response: { groups: [] } });
+        case 'GetCascadeModelConfigData':
+          if (!options.modelConfigs) return send(404, { error: 'unknown method' });
+          return send(200, options.modelConfigs);
         default:
           return send(404, { error: `unknown method ${method}` });
       }

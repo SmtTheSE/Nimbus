@@ -11,6 +11,8 @@ export interface ThreadRunState {
   trace: OrchestrationTrace | null;
   streamText: string;
   optimisticUserText: string | null;
+  /** Files sent with that message, shown with it straight away. */
+  optimisticFiles?: FileAttachment[];
 }
 
 const EMPTY_DRAFT: ThreadDraft = { text: '', files: [] };
@@ -64,6 +66,7 @@ export function startThreadRun(
   threadId: string,
   optimisticUserText: string,
   now = Date.now(),
+  optimisticFiles: FileAttachment[] = [],
 ): Record<string, ThreadRunState> {
   return {
     ...runs,
@@ -73,6 +76,7 @@ export function startThreadRun(
       trace: null,
       streamText: '',
       optimisticUserText,
+      optimisticFiles,
     },
   };
 }
@@ -117,6 +121,7 @@ export function applyOrchestratorEventToRuns(
         trace,
         streamText: prev?.streamText ?? '',
         optimisticUserText: prev?.optimisticUserText ?? null,
+        optimisticFiles: prev?.optimisticFiles ?? [],
       },
     };
   }
@@ -131,6 +136,7 @@ export function applyOrchestratorEventToRuns(
         trace: prev?.trace ?? null,
         streamText: ev.text || '',
         optimisticUserText: prev?.optimisticUserText ?? null,
+        optimisticFiles: prev?.optimisticFiles ?? [],
       },
     };
   }

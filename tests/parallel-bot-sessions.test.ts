@@ -162,3 +162,13 @@ test('background routine thread creation and delayed thread deletion do not hija
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test('files sent with a message show with it at once and stay through the live run', () => {
+  const files = [{ name: 'Pasted image 2026-12-06 at 10.14.00.png', path: '/tmp/p.png', ext: 'png' }];
+  let runs = startThreadRun({}, 't1', 'Inspect the attached file(s).', 1, files);
+  assert.deepEqual(runs.t1.optimisticFiles, files);
+  runs = applyOrchestratorEventToRuns(runs, { type: 'run_start', threadId: 't1' }, 2);
+  runs = applyOrchestratorEventToRuns(runs, { type: 'stream', threadId: 't1', text: 'Looking' }, 3);
+  assert.deepEqual(runs.t1.optimisticFiles, files);
+  assert.deepEqual(startThreadRun({}, 't2', 'hi').t2.optimisticFiles, []);
+});

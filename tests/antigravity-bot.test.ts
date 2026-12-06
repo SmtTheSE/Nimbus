@@ -292,6 +292,7 @@ after(async () => {
 beforeEach(async () => {
   dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'agbot-test-'));
   fake.options.failFollowUp = false;
+  fake.options.modelConfigs = undefined;
   const hookDataDir = dataDir;
   fake.options.hook = (payload) => runHook(payload, hookDataDir);
 });
@@ -960,6 +961,39 @@ test('routing: a light follow-up stays in the same conversation; a harder one up
   assert.equal(hard.reused, false);
   assert.equal(hard.model, 'gemini-4-neon-high');
   assert.equal(hard.routing?.switched, true);
+});
+
+const MODEL_CONFIGS = {
+  clientModelConfigs: ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-neon-high'].map((modelId, i) => ({ modelId, modelOrAlias: { model: `MODEL_PLACEHOLDER_M${500 + i}` } })),
+};
+const sentModels = () => fake.callsTo('SendUserCascadeMessage').map((c) => c.body.cascadeConfig?.plannerConfig?.requestedModel?.model ?? null);
+
+test('routing: when Antigravity takes a model per message, a harder turn switches model in the same conversation', async () => {
+  fake.options.modelConfigs = MODEL_CONFIGS;
+  const bot = makeBot();
+  const first = await turn(bot, 'r2b', 'open Spotify #scenario:reply');
+  assert.equal(first.model, 'gemini-4-hydrogen-medium');
+  const hard = await turn(bot, 'r2b', 'why does my build fail with this stack trace? #scenario:reply');
+  assert.equal(hard.reused, true, 'no new conversation, no history pasted in');
+  assert.equal(hard.conversationId, first.conversationId);
+  assert.equal(hard.model, 'gemini-4-neon-high');
+  assert.equal(hard.routing?.switched, true);
+  assert.deepEqual(sentModels().slice(-2), ['MODEL_PLACEHOLDER_M500', 'MODEL_PLACEHOLDER_M502'], 'every message carries its model');
+  const again = await turn(bot, 'r2b', 'thanks #scenario:reply');
+  assert.equal(again.conversationId, first.conversationId);
+  assert.equal(again.routing?.switched ?? false, false);
+  assert.equal(sentModels().at(-1), 'MODEL_PLACEHOLDER_M502', 'the model is sent again: it lasts one message');
+});
+
+test('routing: a correction in a per-message-model Antigravity stays in the conversation and still counts', async () => {
+  fake.options.modelConfigs = MODEL_CONFIGS;
+  const bot = makeBot();
+  const first = await turn(bot, 'r3b', 'list the apps that are running #scenario:reply');
+  const fixed = await turn(bot, 'r3b', "that's wrong, include background apps #scenario:reply");
+  assert.equal(fixed.routing?.escalated, true);
+  assert.equal(fixed.model, 'gemini-4-hydrogen-high');
+  assert.equal(fixed.conversationId, first.conversationId);
+  assert.equal(bot.getSession('r3b')?.escalations, 1);
 });
 
 test('routing: a correction moves the thread one rung up and is counted', async () => {

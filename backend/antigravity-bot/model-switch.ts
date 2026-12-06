@@ -1,0 +1,62 @@
+/**
+ * One chat, one Antigravity conversation, whatever model each turn runs on.
+ *
+ * The model router may pick a different model for a turn (a light question after a hard one, or a
+ * correction that moves up a rung). Starting a new conversation for that, with the recent chat pasted
+ * in as text, loses what the bot really did (tool calls, files it read, its plan) and pays for the
+ * whole setup again. Antigravity's own model picker does not do that: it sends the model with the
+ * message, `cascadeConfig.plannerConfig.requestedModel`, and the conversation goes on. The choice
+ * lasts for that one message, so Nimbus sends it with every message. Long conversations are kept in
+ * size by Antigravity's own checkpointing, not by starting over.
+ *
+ * Pure and deterministic: see tests/model-switch.test.ts.
+ */
+
+/** How the language server names a model in a message: an enum value ("MODEL_PLACEHOLDER_M532") or an alias. */
+export type ModelRef = { model: string } | { alias: string };
+
+const ENUM = /^[A-Z][A-Z0-9_]{2,80}$/;
+
+/** model id ("gemini-4-neon-high") to the value a message carries, from GetCascadeModelConfigData. */
+export function modelRefsFrom(raw: unknown): Record<string, ModelRef> {
+  const list = (raw as { clientModelConfigs?: unknown } | null)?.clientModelConfigs;
+  const refs: Record<string, ModelRef> = {};
+  if (!Array.isArray(list)) return refs;
+  for (const item of list) {
+    const id = (item as { modelId?: unknown })?.modelId;
+    const ref = (item as { modelOrAlias?: { model?: unknown; alias?: unknown } })?.modelOrAlias;
+    if (typeof id !== 'string' || !id || !ref) continue;
+    if (typeof ref.model === 'string' && ENUM.test(ref.model)) refs[id] = { model: ref.model };
+    else if (typeof ref.alias === 'string' && ENUM.test(ref.alias)) refs[id] = { alias: ref.alias };
+  }
+  return refs;
+}
+
+/** The body of SendUserCascadeMessage: the text, and the model for this one message when it is known. */
+export function followUpBody(
+  conversationId: string,
+  text: string,
+  { permissions, model }: { permissions?: unknown; model?: ModelRef | null } = {},
+): Record<string, unknown> {
+  return {
+    cascadeId: conversationId,
+    items: [{ text }],
+    ...(permissions ? { permissionsConfig: permissions } : {}),
+    ...(model ? { cascadeConfig: { plannerConfig: { requestedModel: model } } } : {}),
+  };
+}
+
+export type ConversationPlan =
+  | { kind: 'continue'; modelChanged: boolean }
+  | { kind: 'fresh'; why: 'first-turn' | 'model-not-settable' };
+
+/**
+ * Keep the chat's conversation when there is one. Only when the turn needs a different model and this
+ * Antigravity cannot be told the model per message (an older version) does a new conversation start.
+ */
+export function planConversation(input: { conversationId?: string | null; currentModel?: string | null; model: string; canSetModel: boolean }): ConversationPlan {
+  if (!input.conversationId) return { kind: 'fresh', why: 'first-turn' };
+  const modelChanged = (input.currentModel || '') !== input.model;
+  if (modelChanged && !input.canSetModel) return { kind: 'fresh', why: 'model-not-settable' };
+  return { kind: 'continue', modelChanged };
+}

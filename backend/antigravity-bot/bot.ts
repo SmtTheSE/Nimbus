@@ -1,4 +1,5 @@
 import { MEMORY_LIMITS, checkMemoryText, hashText, readMemoryFile, writeMemoryFile } from '../../mcp-server/memory-file.mjs';
+import { planConversation } from './model-switch.ts';
 import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
 import { readBack, planReadBacks, execRunner, antigravityBinDir, type ReadBackDeps } from './read-back.ts';
 import { EventEmitter } from 'node:events';
@@ -666,6 +667,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
 
       let session: BotSession | null = this.state.sessions[threadKey] || null;
       const previous = session;
+      const previousModel = session?.model ?? null;
       // Pick the model. A held approval or question must be answered in the conversation that asked it.
       let decision: RouteDecision | null = null;
       let modelTier: string;
@@ -705,7 +707,14 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         };
       };
 
-      if (session?.conversationId && session.model === modelTier) {
+      // One chat keeps one conversation; a new model for this turn is sent with the message
+      const plan = planConversation({
+        conversationId: session?.conversationId,
+        currentModel: session?.model,
+        model: modelTier,
+        canSetModel: Boolean(session?.conversationId) && session?.model !== modelTier ? await client.canSetModel(modelTier) : true,
+      });
+      if (session?.conversationId && plan.kind === 'continue') {
         if (JSON.stringify(session.scope || null) !== JSON.stringify(scope)) {
           session.scope = scope;
           await this.flush(); // the hook reads the scope from disk before the next command runs
@@ -726,13 +735,13 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
             // Antigravity is blocked on ask_question: stop that wait, then answer in plain words
             await client.cancel(session.conversationId).catch(() => {});
             await this._waitIdle(client, session.conversationId, 5000);
-            await client.sendFollowUp(session.conversationId, buildAnswerMessage({ questions: session.pendingQuestion.questions, answer: prompt }));
+            await client.sendFollowUp(session.conversationId, buildAnswerMessage({ questions: session.pendingQuestion.questions, answer: prompt }), { model: modelTier });
             session.pendingQuestion = null;
           } else {
             // Another bot may have changed the shared memory since this conversation last saw it
             const { aboutMe, prep } = await prepFor(true, session);
             const changed = (session.aboutMeHash ?? hashOf('')) !== hashOf(aboutMe);
-            await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt, aboutMe: changed ? aboutMe : undefined, prep }));
+            await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt, aboutMe: changed ? aboutMe : undefined, prep }), { model: modelTier });
             session.aboutMeHash = hashOf(aboutMe);
           }
           // Keep backing Nimbus conversations archived in Antigravity so they stay silent behind Nimbus
@@ -740,6 +749,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           conversationId = session.conversationId;
           afterStep = before.maxStep;
           reused = true;
+          session.model = modelTier;
+          if (decision?.escalated) session.escalations = (session.escalations || 0) + 1;
         } catch (err) {
           this.log.warn('follow-up failed; starting a fresh conversation', { threadKey, error: (err as Error).message });
         }
@@ -787,15 +798,15 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         this.state.sessions[threadKey] = session;
         // Persist before the first message: the approval hook identifies bot conversations from this file
         await this.flush();
-        await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext, prompt, prep: loaded.prep }));
+        await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext, prompt, prep: loaded.prep }), { model: modelTier });
       }
       // Both are set on every path that reaches here (reused session or a fresh one)
       const sess: BotSession = session as BotSession;
       const convId: string = conversationId;
       sess.botName = botName;
-      this.log.info('turn started', { threadKey, conversationId, reused, model: modelTier, route: decision?.route, why: decision?.reason, signals: decision?.signals });
+      this.log.info('turn started', { threadKey, conversationId, reused, plan: plan.kind === 'fresh' ? plan.why : plan.modelChanged ? 'model-switched' : 'same', model: modelTier, route: decision?.route, why: decision?.reason, signals: decision?.signals });
       const turnRouting: TurnRouting | null = decision
-        ? { route: decision.route, reason: decision.reason, escalated: decision.escalated, switched: Boolean(previous && previous.conversationId !== convId) }
+        ? { route: decision.route, reason: decision.reason, escalated: decision.escalated, switched: Boolean(previousModel && previousModel !== modelTier) }
         : null;
 
       let cancelled = false;
@@ -826,7 +837,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         this.log.warn('transient model error; retrying once', { threadKey, error: result.error.message });
         await sleep(this.timings.retryDelayMs);
         client = await this.connect({ autoLaunch: false });
-        await client.sendFollowUp(convId, 'The last request failed with a temporary error. Please continue the task where you left off.');
+        await client.sendFollowUp(convId, 'The last request failed with a temporary error. Please continue the task where you left off.', { model: sess.model });
         result = await follow(result.maxStep);
         tokens.input += result.tokens.input;
         tokens.output += result.tokens.output;

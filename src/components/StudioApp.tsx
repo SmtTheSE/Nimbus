@@ -255,6 +255,13 @@ const FileCard: React.FC<{ file: FileAttachment; onOpen?: () => void }> = ({ fil
   );
 };
 
+/** A file in a message: the picture itself for images, a file card for everything else. Click shows it in its folder. */
+const AttachmentCard: React.FC<{ file: FileAttachment }> = ({ file }) => {
+  const reveal = () => file.path && window.nimbus?.callMcpTool('nimbus-os-control', 'os_reveal_file', { targetPath: file.path });
+  const card = <FileCard file={file} onOpen={reveal} />;
+  return file.path && previewTypeOf(file.name) ? <ImagePreview path={file.path} name={file.name} onOpen={reveal} fallback={card} /> : card;
+};
+
 export const StudioApp: React.FC = () => {
   const [state, setState] = useState<NimbusState | null>(null);
   const [mcp, setMcp] = useState<McpSnapshot | null>(null);
@@ -577,6 +584,7 @@ export const StudioApp: React.FC = () => {
   const liveTrace = activeRunState?.trace ?? null;
   const liveStreamText = activeRunState?.streamText ?? '';
   const optimisticUserText = activeRunState?.optimisticUserText ?? null;
+  const optimisticFiles = activeRunState?.optimisticFiles ?? [];
 
   useEffect(() => {
     if (activeBot?.id && activeThread?.id) {
@@ -909,7 +917,8 @@ export const StudioApp: React.FC = () => {
       setPromptInput('', targetDraftKey);
     }
     if (!preserveDraft) setPendingFiles([], targetDraftKey);
-    const optimisticLabel = hideOptimisticUser ? '' : rawText || attachedFiles.map((f) => f.name).join(', ');
+    // Shown at once, as the saved message will show it: the files first, then the words
+    const optimisticLabel = hideOptimisticUser ? '' : rawText || (attachedFiles.length ? 'Inspect the attached file(s).' : '');
     if (targetThreadId) {
       const targetThread = allThreads.find((t) => t.id === targetThreadId);
       runStartMsgCountRef.current[targetThreadId] = targetThread?.messages.length ?? 0;
@@ -922,7 +931,7 @@ export const StudioApp: React.FC = () => {
         return next;
       });
       inFlightThreadsRef.current.add(targetThreadId);
-      setRunsByThread((cur) => startThreadRun(cur, targetThreadId, optimisticLabel));
+      setRunsByThread((cur) => startThreadRun(cur, targetThreadId, optimisticLabel, Date.now(), hideOptimisticUser ? [] : attachedFiles));
     }
     stickToBottomRef.current = true;
     setShowLatestBtn(false);
@@ -1903,13 +1912,7 @@ export const StudioApp: React.FC = () => {
                   {msg.role === 'user' ? (
                     <div className="group/msg flex flex-col items-end gap-1 animate-nimbus-msg-in">
                       {attachedCards.map((f, i) => (
-                        <FileCard
-                          key={i}
-                          file={f}
-                          onOpen={() =>
-                            f.path && window.nimbus?.callMcpTool('nimbus-os-control', 'os_reveal_file', { targetPath: f.path })
-                          }
-                        />
+                        <AttachmentCard key={i} file={f} />
                       ))}
                       {msg.handoff && <HandoffChip note={msg.handoff} />}
                       {displayContent && (
@@ -2002,16 +2005,9 @@ export const StudioApp: React.FC = () => {
                           lineHeight: 'var(--d-leading, 1.52)',
                         }}
                       >
-                        {outputFiles.map((f, i) => {
-                          const reveal = () =>
-                            f.path && window.nimbus?.callMcpTool('nimbus-os-control', 'os_reveal_file', { targetPath: f.path });
-                          const card = <FileCard key={i} file={f} onOpen={reveal} />;
-                          return f.path && previewTypeOf(f.name) ? (
-                            <ImagePreview key={i} path={f.path} name={f.name} onOpen={reveal} fallback={card} />
-                          ) : (
-                            card
-                          );
-                        })}
+                        {outputFiles.map((f, i) => (
+                          <AttachmentCard key={i} file={f} />
+                        ))}
                         {msg.handoff && <HandoffChip note={msg.handoff} />}
                         {(() => {
                           const steeredId = activeThread?.id ? steeredMsgIdByThreadRef.current[activeThread.id] : undefined;
@@ -2191,7 +2187,10 @@ export const StudioApp: React.FC = () => {
                 return null;
               }
               return (
-                <div className="nimbus-density-transition flex justify-end animate-nimbus-msg-in" style={{ marginTop: messages.length ? 'var(--d-turn-gap, 22px)' : 0 }}>
+                <div className="nimbus-density-transition flex flex-col items-end gap-1 animate-nimbus-msg-in" style={{ marginTop: messages.length ? 'var(--d-turn-gap, 22px)' : 0 }}>
+                  {optimisticFiles.map((f, i) => (
+                    <AttachmentCard key={i} file={f} />
+                  ))}
                   <div
                     className="nimbus-density-transition max-w-[82%] whitespace-pre-wrap rounded-[18px] px-3.5 py-2"
                     style={{
