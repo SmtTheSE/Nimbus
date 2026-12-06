@@ -194,7 +194,7 @@ test('alarms, timers and wake-ups in everyday words', () => {
 
 test('"set alarm for business meeting in the next 5 minutes" in chat: set in words, goes off with no model', async () => {
   const { sched, runs, said, tickAt } = setup();
-  assert.equal(await sched.fromWords('set alarm for business meeting in the next 5 minutes', 'p1', 'chat1'), "OK, I'll remind you in 5 minutes (10:05): business meeting.\nIt goes off here, as a notification, and on your phone if it's linked. It's in Routines if you want to move or cancel it.");
+  assert.equal(await sched.fromWords('set alarm for business meeting in the next 5 minutes', 'p1', 'chat1'), "OK, alarm set, in 5 minutes (10:05): business meeting.\nIt goes off here, as a notification, and on your phone if it's linked. It's in Routines if you want to move or cancel it.");
   await tickAt(L(9, 10, 5));
   assert.deepEqual(said, [{ text: 'Reminder: Business meeting', threadId: 'chat1' }]);
   assert.equal(runs.length, 0);
@@ -212,4 +212,27 @@ test('the bot\'s os_reminder_set tool: plain words or an ISO time, once or repea
   assert.equal(bad.ok, false);
   assert.match(bad.text, /^Could not read "whenever" as a moment\./);
   assert.equal(sched.reminderFromTool({ when: new Date(L(9, 9)).toISOString(), text: 'x', projectId: 'p1' }).ok, false, 'a moment that has passed');
+});
+
+import { asksForReminder } from '../shared/reminders.ts';
+
+test('quick messages with typos and filler still read as alarms', () => {
+  const at = (t: string) => {
+    const r = parseReminderRequest(t, NOW);
+    return r && [new Date(r.at).getTime(), r.prompt];
+  };
+  assert.deepEqual(at('set alarm forr next 3 minutes now'), [L(9, 10, 3), 'Your alarm']);
+  assert.deepEqual(at('set alrm for 10 minuts'), [L(9, 10, 10), 'Your alarm']);
+  assert.deepEqual(at('set alarm now for 5 minutes'), [L(9, 10, 5), 'Your alarm']);
+  assert.deepEqual(at('set alarm for 2 minutes please'), [L(9, 10, 2), 'Your alarm']);
+  assert.deepEqual(at('alarm in 3 minutes thanks'), [L(9, 10, 3), 'Your alarm']);
+  assert.deepEqual(at('set an allarm for 7am tomorow'), [L(10, 7), 'Your alarm']);
+  assert.deepEqual(at('rmind me in 20 mins to stretch'), [L(9, 10, 20), 'Stretch']);
+  assert.deepEqual(at('remind me to call mom 10 minutes from now'), [L(9, 10, 10), 'Call mom']);
+  assert.deepEqual(at('set a timer 3 min'), [L(9, 10, 3), "Time's up"]);
+});
+
+test('a reminder Nimbus cannot read itself is still recognised, so the bot uses its tool instead of waiting', () => {
+  for (const t of ['set an alarm for when the build ends', 'remind me after lunch to call Sam', 'set a timer for 30 seconds', 'wake me up early tomorrow', 'set alrm for later']) assert.equal(asksForReminder(t), true, t);
+  for (const t of ['what are my reminders?', 'cancel the alarm', 'summarise my inbox', 'the timer app crashed?'.replace('timer', 'stopwatch')]) assert.equal(asksForReminder(t), false, t);
 });

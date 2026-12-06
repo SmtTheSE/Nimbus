@@ -8,6 +8,7 @@ import { AntigravityBot, BotError } from './antigravity-bot/bot.ts';
 import type { AntigravityBotOptions, Approval, ChecklistItem, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
 import { milestoneLine } from './antigravity-bot/checklist.ts';
 import { tryFastLocalCommand } from './fast-router.ts';
+import { REMINDER_TOOL_NOTE, asksForReminder } from '../shared/reminders.ts';
 import type { FastToolResult } from './fast-router.ts';
 import {
   runNativeCliAgent,
@@ -769,6 +770,8 @@ export class NimbusOrchestrator extends EventEmitter {
       // Resolve `/skill-name [args]` against saved nimbus-* skills (keeping the user's raw message in chat)
       const slashSkill = !rewriteOnly && instantReply === null && prompt.trimStart().startsWith('/') ? parseSlashSkill(prompt, await this.agBot.skills.list().catch(() => [])) : null;
       let effectivePrompt = slashSkill ? slashSkill.expandedPrompt : prompt;
+      // A reminder in words Nimbus could not read itself: the bot sets it with its tool, never by waiting
+      if (!rewriteOnly && !slashSkill && USER_SOURCES.has(source) && asksForReminder(prompt)) effectivePrompt = `${prompt}\n\n${REMINDER_TOOL_NOTE}`;
       const bareFanout = instantReply === null && !slashSkill && /^\/fanout\s*$/i.test(prompt.trim());
       const fanoutCmd = instantReply === null && !slashSkill && !bareFanout ? parseFanoutCommand(prompt) : null;
 

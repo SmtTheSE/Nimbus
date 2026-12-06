@@ -78,6 +78,12 @@ export function readWhen(text: string, now: Date): WhenMatch | null {
     ms - nowMs >= MIN_AHEAD_MS && ms - nowMs <= MAX_AHEAD_MS ? { atMs: ms, length, explicit } : null;
 
   // In N minutes / hours / days / weeks
+  // "10 minutes from now", "2 hours later" read as "in ..."
+  const fromNow = /^((?:\d{1,3}(?:\.\d+)?|an?|one|half an?) ?(?:minutes?|mins?|hours?|hrs?|h)) (?:from now|later)(?=$|[\s,.:;!?-])/.exec(s);
+  if (fromNow) {
+    const w = readWhen(`in ${fromNow[1]}`, now);
+    return w && { ...w, length: fromNow[0].length };
+  }
   let m = /^(?:in|within) (?:the next |next )?(?:(\d{1,3}(?:\.\d+)?)|an?|one|half an?) ?(minutes?|mins?|hours?|hrs?|h|days?|weeks?)(?: and a half)?(?=$|[\s,.:;!?-])/.exec(s);
   if (m) {
     const n = m[1] ? Number(m[1]) : / half an?/.test(m[0]) ? 0.5 : 1;
@@ -198,7 +204,7 @@ const LEAD = new RegExp(
     '(?:(remind me|set (?:a |me a |up a )?reminder|reminder:?|ping me|nudge me|notify me|alert me)|' +
     '((?:set|make|create|put|start) (?:an? |the |me an? |up an? )?alarm|alarm:?)|' +
     '((?:set|make|create|put|start) (?:an? |the |me an? |up an? )?timer|timer:?)|' +
-    '(wake me(?: up)?)))(?![a-z])(?: please)? ?(?:for |that |at the |about )?',
+    '(wake me(?: up)?)))(?![a-z])(?: (?:please|pls|now|real quick|quickly))* ?(?:for |that |at the |about )?',
   'i',
 );
 const TIME_FIRST = /^(?:\d{1,2}(?::\d{2})? ?(?:am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2}|noon|midnight)(?![a-z])/i;
@@ -210,7 +216,7 @@ const DURATION_FIRST = /^(?:the next |next )?(?:\d{1,3}(?:\.\d+)?|an?|one|half a
  * A duration or clock time right after an alarm or timer reads as "in ..." / "at ...".
  */
 export function readLead(text: string): { rest: string; kind: LeadKind } | null {
-  const s = text.trim().replace(/\s+/g, ' ');
+  const s = fixTypos(text.trim().replace(/\s+/g, ' '));
   const m = LEAD.exec(s);
   if (!m) return null;
   const kind: LeadKind = m[1] ? 'remind' : m[2] ? 'alarm' : m[3] ? 'timer' : 'wake';
@@ -220,6 +226,22 @@ export function readLead(text: string): { rest: string; kind: LeadKind } | null 
   // "wake me up at 7" is the morning
   if (kind === 'wake') rest = rest.replace(/^at (\d{1,2}(?::\d{2})?)(?! ?(?:am|pm|a\.m\.|p\.m\.))(?![\d:])/i, 'at $1am');
   return { rest, kind };
+}
+
+/** Common slips in quick messages: "set alarm forr next 3 minuts" reads as meant. */
+export function fixTypos(s: string): string {
+  return s
+    .replace(/\bfor{2,}\b/gi, 'for')
+    .replace(/\b(?:fro|fot)\b(?= (?:next|the|\d|an?\b))/gi, 'for')
+    .replace(/\bal+ar+m+(s?)\b/gi, 'alarm$1')
+    .replace(/\ballarm(s?)\b/gi, 'alarm$1')
+    .replace(/\b(?:alrm|alram|alaram)(s?)\b/gi, 'alarm$1')
+    .replace(/\bre+mi+nd+\b/gi, 'remind')
+    .replace(/\brmind\b/gi, 'remind')
+    .replace(/\btim+er+\b/gi, 'timer')
+    .replace(/\b(?:minuts?|minuites?|munites?|minits?|mintues?|minutez|minuets?|mints)\b/gi, 'minutes')
+    .replace(/\b(?:hous|hors|hourz)\b/gi, 'hours')
+    .replace(/\btomm?or+ow\b/gi, 'tomorrow');
 }
 
 /** The text when none was said: "set an alarm for 7am" goes off as "Alarm". */
@@ -241,6 +263,9 @@ export function whatOf(raw: string): string {
     .replace(/^[\s,:;-]+/, '')
     .replace(/^(?:to|about|that|of|for|called|named|labell?ed|saying|says)\s+/i, '')
     .replace(/[\s.!]+$/, '')
+    .replace(/(?:^|\s+)(?:right now|now|please|pls|plz|thanks|thank you|thx|asap|ok|okay)$/i, '')
+    .replace(/^(?:now|please|pls|plz|ok|okay)(?:\s+|$)/i, '')
+    .replace(/^(?:to|about|that|of|for|called|named|labell?ed|saying|says)\s+/i, '')
     .replace(/\bmyself\b/gi, 'yourself')
     .replace(/\bmy\b/gi, 'your')
     .replace(/\bmine\b/gi, 'yours')
@@ -331,3 +356,13 @@ export function reminderText(prompt: string, atIso: string, nowMs: number): stri
 export function lateNote(atIso: string, nowMs: number): string {
   return nowMs - Date.parse(atIso) > LATE_MS ? `(This was set for ${dateWords(atIso)} and starts late, because this computer was asleep or Nimbus was closed.)` : '';
 }
+
+/** Words that ask for a reminder, alarm, timer or wake-up, even ones Nimbus cannot read a moment from. */
+export function asksForReminder(text: string): boolean {
+  const s = fixTypos(text);
+  return /\b(?:remind(?:er)? me|reminder|alarm|timer|wake me|ping me|nudge me|alert me|notify me)\b/i.test(s) && !/^(?:what|which|show|list|cancel|delete|remove|stop|turn off|switch off)\b/i.test(s.trim());
+}
+
+/** Sent with such a message, since a long-running conversation may not have the latest instructions. */
+export const REMINDER_TOOL_NOTE =
+  '(Nimbus: if this asks for a reminder, alarm, timer or wake-up, call os_reminder_set once with when and text, then reply in one short line with its confirmation. Nimbus itself makes it go off at that moment, here, as a notification and on the linked phone. Do not wait, sleep, poll, schedule a command or use os_notify for it. If the time is unclear, ask in one short question.)';

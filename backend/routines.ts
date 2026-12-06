@@ -572,8 +572,10 @@ export class RoutineScheduler extends EventEmitter {
     // A reminder goes off in the chat it was asked in; a task runs in a thread of its own
     this.create({ name: req.name, prompt: req.prompt, projectId, schedule: { kind: 'once', at: req.at, remind: req.remind }, enabled: true, threadId: req.remind ? threadId ?? null : null });
     const when = whenWords(req.at, now);
+    const kind = /^(Alarm|Timer|Wake up)\b(?::\s*(.+))?$/.exec(req.name);
+    const set = kind ? `OK, ${kind[1].toLowerCase()} set, ${when}${kind[2] ? `: ${kind[2]}` : ''}.` : `OK, I'll remind you ${when}: ${req.prompt.charAt(0).toLowerCase()}${req.prompt.slice(1)}.`;
     return req.remind
-      ? `OK, I'll remind you ${when}: ${req.prompt.charAt(0).toLowerCase()}${req.prompt.slice(1)}.\nIt goes off here, as a notification, and on your phone if it's linked. It's in Routines if you want to move or cancel it.`
+      ? `${set}\nIt goes off here, as a notification, and on your phone if it's linked. It's in Routines if you want to move or cancel it.`
       : `OK, ${when} I'll do this once: ${req.prompt}\nThe result lands in its own thread. It's "${req.name}" in Routines if you want to move or cancel it.`;
   }
 
