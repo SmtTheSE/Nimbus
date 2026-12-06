@@ -15,6 +15,7 @@ const MODELS = ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-n
 const sessions = new Map(); // id -> { step, model, mode, cancelled }
 const waiting = new Map(); // our request id -> resolve
 let nextId = 0;
+let signedOut = Boolean(process.env.FAKE_AGY_SIGNED_OUT);
 
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -29,7 +30,11 @@ const ask = (params) => new Promise((resolve) => {
 // The engine's language server, for GetUserStatus; its port goes in the log, as the real one's does
 const ls = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
-  res.end(JSON.stringify(req.url.endsWith('/GetUserStatus') ? { userStatus: { name: 'Fake User', planStatus: { planInfo: { planName: 'Pro' } } } } : {}));
+  if (signedOut) {
+    res.statusCode = 401;
+    return res.end(JSON.stringify({ code: 'unauthenticated', message: 'You are not logged into Antigravity.' }));
+  }
+  res.end(JSON.stringify(req.url.endsWith('/GetUserStatus') ? { userStatus: { name: 'Fake User', email: 'fake@example.com', planStatus: { planInfo: { planName: 'Pro' } } } } : {}));
 });
 ls.listen(0, '127.0.0.1', () => {
   fs.mkdirSync(path.join(home, 'log'), { recursive: true });
@@ -87,13 +92,16 @@ async function handle(m) {
     case 'initialize':
       return ok({ protocolVersion: 1, agentCapabilities: { loadSession: true }, agentInfo: { name: 'Fake ACP', version: '9.9.9' } });
     case 'session/new': {
-      if (process.env.FAKE_AGY_SIGNED_OUT) return fail('You are not logged into Antigravity.');
+      if (signedOut) return fail('You are not logged into Antigravity.');
       const id = crypto.randomUUID();
       fs.mkdirSync(path.dirname(transcript(id)), { recursive: true });
       fs.writeFileSync(transcript(id), '');
       sessions.set(id, { id, step: 0, model: 'gemini-4-hydrogen-medium', mode: 'default' });
       return ok({ sessionId: id, models: { availableModels: MODELS.map((modelId) => ({ modelId, name: modelId })) } });
     }
+    case 'authenticate':
+      signedOut = false; // the user signed in in the browser
+      return ok({});
     case 'session/load': {
       if (!fs.existsSync(transcript(p.sessionId))) return fail('no such session');
       const step = fs.readFileSync(transcript(p.sessionId), 'utf8').split('\n').filter(Boolean).length;

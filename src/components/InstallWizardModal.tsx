@@ -309,6 +309,7 @@ export const InstallWizardModal: React.FC<Props> = ({
   const agInstalled = agReady || Boolean(antigravity?.agyInstalled || antigravity?.agyPath);
   const agMcpRegistered = Boolean(antigravity?.mcpRegistered);
   const agError = antigravity?.conversationServiceError || null;
+  const agSignedOut = Boolean(antigravity?.signedOut);
   const pickedBot = pickedBotId ? addedBots[pickedBotId] : undefined;
 
   const currentAccelerator =
@@ -771,16 +772,20 @@ export const InstallWizardModal: React.FC<Props> = ({
                           ? 'Antigravity is connected'
                           : !agInstalled
                             ? 'Antigravity is not installed'
-                            : waitTimedOut
-                              ? 'Still can’t reach Antigravity'
-                              : 'Waiting for Antigravity'}
+                            : agSignedOut
+                              ? 'Sign in to Antigravity'
+                              : waitTimedOut
+                                ? 'Still can’t start Antigravity'
+                                : 'Starting Antigravity'}
                       </div>
                       <div className="text-xs text-fg-muted truncate">
                         {agReady
-                          ? 'Your account session is ready.'
+                          ? 'Nimbus runs Antigravity itself. The app does not need to be open.'
                           : !agInstalled
-                            ? 'Install Antigravity and sign in, then check again.'
-                            : 'Open Antigravity and sign in. Nimbus detects it automatically.'}
+                            ? 'Install Antigravity and sign in once, then check again.'
+                            : agSignedOut
+                              ? 'Sign in with Google once. After that the app can stay closed.'
+                              : agError || 'Nimbus is starting Antigravity in the background.'}
                       </div>
                     </div>
                   </div>
@@ -811,14 +816,16 @@ export const InstallWizardModal: React.FC<Props> = ({
                       </span>
                       <div className="min-w-0">
                         <div className="text-sm font-medium text-fg">
-                          Open Antigravity and sign in
+                          Install Antigravity and sign in once
                         </div>
                         <div className="text-xs text-fg-muted">
                           {agInstalled && agReady
-                            ? 'Antigravity is running and signed in.'
+                            ? 'Signed in. Nimbus runs it in the background; the app can stay closed.'
                             : !agInstalled
-                              ? 'Install Antigravity first, then open it.'
-                              : 'Launch Antigravity so Nimbus can reach your account.'}
+                              ? 'Install Antigravity first. It does not need to stay open.'
+                              : agSignedOut
+                                ? 'Sign in with your Google account in the browser.'
+                                : 'Connect so Nimbus can start Antigravity in the background.'}
                         </div>
                       </div>
                     </div>
@@ -829,7 +836,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                       className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs font-semibold text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer disabled:opacity-60"
                     >
                       <ExternalLink className="h-3.5 w-3.5 stroke-[1.75]" />
-                      {launching ? 'Opening…' : 'Open Antigravity'}
+                      {launching ? (agSignedOut ? 'Waiting for sign-in…' : 'Connecting…') : agSignedOut ? 'Sign in with Google' : 'Connect'}
                     </button>
                   </li>
 

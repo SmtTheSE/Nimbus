@@ -427,6 +427,8 @@ export interface AntigravityStatus {
   lsSource?: string | null;
   lsVersion?: string | null;
   conversationServiceError?: string | null;
+  /** Antigravity needs a one-time Google sign-in (the app itself never needs to be open). */
+  signedOut?: boolean;
   mcpConfigPath: string;
   mcpRegistered: boolean;
   existingServers: string[];
@@ -449,6 +451,8 @@ export interface NimbusSettings {
   provider: ProviderId;
   model: string;
   antigravityLsAddress?: string;
+  /** 'engine' (default): bots run on Nimbus's own Antigravity engine, the app never needs to be open. 'app': through the Antigravity app. */
+  antigravityEngine?: 'engine' | 'app';
   antigravityCsrfToken?: string;
   apiKeys: Record<string, string>;
   ollamaBaseUrl: string;
@@ -676,7 +680,7 @@ export interface NimbusBridge {
   getAntigravityStatus: () => Promise<AntigravityStatus>;
   registerInAntigravity: () => Promise<{ ok: boolean; configPath: string; status: AntigravityStatus }>;
   setAntigravityMcp: (id: string, connected: boolean) => Promise<{ ok: boolean; error?: string; status: AntigravityStatus; snapshot: McpSnapshot }>;
-  launchAntigravity: () => Promise<{ ok: boolean }>;
+  launchAntigravity: () => Promise<{ ok: boolean; error?: string }>;
   getApprovalRules: () => Promise<AntigravityApprovalRules>;
   setApprovalRules: (rules: Partial<Pick<AntigravityApprovalRules, 'allow' | 'ask' | 'deny'>>) => Promise<AntigravityApprovalRules>;
   getAntigravityBotStatus: () => Promise<AntigravityBotStatus>;

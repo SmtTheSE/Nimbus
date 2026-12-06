@@ -56,7 +56,7 @@ const PROVIDER_OPTIONS: SelectMenuOption<ProviderId>[] = [
   { value: 'cli-agy', label: 'Antigravity (background)', hint: 'Runs quietly, no window needed', group: 'On this computer' },
   { value: 'cli-gemini', label: 'Gemini', hint: 'Runs through local Gemini tool', group: 'On this computer' },
   { value: 'cli-claude', label: 'Claude', hint: 'Runs through local Claude tool', group: 'On this computer' },
-  { value: 'antigravity-pro', label: 'Antigravity app', hint: 'Uses your open Antigravity window', group: 'On this computer' },
+  { value: 'antigravity-pro', label: 'Antigravity', hint: 'Your Google AI plan. The app does not need to be open', group: 'On this computer' },
   { value: 'local', label: 'Nimbus quick mode', hint: 'Fast local actions without cloud', group: 'On this computer' },
   { value: 'ollama', label: 'Ollama', hint: 'Private models on this computer', group: 'On this computer' },
   { value: 'openai', label: 'OpenAI', hint: 'Uses your OpenAI key', group: 'With your own key' },
@@ -282,7 +282,7 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
                     className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
                   >
                     <ExternalLink className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
-                    <span>Open Antigravity</span>
+                    <span>{antigravity?.signedOut ? 'Sign in with Google' : 'Connect Antigravity'}</span>
                   </button>
                 )}
                 <button

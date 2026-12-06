@@ -45,6 +45,8 @@ export interface Settings {
   routinePauseAfterDays?: number;
   antigravityBotModel?: string;
   antigravityTurnTimeoutMs?: number;
+  /** 'engine' (default): bots run on Nimbus's own Antigravity engine; the app never needs to be open. 'app': through the Antigravity app. */
+  antigravityEngine?: 'engine' | 'app';
   /** Daily "Want me to…?" scan (backend/initiative.ts). Missing means the defaults. */
   initiative?: InitiativeSettings;
   /** Bots passing work to each other (backend/handoffs.ts). Missing means the defaults. */

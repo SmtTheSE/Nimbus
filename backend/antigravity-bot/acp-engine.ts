@@ -103,6 +103,15 @@ export class AcpEngine {
   private httpPort: number | null = null;
   private stopped = false;
   private seeded = false;
+  /** Kept running: started again after a crash, with growing waits (see restartDelay). */
+  private keepWarm = false;
+  private crashes = 0;
+  private startedAt = 0;
+  private restartTimer: NodeJS.Timeout | null = null;
+  /** After a failed start, calls fail at once with the same reason until this time, instead of starting again and again. */
+  private retryAt = 0;
+  /** Why the engine last failed to start or stopped, in words a person can act on. */
+  lastError: string | null = null;
   private _warming: Promise<void> | null = null;
 
   constructor(options: AcpEngineOptions) {
@@ -123,11 +132,41 @@ export class AcpEngine {
   /** Starts the engine if it is not running (one start at a time). */
   ensure(): Promise<void> {
     if (this.running && !this.starting) return Promise.resolve();
+    if (!this.starting && Date.now() < this.retryAt) return Promise.reject(new EngineError(this.lastError || 'The Antigravity engine could not start.'));
     this.stopped = false;
-    this.starting ||= this._start().finally(() => {
-      this.starting = null;
-    });
+    this.starting ||= this._start()
+      .then(() => {
+        this.lastError = null;
+        this.retryAt = 0;
+      })
+      .catch((err: Error) => {
+        this.lastError = err.message;
+        this.retryAt = Date.now() + restartDelay(++this.crashes);
+        throw err;
+      })
+      .finally(() => {
+        this.starting = null;
+      });
     return this.starting;
+  }
+
+  /**
+   * Starts the engine and keeps it running from now on, with its language server up, so the first
+   * message is answered at once and account details show without a conversation. A crash starts it
+   * again after a short wait (1 s, 2 s, 4 s ... at most a minute; back to 1 s after two good minutes).
+   */
+  async warm(): Promise<void> {
+    this.keepWarm = true;
+    await this.ensure();
+    await this.getUserStatus().catch(() => {}); // brings the language server up
+  }
+
+  /** Google sign-in through the engine (opens the browser; the user signs in there). */
+  async signIn(): Promise<void> {
+    this.retryAt = 0;
+    await this.ensure();
+    await this.request('authenticate', { methodId: 'oauth-personal' }, 10 * 60_000);
+    this.lastError = null;
   }
 
   private async _start(): Promise<void> {
@@ -160,6 +199,7 @@ export class AcpEngine {
       throw err;
     }
     this.lsVersion = typeof init?.agentInfo?.version === 'string' ? init.agentInfo.version : null;
+    this.startedAt = Date.now();
     this.opts.log?.('info', 'engine started', { pid: this.pid, version: this.lsVersion });
     if (!this.seeded) {
       this.seeded = true;
@@ -189,12 +229,27 @@ export class AcpEngine {
       s.runState = 'RUN_STATE_IDLE';
     }
     this.sessions.clear();
-    if (!this.stopped) this.opts.log?.('warn', 'engine stopped', { why, stderr: tail.slice(0, 300) });
+    if (this.stopped) return;
+    this.lastError = err.message;
+    this.opts.log?.('warn', 'engine stopped', { why, stderr: tail.slice(0, 300) });
+    if (!this.keepWarm || this.restartTimer) return;
+    if (this.startedAt && Date.now() - this.startedAt > 2 * 60_000) this.crashes = 0; // it had been running well
+    const wait = restartDelay(++this.crashes);
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      if (this.stopped || this.running) return;
+      this.retryAt = 0;
+      void this.warm().catch((e: Error) => this.opts.log?.('warn', 'engine restart failed', { error: e.message }));
+    }, wait);
+    this.restartTimer.unref?.();
   }
 
   /** Stops the engine (Nimbus quitting). The whole process tree goes, including its language server. */
   async stop(): Promise<void> {
     this.stopped = true;
+    this.keepWarm = false;
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
     const child = this.child;
     if (!child) return;
     await new Promise<void>((resolve) => {
@@ -488,6 +543,11 @@ export class AcpEngine {
   retrieveUserQuotaSummary(): Promise<LsJson> {
     return this._lsCall('RetrieveUserQuotaSummary');
   }
+}
+
+/** The wait before starting again after the n-th crash or failed start in a row: 1 s doubling, at most a minute. */
+export function restartDelay(n: number): number {
+  return Math.min(60_000, 1000 * 2 ** Math.max(0, Math.min(n - 1, 6)));
 }
 
 // ---- plugin binaries -----------------------------------------------------------------------------

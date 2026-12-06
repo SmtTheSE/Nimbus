@@ -8,7 +8,7 @@ import { NIMBUS_HUB_MCP_NAME, discoverAntigravityMcpOptions, pluginIsEnabled, ty
 
 import { readPluginLogo } from './connector-logo.ts';
 import { getDataDir } from './store.ts';
-import { discoverLanguageServer } from './antigravity-bot/ls-client.ts';
+import { discoverLanguageServer, findHeadlessAgyBinary } from './antigravity-bot/ls-client.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -64,11 +64,15 @@ export interface AntigravityProStatus {
   /** External Stop hooks in ~/.gemini/config/hooks.json (e.g. "pillr") that may independently trigger macOS notifications. */
   externalStopHooks?: string[];
   ready: boolean;
+  /** Antigravity has to be signed in once; the app itself never needs to be open. */
+  signedOut?: boolean;
 }
 
 export interface LsOverrides {
   lsAddress?: string;
   csrfToken?: string;
+  /** Nimbus's own engine (bots run on it, the app need not be open). */
+  engine?: () => Promise<{ installed: boolean; ready: boolean; signedOut: boolean; error: string | null; version: string | null }>;
 }
 
 export interface RegisterMcpResult {
@@ -216,17 +220,23 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
   } catch {
     agyPath = null;
   }
+  agyPath ||= await findHeadlessAgyBinary(); // ~/.gemini/bin/agy is usually not on PATH
 
-  // Zero-config: settings/env override, then Antigravity's hub daemon files, then a running language_server
-  const client = await discoverLanguageServer({
-    address: overrides.lsAddress || '',
-    csrfToken: overrides.csrfToken || '',
-  }).catch(() => null);
-  const lsAddress = client?.address || '';
-  const conversationServiceReady = Boolean(client);
-  const conversationServiceError = client
+  // Nimbus's own engine first: when it runs, the app is not needed at all. The app's language
+  // server counts only when the engine can't run and the app happens to be open.
+  const engine = overrides.engine ? await overrides.engine().catch(() => null) : null;
+  const client = engine?.ready
     ? null
-    : 'Antigravity is not running (open the Antigravity app, signed in to your Google AI Pro account)';
+    : await discoverLanguageServer({ address: overrides.lsAddress || '', csrfToken: overrides.csrfToken || '' }).catch(() => null);
+  const conversationServiceReady = Boolean(engine?.ready || client);
+  const signedOut = Boolean(engine?.signedOut);
+  const conversationServiceError = conversationServiceReady
+    ? null
+    : signedOut
+      ? 'Sign in to Antigravity once (Sign in with Google). It does not need to stay open.'
+      : !agyPath
+        ? 'Antigravity is not installed. Install it and sign in once; it does not need to stay open.'
+        : `Nimbus could not start Antigravity${engine?.error ? ` (${engine.error.slice(0, 160)})` : ''}.`;
 
   const configPath = getAntigravityMcpConfigPath();
   let mcpRegistered = false;
@@ -249,9 +259,9 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
     agyPath,
     conversationServiceReady,
     conversationServiceError,
-    lsAddress: lsAddress || null,
-    lsSource: client?.source || null,
-    lsVersion: client?.lsVersion || null,
+    lsAddress: engine?.ready ? 'agy acp' : client?.address || null,
+    lsSource: engine?.ready ? 'engine' : client?.source || null,
+    lsVersion: engine?.ready ? engine.version : client?.lsVersion || null,
     mcpConfigPath: configPath,
     mcpRegistered,
     existingServers,
@@ -259,7 +269,8 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
     mcpOptions,
     builtinMcpPath,
     externalStopHooks,
-    ready: Boolean(conversationServiceReady || agyPath),
+    ready: conversationServiceReady,
+    signedOut,
   };
 }
 

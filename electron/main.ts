@@ -771,6 +771,7 @@ function registerIpc(): void {
       detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
         lsAddress: settings.antigravityLsAddress,
         csrfToken: settings.antigravityCsrfToken,
+        engine: () => orchestrator.agBot.engineCheck(),
       }),
       getInstallStatus(),
     ]);
@@ -1215,6 +1216,7 @@ function registerIpc(): void {
     return detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
       lsAddress: settings.antigravityLsAddress,
       csrfToken: settings.antigravityCsrfToken,
+      engine: () => orchestrator.agBot.engineCheck(),
     });
   });
 
@@ -1228,7 +1230,7 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:antigravity:registerMcp', async () => {
     const res = await registerNimbusMcpInAntigravity(mcpHub.getBuiltinMcpPath());
-    const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath());
+    const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), { engine: () => orchestrator.agBot.engineCheck() });
     return { ...res, status };
   });
 
@@ -1243,6 +1245,7 @@ function registerIpc(): void {
     const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
       lsAddress: settings.antigravityLsAddress,
       csrfToken: settings.antigravityCsrfToken,
+      engine: () => orchestrator.agBot.engineCheck(),
     });
     broadcast('nimbus:state:updated', store.getState());
     return {
@@ -1253,9 +1256,20 @@ function registerIpc(): void {
     };
   });
 
+  // "Connect Antigravity": start Nimbus's own engine, or sign in with Google through it. The
+  // Antigravity app is opened only when the user switched bots back to it (antigravityEngine 'app').
   ipcMain.handle('nimbus:antigravity:launch', async () => {
-    const launched = await launchAntigravityApp();
-    return { ok: launched };
+    if (store.getState().settings.antigravityEngine === 'app') return { ok: await launchAntigravityApp() };
+    const check = await orchestrator.agBot.engineCheck();
+    if (check.ready) return { ok: true };
+    if (!check.installed) return { ok: false, error: 'Antigravity is not installed.' };
+    try {
+      if (check.signedOut) await orchestrator.agBot.signIn();
+      else await orchestrator.agBot.warm();
+      return { ok: (await orchestrator.agBot.engineCheck()).ready };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
   });
 
   ipcMain.handle('nimbus:settings:update', (_e: IpcMainInvokeEvent, patch: any) => {
@@ -1767,6 +1781,8 @@ app.whenReady().then(async () => {
 
   // Always-on inbox: deliver Antigravity Bot results that land after a turn (subagents, schedules, slow jobs)
   orchestrator.agBot.startInbox();
+  // Antigravity's agent, started now and kept running: the first message is answered at once, no app needed
+  void orchestrator.agBot.warm();
 
   // "Nimbus is driving" frame and the take-over key while the bot clicks or types
   stopDrivingOverlay = startDrivingOverlay({

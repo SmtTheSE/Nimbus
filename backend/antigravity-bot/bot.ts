@@ -18,7 +18,7 @@ import {
   isSilentReply,
 } from './ls-client.ts';
 import { AcpEngine } from './acp-engine.ts';
-import { HybridClient } from './hybrid-client.ts';
+import { isSignInError } from './acp-protocol.ts';
 import type {
   BotClient,
   AskedQuestion,
@@ -84,9 +84,6 @@ const DEFAULT_TIMINGS: BotTimings = {
   approvalTtlMs: APPROVAL_TTL_MS, // an approval nobody answers is treated as "no" after this long
 };
 
-/** After the engine fails to start, the app is used for this long before the engine is tried again. */
-const ENGINE_RETRY_MS = 5 * 60 * 1000;
-
 const DENY_DEFAULT =
   'The user did not approve this action. Do not do it and do not try another way to do the same thing. Keep anything you prepared (for example as a draft) and tell the user what is ready for them to review.';
 const DENY_EXPIRED =
@@ -103,7 +100,7 @@ export type MemoryTarget = { kind: 'about-me' } | { kind: 'bot'; botName: string
 const hashOf = hashText;
 
 /** Everything a BotError can be: a transcript error kind or one of the bot's own. */
-export type BotErrorKind = ErrorKind | 'not_running' | 'no_reply' | 'timeout';
+export type BotErrorKind = ErrorKind | 'not_running' | 'engine_down' | 'not_installed' | 'no_reply' | 'timeout';
 
 /** The app settings the bot reads (a slice of the app's settings object). */
 export interface BotSettings {
@@ -354,12 +351,14 @@ export class BotError extends Error {
 
 export const FRIENDLY: Record<BotErrorKind, string> = {
   quota: 'Your usage limit has been reached. Please try again after it resets.',
-  auth: 'Please open Antigravity and sign in, then try again.',
+  auth: 'Please sign in to Antigravity (Settings > Account > Sign in with Google), then try again.',
   overloaded: 'The service is busy. Please try again in a minute.',
   network: 'The connection was lost. Check your internet connection, then try again.',
   model_access: 'That option is not available for your account. Choose another in Settings.',
   model: 'I could not finish that. Please try again.',
-  not_running: 'Please open Antigravity, then try again.',
+  not_running: 'Antigravity is not answering. Please try again in a moment.',
+  engine_down: 'Nimbus could not start Antigravity. It will keep trying; you can also restart Nimbus.',
+  not_installed: 'Antigravity is not installed. Install it from antigravity.google and sign in once; it does not need to stay open.',
   no_reply: 'No answer came back. Check Antigravity for a question waiting for you.',
   timeout: 'This is taking longer than usual. I will message you here when it is done.',
 };
@@ -399,12 +398,10 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   launchApp: () => Promise<boolean>;
   readBackRunner: ReadBackDeps['run'];
   client: BotClient | null;
-  /** Nimbus's own engine, made on first connect (null: none on this computer, or turned off). */
+  /** Nimbus's own engine, made on first use (null: Antigravity is not installed here). */
   engine: AcpEngine | null = null;
   private makeEngine: (log: BotLogger) => Promise<AcpEngine | null>;
-  private _engineMade = false;
-  /** When the engine last failed to start; the app is used until it is tried again. */
-  private _engineFailedAt = 0;
+  private _engineMade: Promise<AcpEngine | null> | null = null;
   state: BotState;
   log: BotLogger;
   private _loaded: Promise<void> | null;
@@ -547,8 +544,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private async _connect({ autoLaunch }: { autoLaunch?: boolean }): Promise<BotClient> {
     const s = this.getSettings();
     const overrides = { address: s.antigravityLsAddress || '', csrfToken: s.antigravityCsrfToken || '' };
-    const useEngine = s.antigravityEngine !== 'app' && Date.now() - this._engineFailedAt > ENGINE_RETRY_MS;
-    if (this.client && (this.client instanceof HybridClient) !== useEngine) this.client = null; // the setting changed
+    const useEngine = s.antigravityEngine !== 'app';
+    if (this.client && (this.client === this.engine) !== useEngine) this.client = null; // the setting changed
     if (this.client) {
       try {
         await this.client.ping();
@@ -558,24 +555,28 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         this.client = null;
       }
     }
-    // Nimbus's own engine first: bots then run without the Antigravity app open
+    // Nimbus's own engine: bots run without the Antigravity app, which Nimbus never opens
     if (useEngine) {
-      if (!this._engineMade) {
-        this._engineMade = true;
-        this.engine = await this.makeEngine(this.log).catch(() => null);
-      }
-      if (this.engine) {
+      const engine = await this.ensureEngine();
+      let why = 'Antigravity is not installed on this computer (its agent, agy, was not found).';
+      if (engine) {
         try {
-          await this.engine.ping();
-          this.client = new HybridClient(this.engine, () => discoverLanguageServer(overrides));
+          await engine.ping();
+          this.client = engine;
           this.emit('status', this._connSnapshot());
-          this.log.info('connected', { source: 'engine', version: this.engine.lsVersion });
-          return this.client;
+          this.log.info('connected', { source: 'engine', version: engine.lsVersion });
+          return engine;
         } catch (err) {
-          this._engineFailedAt = Date.now();
-          this.log.warn('engine did not start; using the Antigravity app', { error: (err as Error).message });
+          why = (err as Error).message;
+          this.log.warn('engine did not start', { error: why });
         }
       }
+      // Already open, the app can stand in while the engine can't start; it is never opened for this
+      this.client = await discoverLanguageServer(overrides);
+      this.emit('status', this._connSnapshot());
+      if (this.client) return this.client;
+      if (isSignInError(why)) throw new BotError('auth', FRIENDLY.auth, why);
+      throw new BotError(engine ? 'engine_down' : 'not_installed', engine ? FRIENDLY.engine_down : FRIENDLY.not_installed, why);
     }
     this.client = await discoverLanguageServer(overrides);
     const shouldLaunch = autoLaunch ?? s.antigravityAutoLaunch !== false;
@@ -595,6 +596,48 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     const client: BotClient = this.client;
     this.log.info('connected', { source: client.source, address: client.address, lsVersion: client.lsVersion });
     return client;
+  }
+
+  /** The engine, made once (null when Antigravity's agent is not on this computer, or the setting is 'app'). */
+  ensureEngine(): Promise<AcpEngine | null> {
+    if (this.getSettings().antigravityEngine === 'app') return Promise.resolve(null);
+    this._engineMade ||= this.makeEngine(this.log)
+      .catch(() => null)
+      .then((e) => (this.engine = e));
+    return this._engineMade;
+  }
+
+  /** Starts the engine at launch and keeps it running, so the first message is answered at once. */
+  async warm(): Promise<void> {
+    const engine = await this.ensureEngine();
+    if (!engine) return;
+    await engine.warm().catch((err: Error) => this.log.warn('engine warm-up failed', { error: err.message }));
+  }
+
+  /** Whether bots can run, and why not, for Settings and setup. */
+  async engineCheck(): Promise<{ installed: boolean; ready: boolean; signedOut: boolean; error: string | null; version: string | null }> {
+    const engine = await this.ensureEngine();
+    if (!engine) return { installed: false, ready: false, signedOut: false, error: 'Antigravity is not installed on this computer.', version: null };
+    try {
+      await engine.ensure();
+      // Signed out shows here, before any message: an error, or a status with no account in it
+      const raw = await engine.getUserStatus();
+      const user = raw?.userStatus || raw || {};
+      if (!user.email && !user.name) return { installed: true, ready: false, signedOut: true, error: 'Not signed in to Antigravity.', version: engine.lsVersion };
+      return { installed: true, ready: true, signedOut: false, error: null, version: engine.lsVersion };
+    } catch (err) {
+      const error = (err as Error).message;
+      return { installed: true, ready: false, signedOut: isSignInError(error), error, version: engine.lsVersion };
+    }
+  }
+
+  /** Google sign-in through the engine: the browser opens and the user signs in there. */
+  async signIn(): Promise<boolean> {
+    const engine = await this.ensureEngine();
+    if (!engine) return false;
+    await engine.signIn();
+    this.client = null;
+    return true;
   }
 
   private _connSnapshot(): ConnectionSnapshot {
