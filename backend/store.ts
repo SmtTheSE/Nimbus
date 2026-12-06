@@ -50,6 +50,8 @@ export interface Settings {
   routinePauseAfterDays?: number;
   antigravityBotModel?: string;
   antigravityTurnTimeoutMs?: number;
+  /** Past this many tokens a bot's Antigravity conversation hands over to a fresh one (default 160k). */
+  antigravityMaxContextTokens?: number;
   /** 'engine' (default): bots run on Nimbus's own Antigravity engine; the app never needs to be open. 'app': through the Antigravity app. */
   antigravityEngine?: 'engine' | 'app';
   /** Daily "Want me to…?" scan (backend/initiative.ts). Missing means the defaults. */

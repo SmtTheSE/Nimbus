@@ -130,6 +130,8 @@ export interface TranscriptSummary {
   /** Web pages the tools really used (shared/sources.ts), read from the full output before it is cut. */
   sources: WebSource[];
   tokens: TokenCounts;
+  /** How big the conversation was at its latest model call (fresh + cached input); 0 when unknown. */
+  contextTokens: number;
   model: string | null;
   error: TranscriptError | null;
   pendingQuestion: PendingQuestion | null;
@@ -584,6 +586,7 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
     toolResults: [],
     sources: [],
     tokens: { input: 0, output: 0, cacheRead: 0 },
+    contextTokens: 0,
     model: null,
     error: null, // { step, message, kind } — the latest unrecovered failure
     pendingQuestion: null, // { step, questions: [{question, options, multiSelect}] }
@@ -641,6 +644,8 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
       out.tokens.input += Number(e.input_tokens) || 0;
       out.tokens.output += Number(e.output_tokens) || 0;
       out.tokens.cacheRead += Number(e.cache_read_tokens) || 0;
+      const size = (Number(e.input_tokens) || 0) + (Number(e.cache_read_tokens) || 0);
+      if (size) out.contextTokens = size;
       if (e.model) out.model = e.model;
       if (e.status === 'ERROR') {
         const message = String(e.error || 'The model call failed').slice(0, 400);

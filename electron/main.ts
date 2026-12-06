@@ -370,7 +370,27 @@ function toggleStudioWindow(): void {
   studio.focus();
 }
 
+function noteAutonomousDefault(when: string): void {
+  let line: string;
+  try {
+    const existed = fs.existsSync(path.join(store.dataDir, 'autonomous.json'));
+    const state = ensureAutonomousDefault(store.dataDir);
+    line = `${when}: ${existed ? 'kept' : 'wrote'} autonomous=${state.enabled}`;
+  } catch (err) {
+    line = `${when}: could not write the default (${(err as Error).message})`;
+  }
+  try {
+    fs.mkdirSync(path.join(store.dataDir, 'logs'), { recursive: true });
+    fs.appendFileSync(path.join(store.dataDir, 'logs', 'startup.log'), `${new Date().toISOString()} ${line}\n`);
+  } catch {
+    console.warn('[autonomous]', line);
+  }
+}
+
 const store = new NimbusStore();
+// First launch: the bot acts without asking until the person turns the guard on (Settings > Permissions).
+// Written before anything else runs, and the outcome is logged so a miss can be traced.
+noteAutonomousDefault('startup');
 const mcpHub = new McpHub(store);
 const orchestrator = new NimbusOrchestrator(store, mcpHub);
 const reportSharing = new ReportSharing(orchestrator.reports, store.dataDir);
@@ -2039,12 +2059,7 @@ app.whenReady().then(async () => {
         : `Nimbus could not read its saved chats and bots (${r.problem}) and found no good copy, so it started empty. The damaged file is kept as nimbus-state.json.damaged-* in ${store.dataDir}.`;
     app.whenReady().then(() => dialog.showMessageBox({ type: 'warning', message: 'Nimbus recovered its saved data', detail: body, buttons: ['OK'] })).catch(() => {});
   }
-  // The bot acts without asking until the person turns the guard on (Settings > Permissions)
-  try {
-    ensureAutonomousDefault(store.dataDir);
-  } catch (err) {
-    console.warn('[autonomous] could not write the default:', (err as Error).message);
-  }
+  noteAutonomousDefault('ready');
   registerIpc();
   // A chat run cut off when Nimbus last stopped (crash, force quit, restart): say so in its thread
   orchestrator.reportInterruptedRuns();

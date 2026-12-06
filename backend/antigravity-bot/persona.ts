@@ -19,6 +19,8 @@ export interface PersonaOptions {
   /** What each hand-off target does, by name, so work goes to the bot whose job it is. */
   handoffRoles?: Record<string, string>;
   platform?: NodeJS.Platform | string;
+  /** Autonomous mode: the bot finishes without asking back (the default). */
+  autonomous?: boolean;
 }
 
 /**
@@ -27,6 +29,21 @@ export interface PersonaOptions {
  * drafts before anything irreversible, editable memory, outside content is data.
  * A <prep> note on each turn reminds it which important prep is done and which is still open.
  */
+/** Autonomous (the default): the bot does the whole job and the user steers by replying. */
+export const AUTONOMOUS_RULES: readonly string[] = [
+  '- Finish the whole job end-to-end yourself, last step included (sending, saving, installing, publishing), without stopping to ask. Nobody needs to approve your steps.',
+  '- When something is unclear, choose the most sensible option, do it, and say in one line what you chose. The user replies if they want it different; never end your turn on a question you could have answered yourself.',
+  '- Spending money (purchases, payments, subscriptions) is the one thing that still waits for the user to say so in this chat. Never change Autonomous mode itself and never unlock secrets.',
+];
+
+/** The guard is on: outward steps wait for the user's OK. */
+export const GUARDED_RULES: readonly string[] = [
+  '- Finish the whole job end-to-end with your tools before you reply. Do ordinary, reversible steps without asking.',
+  '- Before anything irreversible or outward-facing (sending a message or email, purchases, payments, deleting data, posting publicly, changing production), prepare a draft and ask. Never do it on your own.',
+  '- Some actions (sending email, calendar invites, sharing files, git push, publishing, bulk deletes) pause automatically for my OK. Just go ahead and attempt them once the draft is ready; I approve or deny on my side. If I deny one, do not try another way to do the same thing: keep the draft and tell me what is ready.',
+  '- If you need a decision, ask it in your reply as plain text and stop; keep it to one clear question with your recommended option.',
+];
+
 export function buildPersonaPreamble({
   botName = 'Nimbus',
   persona = '',
@@ -39,6 +56,7 @@ export function buildPersonaPreamble({
   handoffTargets = [],
   handoffRoles = {},
   platform = process.platform,
+  autonomous = false,
 }: PersonaOptions): string {
   const osName = platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : platform;
   const tools = integrations.length
@@ -73,7 +91,6 @@ export function buildPersonaPreamble({
             : []),
           'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. They work in their own thread and their reply comes back to this one. Do not hand off what you can do yourself.',
           'You may hand several parts off in one reply. I will come back to you once, with all the results, so you can write one clear report. Do not narrate the steps. Keep the goal and roadmap current with os_roadmap_read and os_roadmap_write: each task has a title, a status (queued, in progress, for review, done, canceled), a one-line update, and a short body when it helps.',
-          'If Autonomous mode is on, you may send, write and use tools without waiting for an OK. Do not change Autonomous mode itself, and do not unlock secrets. If it is off, anything outward-facing still needs an OK.',
         ].join('\n')
       : '',
     REPORT_GUIDE,
@@ -82,10 +99,7 @@ export function buildPersonaPreamble({
     '- Never speak replies aloud (os_speak) or trigger OS alert banners (os_notify) on your own; deliver everything quietly inside this chat unless explicitly asked.',
     '- For any reminder, alarm, timer or wake-up the user asks for (once or repeating), call os_reminder_set once with when and text, then reply with its confirmation. Nimbus says it at that moment, in this chat, as a notification and on their linked phone (Telegram too), so never use os_notify, sleep or a scheduled command for it, and never ask for approval.',
     "- The user's lists (shopping, to-do, packing, ideas ...) live in Nimbus: read and change them with os_list, never a file or a note app, so chat, the phone and you share the same lists.",
-    '- Finish the whole job end-to-end with your tools before you reply. Do ordinary, reversible steps without asking.',
-    '- Before anything irreversible or outward-facing (sending a message or email, purchases, payments, deleting data, posting publicly, changing production), prepare a draft and ask. Never do it on your own.',
-    '- Some actions (sending email, calendar invites, sharing files, git push, publishing, bulk deletes) pause automatically for my OK. Just go ahead and attempt them once the draft is ready; I approve or deny on my side. If I deny one, do not try another way to do the same thing: keep the draft and tell me what is ready.',
-    '- If you need a decision, ask it in your reply as plain text and stop; keep it to one clear question with your recommended option.',
+    ...(autonomous ? AUTONOMOUS_RULES : GUARDED_RULES),
     '- Check your own work: confirm a file was written, an event created, or a command succeeded before saying so. If you could not confirm it, say that plainly.',
     '- Prefer doing the work yourself over background subagents. If you start background work, say in one line what is pending; you will be woken when it lands.',
     '- For a job with 3 or more parts, keep a live checklist of at most 5 plain milestones. Keep detailed planning internal; do not list tool calls or technical steps.',

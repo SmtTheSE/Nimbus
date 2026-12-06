@@ -42,3 +42,18 @@ test('fullReplies keeps only model replies, by step, and skips half-written line
   const raw = [JSON.stringify(user), JSON.stringify({ step_index: 3, source: 'MODEL', type: 'PLANNER_RESPONSE', content: 'whole' }), '{"step_index": 4, "source": "MODEL", "type": "PLANNER_RESP'].join('\n');
   assert.deepEqual([...fullReplies(raw)], [[3, 'whole']]);
 });
+
+test('the conversation size is the latest model call: fresh plus cached input', async () => {
+  write(
+    'conv-size',
+    [
+      user,
+      { step_index: 1, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: 'a', input_tokens: 40_000, cache_read_tokens: 0, output_tokens: 10 },
+      { step_index: 2, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', content: 'b', input_tokens: 3_000, cache_read_tokens: 150_000, output_tokens: 10 },
+    ],
+    null,
+  );
+  const t = await readTranscript('conv-size');
+  assert.equal(t.contextTokens, 153_000);
+  assert.equal(t.tokens.cacheRead, 150_000);
+});

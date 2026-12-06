@@ -87,3 +87,15 @@ test('actual traced execution humanizes status and preserves raw tool inputs and
     assert.equal(trace.steps[0].label, 'denied' in result ? 'Not approved' : 'isError' in result ? 'Could not finish this step' : 'Finished this step');
   }
 });
+
+test('Autonomous: the profile tells the bot to finish without asking back; guarded keeps the draft-and-ask rules', () => {
+  const auto = buildPersonaPreamble({ botName: 'yem', autonomous: true });
+  assert.match(auto, /without stopping to ask/);
+  assert.match(auto, /Spending money/);
+  assert.doesNotMatch(auto, /prepare a draft and ask/);
+  assert.doesNotMatch(auto, /ask it in your reply as plain text and stop/);
+  const guarded = buildPersonaPreamble({ botName: 'yem' });
+  assert.match(guarded, /prepare a draft and ask/);
+  assert.doesNotMatch(guarded, /without stopping to ask/);
+  assert.ok(auto.length < guarded.length, 'and it is shorter');
+});
