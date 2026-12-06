@@ -352,6 +352,13 @@ npm run dev
 2. This automatically registers `nimbus-os-control` into `~/.gemini/antigravity/mcp_config.json` while preserving all your existing MCP servers.
 3. For autonomous multi-step prompts inside Nimbus Studio & the Floating Cloud Mascot, sign in to Antigravity once; after that Nimbus runs Antigravity's agent itself, with the app closed — or switch to **Instant OS Router** (works offline immediately!) / **Grok (xAI)** / **Claude** / **Ollama**.
 
+**agy-fast, built in.** Nimbus ships [agy-fast](https://github.com/INK-Q/agy-fast) (MIT, v0.3.4, in `vendor/agy-fast`) and keeps it in Antigravity's plugins folder (`~/.gemini/config/plugins/agy-fast`, `%USERPROFILE%\.gemini\config\plugins\agy-fast` on Windows) each time it starts, so the bot gets batched search, file outlines, ranged reading, multi-file edits and parallel build and test checks in fewer turns. Nothing to install:
+
+- It runs on Nimbus's own runtime, so it works without Node installed, and its tools load on demand (on Antigravity CLI 1.5.25, loading them up front left four of the five switched off).
+- Every call goes through the approval gate as what it really does: searching and reading are file reads, `apply_edits` changes files, and each `run_checks` command is checked like any shell command (so your Never and Ask settings and locked files still hold).
+- No auto-updater: a new agy-fast comes with a Nimbus update. A newer copy you installed yourself is left alone; the same or an older one is replaced by Nimbus's.
+- To turn it off, set `settings.agyFast` to `false`; Nimbus then removes its copy on the next start.
+
 ### Antigravity Bot (a human-like personal agent on your Antigravity plan)
 
 `backend/antigravity-bot/` turns your signed-in Antigravity account (Google AI Pro) into a persistent personal agent that works the way a human assistant would:
@@ -540,3 +547,5 @@ nimbus-orchestrator/
 ## License
 
 Released under the [MIT License](LICENSE). Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Bundled: [agy-fast](https://github.com/INK-Q/agy-fast) by INK-Q, MIT License (`vendor/agy-fast/LICENSE`).

@@ -626,7 +626,42 @@ export function classifyToolCall(name, args = {}, ctx = {}) {
   }
   const m = /^mcp_(.+?)_(os_\w+)$/.exec(tool);
   if (m) return classifyMcpCall(m[1].replace(/_/g, '-'), m[2], args, ctx);
+  const fast = /^mcp_agy-fast_fast_(\w+)$/.exec(tool);
+  if (fast) return classifyAgyFast(fast[1], args, ctx);
   return [];
+}
+
+/**
+ * agy-fast (bundled with Nimbus): each tool is checked as what it really does, the same as Antigravity's
+ * own tools. Searching and reading are file reads, apply_edits changes files, run_checks runs commands.
+ */
+export function classifyAgyFast(tool, args = {}, ctx = {}) {
+  const a = args && typeof args === 'object' ? args : {};
+  const home = ctx.home || os.homedir();
+  const cwd = typeof a.cwd === 'string' && a.cwd.trim() ? expandPath(a.cwd, { cwd: ctx.cwd || home, home }) : ctx.cwd || home;
+  const at = (p) => expandPath(p, { cwd, home });
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const str = (v) => typeof v === 'string' && v.trim();
+  const reads = (paths) => (paths.length ? paths : [cwd]).flatMap((p) => classifyPath(at(p), 'read', ctx));
+  switch (String(tool || '').toLowerCase()) {
+    case 'batch_search':
+      return reads(list(a.queries).map((q) => q?.path).filter(str));
+    case 'quick_outline':
+      return reads(list(a.paths).filter(str));
+    case 'read_slices':
+      return reads([...list(a.slices).map((x) => x?.path), ...list(a.outlines), ...list(a.lineRanges).map((r) => String(r).replace(/:[\d,\s-]+$/, ''))].filter(str));
+    case 'apply_edits': {
+      const paths = list(a.edits).map((e) => e?.path).filter(str);
+      return paths.length ? paths.flatMap((p) => classifyPath(at(p), 'change', ctx)) : [{ key: 'files.change', target: 'agy-fast apply_edits' }];
+    }
+    case 'run_checks': {
+      const cmds = list(a.commands).filter((c) => str(c?.command));
+      if (!cmds.length) return [{ key: 'shell.run', target: 'agy-fast run_checks', opaque: 'no command given' }];
+      return cmds.flatMap((c) => classifyCommand(c.command, { ...ctx, cwd: str(c.cwd) ? at(c.cwd) : cwd }));
+    }
+    default:
+      return [{ key: 'shell.run', target: `agy-fast ${tool}`, opaque: 'unknown agy-fast tool' }];
+  }
 }
 
 const OS_TOOLS = {
@@ -670,6 +705,7 @@ export function classifyMcpCall(server, tool, args = {}, ctx = {}) {
   const t = String(tool || '').toLowerCase();
   if (OS_TOOLS[t] && (!s || s.includes('nimbus'))) return OS_TOOLS[t](args || {}, ctx);
   if (s.includes('nimbus') && t.startsWith('os_')) return [];
+  if (s.includes('agy-fast')) return classifyAgyFast(t, args, ctx);
   const hay = `${s} ${t}`;
   const acts = /(send|reply|forward|post|delete|trash|archive|modify|update|label|move|create|draft|react|edit)/.test(t);
   if (/(gmail|mail|email|outlook|inbox)/.test(hay)) return [{ key: acts ? 'mail.send' : 'mail.read', target: `${server}/${tool}` }];

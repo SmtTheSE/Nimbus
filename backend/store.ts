@@ -28,6 +28,8 @@ export interface Settings {
   apiKeys: ApiKeys;
   ollamaBaseUrl: string;
   safetyMode: SafetyMode;
+  /** agy-fast in Antigravity: faster search, reading, edits and checks for the bot (default on). */
+  agyFast?: boolean;
   /** How long a tool's approval card waits before it expires (and the tool is not run). Default 30. */
   approvalTimeoutMinutes?: number;
   sessionApprovedTools: string[];

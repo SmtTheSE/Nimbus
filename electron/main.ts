@@ -60,6 +60,7 @@ import { promisify } from 'node:util';
 import { backgroundRunnerStatus, setBackgroundRunner, windowsVbsPath } from '../backend/background-runner.ts';
 
 const execFileAsync = promisify(execFile);
+import { ensureAgyFast } from '../backend/agy-fast.ts';
 import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/approval-hook-install.ts';
 import type { MemoryTarget } from '../backend/antigravity-bot/bot.ts';
 import { getDataDir } from '../backend/store.ts';
@@ -1768,6 +1769,12 @@ app.whenReady().then(async () => {
   registerIpc();
   // A chat run cut off when Nimbus last stopped (crash, force quit, restart): say so in its thread
   orchestrator.reportInterruptedRuns();
+  // agy-fast in Antigravity's plugins, run by this Nimbus (a dev run leaves the installed app's copy alone)
+  if (app.isPackaged || process.env.NIMBUS_AGY_FAST_DIR) {
+    void ensureAgyFast({ enabled: store.getState().settings.agyFast !== false, runtime: { execPath: process.execPath, electron: Boolean(process.versions.electron) } })
+      .then((st) => console.log(`[agy-fast] ${st}`))
+      .catch((err: Error) => console.warn('[agy-fast] not set up:', err.message));
+  }
   createStudioWindow();
   if (store.getState().settings.mascotVisible !== false) {
     createMascotWindow();

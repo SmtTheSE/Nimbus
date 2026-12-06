@@ -13,6 +13,7 @@ files:
   - dist/**
   - dist-node/**
   - mcp-server/**
+  - vendor/**
   - assets/*.png
   - "!**/*.map"
   - "!dist-node/tests/**"
