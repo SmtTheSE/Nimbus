@@ -349,7 +349,7 @@ function summonNimbusAll(): void {
 
 function toggleStudioWindow(): void {
   if (studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && studioWindow.isFocused()) {
-    studioWindow.hide();
+    hideStudioAndStepAside();
     return;
   }
   bringAppToFront();
@@ -526,7 +526,7 @@ function createStudioWindow(): BrowserWindow {
     // Keep Nimbus alive in Tray + Floating Cloud Mascot until explicit Quit
     if (!isQuitting) {
       e.preventDefault();
-      studioWindow!.hide();
+      hideStudioAndStepAside();
     }
   });
 
@@ -1844,6 +1844,33 @@ app.on('did-become-active', () => {
     if (studioWindow?.isMinimized()) studioWindow.restore();
   }, 120);
 });
+
+// macOS: after Studio closes, Nimbus used to stay the active app with no window. Picking it in Cmd+Tab
+// then did nothing (an app that is already active is not activated again). So hand the focus back to
+// the app underneath, keep the cloud and any other open Nimbus window on screen, and the next Cmd+Tab
+// to Nimbus activates it and opens Studio.
+let appActive = false;
+app.on('did-resign-active', () => {
+  appActive = false;
+});
+app.on('did-become-active', () => {
+  appActive = true;
+});
+function hideStudioAndStepAside(): void {
+  if (!studioWindow || studioWindow.isDestroyed()) return;
+  // Read before hiding: once Studio hides, macOS hands key focus to the cloud.
+  const stepAside = process.platform === 'darwin' && !isQuitting && appActive && studioWindow.isFocused();
+  studioWindow.hide();
+  if (!stepAside) return;
+  const keep = BrowserWindow.getAllWindows().filter((w) => w !== studioWindow && !w.isDestroyed() && w.isVisible());
+  app.hide();
+  // macOS finishes hiding a moment later; showing them straight away gets them hidden again.
+  const bringBack = () => {
+    for (const w of keep) if (!w.isDestroyed()) w.showInactive();
+  };
+  setTimeout(bringBack, 60);
+  setTimeout(bringBack, 300);
+}
 
 function cursorOver(win: BrowserWindow): boolean {
   const p = screen.getCursorScreenPoint();
