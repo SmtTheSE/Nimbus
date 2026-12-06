@@ -13,9 +13,12 @@ export interface ShutdownStep {
 export async function runShutdown(steps: readonly ShutdownStep[], timeoutMs = 8000, now: () => number = Date.now): Promise<{ failed: string[] }> {
   const failed: string[] = [];
   const end = now() + timeoutMs;
+  // A step that timed out used all the time left, whatever the clock says: timers can fire a little
+  // early (Windows rounds them to its 15.6 ms tick), and the next step must not then start
+  let spent = false;
   for (const step of steps) {
     const left = end - now();
-    if (left <= 0) {
+    if (spent || left <= 0) {
       failed.push(`${step.name} (no time left)`);
       continue;
     }
@@ -24,7 +27,10 @@ export async function runShutdown(steps: readonly ShutdownStep[], timeoutMs = 80
       await Promise.race([
         Promise.resolve().then(step.run),
         new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error('timed out')), left);
+          timer = setTimeout(() => {
+            spent = true;
+            reject(new Error('timed out'));
+          }, left);
         }),
       ]);
     } catch (err) {
