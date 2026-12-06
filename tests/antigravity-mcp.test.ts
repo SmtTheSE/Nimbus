@@ -14,6 +14,7 @@ import {
   explainMcpConnectError,
   extractPluginArchive,
   httpAuthForConnect,
+  expandPluginVars,
   mcpOptionId,
   pluginIsEnabled,
   setAntigravityMcpConnected,
@@ -311,6 +312,31 @@ test('a plugin stdio server launches in the plugin directory with PLUGIN_DATA', 
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test('${PLUGIN_ROOT} in a plugin server config becomes the real folder (agy-fast writes it this way)', async () => {
+  const { root, roots } = await fixture();
+  try {
+    await writePlugin(roots, 'agy-fast', { displayName: 'agy-fast' }, {
+      fast: { command: process.execPath, args: ['${PLUGIN_ROOT}/dist/mcp-server.mjs'], env: { ELECTRON_RUN_AS_NODE: '1', CACHE: '${PLUGIN_DATA}/cache' } },
+    });
+    const plugin = path.join(roots.configDir, 'plugins', 'agy-fast');
+    const spec = (await antigravityHubSpecs(roots)).find((s) => s.id === agyHubId('agy-fast', 'fast'));
+    assert.deepEqual(spec?.args, [path.join(plugin, 'dist', 'mcp-server.mjs')]);
+    assert.equal(spec?.env.CACHE, path.join(root, 'plugin_data', 'agy-fast', 'cache'));
+    assert.equal(spec?.env.ELECTRON_RUN_AS_NODE, '1');
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('plugin placeholders: every spelling Antigravity accepts, unknown names left alone', () => {
+  const vars = { PLUGIN_ROOT: path.join(path.sep, 'p'), PLUGIN_DATA: path.join(path.sep, 'd') };
+  assert.equal(expandPluginVars('${PLUGIN_ROOT}/a.mjs', vars), path.join(path.sep, 'p', 'a.mjs'));
+  assert.equal(expandPluginVars('$PLUGIN_DATA/x', vars), path.join(path.sep, 'd', 'x'));
+  assert.equal(expandPluginVars('%PLUGIN_ROOT%\\a.mjs', vars).startsWith(path.join(path.sep, 'p')), true);
+  assert.equal(expandPluginVars('${HOME}/a', vars), '${HOME}/a');
+  assert.equal(expandPluginVars('mcp-server', vars), 'mcp-server');
 });
 
 test('agy-node becomes the Antigravity Helper and keeps ELECTRON_RUN_AS_NODE', async () => {

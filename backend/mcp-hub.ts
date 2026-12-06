@@ -18,6 +18,7 @@ import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from '.
 import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
 import { McpCredentialVault, NimbusOAuthProvider, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
 import type { SignInResult } from './mcp-auth.ts';
+import { ghCliToken, isGithubMcpUrl } from './github-token.ts';
 import { isMissingProgramError, missingProgramMessage, resolveLaunch } from './command-path.ts';
 
 /** Nimbus's own Node: the app binary run as Node under Electron, or this Node otherwise. Always present. */
@@ -338,6 +339,10 @@ export class McpHub extends EventEmitter {
     if (saved?.bearer) return { headers: { ...base, Authorization: bearerHeader(saved.bearer) }, blocked: null };
     if (saved?.tokens?.access_token) {
       return { headers: base, authProvider: new NimbusOAuthProvider(this.vault, url, { serverName }), blocked: null };
+    }
+    // GitHub: the GitHub CLI's own login, read now and never stored
+    if (isGithubMcpUrl(url) && !process.env.GITHUB_PERSONAL_ACCESS_TOKEN && !process.env.GITHUB_TOKEN && !process.env.GH_TOKEN) {
+      return httpAuthForConnect(url, base, { ...process.env, GH_TOKEN: ghCliToken() });
     }
     return httpAuthForConnect(url, base);
   }

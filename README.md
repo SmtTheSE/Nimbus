@@ -326,6 +326,8 @@ The state lives in `autonomous.json` in the data folder (owner-only), not in `ni
   - **1-click register** `nimbus-os-control` directly into `~/.gemini/antigravity/mcp_config.json`
   - **1-click import** existing MCP servers from Antigravity or Claude Desktop (macOS & Windows)
   - Add any external **Stdio** or **Streamable HTTP** MCP server
+  - **GitHub built in.** Antigravity has no GitHub plugin, so Nimbus adds GitHub's own MCP server (`api.githubcopilot.com/mcp`: repos, issues, pull requests, code search, Actions) to the tool list once, and every bot (Antigravity included, through the hub) can use it. It signs in with your GitHub CLI login (`gh auth login`), read on each connect and never saved; a pasted token or `GITHUB_PERSONAL_ACCESS_TOKEN` also works. Remove it and it stays removed.
+  - Antigravity plugin configs that use `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` (agy-fast does) get the real folders filled in, as Antigravity itself does.
 
 ---
 
