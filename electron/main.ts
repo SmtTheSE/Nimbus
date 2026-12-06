@@ -522,6 +522,10 @@ function createStudioWindow(): BrowserWindow {
   studioWindow.on('query-session-end', () => void saveAndStop());
   studioWindow.on('session-end', () => void saveAndStop());
 
+  // Minimised to the Dock: same as closing, Nimbus would stay active with nothing on screen
+  studioWindow.on('minimize', () => {
+    if (process.platform === 'darwin' && !isQuitting && appActive && !(mascotWindow && !mascotWindow.isDestroyed() && mascotWindow.isFocused())) stepAsideKeepingCloud();
+  });
   studioWindow.on('close', (e) => {
     // Keep Nimbus alive in Tray + Floating Cloud Mascot until explicit Quit
     if (!isQuitting) {
@@ -601,6 +605,9 @@ function createMascotWindow(): BrowserWindow {
 
   // Keep the page's <title> from becoming the window title (and that tooltip).
   mascotWindow.on('page-title-updated', (event) => event.preventDefault());
+  mascotWindow.webContents.on('input-event', (_e, input) => {
+    if (input.type === 'mouseDown') mascotPressedAt = Date.now();
+  });
 
   // Windows: on some focus and click-through changes, Windows paints a title bar onto this transparent
   // window's surface (a light strip along its top edge) that stays until the frame is redrawn. The
@@ -1565,6 +1572,7 @@ function registerIpc(): void {
   ipcMain.on('nimbus:mascot:dragStart', (e: IpcMainEvent) => {
     stopMascotDrag();
     if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents) return;
+    mascotPressedAt = Date.now();
     mascotWindow.setIgnoreMouseEvents(false);
     const [wx, wy] = mascotWindow.getPosition() as [number, number];
     const drag: MascotDragState = {
@@ -1839,7 +1847,7 @@ app.on('did-become-active', () => {
   setTimeout(() => {
     if (isQuitting) return;
     if (studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && !studioWindow.isMinimized()) return;
-    if (mascotWindow && !mascotWindow.isDestroyed() && mascotWindow.isVisible() && !mascotPageIgnores && cursorOver(mascotWindow)) return;
+    if (cloudJustClicked()) return;
     createStudioWindow();
     if (studioWindow?.isMinimized()) studioWindow.restore();
   }, 120);
@@ -1861,21 +1869,29 @@ function hideStudioAndStepAside(): void {
   // Read before hiding: once Studio hides, macOS hands key focus to the cloud.
   const stepAside = process.platform === 'darwin' && !isQuitting && appActive && studioWindow.isFocused();
   studioWindow.hide();
-  if (!stepAside) return;
-  const keep = BrowserWindow.getAllWindows().filter((w) => w !== studioWindow && !w.isDestroyed() && w.isVisible());
-  app.hide();
-  // macOS finishes hiding a moment later; showing them straight away gets them hidden again.
-  const bringBack = () => {
-    for (const w of keep) if (!w.isDestroyed()) w.showInactive();
-  };
-  setTimeout(bringBack, 60);
-  setTimeout(bringBack, 300);
+  if (stepAside) stepAsideKeepingCloud();
 }
 
-function cursorOver(win: BrowserWindow): boolean {
-  const p = screen.getCursorScreenPoint();
-  const b = win.getBounds();
-  return p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+/** Hand the focus to the app underneath without taking the cloud (or any other open Nimbus window) off screen. */
+function stepAsideKeepingCloud(): void {
+  const keep = BrowserWindow.getAllWindows().filter((w) => w !== studioWindow && !w.isDestroyed() && w.isVisible() && !w.isMinimized());
+  app.hide();
+  // macOS finishes hiding a little later, and how much later varies, so watch for a while and put each
+  // one back as soon as it is hidden (showing them straight away just gets them hidden again).
+  const started = Date.now();
+  const watch = setInterval(() => {
+    for (const w of keep) if (!w.isDestroyed() && !w.isVisible()) w.showInactive();
+    if (Date.now() - started > 2000) clearInterval(watch);
+  }, 30);
+}
+
+/** A click on the cloud or its panel just made Nimbus active (not Cmd+Tab). The cloud's window is far bigger
+ *  than the cloud, so the cursor merely resting inside it says nothing: only a real press counts. */
+let mascotPressedAt = 0;
+function cloudJustClicked(): boolean {
+  if (!mascotWindow || mascotWindow.isDestroyed() || !mascotWindow.isVisible()) return false;
+  if (Date.now() - mascotPressedAt < 1000) return true;
+  return cursorOverCloud(mascotWindow.getBounds(), mascotCloudRect, screen.getCursorScreenPoint());
 }
 
 // Electron does not wait for an async before-quit, so the saves used to be cut off when the app
