@@ -10,13 +10,17 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   discoverLanguageServer,
+  engineHome,
+  findHeadlessAgyBinary,
   launchAntigravityApp,
   readTranscript,
   transcriptPath,
   isSilentReply,
 } from './ls-client.ts';
+import { AcpEngine } from './acp-engine.ts';
+import { HybridClient } from './hybrid-client.ts';
 import type {
-  AntigravityLsClient,
+  BotClient,
   AskedQuestion,
   ErrorKind,
   LsJson,
@@ -80,6 +84,9 @@ const DEFAULT_TIMINGS: BotTimings = {
   approvalTtlMs: APPROVAL_TTL_MS, // an approval nobody answers is treated as "no" after this long
 };
 
+/** After the engine fails to start, the app is used for this long before the engine is tried again. */
+const ENGINE_RETRY_MS = 5 * 60 * 1000;
+
 const DENY_DEFAULT =
   'The user did not approve this action. Do not do it and do not try another way to do the same thing. Keep anything you prepared (for example as a draft) and tell the user what is ready for them to review.';
 const DENY_EXPIRED =
@@ -106,6 +113,8 @@ export interface BotSettings {
   /** Pin every turn to this Antigravity model id (routing off). */
   antigravityBotModel?: string | null;
   antigravityTurnTimeoutMs?: number | null;
+  /** 'engine' (default): bots run on Nimbus's own Antigravity engine, no app needed. 'app': only through the Antigravity app. */
+  antigravityEngine?: 'engine' | 'app' | null;
   model?: string | null;
 }
 
@@ -160,6 +169,19 @@ export interface AntigravityBotOptions {
   skillsDir?: string;
   /** Runs the read-back lookups for sends and events (tests inject a fake). */
   readBackRunner?: ReadBackDeps['run'];
+  /** Makes Nimbus's own engine; null when there is none (tests inject a fake, or none). */
+  makeEngine?: (log: BotLogger) => Promise<AcpEngine | null>;
+}
+
+/**
+ * The real engine: Antigravity's `agy` binary in acp mode. None while Nimbus is pointed at an
+ * Antigravity home of its own (NIMBUS_ANTIGRAVITY_HOME, used by tests), whose app the engine would not share.
+ */
+export async function defaultEngine(log: BotLogger): Promise<AcpEngine | null> {
+  if (process.env.NIMBUS_ANTIGRAVITY_HOME) return null;
+  const command = await findHeadlessAgyBinary();
+  if (!command) return null;
+  return new AcpEngine({ command, cliHome: engineHome(), log: (level, message, data) => log[level](message, data) });
 }
 
 export interface ConnectionSnapshot {
@@ -376,7 +398,13 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   timings: BotTimings;
   launchApp: () => Promise<boolean>;
   readBackRunner: ReadBackDeps['run'];
-  client: AntigravityLsClient | null;
+  client: BotClient | null;
+  /** Nimbus's own engine, made on first connect (null: none on this computer, or turned off). */
+  engine: AcpEngine | null = null;
+  private makeEngine: (log: BotLogger) => Promise<AcpEngine | null>;
+  private _engineMade = false;
+  /** When the engine last failed to start; the app is used until it is tried again. */
+  private _engineFailedAt = 0;
   state: BotState;
   log: BotLogger;
   private _loaded: Promise<void> | null;
@@ -386,13 +414,14 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private _active: Set<string>;
   private _inboxTimer: NodeJS.Timeout | null;
   private _inboxBusy: boolean;
-  private _connecting: Promise<AntigravityLsClient> | null;
+  private _connecting: Promise<BotClient> | null;
   private _exhausted: { at: number; models: string[] } = { at: 0, models: [] };
   /** Quota summary is a local read. Share one fetch between the chip and Settings. */
   private _planUsageCache: { at: number; value: PlanUsage | null } = { at: 0, value: null };
 
-  constructor({ dataDir, getSettings = () => ({}), timings = {}, launchApp = launchAntigravityApp, skillsDir, readBackRunner = execRunner }: AntigravityBotOptions) {
+  constructor({ dataDir, getSettings = () => ({}), timings = {}, launchApp = launchAntigravityApp, skillsDir, readBackRunner = execRunner, makeEngine = defaultEngine }: AntigravityBotOptions) {
     super();
+    this.makeEngine = makeEngine;
     this.readBackRunner = readBackRunner;
     this.skills = new SkillStore(skillsDir);
     this.dataDir = dataDir;
@@ -507,7 +536,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   }
 
   /** Connects to the local language server, optionally opening Antigravity.app and waiting for it. */
-  connect({ autoLaunch }: { autoLaunch?: boolean } = {}): Promise<AntigravityLsClient> {
+  connect({ autoLaunch }: { autoLaunch?: boolean } = {}): Promise<BotClient> {
     // One discovery at a time, shared by concurrent callers
     this._connecting ||= this._connect({ autoLaunch }).finally(() => {
       this._connecting = null;
@@ -515,18 +544,39 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     return this._connecting;
   }
 
-  private async _connect({ autoLaunch }: { autoLaunch?: boolean }): Promise<AntigravityLsClient> {
+  private async _connect({ autoLaunch }: { autoLaunch?: boolean }): Promise<BotClient> {
+    const s = this.getSettings();
+    const overrides = { address: s.antigravityLsAddress || '', csrfToken: s.antigravityCsrfToken || '' };
+    const useEngine = s.antigravityEngine !== 'app' && Date.now() - this._engineFailedAt > ENGINE_RETRY_MS;
+    if (this.client && (this.client instanceof HybridClient) !== useEngine) this.client = null; // the setting changed
     if (this.client) {
       try {
         await this.client.ping();
         return this.client;
-      } catch {
-        this.log.warn('language server stopped answering; rediscovering', { address: this.client.address });
+      } catch (err) {
+        this.log.warn('Antigravity stopped answering; reconnecting', { address: this.client.address, error: (err as Error).message });
         this.client = null;
       }
     }
-    const s = this.getSettings();
-    const overrides = { address: s.antigravityLsAddress || '', csrfToken: s.antigravityCsrfToken || '' };
+    // Nimbus's own engine first: bots then run without the Antigravity app open
+    if (useEngine) {
+      if (!this._engineMade) {
+        this._engineMade = true;
+        this.engine = await this.makeEngine(this.log).catch(() => null);
+      }
+      if (this.engine) {
+        try {
+          await this.engine.ping();
+          this.client = new HybridClient(this.engine, () => discoverLanguageServer(overrides));
+          this.emit('status', this._connSnapshot());
+          this.log.info('connected', { source: 'engine', version: this.engine.lsVersion });
+          return this.client;
+        } catch (err) {
+          this._engineFailedAt = Date.now();
+          this.log.warn('engine did not start; using the Antigravity app', { error: (err as Error).message });
+        }
+      }
+    }
     this.client = await discoverLanguageServer(overrides);
     const shouldLaunch = autoLaunch ?? s.antigravityAutoLaunch !== false;
     if (!this.client && shouldLaunch && (await this.launchApp())) {
@@ -542,7 +592,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       throw new BotError('not_running', FRIENDLY.not_running, (discoverLanguageServer.lastTried || []).join('; '));
     }
     // TS cannot see that the awaits above may have reassigned this.client
-    const client: AntigravityLsClient = this.client;
+    const client: BotClient = this.client;
     this.log.info('connected', { source: client.source, address: client.address, lsVersion: client.lsVersion });
     return client;
   }
@@ -577,7 +627,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   }
 
   /** Summary first. GetUserStatus fractions only when the summary has no percents. Cached for a minute. */
-  private async _readPlanUsage(client: AntigravityLsClient, userStatus: LsJson | null): Promise<PlanUsage | null> {
+  private async _readPlanUsage(client: BotClient, userStatus: LsJson | null): Promise<PlanUsage | null> {
     const now = Date.now();
     if (now - this._planUsageCache.at < 60_000) return this._planUsageCache.value;
     let next: PlanUsage | null = null;
@@ -641,7 +691,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   }
 
   /** Models with almost no quota left (GetUserStatus costs no model call; cached 10 minutes). */
-  private async _exhaustedModels(client: AntigravityLsClient): Promise<string[]> {
+  private async _exhaustedModels(client: BotClient): Promise<string[]> {
     if (Date.now() - this._exhausted.at < 10 * 60 * 1000) return this._exhausted.models;
     const raw = await client.getUserStatus().catch(() => null);
     this._exhausted = { at: Date.now(), models: raw ? exhaustedModels(raw) : this._exhausted.models };
@@ -1081,7 +1131,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   }
 
   private async _answerApproval(
-    client: AntigravityLsClient,
+    client: BotClient,
     session: BotSession,
     decision: ApprovalDecision,
     instruction: string = '',
@@ -1134,7 +1184,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     this._save();
   }
 
-  private async _waitIdle(client: AntigravityLsClient, conversationId: string, maxMs: number): Promise<void> {
+  private async _waitIdle(client: BotClient, conversationId: string, maxMs: number): Promise<void> {
     const until = Date.now() + maxMs;
     while (Date.now() < until) {
       const conv = await client.getConversation(conversationId).catch(() => null);
@@ -1163,7 +1213,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
 
     while (Date.now() - started < timeoutMs && !isCancelled()) {
       await sleep(pollMs);
-      let conv: Awaited<ReturnType<AntigravityLsClient['getConversation']>> | null = null;
+      let conv: Awaited<ReturnType<BotClient['getConversation']>> | null = null;
       try {
         if (!this.client) throw new Error('disconnected');
         conv = await this.client.getConversation(conversationId);
@@ -1403,8 +1453,10 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     return flagUnconfirmedSends(flagUnverifiedWrites(reply, t.toolCalls), t.toolCalls, t.toolResults, readBackProblems);
   }
 
-  stopAll(): void {
+  /** Stops the inbox and Nimbus's engine (Nimbus quitting). */
+  async stopAll(): Promise<void> {
     this.stopInbox();
+    await this.engine?.stop();
   }
 }
 

@@ -65,7 +65,7 @@ async function shutdown(reason: string): Promise<void> {
   log(`stopping: ${reason}`);
   routines.stop();
   initiative.stop();
-  orchestrator.agBot.stopAll();
+  await orchestrator.agBot.stopAll();
   await orchestrator.agBot.flush().catch(() => {});
   await gateway.stop().catch(() => {});
   await store.saveNow().catch(() => {});

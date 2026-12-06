@@ -78,6 +78,9 @@ export interface DecisionFromText {
 export interface HookPayload {
   conversationId?: string;
   cwd?: string;
+  /** Where the conversation keeps its files: under antigravity-cli/ for the headless engine (`agy`). */
+  artifactDirectoryPath?: string;
+  transcriptPath?: string;
   toolCall?: { name?: string; args?: Record<string, unknown> & { CommandLine?: string; commandLine?: string } };
 }
 

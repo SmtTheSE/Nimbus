@@ -40,7 +40,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 
 | Status | Capability |
 | --- | --- |
-| Done | Zero-config connection to the local Antigravity language server, auto-launching Antigravity when needed |
+| Done | Bots run on Nimbus's own Antigravity engine (`agy acp`): the Antigravity app does not need to be open |
 | Done | One persistent Antigravity conversation per thread, with follow-ups in the same conversation |
 | Done | Cloudy mascot contract (one cute sound, then the result, no tool narration, asks before irreversible actions, prep note of what is done and still open) |
 | Done | "Work landed" follow-ups: background work keeps being watched, then posted to the thread with a notification that respects your presence |
@@ -311,13 +311,14 @@ npm run dev
 ### 2. Connect to Your Antigravity Pro Account (No Gemini API Key!)
 1. Inside Nimbus Studio, click **Connect OS MCP → Antigravity Pro** (bottom-left or in **Settings**).
 2. This automatically registers `nimbus-os-control` into `~/.gemini/antigravity/mcp_config.json` while preserving all your existing MCP servers.
-3. For autonomous multi-step prompts inside Nimbus Studio & the Floating Cloud Mascot, ensure Antigravity Pro CLI (`agy`) is signed in or launch Nimbus from an Antigravity session — or switch to **Instant OS Router** (works offline immediately!) / **Grok (xAI)** / **Claude** / **Ollama**.
+3. For autonomous multi-step prompts inside Nimbus Studio & the Floating Cloud Mascot, sign in to Antigravity once; after that Nimbus runs Antigravity's agent itself, with the app closed — or switch to **Instant OS Router** (works offline immediately!) / **Grok (xAI)** / **Claude** / **Ollama**.
 
 ### Antigravity Bot (a human-like personal agent on your Antigravity plan)
 
-`backend/antigravity-bot/` turns your signed-in Antigravity app (Google AI Pro) into a persistent personal agent that works the way a human assistant would:
+`backend/antigravity-bot/` turns your signed-in Antigravity account (Google AI Pro) into a persistent personal agent that works the way a human assistant would:
 
-- **Zero config**: finds Antigravity's local language server from `~/.gemini/antigravity/daemon/hub_*.json` (or the running `language_server`), and opens Antigravity in the background if it isn't running.
+- **No Antigravity window needed**: Nimbus starts Antigravity's own headless agent (`agy acp`, installed with Antigravity) and keeps it running, so bots work with the Antigravity app closed. It is the same agent the app runs, on your sign-in, plan, models, MCP servers, plugins and Nimbus's approval rules. Conversations are kept in `~/.gemini/antigravity-cli/brain` and pick up where they left off after Nimbus restarts. Sends, deletes and other actions Nimbus asks about are held exactly as in the app, and an answer given after a restart still reaches the bot. Gmail, Calendar, Drive, Docs and Sheets work at once: their tools are copied from the app's verified copies (only when the file's SHA-256 matches the plugin's pinned digest) instead of downloading again. If the engine can't start (Antigravity not installed or not signed in), Nimbus falls back to the app's language server and opens Antigravity in the background. Chats started in the app before stay in the app while it is open; macOS and Windows (`backend/antigravity-bot/acp-engine.ts`, `acp-protocol.ts`, `hybrid-client.ts`).
+- **Approval hook for both**: the app reads a hook reply of `{}` as "no opinion", the headless agent reads it as "deny". The hook now answers each the way it understands, so it also no longer blocks your own `agy` sessions (`backend/antigravity-bot/hook-reply.ts`).
 - **Persistent memory per thread**: each Nimbus thread maps to one Antigravity conversation. Follow-ups go into that same conversation, so the bot remembers the thread.
 - **Cloudy mascot contract**: speaks in the first person, picks the job up with one cute sound (Woopie, Doopie, Yayyyyyy, Yippee; Ops when something goes wrong), then the result. Before it acts it reads a prep note of important work that is done or still open. It doesn't narrate tools, and asks before anything irreversible.
 - **Always-on inbox**: every bot conversation is watched. Results that arrive later (subagents, background tasks, Antigravity's own scheduled wake-ups, slow turns) are posted into the thread with an OS notification (skipped if you're already looking at that thread). When there's nothing worth saying, the bot replies `[silent]` and nothing is posted.

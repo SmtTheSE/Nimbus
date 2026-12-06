@@ -3,6 +3,7 @@ import { followUpBody, modelRefsFrom, type ModelRef } from './model-switch.ts';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
@@ -50,6 +51,28 @@ export interface PermissionResponse {
   allow: boolean;
   scope?: 'PERMISSION_SCOPE_ONCE' | 'PERMISSION_SCOPE_CONVERSATION';
   denyInstruction?: string;
+}
+
+/**
+ * What a bot needs from Antigravity: the app's language server (AntigravityLsClient), Nimbus's own
+ * engine (AcpEngine), or both behind HybridClient.
+ */
+export interface BotClient {
+  source: LsSource;
+  address: string;
+  lsVersion: string | null;
+  ping(): Promise<LsJson>;
+  createConversation(opts: { title?: string; model?: string; tags?: string[]; prompt?: string }): Promise<LsJson>;
+  getConversation(conversationId: string): Promise<LsConversation>;
+  updateConversation(conversationId: string, annotations: unknown): Promise<LsJson>;
+  canSetModel(model: string): Promise<boolean>;
+  sendFollowUp(conversationId: string, text: string, opts?: { permissions?: unknown; model?: string }): Promise<LsJson>;
+  getSteps(conversationId: string): Promise<LsJson[]>;
+  respondToPermission(response: PermissionResponse): Promise<LsJson>;
+  cancel(conversationId: string): Promise<LsJson>;
+  quietNotifications(): Promise<LsJson>;
+  getUserStatus(): Promise<LsJson>;
+  retrieveUserQuotaSummary(): Promise<LsJson>;
 }
 
 /** An error from `call`, with the HTTP status when the server answered. */
@@ -121,6 +144,16 @@ export interface TranscriptSummary {
 const agHome = () => process.env.NIMBUS_ANTIGRAVITY_HOME || path.join(os.homedir(), '.gemini', 'antigravity');
 const daemonDir = () => path.join(agHome(), 'daemon');
 const brainDir = () => path.join(agHome(), 'brain');
+/** Nimbus's own engine (`agy acp`) keeps its conversations here, in the same format. */
+export const engineHome = (): string =>
+  process.env.NIMBUS_ANTIGRAVITY_CLI_HOME || (process.env.NIMBUS_ANTIGRAVITY_HOME ? path.join(agHome(), 'cli') : path.join(os.homedir(), '.gemini', 'antigravity-cli'));
+/** The brain folder a conversation lives in: the app's, or the engine's when only the engine has it. */
+function brainOf(conversationId: string): string {
+  const app = brainDir();
+  if (existsSync(path.join(app, conversationId))) return app;
+  const engine = path.join(engineHome(), 'brain');
+  return existsSync(path.join(engine, conversationId)) ? engine : app;
+}
 
 const CONV_SVC = 'product.v1.ConversationService';
 const LS_SVC = 'exa.language_server_pb.LanguageServerService';
@@ -245,7 +278,7 @@ async function listeningPorts(pid: number): Promise<number[]> {
  * A Connect HTTP+JSON client for the local Antigravity language server.
  * Every call here runs on the user's own signed-in Antigravity (Google AI Pro) plan quota.
  */
-export class AntigravityLsClient {
+export class AntigravityLsClient implements BotClient {
   address: string;
   csrfToken: string;
   source: LsSource;
@@ -467,12 +500,12 @@ export async function launchAntigravityApp(): Promise<boolean> {
 }
 
 export function transcriptPath(conversationId: string): string {
-  return path.join(brainDir(), conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+  return path.join(brainOf(conversationId), conversationId, '.system_generated', 'logs', 'transcript.jsonl');
 }
 
 /** The same transcript with nothing cut short. transcript.jsonl cuts long entries ("<truncated N bytes>"). */
 export function fullTranscriptPath(conversationId: string): string {
-  return path.join(brainDir(), conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
+  return path.join(brainOf(conversationId), conversationId, '.system_generated', 'logs', 'transcript_full.jsonl');
 }
 
 /**

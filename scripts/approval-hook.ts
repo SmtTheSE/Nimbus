@@ -4,8 +4,8 @@
  * ~/.gemini/config/hooks.json only when the user turns the gate on, matching every tool).
  * Reads the hook payload on stdin, prints the decision JSON.
  *
- * Only the bot's own conversations are gated; any other conversation gets {} (no opinion), so the
- * user's own Antigravity work is never blocked. For a bot conversation:
+ * Only the bot's own conversations are gated; any other conversation gets "no opinion" ({} for the
+ * app, empty output for the headless engine), so the user's own Antigravity work is never blocked. For a bot conversation:
  *   - an internal error means "ask" (fail safe),
  *   - an unreadable permissions file means Never for everything (fail closed, with the reason).
  */
@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HookPayload, HookState } from '../backend/antigravity-bot/approvals.ts';
 import { defaultDataDir, loadPolicy, audit } from '../mcp-server/permissions.mjs';
+import { hookReplyText } from '../backend/antigravity-bot/hook-reply.ts';
 
 // This runs before every tool in every Antigravity conversation: decide "not ours" with plain file
 // reads, and load the rule engine only for the bot's own conversations.
@@ -21,8 +22,8 @@ const owns = (state: HookState, id: string | undefined): boolean => !!id && Obje
 /** Allowed calls worth a line in the audit log (everything denied or asked is always logged). */
 const AUDIT_ALLOWED = /^(mail|messages|computer)\./;
 
-function respond(out: object): void {
-  process.stdout.write(JSON.stringify(out));
+function respond(text: string): void {
+  if (text) process.stdout.write(text);
 }
 
 let input = '';
@@ -32,10 +33,12 @@ process.stdin.on('end', async () => {
   const dataDir = defaultDataDir();
   let payload: HookPayload = {};
   let state: HookState = {};
+  // "No opinion" is {} for the app and nothing at all for the headless engine, which reads {} as deny
+  const noOpinion = () => respond(hookReplyText(payload.artifactDirectoryPath || payload.transcriptPath ? payload : input, null));
   try {
     payload = JSON.parse(input || '{}') as HookPayload;
   } catch {
-    return respond({});
+    return noOpinion();
   }
   const stateFile = path.join(dataDir, 'antigravity-bot.json');
   try {
@@ -44,25 +47,23 @@ process.stdin.on('end', async () => {
     try {
       state = JSON.parse(fs.readFileSync(`${stateFile}.bak`, 'utf8')) as HookState; // the last good copy
     } catch {
-      return respond({}); // no bot state: not a bot conversation
+      return noOpinion(); // no bot state: not a bot conversation
     }
   }
-  if (!owns(state, payload.conversationId)) return respond({});
+  if (!owns(state, payload.conversationId)) return noOpinion();
 
   try {
     const { hookVerdict } = await import('../backend/antigravity-bot/approvals.ts');
     const { frontAppNameSync } = await import('../mcp-server/computer-use.mjs');
     const policy = loadPolicy(dataDir);
     const v = hookVerdict(payload, state, policy.modes, { dataDir, frontApp: () => frontAppNameSync() });
-    if (!v) return respond({});
-    if (v.decision !== 'allow' || (v.key && AUDIT_ALLOWED.test(v.key)) || v.code === 'rule:allow' || v.code === 'standing') {
+    if (v && (v.decision !== 'allow' || (v.key && AUDIT_ALLOWED.test(v.key)) || v.code === 'rule:allow' || v.code === 'standing')) {
       audit(dataDir, { source: 'hook', conversationId: payload.conversationId, tool: payload.toolCall?.name, decision: v.decision, code: v.code, key: v.key, target: v.target });
     }
-    if (v.decision === 'allow') return respond({});
     const note = policy.error ? ` (Nimbus permissions are locked because ${policy.error}.)` : '';
-    return respond(v.decision === 'deny' ? { decision: 'deny', reason: v.agentReason + note } : { decision: 'force_ask', reason: v.reason });
+    return respond(hookReplyText(payload, v, note));
   } catch (caught) {
     const err = caught instanceof Error ? caught : new Error(String(caught));
-    return respond({ decision: 'force_ask', reason: `Nimbus permission check failed (${err.message}); asking to be safe.` });
+    return respond(JSON.stringify({ decision: 'force_ask', reason: `Nimbus permission check failed (${err.message}); asking to be safe.` }));
   }
 });
