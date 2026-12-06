@@ -7,6 +7,7 @@ import { findMissingConnector } from '../shared/connector-hints.ts';
 import { AntigravityBot, BotError } from './antigravity-bot/bot.ts';
 import type { AntigravityBotOptions, Approval, ChecklistItem, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
 import { milestoneLine } from './antigravity-bot/checklist.ts';
+import { quickAnswer } from '../shared/quick-answers.ts';
 import { tryFastLocalCommand } from './fast-router.ts';
 import { REMINDER_TOOL_NOTE, asksForReminder } from '../shared/reminders.ts';
 import type { FastToolResult } from './fast-router.ts';
@@ -655,12 +656,14 @@ export class NimbusOrchestrator extends EventEmitter {
     }
 
     // "tell me when <url> drops below $500", "remind me at 5pm to ...": Nimbus sets it up itself, no model turn
-    const watched = !rewriteOnly && USER_SOURCES.has(source) && userMsg && this.routineFromChat ? await this.routineFromChat({ prompt, projectId: project.id, threadId: thread.id }).catch(() => null) : null;
+    // "what's 15% of 240", "5 km in miles", "time in Tokyo", "days until Christmas": answered at once, no model turn
+    const quick = !rewriteOnly && USER_SOURCES.has(source) && userMsg ? quickAnswer(prompt) : null;
+    const watched = quick ?? (!rewriteOnly && USER_SOURCES.has(source) && userMsg && this.routineFromChat ? await this.routineFromChat({ prompt, projectId: project.id, threadId: thread.id }).catch(() => null) : null);
     if (watched) {
       trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
       this._finishRun(thread.id, trace);
       const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: watched });
-      this.setMascotState({ mood: 'success', statusText: 'Set up', activeTool: null });
+      this.setMascotState({ mood: 'success', statusText: quick ? 'Answered' : 'Set up', activeTool: null });
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     }

@@ -170,6 +170,15 @@ Moments understood: in N minutes, hours, days or weeks (also "an hour", "half an
 
 "Grocery" and "groceries" are the shopping list; "todo" and "to do" are the to-do list. Items are split on commas and "and", so write "mac and cheese" as the only item or after a comma. The bot reads and changes the same lists with its `os_list` tool (show, add, remove, clear, lists), so "add what I need for lasagna to my shopping list" lands on the same list; it never needs an OK. Up to 50 lists of 200 items.
 
+**Quick answers.** Small questions are answered on your computer at once, with no model and no tokens, in Studio chat, the cloud and from the phone:
+
+- Math: `12*7`, `what's 15% of 240`, `(3 + 4) x 2`, `sqrt 144`, `2 to the power of 10`, `5!`, `80 + 15%` (adds 15 percent), `20% off 85`, `18% tip on 64.50`.
+- Units: `5 km in miles`, `convert 70 f to c`, `how many cups in a liter`, `2.5 lb to grams`, `60 mph to km/h`, `8 oz to ml` (fluid ounces next to a volume). Length, weight, volume and cooking measures (US cups), temperature, speed, data (1 GB = 1,000 MB), time and area.
+- World time: `what time is it in Tokyo`, `time in London`, `current time in Yangon`, with how far ahead or behind you it is. Cities, countries and zone names like PST, EST or ICT; a country with several zones uses its main one.
+- Dates: `how many days until Christmas`, `days until dec 25`, `how many days since jan 1`, `what day is christmas`, `what day of the week is 4 july 2027`, `what's the date in 10 days`, `what date is 3 weeks from now`.
+
+Anything that doesn't read clearly as one of these, like "what is love" or a phone number such as 555-1234, goes to the bot as usual. Write "what is 10/4" to have a date-like sum worked out.
+
 **Initiative.** Once a day each bot that isn't muted gets one read-only turn on the fast model: look at recent mail, the next 7 days of calendar and recent files for due dates, unanswered threads, renewals and meeting prep, and reply in a fixed JSON form. Each finding becomes an offer ("Want me to…?"). Nothing runs until you accept one; accepting starts a normal run in a new thread for that bot.
 
 | Setting (`settings.initiative`) | Default | |

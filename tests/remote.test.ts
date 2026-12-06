@@ -692,6 +692,14 @@ test('lists from the phone are answered at once, with no bot run', async () => {
   assert.equal(a.runs.length, 0);
 });
 
+test('quick answers from the phone come back at once, as plain text', async () => {
+  const a = app();
+  const s = { botId: 'p3' };
+  assert.equal((await a.core.handle({ kind: 'send', text: "what's 15% of 240" }, s, 'test')).text, '15% of 240 = 36');
+  assert.equal((await a.core.handle({ kind: 'send', text: '5 km in miles' }, s, 'test')).text, '5 kilometers is 3.11 miles.');
+  assert.equal(a.runs.length, 0);
+});
+
 test('tasks on Telegram and the Wi-Fi page', async () => {
   const a = app();
   const tg = fakeTelegram();

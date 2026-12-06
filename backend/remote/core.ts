@@ -9,6 +9,7 @@ import { MAX_PHONE_TASKS, parseTaskRequest, taskLines } from '../../shared/remot
 import { PAGE_DEFAULT_MINUTES, parsePageWatchRequest } from '../../shared/page-watch.ts';
 import { parseOnceTaskRequest, parseReminderRequest, whenWords } from '../../shared/reminders.ts';
 import { alarmKindOf } from '../../shared/alarm.ts';
+import { quickAnswer } from '../../shared/quick-answers.ts';
 import { ListStore } from '../lists.ts';
 import { listText, parseRepeatReminderRequest, parseRoutineCommand, pickRoutines, repeatWords } from '../../shared/routine-words.ts';
 import { describeSchedule, isReminder, type Schedule } from '../../shared/schedule.ts';
@@ -320,6 +321,9 @@ export class RemoteCore extends EventEmitter {
       case 'send':
         // "every morning at 8, ..." is a task, not a one-off job
         if (!action.files?.length) {
+          const quick = quickAnswer(action.text);
+          // The phone shows plain text, so no bold marks
+          if (quick) return { text: quick.replace(/\*\*/g, '') };
           const listed = (this.deps.lists ?? (this.deps.lists = new ListStore(this.deps.store.dataDir))).fromWords(action.text);
           const made = listed !== null ? { text: listed } : (await this.makeTask(action.text, session)) ?? this.taskWords(action.text);
           if (made) return made;
