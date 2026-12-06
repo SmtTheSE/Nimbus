@@ -78,6 +78,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   getRoadmap: (projectId: string) => ipcRenderer.invoke('nimbus:roadmap:get', projectId),
   setRoadmap: (projectId: string, roadmap: Payload, expectedHash: string) =>
     ipcRenderer.invoke('nimbus:roadmap:set', { projectId, roadmap, expectedHash }),
+  getStanding: () => ipcRenderer.invoke('nimbus:standing:get'),
+  setStanding: (bot: string, kind: string, perDay: number) => ipcRenderer.invoke('nimbus:standing:set', bot, kind, perDay),
   getAutonomous: () => ipcRenderer.invoke('nimbus:autonomous:get'),
   setAutonomous: (enabled: boolean) => ipcRenderer.invoke('nimbus:autonomous:set', enabled),
   // Memory: omit projectId for the shared "about me" memory

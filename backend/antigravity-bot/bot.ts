@@ -1,4 +1,6 @@
 import { MEMORY_LIMITS, checkMemoryText, hashText, readMemoryFile, writeMemoryFile } from '../../mcp-server/memory-file.mjs';
+import { standingNote, standingOwner, usedToday } from '../../shared/standing.ts';
+import { readOrders, readUses } from '../standing-store.ts';
 import { planConversation } from './model-switch.ts';
 import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
 import { readBack, planReadBacks, execRunner, antigravityBinDir, type ReadBackDeps } from './read-back.ts';
@@ -338,6 +340,14 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
   no_reply: 'No answer came back. Check Antigravity for a question waiting for you.',
   timeout: 'This is taking longer than usual. I will message you here when it is done.',
 };
+
+/** The bot's standing permissions, as a short note after the prep reminder ('' when it has none). */
+function standingPrep(dataDir: string, botName: string): string {
+  const orders = readOrders(dataDir);
+  const owner = standingOwner(orders, botName);
+  if (!owner) return '';
+  return `\n\n${standingNote(owner, orders, usedToday(readUses(dataDir, 2000), new Date()))}`;
+}
 
 /**
  * Antigravity Bot — a persistent, human-like personal agent that runs on the user's
@@ -703,7 +713,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
               pendingQuestion: Boolean(held?.pendingQuestion),
             }),
             { continuing },
-          ),
+          ) + standingPrep(this.dataDir, botName),
         };
       };
 

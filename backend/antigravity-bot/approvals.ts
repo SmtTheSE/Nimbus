@@ -23,6 +23,8 @@ import type { PermissionAction, PermissionDecision, PermissionModes } from '../.
 import { planShellDelete, trashCommand } from '../../mcp-server/safe-delete.mjs';
 import { controlRefusal, markDriving } from '../../mcp-server/computer-use.mjs';
 import { EDITED_DRAFT_PREFIX } from '../../shared/approval-text.ts';
+import { KIND_KEY, KIND_LABEL, STANDING_KINDS, calendarCovered, standingOwner, usedToday, type StandingKind, type StandingOrders } from '../../shared/standing.ts';
+import { readOrders, readUses, recordUse, withStandingLock } from '../standing-store.ts';
 
 /** Rule lists the user keeps: `command(...)` / `mcp(server/tool)` patterns. */
 export interface ApprovalRules {
@@ -619,6 +621,49 @@ export function controlVerdict(v: CallVerdict, actions: PermissionAction[], ctx:
   return v;
 }
 
+/**
+ * Standing permissions on top of a verdict that would ask. Only an ask from your Ask settings (mail,
+ * messages) or the built-in calendar list can be lifted, and only when the bot's standing permission
+ * covers every part of the call; the same engine decides again with just those lifted, so a Never, a
+ * locked file, a rule of your own or a command it can't read ahead still asks or stops.
+ * Returns the kinds used, the kind over its daily limit, or null when nothing applies.
+ */
+export function standingLift(
+  base: CallVerdict,
+  call: RuleTarget,
+  rules: ApprovalRules,
+  modes: PermissionModes,
+  bot: string | undefined,
+  orders: StandingOrders,
+  used: Record<string, Partial<Record<StandingKind, number>>>,
+): { kinds: StandingKind[] } | { over: StandingKind } | null {
+  if (base.decision !== 'ask' || !bot || !orders[bot] || !['ask', 'builtin'].includes(base.code)) return null;
+  const mine = orders[bot];
+  const matched = matchRules(call, rules);
+  if (matched.rule) return null;
+  const needed = new Set<StandingKind>();
+  const lifted: PermissionModes = { ...modes };
+  for (const k of STANDING_KINDS) {
+    const key = KIND_KEY[k];
+    if (!key || modes[key as keyof PermissionModes] !== 'ask') continue;
+    if (!base.actions.some((a) => a.key === key)) continue;
+    if (!mine[k]) return null; // part of the call is a kind this bot may not do alone
+    needed.add(k);
+    (lifted as Record<string, string>)[key] = 'always';
+  }
+  let builtinAsk = matched.builtinAsk;
+  if (builtinAsk && calendarCovered(builtinAsk)) {
+    if (!mine.calendar) return null;
+    needed.add('calendar');
+    builtinAsk = null;
+  }
+  if (!needed.size) return null;
+  const again = decide(base.actions, lifted, { builtinAsk });
+  if (again.decision !== 'allow') return null;
+  for (const k of needed) if ((used[bot]?.[k] || 0) >= (mine[k] || 0)) return { over: k };
+  return { kinds: [...needed] };
+}
+
 /** Decides a tool call as Antigravity's PreToolUse hook sees it (any tool, not just run_command). */
 export function hookVerdict(
   payload: HookPayload,
@@ -651,10 +696,45 @@ export function hookVerdict(
       return { ...base, decision: 'deny', code: 'edited', reason: 'Only the edited text may go out.', agentReason: reason };
     }
   }
-  const v = autonomous ? base : applyScope(base, scope, botName, line);
+  const v = autonomous ? base : withStanding(base, call, state.approvalRules || {}, modes, botName, ctx.dataDir, (x) => applyScope(x, scope, botName, line));
   // The folder the command runs in: run_command's own Cwd first, then the workspace; null when neither is known
   const cwd = String(args.Cwd || args.cwd || payload.cwd || '') || null;
   return controlVerdict(trashInstead(v, line, { platform: ctx.platform, cwd, home: ctx.home }), actions, ctx);
+}
+
+/** A verdict with the bot's standing permission applied; each use is logged under a lock. */
+function withStanding(
+  base: CallVerdict,
+  call: RuleTarget,
+  rules: ApprovalRules,
+  modes: PermissionModes,
+  botName: string | undefined,
+  dataDir: string | undefined,
+  scoped: (v: CallVerdict) => CallVerdict,
+): CallVerdict {
+  if (!dataDir || base.decision !== 'ask' || !botName) return scoped(base);
+  const orders = readOrders(dataDir);
+  const bot = standingOwner(orders, botName);
+  if (!bot) return scoped(base);
+  try {
+    return withStandingLock(dataDir, () => {
+      const now = new Date();
+      const lift = standingLift(base, call, rules, modes, bot, orders, usedToday(readUses(dataDir, 2000), now));
+      if (!lift) return scoped(base);
+      if ('over' in lift) {
+        const reason = `${bot} already used today's limit for ${KIND_LABEL[lift.over].noun} on its own (${orders[bot][lift.over]}), so it asks.`;
+        return { ...base, reason, agentReason: reason };
+      }
+      const what = lift.kinds.map((k) => KIND_LABEL[k].verb).join(' and ');
+      const reason = `Allowed by your standing permission: ${bot} may ${what} on its own.`;
+      // The bot's job still decides: a use outside it asks, and is not counted
+      const v = scoped({ ...base, decision: 'allow', code: 'standing', reason, agentReason: reason });
+      if (v.decision === 'allow') for (const kind of lift.kinds) recordUse(dataDir, { bot, kind, target: base.target || call.target }, now);
+      return v;
+    });
+  } catch {
+    return scoped(base); // busy or unreadable: ask, as without a standing permission
+  }
 }
 
 /**

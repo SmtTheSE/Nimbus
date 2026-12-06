@@ -259,6 +259,7 @@ export function controlPaths(dataDir = defaultDataDir(), home = os.homedir()) {
   return [
     path.join(dataDir, POLICY_FILE),
     path.join(dataDir, AUTONOMOUS_FILE),
+    path.join(dataDir, 'standing.json'),
     path.join(dataDir, 'antigravity-bot.json'),
     path.join(dataDir, 'logs'),
     path.join(dataDir, 'driving.json'),

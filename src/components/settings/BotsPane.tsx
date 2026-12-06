@@ -10,6 +10,7 @@ import {
 import type { Project } from '../../types';
 import { BotAvatar } from '../BotAvatar';
 import { PaneHeader, controlClass, groupClass } from './ui';
+import { StandingPermissions } from './StandingPermissions';
 
 export interface BotsPaneProps {
   projects: Project[];
@@ -217,6 +218,7 @@ export const BotsPane: React.FC<BotsPaneProps> = ({
           );
         })}
       </div>
+      <StandingPermissions projects={projects} />
     </div>
   );
 };

@@ -72,6 +72,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Initiative: a daily read-only scan per bot turns findings (due dates, unanswered threads, renewals) into "Want me to…?" offers; accept starts a run, dismiss keeps it away for 30 days; at most 3 per bot per day; mute per bot. Studio shows open offers with Do it / Not now (first-pass UI) |
 | Done | Hand-offs: a bot passes part of a job to another bot (or you type `@Inbox Bot …` in any thread); the receiving bot works in its own thread and its reply comes back to the asking thread; both threads show the handoff; cycles, chains deeper than 3 hand-offs and more than 3 per reply are refused with the reason (see [Hand-offs and shared memory](#hand-offs-and-shared-memory)) |
 | Done | Shared memory: an "about me" file every bot reads next to its own memory; "remember" in any thread writes to either; a change reaches other bots' open conversations on their next message |
+| Done | Standing permissions: let one bot send email, send messages or make calendar invites on its own, up to 5, 20 or 50 a day; everything else still asks; enforced by the approval hook, logged, and shown as "Done on its own today" (see [Standing permissions](#standing-permissions)) |
 
 **Landing page promises vs. today**
 
@@ -162,6 +163,15 @@ Each finding has a stable `key` (for example `renewal:example-com`), so the same
 | `scanInitiativeNow()` (`nimbus:initiative:scanNow`) | Run the scan now |
 
 In the app, new offers broadcast `nimbus:state:updated` and show a system notification. Routines and Initiative also run in the background runner (`nimbus-runner`) when the app is closed.
+
+## Standing permissions
+
+Bots start in review mode: they draft, you approve, then it goes out. To let a bot run part of the business by itself, open **Settings > Bots > On its own** and pick, per bot, **Send email**, **Send messages** or **Calendar invites**: Ask me, or on its own 5, 20 or 50 a day. For example: Support answers customer email by itself, up to 20 a day, and Deal books calls straight into the calendar.
+
+- The approval hook decides, not the model. It lifts only what your settings would ask about, and only when the permission covers every part of the call. A Never setting, a locked file, a rule of your own, a command Nimbus can't read ahead, deleting calendar events, and work outside the bot's job still ask or stop.
+- Past the day's limit the bot asks again, with the reason.
+- The bot is told at the start of each turn what it may do alone and how much is left today. It still drafts and asks for anything unusual (money, refunds, complaints, legal).
+- Every use is written to `logs/standing.jsonl` and listed under **Done on its own today**. The settings file (`standing.json`) is a control file bots can read but never change (`shared/standing.ts`, `backend/standing-store.ts`).
 
 ## Hand-offs and shared memory
 

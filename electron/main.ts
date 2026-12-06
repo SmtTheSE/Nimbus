@@ -66,6 +66,8 @@ import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
 import { readRoadmapFile, writeRoadmapFile } from '../mcp-server/roadmap-file.mjs';
 import { readAutonomous, writeAutonomous } from '../mcp-server/autonomous.mjs';
+import { readOrders, readUses, writeOrders } from '../backend/standing-store.ts';
+import { STANDING_KINDS, setOrder, type StandingKind } from '../shared/standing.ts';
 
 type WindowMode = 'studio' | 'mascot';
 type SafetyMode = 'smart' | 'auto' | 'strict';
@@ -955,6 +957,14 @@ function registerIpc(): void {
     return writeRoadmapFile(store.dataDir, id, payload?.roadmap, expectedHash);
   });
 
+  // Standing permissions: written only from Studio (a control file bots can't change)
+  ipcMain.handle('nimbus:standing:get', () => ({ orders: readOrders(store.dataDir), uses: readUses(store.dataDir, 200) }));
+  ipcMain.handle('nimbus:standing:set', (_e: IpcMainInvokeEvent, bot: unknown, kind: unknown, perDay: unknown) => {
+    if (typeof bot !== 'string' || !bot.trim() || !STANDING_KINDS.includes(kind as StandingKind)) throw new Error('Unknown standing permission.');
+    const n = Number(perDay);
+    const orders = writeOrders(store.dataDir, setOrder(readOrders(store.dataDir), bot, kind as StandingKind, Number.isFinite(n) ? n : 0));
+    return { orders, uses: readUses(store.dataDir, 200) };
+  });
   ipcMain.handle('nimbus:autonomous:get', () => readAutonomous(store.dataDir));
   ipcMain.handle('nimbus:autonomous:set', (_e: IpcMainInvokeEvent, enabled: unknown) => {
     const next = writeAutonomous(store.dataDir, Boolean(enabled));

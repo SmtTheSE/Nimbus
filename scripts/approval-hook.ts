@@ -50,7 +50,7 @@ process.stdin.on('end', async () => {
     const policy = loadPolicy(dataDir);
     const v = hookVerdict(payload, state, policy.modes, { dataDir, frontApp: () => frontAppNameSync() });
     if (!v) return respond({});
-    if (v.decision !== 'allow' || (v.key && AUDIT_ALLOWED.test(v.key)) || v.code === 'rule:allow') {
+    if (v.decision !== 'allow' || (v.key && AUDIT_ALLOWED.test(v.key)) || v.code === 'rule:allow' || v.code === 'standing') {
       audit(dataDir, { source: 'hook', conversationId: payload.conversationId, tool: payload.toolCall?.name, decision: v.decision, code: v.code, key: v.key, target: v.target });
     }
     if (v.decision === 'allow') return respond({});

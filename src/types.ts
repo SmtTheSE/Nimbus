@@ -1,3 +1,4 @@
+import type { StandingKind, StandingOrders, StandingUse } from '../shared/standing.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import type { Roadmap } from '../shared/tasks.ts';
 import type { PlanUsage } from '../shared/plan-usage.ts';
@@ -724,6 +725,9 @@ export interface NimbusBridge {
   listJobs: () => Promise<LeadJob[]>;
   getRoadmap: (projectId: string) => Promise<{ hash: string; roadmap: Roadmap }>;
   setRoadmap: (projectId: string, roadmap: Roadmap, expectedHash: string) => Promise<RoadmapSave>;
+  /** Standing permissions: what each bot may do on its own, per day, and what it did. */
+  getStanding?: () => Promise<StandingSnapshot>;
+  setStanding?: (bot: string, kind: StandingKind, perDay: number) => Promise<StandingSnapshot>;
   getAutonomous: () => Promise<AutonomousState>;
   setAutonomous: (enabled: boolean) => Promise<AutonomousState>;
   /** Omit projectId for the shared "about me" memory. */
@@ -754,3 +758,10 @@ export interface PhoneRemoteStatus {
   voice?: { on: boolean; maskedKey: string | null; model: string; relayReady: boolean; relayId: string | null; miniAppUrl?: string | null; error: string | null };
 }
 export type PhoneRemoteResult = { ok: true; status: PhoneRemoteStatus } | { ok: false; error: string; status: PhoneRemoteStatus };
+
+export interface StandingSnapshot {
+  orders: StandingOrders;
+  /** Newest first. */
+  uses: StandingUse[];
+}
+export type { StandingKind };
