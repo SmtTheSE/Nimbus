@@ -1,4 +1,5 @@
 import { MEMORY_LIMITS, checkMemoryText, hashText, readMemoryFile, writeMemoryFile } from '../../mcp-server/memory-file.mjs';
+import { readDurable, sweepTemps, writeDurable } from '../durable-file.ts';
 import { standingNote, standingOwner, usedToday } from '../../shared/standing.ts';
 import { readOrders, readUses } from '../standing-store.ts';
 import { planConversation } from './model-switch.ts';
@@ -466,7 +467,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private _load(): Promise<void> {
     this._loaded ||= (async () => {
       try {
-        const json = JSON.parse(await fs.readFile(this.stateFile, 'utf8')) as Partial<BotState>;
+        sweepTemps(this.stateFile);
+        const read = await readDurable<Partial<BotState>>(this.stateFile);
+        if (read.problem) this.log.warn('bot state recovered', { problem: read.problem, source: read.source });
+        if (!read.data) throw new Error(read.problem || 'no saved state');
+        const json = read.data;
         this.state = {
           sessions: json.sessions || {},
           usage: json.usage || {},
@@ -497,10 +502,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   }
 
   private async _writeState(): Promise<void> {
-    await fs.mkdir(this.dataDir, { recursive: true });
-    const tmp = `${this.stateFile}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(this.state, null, 2) + '\n', 'utf8');
-    await fs.rename(tmp, this.stateFile); // atomic: a crash never leaves a half-written state file
+    // Whole and on disk, previous version kept: a crash or power cut never loses the bots' state
+    await writeDurable(this.stateFile, JSON.stringify(this.state, null, 2) + '\n');
   }
 
   /** Connects to the local language server, optionally opening Antigravity.app and waiting for it. */

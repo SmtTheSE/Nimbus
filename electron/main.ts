@@ -18,6 +18,7 @@ import {
   session,
   net,
 } from 'electron';
+import { runShutdown } from '../shared/shutdown.ts';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import os from 'node:os';
 import { ReportSharing } from '../backend/report-share.ts';
@@ -506,6 +507,9 @@ function createStudioWindow(): BrowserWindow {
 
   loadAppUrl(studioWindow, 'studio');
   studioWindow.once('ready-to-show', () => studioWindow!.show());
+  // Windows: log off, restart or shut down. Start saving as soon as Windows asks, before it ends the app.
+  studioWindow.on('query-session-end', () => void saveAndStop());
+  studioWindow.on('session-end', () => void saveAndStop());
 
   studioWindow.on('close', (e) => {
     // Keep Nimbus alive in Tray + Floating Cloud Mascot until explicit Quit
@@ -1168,8 +1172,8 @@ function registerIpc(): void {
     return openPrivacyWithTccRegistration(pane);
   });
 
-  ipcMain.handle('nimbus:app:relaunch', () => {
-    isQuitting = true;
+  ipcMain.handle('nimbus:app:relaunch', async () => {
+    await saveAndStop(); // app.exit skips before-quit: save first
     app.relaunch();
     app.exit(0);
     return true;
@@ -1695,6 +1699,15 @@ app.whenReady().then(async () => {
     if (!app.isPackaged && !dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
   }
   await store.load();
+  if (store.recovery) {
+    // Say so plainly: the damaged file was set aside, never overwritten, so it can still be recovered
+    const r = store.recovery;
+    const body =
+      r.source === 'backup'
+        ? `Nimbus could not read its saved chats and bots (${r.problem}), so it opened the last good copy. The damaged file is kept next to it as nimbus-state.json.damaged-*.`
+        : `Nimbus could not read its saved chats and bots (${r.problem}) and found no good copy, so it started empty. The damaged file is kept as nimbus-state.json.damaged-* in ${store.dataDir}.`;
+    app.whenReady().then(() => dialog.showMessageBox({ type: 'warning', message: 'Nimbus recovered its saved data', detail: body, buttons: ['OK'] })).catch(() => {});
+  }
   registerIpc();
   createStudioWindow();
   if (store.getState().settings.mascotVisible !== false) {
@@ -1772,17 +1785,37 @@ app.on('activate', () => {
   createStudioWindow();
 });
 
-app.on('before-quit', async () => {
-  isQuitting = true;
-  stopDrivingOverlay?.();
-  globalShortcut.unregisterAll();
-  routines.stop();
-  initiative.stop();
-  orchestrator.agBot.stopAll();
-  await orchestrator.agBot.flush().catch(() => {});
-  await gateway.stop().catch(() => {});
-  await phoneRemote.stop().catch(() => {});
-  await store.saveNow().catch(() => {});
-  await mcpHub.shutdown().catch(() => {});
-  runnerLock?.release();
+// Electron does not wait for an async before-quit, so the saves used to be cut off when the app
+// exited. Hold the quit, save everything (each step on its own, at most 8 s in all), then exit.
+let shutdown: Promise<void> | null = null;
+function saveAndStop(): Promise<void> {
+  shutdown ??= (async () => {
+    isQuitting = true;
+    const { failed } = await runShutdown([
+      { name: 'overlay', run: () => stopDrivingOverlay?.() },
+      { name: 'shortcuts', run: () => globalShortcut.unregisterAll() },
+      { name: 'routines', run: () => routines.stop() },
+      { name: 'initiative', run: () => initiative.stop() },
+      { name: 'bots', run: () => orchestrator.agBot.stopAll() },
+      { name: 'bot state', run: () => orchestrator.agBot.flush() },
+      { name: 'chats', run: () => store.saveNow() },
+      { name: 'gateway', run: () => gateway.stop() },
+      { name: 'phone', run: () => phoneRemote.stop() },
+      { name: 'servers', run: () => mcpHub.shutdown() },
+      { name: 'lock', run: () => runnerLock?.release() },
+    ]);
+    if (failed.length) console.warn('[quit] not finished:', failed.join(', '));
+  })();
+  return shutdown;
+}
+
+app.on('before-quit', (event) => {
+  if (shutdown) return; // already saved (or saving): let this quit through
+  event.preventDefault();
+  void saveAndStop().finally(() => app.quit());
+});
+
+// macOS and Linux: the computer is shutting down or restarting
+powerMonitor.on('shutdown', () => {
+  void saveAndStop();
 });

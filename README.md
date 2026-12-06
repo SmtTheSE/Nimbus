@@ -73,6 +73,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Hand-offs: a bot passes part of a job to another bot (or you type `@Inbox Bot …` in any thread); the receiving bot works in its own thread and its reply comes back to the asking thread; both threads show the handoff; cycles, chains deeper than 3 hand-offs and more than 3 per reply are refused with the reason (see [Hand-offs and shared memory](#hand-offs-and-shared-memory)) |
 | Done | Shared memory: an "about me" file every bot reads next to its own memory; "remember" in any thread writes to either; a change reaches other bots' open conversations on their next message |
 | Done | Standing permissions: let one bot send email, send messages or make calendar invites on its own, up to 5, 20 or 50 a day; everything else still asks; enforced by the approval hook, logged, and shown as "Done on its own today" (see [Standing permissions](#standing-permissions)) |
+| Done | Your data survives crashes, power cuts and quitting (macOS and Windows): chats, bots, routines and the bots' state are written whole and flushed to disk with the last good copy kept as `.bak`; a damaged file is set aside (never overwritten) and the backup loads, with a notice; quitting, restarting, macOS shutdown and Windows log-off or shutdown wait for the saves; on Windows a save that hits a file another program has open is retried; temp files left by a crash are cleaned up (`backend/durable-file.ts`, `shared/shutdown.ts`) |
 
 **Landing page promises vs. today**
 

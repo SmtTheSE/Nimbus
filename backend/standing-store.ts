@@ -25,7 +25,19 @@ export function writeOrders(dataDir: string, orders: StandingOrders): StandingOr
   const file = ordersPath(dataDir);
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify({ version: 1, bots: clean }, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  // Windows refuses to replace a file the hook has open for a moment: retry briefly
+  for (let i = 1; ; i++) {
+    try {
+      fs.renameSync(tmp, file);
+      break;
+    } catch (err) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes((err as NodeJS.ErrnoException).code || '') || i >= 10) {
+        fs.rmSync(tmp, { force: true });
+        throw err;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * i);
+    }
+  }
   return clean;
 }
 

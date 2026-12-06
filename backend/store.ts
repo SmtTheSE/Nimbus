@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { readDurable, sweepTemps, writeDurable, type DurableSource } from './durable-file.ts';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -408,6 +409,8 @@ export function readRoutine(saved: Routine): Routine {
 export class NimbusStore {
   dataDir: string;
   filePath: string;
+  /** Set when the saved state could not be read as it was: where it came from instead, and why. */
+  recovery: { source: DurableSource; problem: string } | null = null;
   state: AppState;
   _saveTimer: ReturnType<typeof setTimeout> | null;
   _writing: Promise<void>;
@@ -423,8 +426,12 @@ export class NimbusStore {
   async load(): Promise<AppState> {
     try {
       await fs.mkdir(this.dataDir, { recursive: true });
-      const raw = await fs.readFile(this.filePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<AppState>;
+      sweepTemps(this.filePath);
+      const read = await readDurable<Partial<AppState>>(this.filePath);
+      this.recovery = read.problem ? { source: read.source, problem: read.problem } : null;
+      if (read.problem) console.error(`[store] ${read.problem}; loaded ${read.source === 'backup' ? 'the backup' : 'nothing'}`);
+      if (!read.data) throw new Error(read.problem || 'no saved state');
+      const parsed = read.data;
       const defaults = createDefaultState();
       this.state = {
         ...defaults,
@@ -483,7 +490,9 @@ export class NimbusStore {
       }
     } catch {
       this.state = createDefaultState();
-      await this.saveNow();
+      // A first start saves the defaults. After a damaged file (set aside as .damaged-*), nothing is
+      // written until the person changes something, so a recovery stays possible.
+      if (!this.recovery) await this.saveNow();
     }
     return this.state;
   }
@@ -503,10 +512,7 @@ export class NimbusStore {
   }
 
   private async _writeAtomic(): Promise<void> {
-    await fs.mkdir(this.dataDir, { recursive: true });
-    const tmp = `${this.filePath}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(this.state, null, 2), 'utf8');
-    await fs.rename(tmp, this.filePath);
+    await writeDurable(this.filePath, JSON.stringify(this.state, null, 2));
   }
 
   getState(): AppState {

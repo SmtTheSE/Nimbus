@@ -37,10 +37,15 @@ process.stdin.on('end', async () => {
   } catch {
     return respond({});
   }
+  const stateFile = path.join(dataDir, 'antigravity-bot.json');
   try {
-    state = JSON.parse(fs.readFileSync(path.join(dataDir, 'antigravity-bot.json'), 'utf8')) as HookState;
+    state = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as HookState;
   } catch {
-    return respond({}); // no bot state: not a bot conversation
+    try {
+      state = JSON.parse(fs.readFileSync(`${stateFile}.bak`, 'utf8')) as HookState; // the last good copy
+    } catch {
+      return respond({}); // no bot state: not a bot conversation
+    }
   }
   if (!owns(state, payload.conversationId)) return respond({});
 
