@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
+import { readGateway } from './nimbus-hub-mcp.mjs';
 import { isAutonomous } from './autonomous.mjs';
 import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
 import { describeToolError } from './tool-errors.mjs';
@@ -683,6 +684,33 @@ server.tool(
         await runPowerShell(ps);
       }
       return okText({ status: 'sent', title, message });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// 10b. os_reminder_set: a real reminder in Nimbus (said in this chat, as a notification and on the phone)
+server.tool(
+  'os_reminder_set',
+  'Set a reminder, alarm or timer the user asked for. Nimbus itself says the text at that moment, in this chat, as a desktop notification with a sound and on the user\'s linked phone (Telegram or Wi-Fi), even if this conversation has ended; it repeats if `when` repeats. Use this for any "remind me", alarm, timer or wake-up request, never os_notify or a sleep. No approval is needed. Reply to the user with the confirmation it returns.',
+  {
+    when: z.string().describe('When, in plain words: "in 5 minutes", "at 17:00", "at 7am tomorrow", "on friday at 3pm", "every weekday at 8:00", "every 2 hours"; or an ISO time with offset'),
+    text: z.string().describe('What to say when it goes off, addressed to the user, e.g. "Business meeting" or "Call your mom"'),
+  },
+  async ({ when, text }) => {
+    const gw = readGateway(DATA_DIR);
+    if (!gw) return errText(new Error('Nimbus is not running, so the reminder cannot be set. Open Nimbus and try again.'));
+    try {
+      const res = await fetch(`${gw.baseUrl}/api/reminders`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${gw.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ when, text }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.ok) return { content: [{ type: 'text', text: out.text || out.error || `Nimbus answered ${res.status}.` }], isError: true };
+      return { content: [{ type: 'text', text: out.text }] };
     } catch (e) {
       return errText(e);
     }

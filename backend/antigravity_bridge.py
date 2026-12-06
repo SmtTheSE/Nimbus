@@ -76,6 +76,7 @@ def build_nimbus_antigravity_config(safety_mode: str = "smart") -> LocalAgentCon
             "os_fs_search",
             "os_reveal_file",
             "os_notify",
+            "os_reminder_set",
             "os_speak",
             "os_open_app",
             "os_open_url",

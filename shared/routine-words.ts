@@ -9,7 +9,7 @@
  */
 import { describeSchedule, isReminder, type Schedule } from './schedule.ts';
 import { parseTaskRequest, type TaskRequest } from './remote-tasks.ts';
-import { cap, reminderLead, short, whatOf } from './reminders.ts';
+import { cap, leadText, readLead, reminderName, whatOf, type LeadKind } from './reminders.ts';
 
 export interface RepeatRequest {
   schedule: TaskRequest['schedule'];
@@ -27,10 +27,11 @@ function scheduleOnly(words: string): TaskRequest['schedule'] | null {
   return t && t.prompt === PROBE ? t.schedule : null;
 }
 
-function reminder(schedule: TaskRequest['schedule'], what: string): RepeatRequest | null {
-  const prompt = whatOf(what);
+function reminder(schedule: TaskRequest['schedule'], what: string, kind: LeadKind = 'remind'): RepeatRequest | null {
+  const said = whatOf(what);
+  const prompt = said || leadText(kind);
   if (prompt.length < 2 || prompt.length > 300) return null;
-  return { schedule: { ...schedule, remind: true }, prompt: cap(prompt), name: short(`Remind: ${prompt}`) };
+  return { schedule: { ...schedule, remind: true }, prompt: cap(prompt), name: reminderName(kind, said) };
 }
 
 /**
@@ -38,20 +39,21 @@ function reminder(schedule: TaskRequest['schedule'], what: string): RepeatReques
  * is a reminder ("every day at 8, remind me to take my pills"). Null otherwise.
  */
 export function parseRepeatReminderRequest(text: string): RepeatRequest | null {
-  const rest = reminderLead(text);
-  if (rest === null) {
+  const lead = readLead(text);
+  if (!lead) {
     // "every day at 8, remind me to ..."
     const t = parseTaskRequest(text.trim().replace(/\s+/g, ' '));
-    const inner = t && reminderLead(t.prompt);
-    return t && inner ? reminder(t.schedule, inner) : null;
+    const inner = t && readLead(t.prompt);
+    return t && inner ? reminder(t.schedule, inner.rest, inner.kind) : null;
   }
+  const { rest, kind } = lead;
   // "remind me every friday at 5pm to submit my timesheet"
   const first = parseTaskRequest(rest.replace(/^on /i, ''));
-  if (first) return reminder(first.schedule, first.prompt);
+  if (first) return reminder(first.schedule, first.prompt, kind);
   // "remind me to drink water every 2 hours": the longest tail that is a schedule and nothing else
   for (const m of rest.matchAll(SCHEDULE_START)) {
     const schedule = scheduleOnly(rest.slice(m.index));
-    if (schedule) return reminder(schedule, rest.slice(0, m.index).replace(/\s+on\s*$/i, ''));
+    if (schedule) return reminder(schedule, rest.slice(0, m.index).replace(/\s+on\s*$/i, ''), kind);
   }
   return null;
 }

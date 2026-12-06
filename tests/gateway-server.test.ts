@@ -15,6 +15,7 @@ import type { NimbusStore } from '../backend/store.ts';
 /** A fake backend: records the prompts the gateway asks to run, without Antigravity or plan tokens. */
 class FakeOrchestrator extends EventEmitter {
   prompts: string[] = [];
+  activeRuns = new Map<string, unknown>([['t9', {}]]);
   agBot = { skills: { list: async () => [] } };
   getMascotState() {
     return { mood: 'idle' };
@@ -37,8 +38,13 @@ class FakeOrchestrator extends EventEmitter {
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-gateway-test-'));
 const orchestrator = new FakeOrchestrator();
 const mcpHub = Object.assign(new EventEmitter(), { getSnapshot: () => ({ totalTools: 0, servers: [] }) });
-const store = { getState: () => ({ projects: [{ id: 'p1', name: 'Private bot' }] }) };
-const routines = { list: () => [], runNow: async () => ({ ok: true }) };
+const store = { getState: () => ({ projects: [{ id: 'p1', name: 'Private bot' }], threads: [{ id: 't9', projectId: 'p2' }], activeProjectId: 'p1' }) };
+const reminders: unknown[] = [];
+const routines = {
+  list: () => [],
+  runNow: async () => ({ ok: true }),
+  reminderFromTool: (r: { when: string }) => (reminders.push(r), r.when === 'whenever' ? { ok: false, text: 'Could not read "whenever" as a moment.' } : { ok: true, text: 'OK, I\'ll remind you in 5 minutes (16:05): business meeting.' }),
+};
 const gateway = new NimbusGatewayServer({
   store: store as unknown as NimbusStore,
   mcpHub: mcpHub as unknown as McpHub,
@@ -211,4 +217,16 @@ test('invalid JSON → 400, not 500', async () => {
   assert.equal(res.status, 400);
   const arr = await call('POST', '/api/run', { headers: { ...json, Authorization: `Bearer ${token}` }, body: '["x"]' });
   assert.equal(arr.status, 400);
+});
+
+test('the bot\'s reminder tool sets a reminder in the chat the bot is answering', async () => {
+  const auth = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const ok = await call('POST', '/api/reminders', { headers: auth, body: JSON.stringify({ when: 'in 5 minutes', text: 'Business meeting' }) });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(ok.body, { ok: true, text: "OK, I'll remind you in 5 minutes (16:05): business meeting." });
+  assert.deepEqual(reminders.at(-1), { when: 'in 5 minutes', text: 'Business meeting', projectId: 'p2', threadId: 't9' });
+  const bad = await call('POST', '/api/reminders', { headers: auth, body: JSON.stringify({ when: 'whenever', text: 'x' }) });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.error, 'Could not read "whenever" as a moment.');
+  assert.equal((await call('POST', '/api/reminders', { headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
 });

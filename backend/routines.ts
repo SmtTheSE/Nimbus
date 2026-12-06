@@ -524,6 +524,27 @@ export class RoutineScheduler extends EventEmitter {
       : `OK, ${when} I'll do this: ${req.prompt}\nEach result lands in its own thread. It's "${req.name}" in Routines if you want to change or stop it.`;
   }
 
+  /**
+   * The bot's os_reminder_set tool: a reminder from a moment in words ("in 5 minutes", "at 17:00",
+   * "tomorrow at 9", "every friday at 5pm", "every 2 hours", or an ISO time) and what to say. Set
+   * exactly like "remind me ..." typed in chat: said with no model, here and on the phone.
+   */
+  reminderFromTool({ when, text, projectId, threadId }: { when: string; text: string; projectId: string; threadId?: string }): { ok: boolean; text: string } {
+    const what = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300) || 'Your reminder';
+    const moment = String(when || '').replace(/\s+/g, ' ').trim();
+    const now = new Date(this.now());
+    const iso = /^\d{4}-\d{2}-\d{2}T/.test(moment) ? Date.parse(moment) : NaN;
+    if (Number.isFinite(iso)) {
+      if (iso - now.getTime() < 60_000) return { ok: false, text: 'That moment has passed or is less than a minute away. Give a time at least a minute ahead.' };
+      return { ok: true, text: this.onceFromWords(`remind me in 1 minute to ${what}`, projectId, threadId, iso) ?? '' };
+    }
+    const words = `remind me ${/^(?:in|at|on|every|each|daily|tomorrow|today|tonight|this|next|within)\b/i.test(moment) ? moment : `at ${moment}`} to ${what}`;
+    const reply = this.repeatFromWords(words, projectId, threadId) ?? this.onceFromWords(words, projectId, threadId);
+    return reply
+      ? { ok: true, text: reply }
+      : { ok: false, text: `Could not read "${moment}" as a moment. Use words like "in 5 minutes", "at 17:00", "tomorrow at 9am", "on friday at 3pm", "every weekday at 8:00", "every 2 hours", or an ISO time.` };
+  }
+
   /** "what are my reminders?", "stop reminding me to drink water", "cancel reminder 2". */
   commandFromWords(text: string): string | null {
     const cmd = parseRoutineCommand(text);
@@ -543,10 +564,11 @@ export class RoutineScheduler extends EventEmitter {
    * "remind me at 5pm to call mom" (said at that moment with no model and no tokens) or
    * "tomorrow at 8, brief me on my calendar" (the bot does it once). Null when the words are neither.
    */
-  onceFromWords(text: string, projectId: string, threadId?: string): string | null {
+  onceFromWords(text: string, projectId: string, threadId?: string, atMs?: number): string | null {
     const now = new Date(this.now());
-    const req = parseReminderRequest(text, now) ?? parseOnceTaskRequest(text, now);
-    if (!req) return null;
+    const parsed = parseReminderRequest(text, now) ?? parseOnceTaskRequest(text, now);
+    if (!parsed) return null;
+    const req = atMs === undefined ? parsed : { ...parsed, at: new Date(atMs).toISOString() };
     // A reminder goes off in the chat it was asked in; a task runs in a thread of its own
     this.create({ name: req.name, prompt: req.prompt, projectId, schedule: { kind: 'once', at: req.at, remind: req.remind }, enabled: true, threadId: req.remind ? threadId ?? null : null });
     const when = whenWords(req.at, now);

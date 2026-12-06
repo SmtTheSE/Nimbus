@@ -170,3 +170,46 @@ test('"what are my reminders?" and "stop reminding me to ..." answer with no mod
   await sched.fromWords('remind me every monday at 9 to submit the report', 'p1', 'chat1');
   assert.match((await sched.fromWords('stop reminding me to submit', 'p1', 'chat1')) ?? '', /^More than one matches "submit":\n1\. Remind: submit your timesheet\n2\. Remind: submit the report\n/);
 });
+
+// ---- Alarms, timers and wake-ups read like reminders, with no model ----
+import { parseReminderRequest } from '../shared/reminders.ts';
+
+test('alarms, timers and wake-ups in everyday words', () => {
+  const at = (t: string) => {
+    const r = parseReminderRequest(t, NOW);
+    return r && { at: new Date(r.at).getTime(), prompt: r.prompt, name: r.name };
+  };
+  assert.deepEqual(at('set alarm for business meeting in the next 5 minutes'), { at: L(9, 10, 5), prompt: 'Business meeting', name: 'Alarm: business meeting' });
+  assert.deepEqual(at('set an alarm in 5 minutes for business meeting'), { at: L(9, 10, 5), prompt: 'Business meeting', name: 'Alarm: business meeting' });
+  assert.deepEqual(at('set an alarm for 7am tomorrow'), { at: L(10, 7), prompt: 'Your alarm', name: 'Alarm' });
+  assert.deepEqual(at('set a timer for 10 minutes'), { at: L(9, 10, 10), prompt: "Time's up", name: 'Timer' });
+  assert.deepEqual(at('timer 25 minutes for the pasta'), { at: L(9, 10, 25), prompt: 'The pasta', name: 'Timer: the pasta' });
+  assert.deepEqual(at('wake me up at 7'), { at: L(10, 7), prompt: 'Time to wake up', name: 'Wake up' }, 'a wake-up is the morning');
+  assert.deepEqual(at('set alarm for 5pm called standup'), { at: L(9, 17), prompt: 'Standup', name: 'Alarm: standup' });
+  assert.deepEqual(at('ping me in an hour to check the oven'), { at: L(9, 11), prompt: 'Check the oven', name: 'Remind: check the oven' });
+  assert.equal(at('remind me within 10 minutes to leave')?.at, L(9, 10, 10));
+  assert.deepEqual(parseRepeatReminderRequest('set an alarm every weekday at 7am'), { schedule: { kind: 'weekly', days: [1, 2, 3, 4, 5], at: '07:00', remind: true }, prompt: 'Your alarm', name: 'Alarm' });
+  for (const t of ['set the alarm for 30 seconds', 'alarm clock app is broken', 'set alarm sound to loud', 'the alarm went off at 7', 'timer is broken']) assert.equal(at(t), null, t);
+});
+
+test('"set alarm for business meeting in the next 5 minutes" in chat: set in words, goes off with no model', async () => {
+  const { sched, runs, said, tickAt } = setup();
+  assert.equal(await sched.fromWords('set alarm for business meeting in the next 5 minutes', 'p1', 'chat1'), "OK, I'll remind you in 5 minutes (10:05): business meeting.\nIt goes off here, as a notification, and on your phone if it's linked. It's in Routines if you want to move or cancel it.");
+  await tickAt(L(9, 10, 5));
+  assert.deepEqual(said, [{ text: 'Reminder: Business meeting', threadId: 'chat1' }]);
+  assert.equal(runs.length, 0);
+});
+
+test('the bot\'s os_reminder_set tool: plain words or an ISO time, once or repeating, or a clear error', () => {
+  const { sched } = setup();
+  assert.match(sched.reminderFromTool({ when: 'in 5 minutes', text: 'Business meeting', projectId: 'p1', threadId: 'chat1' }).text, /^OK, I'll remind you in 5 minutes \(10:05\): business meeting\./);
+  assert.match(sched.reminderFromTool({ when: '17:00', text: 'Call mom', projectId: 'p1', threadId: 'chat1' }).text, /^OK, I'll remind you today at 17:00: call mom\./);
+  assert.match(sched.reminderFromTool({ when: 'every weekday at 8:00', text: 'Stand-up', projectId: 'p1', threadId: 'chat1' }).text, /^OK, I'll remind you every weekday at 08:00: stand-up\./);
+  const iso = new Date(L(9, 18, 30)).toISOString();
+  assert.match(sched.reminderFromTool({ when: iso, text: 'Dinner', projectId: 'p1', threadId: 'chat1' }).text, /^OK, I'll remind you today at 18:30: dinner\./);
+  assert.deepEqual(sched.list().map((r) => [r.name, r.threadId]), [['Remind: Business meeting', 'chat1'], ['Remind: Call mom', 'chat1'], ['Remind: Stand-up', 'chat1'], ['Remind: Dinner', 'chat1']]);
+  const bad = sched.reminderFromTool({ when: 'whenever', text: 'x', projectId: 'p1' });
+  assert.equal(bad.ok, false);
+  assert.match(bad.text, /^Could not read "whenever" as a moment\./);
+  assert.equal(sched.reminderFromTool({ when: new Date(L(9, 9)).toISOString(), text: 'x', projectId: 'p1' }).ok, false, 'a moment that has passed');
+});

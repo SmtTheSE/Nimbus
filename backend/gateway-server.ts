@@ -42,6 +42,8 @@ export interface GatewayOrchestrator extends EventEmitter {
   getAntigravityApprovalRules(): Promise<unknown>;
   agBot: { skills: { list(): Promise<unknown> } };
   runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string }): Promise<GatewayRunResult>;
+  /** Threads with a bot turn in progress, oldest first. */
+  activeRuns?: Map<string, unknown>;
 }
 
 export interface GatewayServerOptions {
@@ -339,6 +341,17 @@ export class NimbusGatewayServer {
           isError: Boolean(out.isError || out.denied),
           content: Array.isArray(out.raw?.content) ? out.raw.content : [{ type: 'text', text: out.text }],
         });
+      }
+
+      // The bot's os_reminder_set tool: a reminder said by Nimbus itself, in the chat the bot is answering
+      if (req.method === 'POST' && p === '/api/reminders') {
+        const body = await this._readJson(req);
+        const state = this.store.getState();
+        const running = [...(this.orchestrator.activeRuns?.keys?.() ?? [])].at(-1);
+        const thread = state.threads.find((t) => t.id === running) ?? null;
+        const projectId = thread?.projectId || state.activeProjectId;
+        const out = this.routines.reminderFromTool({ when: String(body.when || ''), text: String(body.text || ''), projectId, threadId: thread?.id });
+        return this._sendJson(res, out.ok ? 200 : 400, { ok: out.ok, text: out.text, error: out.ok ? undefined : out.text });
       }
 
       if (req.method === 'GET' && p === '/api/bots') {

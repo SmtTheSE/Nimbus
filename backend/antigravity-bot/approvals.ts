@@ -196,9 +196,20 @@ export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'targ
     actions = classifyMcpCall(server, tool, {});
   } else if (call.kind === 'command') actions = classifyCommand(approval.target);
   const v = evaluateCall(actions, call, rules, modes, extra);
+  // Nimbus's own tools that only tell you something (a notification, a reminder you asked for) never wait for an OK
+  if (v.decision === 'allow' && !actions.length && call.kind === 'mcp' && isHarmlessNimbusTool(approval.target)) return { ...v, code: 'harmless', reason: 'Only tells you something.', agentReason: '' };
   // Antigravity held this step for a reason: with nothing that says "allow", the user decides
   if (v.decision === 'allow' && !actions.length && v.code !== 'rule:allow') return { ...v, decision: 'ask', code: 'unclassified', reason: 'Nimbus has no setting for this action, so it asks.', agentReason: 'Nimbus has no setting for this action, so it asks.' };
   return v;
+}
+
+/** Nimbus OS tools that change nothing and send nothing anywhere: they only show or read back to you. */
+const HARMLESS_NIMBUS_TOOLS = new Set(['os_notify', 'os_reminder_set', 'os_system_info', 'os_list_apps', 'os_list_windows']);
+
+/** "nimbus-os-control/os_notify" and the like. A rule of yours that says "ask" or "deny" still wins. */
+export function isHarmlessNimbusTool(target: string): boolean {
+  const [server = '', tool = ''] = target.split('/');
+  return /nimbus/i.test(server) && HARMLESS_NIMBUS_TOOLS.has(tool.toLowerCase());
 }
 
 /** Finds a step Antigravity is holding for a permission decision, from GetCascadeTrajectorySteps. */

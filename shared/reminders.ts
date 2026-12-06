@@ -78,9 +78,9 @@ export function readWhen(text: string, now: Date): WhenMatch | null {
     ms - nowMs >= MIN_AHEAD_MS && ms - nowMs <= MAX_AHEAD_MS ? { atMs: ms, length, explicit } : null;
 
   // In N minutes / hours / days / weeks
-  let m = /^in (?:(\d{1,3}(?:\.\d+)?)|an?|one|half an?) ?(minutes?|mins?|hours?|hrs?|h|days?|weeks?)(?: and a half)?(?=$|[\s,.:;!?-])/.exec(s);
+  let m = /^(?:in|within) (?:the next |next )?(?:(\d{1,3}(?:\.\d+)?)|an?|one|half an?) ?(minutes?|mins?|hours?|hrs?|h|days?|weeks?)(?: and a half)?(?=$|[\s,.:;!?-])/.exec(s);
   if (m) {
-    const n = m[1] ? Number(m[1]) : /^in half/.test(m[0]) ? 0.5 : 1;
+    const n = m[1] ? Number(m[1]) : / half an?/.test(m[0]) ? 0.5 : 1;
     const half = /and a half/.test(m[0]) ? 0.5 : 0;
     const unit = m[2][0] === 'm' ? 60_000 : m[2][0] === 'h' ? 3600_000 : m[2][0] === 'd' ? 86400_000 : 7 * 86400_000;
     if (unit >= 86400_000) {
@@ -187,9 +187,51 @@ function whenAtEnd(text: string, now: Date): { when: WhenMatch; before: string }
  * or null when the words do not ask for a reminder.
  */
 export function reminderLead(text: string): string | null {
+  return readLead(text)?.rest ?? null;
+}
+
+/** How the reminder was asked for: it gives the text when none is said ("wake me up at 7"). */
+export type LeadKind = 'remind' | 'alarm' | 'timer' | 'wake';
+
+const LEAD = new RegExp(
+  '^(?:(?:hey |ok |okay |hi )?(?:nimbus,? )?(?:please |pls |can you |could you |would you |i need you to |i want you to )?(?:please )?' +
+    '(?:(remind me|set (?:a |me a |up a )?reminder|reminder:?|ping me|nudge me|notify me|alert me)|' +
+    '((?:set|make|create|put|start) (?:an? |the |me an? |up an? )?alarm|alarm:?)|' +
+    '((?:set|make|create|put|start) (?:an? |the |me an? |up an? )?timer|timer:?)|' +
+    '(wake me(?: up)?)))(?![a-z])(?: please)? ?(?:for |that |at the |about )?',
+  'i',
+);
+const TIME_FIRST = /^(?:\d{1,2}(?::\d{2})? ?(?:am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2}|noon|midnight)(?![a-z])/i;
+const DURATION_FIRST = /^(?:the next |next )?(?:\d{1,3}(?:\.\d+)?|an?|one|half an?) ?(?:minutes?|mins?|hours?|hrs?|h)(?![a-z])/i;
+
+/**
+ * What follows "remind me", "set an alarm for", "set a timer for", "wake me up", "ping me" (spaces
+ * folded, a closing "?" dropped), and which of them it was; null when the words ask for none of them.
+ * A duration or clock time right after an alarm or timer reads as "in ..." / "at ...".
+ */
+export function readLead(text: string): { rest: string; kind: LeadKind } | null {
   const s = text.trim().replace(/\s+/g, ' ');
-  const lead = /^(?:(?:hey |ok |okay )?(?:please |pls |can you |could you )?(?:remind me|set (?:a|me a) reminder|reminder:?)(?![a-z])) ?(?:for |that )?/i.exec(s);
-  return lead ? s.slice(lead[0].length).replace(/[?]+$/, '') : null;
+  const m = LEAD.exec(s);
+  if (!m) return null;
+  const kind: LeadKind = m[1] ? 'remind' : m[2] ? 'alarm' : m[3] ? 'timer' : 'wake';
+  let rest = s.slice(m[0].length).replace(/[?]+$/, '');
+  if (DURATION_FIRST.test(rest)) rest = `in ${rest}`;
+  else if (kind !== 'remind' && TIME_FIRST.test(rest)) rest = `at ${rest}`;
+  // "wake me up at 7" is the morning
+  if (kind === 'wake') rest = rest.replace(/^at (\d{1,2}(?::\d{2})?)(?! ?(?:am|pm|a\.m\.|p\.m\.))(?![\d:])/i, 'at $1am');
+  return { rest, kind };
+}
+
+/** The text when none was said: "set an alarm for 7am" goes off as "Alarm". */
+export function leadText(kind: LeadKind): string {
+  return kind === 'alarm' ? 'Your alarm' : kind === 'timer' ? "Time's up" : kind === 'wake' ? 'Time to wake up' : '';
+}
+
+const LABEL: Record<LeadKind, string> = { remind: 'Remind', alarm: 'Alarm', timer: 'Timer', wake: 'Wake up' };
+
+/** A short name for lists: "Remind: call your mom", "Alarm: business meeting", "Timer". */
+export function reminderName(kind: LeadKind, said: string): string {
+  return short(said ? `${LABEL[kind]}: ${said}` : LABEL[kind]);
 }
 
 /** "to call my mom" said to Nimbus reads back as "call your mom". */
@@ -197,7 +239,7 @@ export function whatOf(raw: string): string {
   return raw
     .trim()
     .replace(/^[\s,:;-]+/, '')
-    .replace(/^(?:to|about|that|of|for)\s+/i, '')
+    .replace(/^(?:to|about|that|of|for|called|named|labell?ed|saying|says)\s+/i, '')
     .replace(/[\s.!]+$/, '')
     .replace(/\bmyself\b/gi, 'yourself')
     .replace(/\bmy\b/gi, 'your')
@@ -225,8 +267,9 @@ export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * Null when the words are not a reminder, or say no time.
  */
 export function parseReminderRequest(text: string, now: Date): OnceRequest | null {
-  const rest = reminderLead(text);
-  if (rest === null) return null;
+  const lead = readLead(text);
+  if (!lead) return null;
+  const { rest, kind } = lead;
   let when: WhenMatch | null = readWhen(rest, now);
   let what = '';
   if (when) what = rest.slice(when.length);
@@ -236,9 +279,10 @@ export function parseReminderRequest(text: string, now: Date): OnceRequest | nul
     when = end.when;
     what = end.before;
   }
-  const prompt = whatOf(what);
+  const said = whatOf(what);
+  const prompt = said || leadText(kind);
   if (prompt.length < 2 || prompt.length > 300) return null;
-  return { at: new Date(when.atMs).toISOString(), remind: true, prompt: cap(prompt), name: short(`Remind: ${prompt}`) };
+  return { at: new Date(when.atMs).toISOString(), remind: true, prompt: cap(prompt), name: reminderName(kind, said) };
 }
 
 /**
