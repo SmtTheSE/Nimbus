@@ -1566,6 +1566,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       run: this.readBackRunner,
       binDir: antigravityBinDir(),
       sinceMs,
+      onUnchecked: (note) => this.log.info('send not read back (the tool reported it done)', { threadKey, note }),
     });
     if (readBackProblems.length) this.log.warn('read-back failed', { threadKey, problems: readBackProblems });
     return flagUnconfirmedSends(flagUnverifiedWrites(reply, t.toolCalls), t.toolCalls, t.toolResults, readBackProblems);

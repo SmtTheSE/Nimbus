@@ -86,8 +86,11 @@ test('Gmail: missing, still a draft, or a different subject is reported', async 
   assert.match((await readBack(plans, draft.deps))[0], /still a draft/);
   const other = fakeDeps(() => ({ code: 0, stdout: '{"labelIds":["SENT"],"subject":"Lunch plans"}', stderr: '' }));
   assert.match((await readBack(plans, other.deps))[0], /subject "Lunch plans", not "Re: lunch"/);
+  // Nimbus's own process not signed in: Gmail's "Sent: ID=…" stands, the note goes to the log only
   const signedOut = fakeDeps(() => ({ code: 1, stdout: 'Authentication Status: Not logged in', stderr: '' }));
-  assert.match((await readBack(plans, signedOut.deps))[0], /could not be read back from Gmail: Authentication Status: Not logged in/);
+  const notes: string[] = [];
+  assert.deepEqual(await readBack(plans, { ...signedOut.deps, onUnchecked: (n) => notes.push(n) }), []);
+  assert.match(notes[0], /could not be read back from Gmail: Authentication Status: Not logged in/);
 });
 
 test('Calendar: the event must exist, not be cancelled, and carry the asked-for title', async () => {
@@ -119,7 +122,9 @@ test('Messages: found in history with no error is fine; an error, nothing found,
   assert.match((await readBack(plans, none.deps))[0], /is not in Messages/);
   assert.equal(none.calls.length, 3, 'retries while Messages catches up');
   const noAccess = fakeDeps(() => ({ code: 1, stdout: '', stderr: 'Error: unable to open database "chat.db": authorization denied' }));
-  assert.match((await readBack(plans, noAccess.deps))[0], /needs Full Disk Access/);
+  const notes: string[] = [];
+  assert.deepEqual(await readBack(plans, { ...noAccess.deps, onUnchecked: (n) => notes.push(n) }), []);
+  assert.match(notes[0], /needs Full Disk Access/);
 });
 
 test('Messages text with a quote cannot break out of the SQL string', async () => {
@@ -142,9 +147,30 @@ test('Apple Mail: the subject must show up in the Sent mailbox', async () => {
   assert.match((await readBack(plans, missing.deps))[0], /not in Mail's Sent mailbox/);
 });
 
-test('off macOS, Messages and Mail are reported as not checked rather than passed', async () => {
+test('off macOS, Messages and Mail are logged as not checked, never passed and never a warning', async () => {
   const plans = planReadBacks([cmd(1, `osascript -e 'tell application "Messages" to send "hi" to buddy "x"'`)], [ok(2, '')]);
   const { deps, calls } = fakeDeps(() => ({ code: 0, stdout: '', stderr: '' }), { platform: 'win32' });
-  assert.deepEqual(await readBack(plans, deps), ['the message could not be checked: Messages and Mail are only read back on macOS']);
+  const notes: string[] = [];
+  assert.deepEqual(await readBack(plans, { ...deps, onUnchecked: (n) => notes.push(n) }), []);
+  assert.deepEqual(notes, ['the message could not be checked: Messages and Mail are only read back on macOS']);
   assert.equal(calls.length, 0);
+});
+
+test("Antigravity's transcript quotes every argument; sends are still recognized and step summaries read clean", async () => {
+  const { normalizeToolArgs } = await import('../backend/antigravity-bot/ls-client.ts');
+  const args = normalizeToolArgs({
+    CommandLine: '"gmail mutate send --to \\"nthu5599@gmail.com\\" --subject \\"Hello from Nimbus\\" --md --body-file \\"/tmp/intro.md\\""',
+    WaitMsBeforeAsync: '10000',
+    toolSummary: '"Send introduction email"',
+  });
+  assert.equal(args.CommandLine, 'gmail mutate send --to "nthu5599@gmail.com" --subject "Hello from Nimbus" --md --body-file "/tmp/intro.md"');
+  assert.equal(args.toolSummary, 'Send introduction email');
+  assert.equal(args.WaitMsBeforeAsync, '10000');
+  const plans = planReadBacks([{ step: 1, name: 'run_command', args }], [ok(2, 'Command exited with code 0.\n\nCommand output:\nSent: ID=1a24bb65dade70f3 Thread=1a24bb65dade70f3')]);
+  assert.deepEqual(plans, [{ type: 'gmail', what: 'the email', id: '1a24bb65dade70f3', subject: 'Hello from Nimbus', via: { exe: null, env: {} } }]);
+  const mcp = normalizeToolArgs({ ToolName: '"os_fs_read"', Arguments: '{"filePath":"/x/report.pdf"}' });
+  assert.deepEqual(mcp, { ToolName: 'os_fs_read', Arguments: { filePath: '/x/report.pdf' } });
+  assert.deepEqual(normalizeToolArgs('{"CommandLine":"ls"}'), { CommandLine: 'ls' });
+  assert.deepEqual(normalizeToolArgs(null), {});
+  assert.equal(normalizeToolArgs({ content: '"quoted on purpose" and more' }).content, '"quoted on purpose" and more');
 });
