@@ -126,7 +126,7 @@ function md(text){var root=document.createElement('div');root.className='t';var 
     i++}
   return root}
 var MARK={completed:'\u2713',in_progress:'\u25B6',pending:'\u25CB',cancelled:'\u2013'};
-function reply(bot,name,text,thinking,progress){var a=document.createElement('div');a.className='a';var hd=document.createElement('div');hd.className='h';var cur=null;(progress||[]).forEach(function(p){if(!cur&&p.status==='in_progress')cur=p.content});hd.append(svg(face(bot).small).firstChild,txt('span',thinking?'shim':'',thinking?(cur?'Working':'Thinking'):name));
+function reply(bot,name,text,thinking,progress,now){var a=document.createElement('div');a.className='a';var hd=document.createElement('div');hd.className='h';var cur=null;(progress||[]).forEach(function(p){if(!cur&&p.status==='in_progress')cur=p.content});hd.append(svg(face(bot).small).firstChild,txt('span',thinking?'shim':'',thinking?(now||cur||'Getting started'):name));
   if(thinking){var see=txt('button','see','See screen');see.type='button';see.addEventListener('click',screen);hd.append(see)}
   a.append(hd);
   if(progress&&progress.length){var ul=document.createElement('ul');ul.className='pg';progress.slice(0,12).forEach(function(p){var li=document.createElement('li');li.className=p.status==='in_progress'?'now':p.status==='completed'?'done':'';li.append(txt('i','',MARK[p.status]||MARK.pending),txt('span','',p.content));ul.append(li)});a.append(ul)}
@@ -146,11 +146,11 @@ function render(s){
   if(s.faces&&s.faces!==fv){fv=s.faces;api('GET',null,'faces').then(function(j){F=j.faces||{};last='';chipFor='';render(state)}).catch(function(){})}
   if(chipFor!==bid){chipFor=bid;var c=$('chip');if(c.firstChild&&c.firstChild.nodeName.toLowerCase()==='svg')c.firstChild.remove();c.prepend(svg(face(bid).small).firstChild)}
   $('wn').textContent=name;$('cn').textContent=name;box.placeholder='Ask '+name;
-  var k=JSON.stringify([bid,s.messages,s.running,sending,s.progress||[]]);
+  var k=JSON.stringify([bid,s.messages,s.running,sending,s.progress||[],s.now||'']);
   if(k!==last){last=k;var end=main.scrollHeight-main.scrollTop-main.clientHeight<120;main.innerHTML='';
     if(!s.messages.length&&!sending&&!s.running){var e=document.createElement('div');e.className='empty';e.append(svg(face(bid).idle,'float'),txt('h1','','Hi, I\\u2019m '+name),txt('p','','Ask me anything. I do the work on your computer and answer here.'));main.append(e)}
     s.messages.forEach(function(m){if(m.role==='user'){var u=document.createElement('div');u.className='u';u.append(txt('div','',m.content));main.append(u)}else main.append(reply(bid,name,m.content))});
-    if(s.running||sending)main.append(reply(bid,name,'',true,s.running?s.progress:null));
+    if(s.running||sending)main.append(reply(bid,name,'',true,s.running?s.progress:null,s.running?s.now:''));
     if(end||sending)main.scrollTop=main.scrollHeight}
   if(s.ask){ask.style.display='block';$('q').textContent=s.ask}else ask.style.display='none';
   go.innerHTML=s.running?'<svg width="14" height="14" viewBox="0 0 14 14"><rect width="14" height="14" rx="3" fill="currentColor"/></svg>':'<svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M9 15V3.5M4 8.5 9 3.5l5 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';

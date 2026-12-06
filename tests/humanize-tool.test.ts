@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { describeToolStep, unwrapToolCall, plainProgressLabel } from '../shared/humanize-tool.ts';
 
-test('wrapped calls use plain labels without exposing arguments or changing them', () => {
-  const args = { ToolName: 'os_fs_read', Arguments: { filePath: 'C:\\private\\payroll.json' } };
+test('wrapped calls name the file (never its folder) without changing the arguments', () => {
+  const args = { ToolName: 'os_fs_read', Arguments: { filePath: 'C:\\private\\payroll.xlsx' } };
   const before = structuredClone(args);
-  assert.equal(describeToolStep('call_mcp_tool', args, true), 'Reading your file');
-  assert.equal(describeToolStep('call_mcp_tool', args), 'Read your file');
+  assert.equal(describeToolStep('call_mcp_tool', args, true), 'Reading payroll.xlsx');
+  assert.equal(describeToolStep('call_mcp_tool', args), 'Read payroll.xlsx');
   assert.deepEqual(unwrapToolCall('call_mcp_tool', args), { effectiveTool: 'os_fs_read', effectiveArgs: args.Arguments });
   assert.deepEqual(args, before);
 });
@@ -20,9 +20,10 @@ test('unknown and malformed tool wrappers never display identifiers or supplied 
 });
 
 test('shell, calendar and file labels use everyday words with no technical output', () => {
-  for (const command of ['git status', 'git push', 'curl https://private.example', 'node ./secret.js']) {
-    assert.equal(describeToolStep('os_shell_exec', { command }, true), 'Working on your computer');
-  }
+  assert.equal(describeToolStep('os_shell_exec', { command: 'git status' }, true), 'Checking what changed');
+  assert.equal(describeToolStep('os_shell_exec', { command: 'git push' }, true), 'Pushing to GitHub');
+  assert.equal(describeToolStep('os_shell_exec', { command: 'curl https://private.example/path?k=1' }, true), 'Fetching private.example');
+  assert.equal(describeToolStep('os_shell_exec', { command: 'node ./secret.js' }, true), 'Working on your computer');
   assert.equal(describeToolStep('run_command', { CommandLine: 'npx tsc --noEmit' }, true), 'Checking the work');
   assert.equal(describeToolStep('run_command', { CommandLine: 'gmail mutate send --body private' }, true), 'Sending your email');
   assert.equal(describeToolStep('vendor_calendar_events_list', {}, true), 'Checking your calendar');

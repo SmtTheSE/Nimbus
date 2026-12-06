@@ -30,7 +30,8 @@ import { DictateButton } from './DictateButton';
 import { appendTranscript } from '../../shared/prompt-voice.ts';
 import { matchSlashSuggestions, type SlashSuggestion } from '../../shared/skill-slash.ts';
 import { LiveThinkingStatus, OrchestrationCard, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
-import { isBareCloudAck } from '../../shared/humanize-tool';
+import { describeToolStep, isBareCloudAck } from '../../shared/humanize-tool';
+import { liveProgressLine } from '../../shared/progress-line';
 import { useFollowSavedTheme } from '../theme';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { usePinnedBotIds } from '../layoutPrefs';
@@ -1072,12 +1073,12 @@ export const FloatingMascotApp: React.FC = () => {
   const checklistItems = liveTrace?.checklist || [];
   const activeChecklistItem = checklistItems.find((i) => i.status === 'in_progress');
   const runningStep = [...(liveTrace?.steps || [])].reverse().find((s) => s.status === 'running');
-  const currentStepLabel = activeChecklistItem
-    ? activeChecklistItem.content
-    : runningStep
-      ? runningStep.label || humanizeToolAction(runningStep.toolName, true, runningStep.args)
-      : mascotState.statusText && !isBareCloudAck(mascotState.statusText)
-        ? mascotState.statusText
+  const currentStepLabel = activeChecklistItem || runningStep
+    ? liveProgressLine({ checklist: checklistItems, steps: liveTrace?.steps, prompt: lastPrompt })
+    : mascotState.statusText && !isBareCloudAck(mascotState.statusText) && !/^(thinking|working( on (it|the next step))?)[.…]*$/i.test(mascotState.statusText)
+      ? mascotState.statusText
+      : isWorkingMood
+        ? liveProgressLine({ checklist: checklistItems, steps: liveTrace?.steps, prompt: lastPrompt })
         : '';
   const determinateRatio =
     checklistItems.length > 0
@@ -1397,11 +1398,14 @@ export const FloatingMascotApp: React.FC = () => {
                 <div key={apr.id} className="rounded-2xl border border-warning/60 bg-warning-tint p-3 space-y-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warning-text">
                     <Shield className="w-3.5 h-3.5 text-warning-text" />
-                    Approve <code className="font-mono text-fg">{apr.toolName}</code>?
+                    {describeToolStep(apr.toolName, apr.args, true)}. Allow it?
                   </div>
-                  <pre className="rounded-xl border border-hairline bg-canvas px-2.5 py-1.5 text-[10.5px] font-mono text-fg max-h-16 overflow-auto">
-                    {JSON.stringify(apr.args)}
-                  </pre>
+                  <details className="text-[10.5px] text-fg-muted">
+                    <summary className="cursor-pointer select-none">Details</summary>
+                    <pre className="mt-1 rounded-xl border border-hairline bg-canvas px-2.5 py-1.5 font-mono text-fg max-h-16 overflow-auto">
+                      {JSON.stringify(apr.args)}
+                    </pre>
+                  </details>
                   <div className="flex gap-1.5">
                     <button
                       type="button"
@@ -1444,6 +1448,7 @@ export const FloatingMascotApp: React.FC = () => {
                         <>
                           <LiveThinkingStatus
                             trace={liveTrace}
+                            prompt={lastPrompt}
                             statusText={mascotState.statusText}
                             mood={mascotState.mood}
                             startedAt={runStartedAt}

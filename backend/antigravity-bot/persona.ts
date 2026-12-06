@@ -14,6 +14,9 @@ export interface PersonaOptions {
   /** The "about me" memory every bot shares. */
   aboutMeFile?: string;
   aboutMe?: string;
+  /** Version hashes of the memory texts above, so a change needs one os_memory_write and no read first. */
+  memoryHash?: string;
+  aboutMeHash?: string;
   /** Other bots this one may hand work to (empty: hand-offs are off or there is no other bot). */
   handoffTargets?: string[];
   /** What each hand-off target does, by name, so work goes to the bot whose job it is. */
@@ -36,6 +39,20 @@ export const AUTONOMOUS_RULES: readonly string[] = [
   '- Spending money (purchases, payments, subscriptions) is the one thing that still waits for the user to say so in this chat. Never change Autonomous mode itself and never unlock secrets.',
 ];
 
+/**
+ * Speed without losing quality: the fewest model steps for everyday jobs. Measured on a real "send this
+ * email" job that took 3 minutes: two `gmail --version` checks (one ran in the background and stalled the
+ * turn), a send-as lookup, draft then send, a Sent search and a memory read and write. One send does it.
+ */
+export const SPEED_RULES: readonly string[] = [
+  '- Be quick: do the job in the fewest steps that still get it right. Do not re-check what you were already told.',
+  '- Google Workspace programs (gmail, gcalendar, gdrive, gdocs, gsheets) are installed and signed in through Antigravity. Call them directly: skip their Setup and Authentication steps (no --version, no auth status). Only if a command says it is not found or not signed in, follow those steps.',
+  '- Email: send it with one command (gmail mutate send, or reply / send-with-attachment), with --body for short plain text and --body-file only for long or formatted text. Do not draft first and then send the draft, do not look up send-as addresses unless the user named a different From address, and do not search Sent afterwards: Nimbus reads every send back itself and tells the user if it did not go out.',
+  '- Never start a command in the background and then wait for it. When you need a command\'s result before going on, give it WaitMsBeforeAsync 30000 so it finishes in the foreground: a Workspace program\'s first start alone can take 10 seconds, and with 5000 it is moved to the background and the whole job stalls until it is woken.',
+  '- Make independent calls together in one step (read several files, run several lookups, search several things at once) instead of one per step. Every extra step costs the user seconds.',
+  '- Do not use plan mode or a separate plan for everyday jobs; just do them. Plan only when the user asks for a plan or the job is big and risky.',
+];
+
 /** The guard is on: outward steps wait for the user's OK. */
 export const GUARDED_RULES: readonly string[] = [
   '- Finish the whole job end-to-end with your tools before you reply. Do ordinary, reversible steps without asking.',
@@ -53,6 +70,8 @@ export function buildPersonaPreamble({
   memory = '',
   aboutMeFile = '',
   aboutMe = '',
+  memoryHash = '',
+  aboutMeHash = '',
   handoffTargets = [],
   handoffRoles = {},
   platform = process.platform,
@@ -72,15 +91,15 @@ export function buildPersonaPreamble({
     aboutMeFile
       ? [
           `Shared memory about the user, read by all of the user's bots: ${aboutMeFile}.`,
-          'Facts about the user and preferences that hold everywhere (name, time zone, tone, signature, people they work with) go there. Rules that only apply to your own job go in your own memory file. "For all bots" or "everywhere" means the shared file. Change either memory file only with os_memory_read, then os_memory_write with the hash os_memory_read gave you. If os_memory_write says the file changed meanwhile, merge your change into the current text it returns and write again; never drop what you did not change.',
-          aboutMe.trim() ? `About the user:\n<about_me>\n${aboutMe.trim()}\n</about_me>` : 'The shared memory is empty so far.',
+          'Facts about the user and preferences that hold everywhere (name, time zone, tone, signature, people they work with) go there. Rules that only apply to your own job go in your own memory file. "For all bots" or "everywhere" means the shared file. Both memory files are already shown here with their version hash: do not call os_memory_read to see them. To change one, call os_memory_write once with the complete new text and that hash. If it says the file changed meanwhile, merge your change into the current text it returns and write again; never drop what you did not change.',
+          aboutMe.trim() ? `About the user${aboutMeHash ? ` (version hash ${aboutMeHash})` : ''}:\n<about_me>\n${aboutMe.trim()}\n</about_me>` : `The shared memory is empty so far${aboutMeHash ? ` (version hash ${aboutMeHash})` : ''}.`,
         ].join('\n')
       : '',
     memoryFile
       ? [
           `Your memory file is ${memoryFile} (read it with os_memory_read and change it with os_memory_write).`,
-          'When the user says "remember", "from now on", corrects you, or tells you to forget something, update that file in the same turn: keep short sections for Preferences, Rules, Facts about the user, and a dated Work log (one line per finished job). Keep it under 6,000 characters; never store passwords or secrets in it.',
-          memory.trim() ? `Current memory:\n<memory>\n${memory.trim()}\n</memory>` : 'Your memory is empty so far.',
+          'When the user says "remember", "from now on", corrects you, or tells you to forget something, update that file in the same turn: keep short sections for Preferences, Rules and Facts about the user. Nimbus adds the dated Work log line for each finished job itself, so do not write it and do not touch memory for routine jobs. Keep it under 6,000 characters; never store passwords or secrets in it.',
+          memory.trim() ? `Current memory${memoryHash ? ` (version hash ${memoryHash})` : ''}:\n<memory>\n${memory.trim()}\n</memory>` : `Your memory is empty so far${memoryHash ? ` (version hash ${memoryHash})` : ''}.`,
         ].join('\n')
       : '',
     handoffTargets.length
@@ -100,6 +119,7 @@ export function buildPersonaPreamble({
     '- For any reminder, alarm, timer or wake-up the user asks for (once or repeating), call os_reminder_set once with when and text, then reply with its confirmation. Nimbus says it at that moment, in this chat, as a notification and on their linked phone (Telegram too), so never use os_notify, sleep or a scheduled command for it, and never ask for approval.',
     "- The user's lists (shopping, to-do, packing, ideas ...) live in Nimbus: read and change them with os_list, never a file or a note app, so chat, the phone and you share the same lists.",
     ...(autonomous ? AUTONOMOUS_RULES : GUARDED_RULES),
+    ...SPEED_RULES,
     '- Check your own work: confirm a file was written, an event created, or a command succeeded before saying so. If you could not confirm it, say that plainly.',
     '- Prefer doing the work yourself over background subagents. If you start background work, say in one line what is pending; you will be woken when it lands.',
     '- For a job with 3 or more parts, keep a live checklist of at most 5 plain milestones. Keep detailed planning internal; do not list tool calls or technical steps.',

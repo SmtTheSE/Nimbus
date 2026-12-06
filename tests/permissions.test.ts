@@ -241,6 +241,17 @@ test('held MCP steps are decided by category; unknown ones still go to the user'
   assert.equal(approvalVerdict({ action: 'mcp', target: 'weather/get_forecast' }, { allow: ['mcp(weather/*)'] }, modes()).decision, 'allow');
 });
 
+test('Autonomous mode answers held steps itself, including tools Nimbus has no setting for', () => {
+  const github = { action: 'mcp' as const, target: 'nimbus-hub/github__get_file_contents' };
+  const on = { autonomous: true };
+  assert.equal(approvalVerdict(github, {}, modes(), on).decision, 'allow');
+  assert.equal(approvalVerdict({ action: 'mcp', target: 'weather/get_forecast' }, {}, modes(), on).decision, 'allow');
+  // An "Always allow" saved while Autonomous is on still lets it through (it used to ask again)
+  assert.equal(approvalVerdict(github, { allow: ['mcp(nimbus-hub/github__get_file_contents)'] }, modes(), on).decision, 'allow');
+  // With Autonomous off, an unknown tool still asks
+  assert.equal(approvalVerdict(github, {}, modes()).decision, 'ask');
+});
+
 test('a notification or a reminder the user asked for never waits for an OK, unless a rule of theirs says so', () => {
   assert.equal(approvalVerdict({ action: 'mcp', target: 'nimbus-os-control/os_notify' }, {}, modes()).decision, 'allow');
   assert.equal(approvalVerdict({ action: 'mcp', target: 'nimbus-os-control/os_reminder_set' }, {}, modes()).decision, 'allow');

@@ -27,15 +27,17 @@ test('a send with no id is not passed: it is blocked from read-back and reported
   ]);
 });
 
-test('sends Nimbus cannot look up are reported as not checked, never as fine', async () => {
+test('sends Nimbus cannot look up are logged as not checked, never as fine, and do not warn the user', async () => {
   const calls = [
     cmd(1, `osascript -e 'tell application "Microsoft Outlook" to send (make new outgoing message with properties {subject:"Hi"})'`),
     cmd(3, `osascript -e 'tell application "Messages" to send theText to buddy "Ann"'`),
     { step: 5, name: 'mcp_tool', args: { ServerName: 'outlook-mcp', ToolName: 'send_mail' } },
   ];
   const results = [done(2, ''), done(4, ''), done(6, '{"id":"AAMkAD123456"}')];
-  const problems = await readBack(planReadBacks(calls, results), { run: async () => assert.fail('nothing to run'), binDir: '/x', sinceMs: 0, platform: 'darwin' });
-  assert.deepEqual(problems, [
+  const notes: string[] = [];
+  const problems = await readBack(planReadBacks(calls, results), { run: async () => assert.fail('nothing to run'), binDir: '/x', sinceMs: 0, platform: 'darwin', onUnchecked: (n) => notes.push(n) });
+  assert.deepEqual(problems, []);
+  assert.deepEqual(notes, [
     'the email could not be checked: Outlook sends are not read back yet',
     'the message could not be checked: Nimbus could not tell from the script what text was sent',
     'the message could not be checked: Nimbus can only look up Gmail messages',
@@ -71,4 +73,9 @@ test('"I sent it" with no tool at all in the turn is flagged; plain talk is not'
   assert.equal(flagUnconfirmedSends('Here is a draft for Bob.', [], []), 'Here is a draft for Bob.');
   assert.equal(flagUnconfirmedSends('Your sync is scheduled for 3pm tomorrow.', [], []).includes('Not confirmed'), false, 'stating a fact is not a claim of doing it');
   assert.match(flagUnconfirmedSends('The invite has been sent to the team.', [], []), /Not confirmed/);
+});
+
+test("a send with no id in the tool's answer still warns: that is a real doubt, not Nimbus being unable to look", async () => {
+  const problems = await readBack(planReadBacks([cmd(1, 'gmail mutate send --to a@b.com --subject Hi')], [done(2, 'ok')]), { run: async () => assert.fail('nothing to run'), binDir: '/x', sinceMs: 0, platform: 'darwin' });
+  assert.deepEqual(problems, ["the email could not be checked: the tool's answer has no message id to look it up by"]);
 });

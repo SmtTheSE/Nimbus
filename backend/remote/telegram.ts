@@ -52,6 +52,8 @@ const API = 'https://api.telegram.org';
 const POLL_SECONDS = 25;
 /** Telegram allows about one edit a second per chat; a checklist that changes faster is shown in steps. */
 const LIVE_EVERY_MS = 1200;
+/** A job with no checklist gets a live message only once it has run this long: quick replies stay one message. */
+const LIVE_FIRST_MS = 8000;
 const LIVE_BUTTONS = { inline_keyboard: [[{ text: 'Stop', callback_data: 'stop' }, { text: 'See screen', callback_data: 'screen' }]] };
 
 /** The one message that shows a running job, edited in place as its checklist moves. */
@@ -59,6 +61,8 @@ interface LiveMessage {
   id?: number;
   botName: string;
   items: ProgressItem[];
+  /** What the job is doing right now. */
+  now?: string;
   text: string;
   shown: string;
   timer?: ReturnType<typeof setTimeout>;
@@ -66,6 +70,8 @@ interface LiveMessage {
 }
 
 export class TelegramRemote {
+  /** How long a job without a checklist runs before it gets a live message (tests shorten it). */
+  static liveFirstMs = LIVE_FIRST_MS;
   private running = false;
   private abort: AbortController | null = null;
   private offset = 0;
@@ -366,17 +372,18 @@ export class TelegramRemote {
   /** A job in the chat this phone is in moved on: show it in the live message (made on the first change). */
   private onProgress(p: RemoteProgress) {
     const cfg = this.config.read().telegram;
-    if (!cfg?.token || !cfg.chatId || cfg.session?.threadId !== p.threadId || !p.items.length) return;
+    if (!cfg?.token || !cfg.chatId || cfg.session?.threadId !== p.threadId || (!p.items.length && !p.now)) return;
     const live = this.live.get(p.threadId) || { botName: p.botName, items: [], text: '', shown: '' };
     if (live.ended) return;
-    live.items = p.items;
-    live.text = progressText(p.botName, p.items);
+    if (p.items.length) live.items = p.items;
+    if (p.now) live.now = p.now;
+    live.text = progressText(p.botName, live.items, undefined, live.now || '');
     this.live.set(p.threadId, live);
     if (live.timer) return;
     live.timer = setTimeout(() => {
       live.timer = undefined;
       void this.showLive(cfg.token, cfg.chatId!, live);
-    }, live.id ? LIVE_EVERY_MS : 0);
+    }, live.id ? LIVE_EVERY_MS : live.items.length ? 0 : TelegramRemote.liveFirstMs);
   }
 
   /** Exposed for tests: the live message as it stands. */

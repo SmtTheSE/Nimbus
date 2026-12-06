@@ -53,6 +53,20 @@ export interface ReadBackDeps {
   home?: string;
   /** Pause between retries while Mail or Messages catch up. */
   sleep?: (ms: number) => Promise<void>;
+  /** Sends Nimbus could not look up itself (see isUncheckedNote); logged, not shown to the user. */
+  onUnchecked?: (note: string) => void;
+}
+
+/**
+ * A note that says Nimbus could not look (no sign-in in Nimbus's own process, a tool it cannot query,
+ * no Full Disk Access, not macOS), as opposed to a lookup that found something wrong. Every read-back
+ * plan is for a call the tool itself reported as done (failures are flagged by findUnconfirmedSends),
+ * so warning the user that Nimbus could not look only adds noise: Gmail's own "Sent: ID=…" stands.
+ * A tool answer with no id at all is not this: that send stays flagged.
+ */
+export function isUncheckedNote(problem: string): boolean {
+  if (/has no (message|event) id/.test(problem)) return false;
+  return /could not be checked|could not be read back/.test(problem);
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
@@ -380,7 +394,9 @@ export async function readBack(plans: ReadBack[], deps: ReadBackDeps): Promise<s
       problems.push(`${p.what} could not be read back: ${short(String((e as Error)?.message || e))}`);
     }
   }
-  return problems;
+  // What was found wrong is the user's to know; what Nimbus could not look at goes to the log
+  for (const note of problems.filter(isUncheckedNote)) deps.onUnchecked?.(note);
+  return problems.filter((problem) => !isUncheckedNote(problem));
 }
 
 /** The real runner: execFile, no shell, never throws. */

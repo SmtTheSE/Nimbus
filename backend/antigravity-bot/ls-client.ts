@@ -575,6 +575,37 @@ function parseQuestions(args: LsJson): AskedQuestion[] {
  *   - system notes: source SYSTEM (SYSTEM_MESSAGE wake-ups, ERROR_MESSAGE, CHECKPOINT)
  *   - user prompts: source USER_EXPLICIT, type USER_INPUT (never returned as a reply)
  */
+/**
+ * Tool-call arguments as the tool got them. Antigravity's transcript stores each string value JSON-quoted
+ * (CommandLine: "\"gmail mutate send --to …\"") and an MCP call's Arguments as a JSON text. Read raw, a
+ * send was never recognized (so it could not be read back) and step summaries showed their quotes.
+ */
+export function normalizeToolArgs(raw: unknown): Record<string, unknown> {
+  let args: unknown = raw;
+  if (typeof args === 'string') {
+    try { args = JSON.parse(args); } catch { return {}; }
+  }
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return {};
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
+    let v = value;
+    if (typeof v === 'string' && v.length >= 2 && v.startsWith('"') && v.endsWith('"')) {
+      try {
+        const decoded = JSON.parse(v);
+        if (typeof decoded === 'string') v = decoded;
+      } catch { /* a value that only looks quoted stays as it is */ }
+    }
+    if ((key === 'Arguments' || key === 'arguments') && typeof v === 'string' && /^\s*\{/.test(v)) {
+      try {
+        const decoded = JSON.parse(v);
+        if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) v = decoded;
+      } catch { /* keep the text */ }
+    }
+    out[key] = v;
+  }
+  return out;
+}
+
 export async function readTranscript(conversationId: string, afterStep = -1): Promise<TranscriptSummary> {
   const out: TranscriptSummary = {
     exists: false,
@@ -661,8 +692,9 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
           lastAskStep = step;
           lastAskArgs = tc.args;
         }
-        out.toolCalls.push({ id: `ag_${step}_${i}`, step, name: tc.name || 'tool', args: tc.args || {} });
-        out.sources = mergeSources([out.sources, sourcesInToolCall(String(tc.name || ''), tc.args || {})]);
+        const args = normalizeToolArgs(tc.args);
+        out.toolCalls.push({ id: `ag_${step}_${i}`, step, name: tc.name || 'tool', args });
+        out.sources = mergeSources([out.sources, sourcesInToolCall(String(tc.name || ''), args)]);
       });
       if (content.trim()) {
         out.plannerTexts.push(content);

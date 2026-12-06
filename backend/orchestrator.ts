@@ -30,15 +30,17 @@ import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs, collectPrompt, cancelSummary } from './handoffs.ts';
 import { ReportStore } from './reports.ts';
+import { wantsVisualReport } from '../shared/report.ts';
 import type { Handoff, HandoffNote, HandoffRunResult, LeadJob } from './handoffs.ts';
 import { parseSlashSkill } from '../shared/skill-slash.ts';
 import { buildSkillReplayPrompt, extractPromptParams, matchSkillForPrompt } from '../shared/skill-match.ts';
 import { parseFanoutCommand, runFanout } from './fanout.ts';
 import { WorkflowRecorder } from './workflow-recorder.ts';
-import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
+import { CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
 import { plainReply } from '../shared/plain-reply.ts';
 import { findDisallowedJargon, buildJargonRewritePrompt } from '../shared/jargon.ts';
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
+import { openingLine } from '../shared/progress-line.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
 import { classifySteer, buildSteerPrompt } from '../shared/classify-steer.ts';
@@ -636,7 +638,6 @@ export class NimbusOrchestrator extends EventEmitter {
     }
     const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
     const startedAt = Date.now();
-    const ack = pickHumanAck(startedAt);
 
     const visible = source !== 'collect';
     const userMsg = rewriteOnly || !visible
@@ -675,7 +676,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this.emit('orchestrator:event', { type: 'run_start', threadId: thread.id, trace, userMsg });
     this.setMascotState({
       mood: 'thinking',
-      statusText: 'Looking into it',
+      statusText: openingLine(prompt),
       activeAgent: AGENT_ROSTER[0],
       activeTool: null,
     });
@@ -734,15 +735,11 @@ export class NimbusOrchestrator extends EventEmitter {
     if (leadRun) {
       this.leadThreads.add(thread.id);
       this.leadGoals.set(thread.id, prompt);
-      const ackMsg = this.store.appendMessage(thread.id, {
-        role: 'assistant',
-        content: `${ack} I'll break this down and work through it in the background.`,
-        proactive: true,
-      });
-      this.emit('orchestrator:event', { type: 'lead_ack', threadId: thread.id, assistantMsg: ackMsg, trace });
-      this.setMascotState({ mood: 'orchestrating', statusText: 'Working in the background', activeTool: null });
+      // No canned "I'll work on it" reply: the chat shows the live progress line until the real answer lands.
+      this.emit('orchestrator:event', { type: 'lead_ack', threadId: thread.id, trace });
+      this.setMascotState({ mood: 'orchestrating', statusText: openingLine(prompt), activeTool: null });
       void execute().finally(() => this._releaseLead(thread.id));
-      return { ok: true, pending: true, threadId: thread.id, userMsg, assistantMsg: ackMsg, trace };
+      return { ok: true, pending: true, threadId: thread.id, userMsg, assistantMsg: null, trace };
     }
 
     return execute();
@@ -899,7 +896,7 @@ export class NimbusOrchestrator extends EventEmitter {
       if (!continuing && instantReply !== null) {
         finalReply = instantReply;
       } else if (!continuing && bareFanout) {
-        finalReply = `${pickCloudLine('agree', 12)}. Try \`/fanout <topic>\` or \`/fanout task 1; task 2; task 3\` (up to 4 parallel read-only tracks).`;
+        finalReply = `Try \`/fanout <topic>\` or \`/fanout task 1; task 2; task 3\` (up to 4 parallel read-only tracks).`;
       } else if (!continuing && missing) {
         finalReply = missing.reply;
         this.setMascotState({ mood: 'idle', statusText: `Connect ${missing.service.label}`, activeTool: null });
@@ -991,8 +988,7 @@ export class NimbusOrchestrator extends EventEmitter {
               this.emit('orchestrator:event', { type: 'checklist', threadId: thread.id, trace });
             },
           });
-          const lead = pickCloudLine(summary.succeeded > 0 ? 'agree' : 'oops', summary.markdown.length);
-          finalReply = `${lead}. ${summary.markdown}`;
+          finalReply = summary.markdown;
         } finally {
           this._clearProviderCancel(thread.id, trace);
         }
@@ -1502,7 +1498,13 @@ export class NimbusOrchestrator extends EventEmitter {
   /** Stores the report blocks in a reply and puts "Open report" links in their place. Never breaks a reply. */
   _publishReports(text: string, projectId: string | null, threadId: string): string {
     try {
-      return this.reports.publishFromReply(text, { projectId, threadId }).text;
+      // Drawn only when the user asked for a visual report (or said yes to the offer)
+      const messages = this.store.getState().threads.find((t) => t.id === threadId)?.messages || [];
+      const lastUser = messages.reduce((at, m, i) => (m.role === 'user' ? i : at), -1);
+      const prompt = lastUser >= 0 ? String(messages[lastUser].content || '') : '';
+      const before = messages.slice(0, Math.max(0, lastUser)).reverse().find((m) => m.role === 'assistant');
+      const asked = wantsVisualReport(prompt, String(before?.content || ''));
+      return this.reports.publishFromReply(text, { projectId, threadId, asked }).text;
     } catch (err) {
       console.warn('[reports] could not store a report:', (err as Error).message);
       return text;
@@ -1534,6 +1536,7 @@ export class NimbusOrchestrator extends EventEmitter {
         aboutMe,
         integrations: tools.slice(0, 8).map((t) => t.name),
         checklist: lastList,
+        prompt: String([...(thread.messages || [])].reverse().find((m) => m.role === 'user')?.content || ''),
       }),
       { compact: true, continuing },
     );

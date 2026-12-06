@@ -5,7 +5,8 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { legacySchedule, parseSchedule, ScheduleError } from '../shared/schedule.ts';
-import { DEFAULT_CLOUD_JOB, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
+import { GITHUB_MCP_URL } from './github-token.ts';
+import { DEFAULT_CLOUD_JOB, DEFAULT_CLOUD_PERSONA, dropCuteSounds } from '../shared/voice.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import type { MailCost } from './mail-source.ts';
 import type { SteerKind } from '../shared/classify-steer.ts';
@@ -44,6 +45,8 @@ export interface Settings {
   silentAntigravity?: boolean;
   /** Show OS desktop notification banners when background work lands (default false — stay quiet inside Nimbus). */
   desktopNotifications?: boolean;
+  /** GitHub was added to the tool list once; removing it afterwards sticks. */
+  githubMcpSeeded?: boolean;
   /** Remember which macOS permissions were granted before so we can detect stale post-update TCC entries. */
   grantedPermissions?: { accessibility?: boolean; screenRecording?: boolean };
   /** Scheduled routines pause after this many days without user activity (default 7, 0 = never). */
@@ -269,6 +272,21 @@ function uid(prefix = 'id'): string {
   return `${prefix}_${crypto.randomBytes(5).toString('hex')}`;
 }
 
+/** GitHub's official MCP server: repos, issues, pull requests, Actions. Antigravity has no GitHub plugin. */
+export const GITHUB_SERVER: McpServerConfig = {
+  id: 'github',
+  name: 'GitHub',
+  transport: 'http',
+  builtin: false,
+  enabled: true,
+  command: '',
+  args: [],
+  url: GITHUB_MCP_URL,
+  headers: {},
+  env: {},
+  description: 'Repos, issues, pull requests, code search and Actions. Uses your GitHub CLI login (gh auth login), or a pasted token.',
+};
+
 export function createDefaultState(): AppState {
   const now = new Date().toISOString();
   const projMacId = 'proj_os_control';
@@ -315,6 +333,7 @@ export function createDefaultState(): AppState {
         env: {},
         description: 'Whole macOS & Windows OS control: apps, windows, screenshots, files anywhere, clipboard, voice, scripts, shell.',
       },
+      { ...GITHUB_SERVER },
     ],
     projects: [
       {
@@ -473,7 +492,8 @@ export class NimbusStore {
         'Nimbus — snappy, human-like coding & everyday task agent with smooth quality control.',
         "Talks like a person already on the job: On it, Got it, I'm in. Then the result. No corporate filler.",
       ]);
-      if (retiredPersonas.has(oldPersona) || /^Nimbus — snappy, \S+-style coding & everyday task cloud agent/.test(oldPersona)) {
+      // The retired sound-word style ("Woopie … Ops when …") resets to the plain default
+      if (retiredPersonas.has(oldPersona) || /^Nimbus — snappy, \S+-style coding & everyday task cloud agent/.test(oldPersona) || dropCuteSounds(oldPersona) !== oldPersona) {
         this.state.settings.mascotPersona = defaults.settings.mascotPersona;
         this.scheduleSave();
       }
@@ -484,8 +504,14 @@ export class NimbusStore {
       const freshNimbusJob = defaults.projects.find((p) => p.name === 'nimbus')?.instructions;
       if (freshNimbusJob) {
         for (const project of this.state.projects) {
-          if (retiredJobs.has(project.instructions || '')) {
+          const job = project.instructions || '';
+          if (retiredJobs.has(job)) {
             project.instructions = freshNimbusJob;
+            this.scheduleSave();
+          } else if (dropCuteSounds(job) !== job) {
+            // Sentences about the old sound words go; whatever else the user wrote stays
+            const kept = dropCuteSounds(job).replace(/\bThen the result\.\s*/i, '').trim();
+            project.instructions = project.name === 'nimbus' || !kept || /^You are Nimbus, a small cloudy mascot\.?$/i.test(kept) ? freshNimbusJob : kept;
             this.scheduleSave();
           }
         }
@@ -494,6 +520,14 @@ export class NimbusStore {
       if (this.state.settings.globalShortcut === 'CommandOrControl+Shift+Space' && !this.state.settings.onboardingCompleted) {
         this.state.settings.globalShortcut = 'CommandOrControl+I';
         this.state.settings.studioShortcut = 'CommandOrControl+Shift+I';
+        this.scheduleSave();
+      }
+      // GitHub's own MCP server, signed in with the GitHub CLI's login (backend/github-token.ts). Added once.
+      if (!this.state.settings.githubMcpSeeded) {
+        if (!this.state.mcpServers.some((m) => m.id === GITHUB_SERVER.id || (m.url || '').includes('api.githubcopilot.com'))) {
+          this.state.mcpServers.push({ ...GITHUB_SERVER, headers: {}, env: {}, args: [] });
+        }
+        this.state.settings.githubMcpSeeded = true;
         this.scheduleSave();
       }
       // Old fixed tiers (flash_lite ran every turn on an old lite model) become automatic routing

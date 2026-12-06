@@ -119,6 +119,8 @@ import { ReportViewer } from './ReportViewer';
 import { PhoneMascotSync } from './PhoneMascotSync';
 import { nextStepsOf } from '../../shared/next-steps.ts';
 import { previewTypeOf } from '../../shared/paste.ts';
+import { liveProgressLine } from '../../shared/progress-line.ts';
+import { describeToolStep } from '../../shared/humanize-tool.ts';
 import { ImagePreview } from './ImagePreview';
 import { whyNotPasteable } from '../../shared/paste.ts';
 import { SourceList } from './SourceList';
@@ -316,6 +318,8 @@ export const StudioApp: React.FC = () => {
   const [draftsByKey, setDraftsByKey] = useState<Record<string, ThreadDraft>>({});
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [runsByThread, setRunsByThread] = useState<Record<string, ThreadRunState>>({});
+  /** Lead jobs running in the background, tracked apart so the chat stays free but the banner can say what they are doing. */
+  const [backgroundRuns, setBackgroundRuns] = useState<Record<string, ThreadRunState>>({});
   const inFlightThreadsRef = useRef<Set<string>>(new Set());
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [petIndex, setPetIndex] = useState(0);
@@ -812,11 +816,22 @@ export const StudioApp: React.FC = () => {
           backgroundThreadsRef.current.add(id);
           inFlightThreadsRef.current.delete(id);
           setRunsByThread((cur) => finishThreadRun(cur, id));
+          setBackgroundRuns((cur) => applyOrchestratorEventToRuns(cur, { ...ev, type: 'run_start' }));
           return;
         }
-        if (ev.type === 'lead_done') { if (ev.threadId) backgroundThreadsRef.current.delete(ev.threadId); return; }
-        // Events from a background lead run don't make its chat look busy again.
-        if (ev.threadId && backgroundThreadsRef.current.has(ev.threadId) && ev.type !== 'run_complete' && ev.type !== 'run_error') return;
+        if (ev.type === 'lead_done') {
+          if (ev.threadId) {
+            const id = ev.threadId;
+            backgroundThreadsRef.current.delete(id);
+            setBackgroundRuns((cur) => { const next = { ...cur }; delete next[id]; return next; });
+          }
+          return;
+        }
+        // Events from a background lead run don't make its chat look busy again; they feed the banner's live line.
+        if (ev.threadId && backgroundThreadsRef.current.has(ev.threadId) && ev.type !== 'run_complete' && ev.type !== 'run_error') {
+          setBackgroundRuns((cur) => applyOrchestratorEventToRuns(cur, ev));
+          return;
+        }
         setRunsByThread((cur) => applyOrchestratorEventToRuns(cur, ev));
       }),
     ];
@@ -855,6 +870,15 @@ export const StudioApp: React.FC = () => {
     setDraftsByKey((cur) => updateDraftFiles(cur, key, next));
   };
   const activeRunState = activeThread?.id ? runsByThread[activeThread.id] : undefined;
+  /** What a working bot is doing right now, for the bot list ("Reading recorder.ts"); '' when unknown. */
+  const botLiveLine = (threadId: string | null): string => {
+    if (!threadId) return '';
+    const run = runsByThread[threadId];
+    if (!run?.running) return '';
+    const thread = state?.threads.find((t) => t.id === threadId);
+    const prompt = run.optimisticUserText || [...(thread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
+    return liveProgressLine({ checklist: run.trace?.checklist, steps: run.trace?.steps, prompt });
+  };
   const isThreadRunning = (threadId?: string | null) =>
     Boolean(
       threadId &&
@@ -1971,8 +1995,9 @@ export const StudioApp: React.FC = () => {
             const isBotRunning = st.status === 'working';
             const popoverOpen = mascotPopoverBotId === bot.id;
             const job = botJobLine(bot);
+            const liveLine = isBotRunning ? botLiveLine(st.threadId) : '';
             const subLine = isBotRunning
-              ? formatRunningElapsed(botRunStartedAt[bot.id], runNowTick)
+              ? [liveLine, formatRunningElapsed(botRunStartedAt[bot.id], runNowTick)].filter(Boolean).join(' · ')
               : job;
             const tooltip = [
               displayNameOf(bot),
@@ -2101,7 +2126,9 @@ export const StudioApp: React.FC = () => {
           return (
             <nav
               aria-label="Bots"
-              className={`flex-1 min-h-0 overflow-y-auto flex flex-col w-full ${
+              // overflow-x-hidden: a working bot's pulsing status dot reaches past the edge; without it
+              // a sideways scrollbar flickers on and off just above the + button
+              className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col w-full ${
                 railExpanded ? 'px-2 pb-2 gap-0.5' : 'items-center px-1 pb-2 gap-1.5'
               }`}
             >
@@ -2356,7 +2383,7 @@ export const StudioApp: React.FC = () => {
               >
                 <div className="text-[13px] text-warning-text flex items-center gap-2 truncate">
                   <Shield className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Allow {apr.toolName.replace(/^os_/, '').replace(/_/g, ' ')}?</span>
+                  <span className="truncate">{describeToolStep(apr.toolName, apr.args, true)}. Allow it?</span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -2830,11 +2857,11 @@ export const StudioApp: React.FC = () => {
                     : 'Adding your note…'
                   : awaitingRedirect
                   ? 'Switching…'
-                  : isSearching
-                    ? 'Looking it up…'
-                    : liveWorking
-                      ? 'Working on it…'
-                      : 'Thinking…';
+                  : liveProgressLine({
+                      checklist: liveTrace?.checklist,
+                      steps: liveTrace?.steps,
+                      prompt: optimisticUserText || [...turnMsgs].reverse().find((m) => m.role === 'user')?.content || [...(activeThread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '',
+                    });
                 return (
                   <div className="nimbus-density-transition flex flex-col items-start gap-2 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'var(--d-intra-turn-gap, 12px)' : 'calc(var(--d-intra-turn-gap, 12px) * .75)' }}>
                     {!alreadyRenderedInList && !awaitingRedirect && (liveStreamText || visibleLiveSteers.length > 0) && (
@@ -3007,7 +3034,13 @@ export const StudioApp: React.FC = () => {
             )}
             {activeThread?.id && backgroundThreads.has(activeThread.id) && (
               <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-2 text-[11px] leading-snug text-fg-muted">
-                <span>Working in the background. You can keep talking, or stop this job.</span>
+                <span className="min-w-0 truncate">
+                  {(() => {
+                    const run = backgroundRuns[activeThread.id];
+                    const prompt = [...(activeThread.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
+                    return `${liveProgressLine({ checklist: run?.trace?.checklist, steps: run?.trace?.steps, prompt })}…`;
+                  })()}
+                </span>
                 <button
                   type="button"
                   className="rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover cursor-pointer"
@@ -3302,15 +3335,18 @@ export const StudioApp: React.FC = () => {
                       <div className="truncate text-sm font-medium text-fg">{displayNameOf(bot)}</div>
                       <div className="truncate text-xs text-fg-muted">{shortJob}</div>
                     </div>
-                    {st.status === 'working' && (
-                      <span
-                        title={st.label}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent-tint px-2 py-0.5 text-[11px] font-medium text-accent-text"
-                      >
-                        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-                        <span>Working…</span>
-                      </span>
-                    )}
+                    {st.status === 'working' && (() => {
+                      const line = botLiveLine(st.threadId);
+                      return (
+                        <span
+                          title={line || st.label}
+                          className="inline-flex min-w-0 max-w-[45%] shrink items-center gap-1.5 rounded-full bg-accent-tint px-2 py-0.5 text-[11px] font-medium text-accent-text"
+                        >
+                          <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent animate-pulse" />
+                          <span className="truncate">{line || 'Working…'}</span>
+                        </span>
+                      );
+                    })()}
                     {st.status === 'waiting' && (
                       <span
                         title={st.label}

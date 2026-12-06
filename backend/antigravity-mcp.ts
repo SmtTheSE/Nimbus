@@ -154,6 +154,7 @@ export const NIMBUS_OWN_MCP_NAMES = new Set(['nimbus-os-control', NIMBUS_HUB_MCP
 const SIGN_IN_SUPABASE = 'Supabase needs a sign-in. Click Sign in to log in with your browser, or paste a personal access token.';
 const SIGN_IN_POSTMAN = 'Postman needs a sign-in. Click Sign in to log in with your browser, or paste a Postman API key.';
 const signInGeneric = (name = 'This server') => `${name} needs a sign-in. Click Sign in to log in with your browser, or paste a token.`;
+const SIGN_IN_GITHUB = 'GitHub needs a sign-in. Run "gh auth login" once in a terminal (Nimbus then uses that login), or paste a GitHub token.';
 const AUTH_HEADER = /^(authorization|x-api-key|api-key)$/i;
 
 /**
@@ -180,6 +181,11 @@ export function httpAuthForConnect(
     const token = env.SUPABASE_ACCESS_TOKEN?.trim();
     if (token) return { headers: { ...next, Authorization: `Bearer ${token}` }, blocked: null };
     return { headers: next, blocked: SIGN_IN_SUPABASE };
+  }
+  if (host === 'api.githubcopilot.com') {
+    const token = (env.GITHUB_PERSONAL_ACCESS_TOKEN || env.GITHUB_TOKEN || env.GH_TOKEN || '').trim();
+    if (token) return { headers: { ...next, Authorization: `Bearer ${token}` }, blocked: null };
+    return { headers: next, blocked: SIGN_IN_GITHUB };
   }
   if (host === 'mcp.postman.com') {
     const key = env.POSTMAN_API_KEY?.trim();
@@ -407,14 +413,18 @@ async function toSpec(
   const dir = pluginDir(plugin.roots, plugin.pluginId);
   const dataDir = path.join(pluginDataRoot(plugin.roots), plugin.pluginId);
   await fs.mkdir(dataDir, { recursive: true }).catch(() => {});
-  const resolved = await resolveAgyNode(spec.command, plugin.roots);
+  // "${PLUGIN_ROOT}/dist/server.mjs" as Antigravity writes it: fill in the real folders first
+  const vars = { PLUGIN_ROOT: dir, PLUGIN_DATA: dataDir };
+  const resolved = await resolveAgyNode(expandPluginVars(spec.command, vars), plugin.roots);
   spec.command = resolved.command;
   spec.cwd = dir;
-  spec.args = await resolvePluginArgs(dir, args);
+  spec.args = await resolvePluginArgs(dir, args.map((arg) => expandPluginVars(arg, vars)));
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(spec.env)) env[key] = expandPluginVars(value, vars);
   spec.env = {
     PLUGIN_ROOT: dir,
     PLUGIN_DATA: dataDir,
-    ...spec.env,
+    ...env,
     ...resolved.env,
   };
   return spec;
@@ -436,6 +446,16 @@ async function resolveAgyNode(command: string, roots: AntigravityMcpRoots): Prom
     if (await exists(candidate)) return { command: candidate, env: { ELECTRON_RUN_AS_NODE: '1' } };
   }
   return { command: 'node', env: {} };
+}
+
+/**
+ * Antigravity's plugin placeholders: ${PLUGIN_ROOT} / ${PLUGIN_DATA} (also $PLUGIN_ROOT and %PLUGIN_ROOT%)
+ * become the real folders. Unknown names are left as written. Paths come out with this platform's separators.
+ */
+export function expandPluginVars(text: string, vars: Record<string, string>): string {
+  if (!text || !/PLUGIN_(ROOT|DATA)/.test(text)) return text;
+  const out = text.replace(/\$\{(\w+)\}|\$(\w+)|%(\w+)%/g, (whole, a?: string, b?: string, c?: string) => vars[a || b || c || ''] ?? whole);
+  return out === text ? text : path.normalize(out);
 }
 
 async function resolvePluginArgs(pluginDirPath: string, args: string[]): Promise<string[]> {

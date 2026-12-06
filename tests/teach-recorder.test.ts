@@ -114,12 +114,15 @@ test('TeachSessionManager records sanitized JSONL, captures keyframes, deletes r
     assert.equal(manager.status().state, 'recording');
     assert.equal(mockWatcher.isPaused(), false);
 
-    // Wait briefly for serialized click/key writes before stopping
-    await new Promise((r) => setTimeout(r, 50));
+    // Wait for the serialized click/key writes to land (a fixed sleep was too short on slow Windows runners)
+    const sessionDir = path.join(dataDir, 'teach-sessions', st.sessionId!);
+    let eventsJsonl = '';
+    for (const until = Date.now() + 3000; Date.now() < until; await new Promise((r) => setTimeout(r, 25))) {
+      eventsJsonl = await fs.readFile(path.join(sessionDir, 'events.jsonl'), 'utf8').catch(() => '');
+      if (eventsJsonl.includes('"type":"secure_input"') && eventsJsonl.includes('"label":"Subject"')) break;
+    }
 
     // Verify events.jsonl exists and contains zero password characters
-    const sessionDir = path.join(dataDir, 'teach-sessions', st.sessionId!);
-    const eventsJsonl = await fs.readFile(path.join(sessionDir, 'events.jsonl'), 'utf8');
     assert.match(eventsJsonl, /"type":"click"/);
     assert.match(eventsJsonl, /"frame":"f001\.png"/);
     assert.match(eventsJsonl, /"type":"secure_input"/);

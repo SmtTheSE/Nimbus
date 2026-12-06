@@ -5,6 +5,8 @@
  * the note is for the bot, not a list to read back. Each line is done or open.
  */
 
+import { needsLookup } from '../../shared/lookup.ts';
+
 export interface PrepChecklistLine {
   id: string;
   content: string;
@@ -18,6 +20,8 @@ export interface PrepInput {
   checklist?: readonly PrepChecklistLine[];
   pendingApproval?: boolean;
   pendingQuestion?: boolean;
+  /** The user's message this turn: research stays open only when it asks for outside facts. */
+  prompt?: string;
 }
 
 export interface PrepItem {
@@ -58,6 +62,7 @@ export function checklistFrom(value: unknown): PrepChecklistLine[] | undefined {
 
 /** Important prep for this turn, each marked done or still open. */
 export function buildPrep(input: PrepInput = {}): PrepItem[] {
+  const lookup = needsLookup(input.prompt);
   const memory = (input.memory || '').trim();
   const about = (input.aboutMe || '').trim();
   const tools = (input.integrations || []).map((name) => name.trim()).filter(Boolean).slice(0, 8);
@@ -99,11 +104,9 @@ export function buildPrep(input: PrepInput = {}): PrepItem[] {
     },
     { id: 'job-list', state: jobState, detail: jobDetail },
     { id: 'hold', state: input.pendingApproval || input.pendingQuestion ? 'open' : 'done', detail: holdDetail },
-    {
-      id: 'research',
-      state: 'open',
-      detail: 'for anything factual, recent, or local, look it up first with search or tools and answer only from what you read; if unconfirmed, say so',
-    },
+    lookup
+      ? { id: 'research', state: 'open', detail: 'this asks for outside or recent facts: look them up first and answer only from what you read; if unconfirmed, say so' }
+      : { id: 'research', state: 'done', detail: 'not needed for this job: work from what you have and what your tools return, and do not search the web unless the job turns out to need a fact you lack' },
     {
       id: 'verify',
       state: 'open',

@@ -1,8 +1,10 @@
 import { MEMORY_LIMITS, checkMemoryText, hashText, readMemoryFile, writeMemoryFile } from '../../mcp-server/memory-file.mjs';
+import { appendWorkLog, workLogLine } from '../../shared/work-log.ts';
 import { readDurable, sweepTemps, writeDurable } from '../durable-file.ts';
 import { standingNote, standingOwner, usedToday } from '../../shared/standing.ts';
 import { readOrders, readUses } from '../standing-store.ts';
 import { planConversation, maxContextTokens } from './model-switch.ts';
+import { writeHandover } from './handover.ts';
 import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
 import { readBack, planReadBacks, execRunner, antigravityBinDir, type ReadBackDeps } from './read-back.ts';
 import { EventEmitter } from 'node:events';
@@ -30,7 +32,7 @@ import type {
   TranscriptToolCall,
   TranscriptToolResult,
 } from './ls-client.ts';
-import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage } from './persona.ts';
+import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage, SPEED_RULES } from './persona.ts';
 import { buildPrep, formatPrepReminder } from './prep.ts';
 import { BotLogger } from './logger.ts';
 import { SkillStore, buildSkillCaptureMessage, extractSkillFromReply } from './skills.ts';
@@ -56,6 +58,11 @@ const today = (): string => new Date().toISOString().slice(0, 10);
 const zeroTokens = (): TokenCounts => ({ input: 0, output: 0, cacheRead: 0 });
 
 /** Opens the earlier-conversation block when a thread moves to a fresh conversation because the old one grew too large. */
+/** Where the whole earlier conversation is, for exact details the recent messages leave out. */
+export function handoverPointer(file: string): string {
+  return `The whole earlier conversation (each request, reply, tool call and the start and end of each result) is in ${file}. Read it with os_fs_read when you need an exact path, command, error or decision from before; do not read it all up front.`;
+}
+
 export const ROLLOVER_NOTE =
   'This thread continues from an earlier conversation that grew too long to keep re-reading. Anything you changed then is already on disk: read the files you need again rather than assuming. The recent messages were:';
 const slug = (name: unknown): string => String(name || 'bot').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'bot';
@@ -129,6 +136,8 @@ export interface UsageDay extends TokenCounts {
 /** One thread's persistent Antigravity conversation (persisted in antigravity-bot.json). */
 export interface BotSession {
   conversationId: string;
+  /** SPEED_RULES version this conversation has been given (fresh conversations get them in the persona). */
+  speedRules?: number;
   model: string;
   botName: string;
   createdAt: string;
@@ -375,6 +384,15 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
 
 /** The bot's standing permissions, as a short note after the prep reminder ('' when it has none). */
 /** A conversation opened under the other mode hears the current one on each new turn (one short line). */
+/** Version of SPEED_RULES; a conversation that started before them gets them once in its next turn. */
+export const SPEED_RULES_VERSION = 2;
+
+function speedPrep(continuing: boolean, held: BotSession | null): string {
+  if (!continuing || !held || (held.speedRules || 0) >= SPEED_RULES_VERSION) return '';
+  held.speedRules = SPEED_RULES_VERSION;
+  return `\nNew working rules (keep them from now on):\n${SPEED_RULES.join('\n')}\n- Nimbus writes your Work log line itself after each job; only touch memory when the user gives a lasting preference or correction.`;
+}
+
 function modePrep(dataDir: string, continuing: boolean): string {
   if (!continuing) return '';
   return isAutonomous(dataDir)
@@ -825,9 +843,10 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
               checklist: held?.checklist,
               pendingApproval: Boolean(held?.pendingApproval),
               pendingQuestion: Boolean(held?.pendingQuestion),
+              prompt,
             }),
             { continuing },
-          ) + standingPrep(this.dataDir, botName) + modePrep(this.dataDir, continuing),
+          ) + standingPrep(this.dataDir, botName) + modePrep(this.dataDir, continuing) + speedPrep(continuing, held),
         };
       };
 
@@ -895,8 +914,10 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           integrations,
           memoryFile: this.memoryFile(botName),
           memory: loaded.memory,
+          memoryHash: hashText(await fs.readFile(this.memoryFile(botName), 'utf8').catch(() => '')),
           aboutMeFile: this.aboutMeFile,
           aboutMe,
+          aboutMeHash: hashText(await fs.readFile(this.aboutMeFile, 'utf8').catch(() => '')),
           handoffTargets,
           handoffRoles,
           autonomous: isAutonomous(this.dataDir),
@@ -924,13 +945,19 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           escalations: decision?.escalated ? (previous?.escalations || 0) + 1 : 0,
           scope,
           aboutMeHash: hashOf(aboutMe),
+          speedRules: SPEED_RULES_VERSION,
           ...(rollover && previous?.checklist?.length ? { checklist: previous.checklist } : {}),
         };
         if (rollover) this.log.info('conversation handed over: it grew too large', { threadKey, from: previous?.conversationId, contextTokens: previous?.contextTokens });
         this.state.sessions[threadKey] = session;
         // Persist before the first message: the approval hook identifies bot conversations from this file
         await this.flush();
-        const handover = rollover ? `${ROLLOVER_NOTE}\n${historyContext}`.trim() : historyContext;
+        let handover = historyContext;
+        if (rollover) {
+          // The old conversation, written out whole, so exact paths, commands and errors can be read back
+          const file = previous?.conversationId ? await writeHandover(this.dataDir, threadKey, previous.conversationId, title || botName).catch(() => null) : null;
+          handover = [ROLLOVER_NOTE, historyContext, file ? handoverPointer(file) : ''].filter(Boolean).join('\n');
+        }
         await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext: handover, prompt, prep: loaded.prep }), { model: modelTier });
       }
       // Both are set on every path that reaches here (reused session or a fresh one)
@@ -1048,12 +1075,31 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       }
       if (!spoken && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
       if (!spoken) throw new BotError('no_reply', FRIENDLY.no_reply);
+      if (!result.error) void this._logWork(botName, prompt, spoken);
       return { ...base, text: spoken, next };
     } catch (err) {
       if (!(err instanceof BotError)) this.log.error('turn failed', { threadKey, error: (err as Error).message });
       throw err;
     } finally {
       this._active.delete(threadKey);
+    }
+  }
+
+  /** One dated Work log line in the bot's memory for a finished job (shared/work-log.ts). Never throws. */
+  async _logWork(botName: string, prompt: string, reply: string): Promise<void> {
+    const line = workLogLine(new Date(), prompt, reply);
+    if (!line) return;
+    const file = this.memoryFile(botName);
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const current = await readMemoryFile(file);
+        const next = appendWorkLog(current.text, line, MEMORY_LIMITS.bot);
+        if (next === current.text) return;
+        const res = await writeMemoryFile(file, next, { expectedHash: current.hash, limit: MEMORY_LIMITS.bot });
+        if (res.ok) return;
+      }
+    } catch (err) {
+      this.log.warn('work log not written', { error: (err as Error).message });
     }
   }
 
@@ -1521,6 +1567,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       run: this.readBackRunner,
       binDir: antigravityBinDir(),
       sinceMs,
+      onUnchecked: (note) => this.log.info('send not read back (the tool reported it done)', { threadKey, note }),
     });
     if (readBackProblems.length) this.log.warn('read-back failed', { threadKey, problems: readBackProblems });
     return flagUnconfirmedSends(flagUnverifiedWrites(reply, t.toolCalls), t.toolCalls, t.toolResults, readBackProblems);

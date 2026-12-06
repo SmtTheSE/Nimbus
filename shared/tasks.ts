@@ -168,7 +168,9 @@ export function isShortQuestion(prompt: string): boolean {
 export function shouldStartLeadRun(opts: { isLead: boolean; autonomous: boolean; prompt: string; source?: string }): boolean {
   const source = opts.source || '';
   if (source === 'handoff' || source === 'collect') return false;
-  if (!opts.isLead && !opts.autonomous) return false;
+  // Only a team lead goes to the background. Autonomous is about not asking permission, not about where the
+  // work runs: an ordinary bot works in the chat with its live progress line, like any assistant.
+  if (!opts.isLead) return false;
   return !isShortQuestion(opts.prompt);
 }
 

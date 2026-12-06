@@ -80,7 +80,7 @@ test('lead runs start for a lead or in Autonomous mode, but not for a short ques
   assert.equal(isShortQuestion('What is the time?'), true);
   assert.equal(isShortQuestion('Plan my week across mail, deals and the site'), false);
   assert.equal(shouldStartLeadRun({ isLead: true, autonomous: false, prompt: 'Plan my week and brief the team.' }), true);
-  assert.equal(shouldStartLeadRun({ isLead: false, autonomous: true, prompt: 'Send the invoices and file last month.' }), true);
+  assert.equal(shouldStartLeadRun({ isLead: false, autonomous: true, prompt: 'Send the invoices and file last month.' }), false);
   assert.equal(shouldStartLeadRun({ isLead: true, autonomous: true, prompt: 'What is the time?' }), false);
   assert.equal(shouldStartLeadRun({ isLead: false, autonomous: false, prompt: 'Plan my week.' }), false);
   assert.equal(shouldStartLeadRun({ isLead: true, autonomous: false, prompt: 'Plan my week.', source: 'handoff' }), false);
