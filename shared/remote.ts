@@ -158,13 +158,18 @@ export interface ProgressItem {
 const PROGRESS_MARK: Record<ProgressItem['status'], string> = { completed: '\u2713', in_progress: '\u25B6', pending: '\u25CB', cancelled: '\u2013' };
 
 /** The live work message a phone sees while a bot works (and, with `end`, after): done, doing, next. */
-export function progressText(botName: string, items: readonly ProgressItem[], end?: 'finished' | 'stopped'): string {
+export function progressText(botName: string, items: readonly ProgressItem[], end?: 'finished' | 'stopped', now = ''): string {
   const counted = items.filter((i) => i.status !== 'cancelled');
   const finished = counted.filter((i) => i.status === 'completed').length;
   const head = end ? `${botName} ${end}` : `${botName} is working`;
   const lines = items.slice(0, 12).map((i) => `${PROGRESS_MARK[i.status] || PROGRESS_MARK.pending} ${i.content.replace(/\s+/g, ' ').slice(0, 140)}`);
   if (items.length > 12) lines.push(`+ ${items.length - 12} more`);
-  return [`${head} (${finished}/${counted.length})`, ...lines].join('\n');
+  const count = counted.length ? ` (${finished}/${counted.length})` : '';
+  // While it works, the line under the heading says what it is doing right now
+  const nowLine = now.replace(/\s+/g, ' ').trim().slice(0, 120);
+  const repeats = items.some((i) => i.status === 'in_progress' && i.content.replace(/\s+/g, ' ').trim() === nowLine);
+  const live = !end && nowLine && !repeats ? `\n${nowLine}` : '';
+  return [`${head}${count}${live}`, ...lines].join('\n');
 }
 
 /** Six digits, from a CSPRNG, shown in Nimbus and typed into Telegram once to pair. */

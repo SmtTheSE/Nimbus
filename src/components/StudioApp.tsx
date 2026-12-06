@@ -852,6 +852,15 @@ export const StudioApp: React.FC = () => {
     setDraftsByKey((cur) => updateDraftFiles(cur, key, next));
   };
   const activeRunState = activeThread?.id ? runsByThread[activeThread.id] : undefined;
+  /** What a working bot is doing right now, for the bot list ("Reading recorder.ts"); '' when unknown. */
+  const botLiveLine = (threadId: string | null): string => {
+    if (!threadId) return '';
+    const run = runsByThread[threadId];
+    if (!run?.running) return '';
+    const thread = state?.threads.find((t) => t.id === threadId);
+    const prompt = run.optimisticUserText || [...(thread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
+    return liveProgressLine({ checklist: run.trace?.checklist, steps: run.trace?.steps, prompt });
+  };
   const isThreadRunning = (threadId?: string | null) =>
     Boolean(
       threadId &&
@@ -1968,8 +1977,9 @@ export const StudioApp: React.FC = () => {
             const isBotRunning = st.status === 'working';
             const popoverOpen = mascotPopoverBotId === bot.id;
             const job = botJobLine(bot);
+            const liveLine = isBotRunning ? botLiveLine(st.threadId) : '';
             const subLine = isBotRunning
-              ? formatRunningElapsed(botRunStartedAt[bot.id], runNowTick)
+              ? [liveLine, formatRunningElapsed(botRunStartedAt[bot.id], runNowTick)].filter(Boolean).join(' · ')
               : job;
             const tooltip = [
               displayNameOf(bot),
@@ -3288,15 +3298,18 @@ export const StudioApp: React.FC = () => {
                       <div className="truncate text-sm font-medium text-fg">{displayNameOf(bot)}</div>
                       <div className="truncate text-xs text-fg-muted">{shortJob}</div>
                     </div>
-                    {st.status === 'working' && (
-                      <span
-                        title={st.label}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-accent-tint px-2 py-0.5 text-[11px] font-medium text-accent-text"
-                      >
-                        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
-                        <span>Working…</span>
-                      </span>
-                    )}
+                    {st.status === 'working' && (() => {
+                      const line = botLiveLine(st.threadId);
+                      return (
+                        <span
+                          title={line || st.label}
+                          className="inline-flex min-w-0 max-w-[45%] shrink items-center gap-1.5 rounded-full bg-accent-tint px-2 py-0.5 text-[11px] font-medium text-accent-text"
+                        >
+                          <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent animate-pulse" />
+                          <span className="truncate">{line || 'Working…'}</span>
+                        </span>
+                      );
+                    })()}
                     {st.status === 'waiting' && (
                       <span
                         title={st.label}

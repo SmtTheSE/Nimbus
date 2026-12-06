@@ -473,7 +473,7 @@ test('live work: the core follows each job checklist and takes a picture of the 
   a.threads.push({ id: 't9', projectId: 'p2', messages: [] });
   a.orchestrator.activeRuns.set('t9', {});
   a.orchestrator.emit('orchestrator:event', { type: 'checklist', threadId: 't9', trace: { checklist: steps(['Read mail', 'in_progress']) } });
-  assert.deepEqual(seen, [{ threadId: 't9', botName: 'Research', items: [{ content: 'Read mail', status: 'in_progress' }] }]);
+  assert.deepEqual(seen, [{ threadId: 't9', botName: 'Research', items: [{ content: 'Read mail', status: 'in_progress' }], now: 'Read mail' }]);
   assert.deepEqual(a.core.progressFor('t9'), [{ content: 'Read mail', status: 'in_progress' }]);
   a.orchestrator.emit('orchestrator:event', { type: 'run_complete', threadId: 't9' });
   assert.deepEqual(a.core.progressFor('t9'), [], 'a finished job has no live checklist');
@@ -754,4 +754,61 @@ test('the phone sees what the job is doing right now, from the request and then 
   assert.equal(a.core.nowFor('tn'), 'Searched the web for Yangon Bangkok flights');
   a.orchestrator.emit('orchestrator:event', { type: 'run_complete', threadId: 'tn' });
   assert.equal(a.core.nowFor('tn'), '');
+});
+
+test('Telegram: a job without a checklist shows what it is doing, but only once it runs a while', async () => {
+  const a = app();
+  const tg = fakeTelegram();
+  const remote = new TelegramRemote(a.core, a.config, tg.fetchImpl);
+  const st = await remote.connect(TOKEN);
+  remote.stop();
+  await remote.onUpdate(TOKEN, { update_id: 1, message: { chat: { id: 10, type: 'private' }, text: st.code! } });
+  a.orchestrator.background = true;
+  await remote.onUpdate(TOKEN, { update_id: 2, message: { chat: { id: 10, type: 'private' }, text: 'fix the failing tests' } });
+  const threadId = a.config.read().telegram!.session!.threadId!;
+  a.orchestrator.activeRuns.set(threadId, {});
+  const before = tg.sent().length;
+  const prev = TelegramRemote.liveFirstMs;
+  TelegramRemote.liveFirstMs = 80;
+  try {
+    a.orchestrator.emit('orchestrator:event', { type: 'run_start', threadId, trace: { steps: [] }, userMsg: { content: 'fix the failing tests' } });
+    const step = { status: 'running', toolName: 'run_command', args: { CommandLine: 'npm test' } };
+    a.orchestrator.emit('orchestrator:event', { type: 'step_start', threadId, trace: { steps: [step] }, step });
+    await sleep(20);
+    assert.equal(tg.sent().length, before, 'nothing yet: a quick reply stays one message');
+    await sleep(120);
+    assert.equal(tg.sent().at(-1)!.body.text, 'Inbox is working\nRunning the tests');
+    // The reply lands: the live line goes, the heading says finished
+    a.threads.find((t) => t.id === threadId)!.messages.push({ role: 'assistant', content: 'Fixed.' });
+    a.orchestrator.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg: { content: 'Fixed.' } });
+    await sleep(20);
+    assert.equal(tg.calls.filter((c) => c.method === 'editMessageText').at(-1)!.body.text, 'Inbox finished');
+  } finally {
+    TelegramRemote.liveFirstMs = prev;
+  }
+});
+
+test('Telegram: a job that ends quickly never posts a live message', async () => {
+  const a = app();
+  const tg = fakeTelegram();
+  const remote = new TelegramRemote(a.core, a.config, tg.fetchImpl);
+  const st = await remote.connect(TOKEN);
+  remote.stop();
+  await remote.onUpdate(TOKEN, { update_id: 1, message: { chat: { id: 10, type: 'private' }, text: st.code! } });
+  a.orchestrator.background = true;
+  await remote.onUpdate(TOKEN, { update_id: 2, message: { chat: { id: 10, type: 'private' }, text: 'write a haiku about rain' } });
+  const threadId = a.config.read().telegram!.session!.threadId!;
+  a.orchestrator.activeRuns.set(threadId, {});
+  const prev = TelegramRemote.liveFirstMs;
+  TelegramRemote.liveFirstMs = 80;
+  try {
+    a.orchestrator.emit('orchestrator:event', { type: 'run_start', threadId, trace: { steps: [] }, userMsg: { content: 'write a haiku about rain' } });
+    a.threads.find((t) => t.id === threadId)!.messages.push({ role: 'assistant', content: 'Soft rain on the roof.' });
+    a.orchestrator.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg: { content: 'Soft rain on the roof.' } });
+    await sleep(150);
+    assert.equal(tg.sent().filter((c) => /is working/.test(String(c.body.text))).length, 0);
+    assert.equal(tg.sent().at(-1)!.body.text, 'Soft rain on the roof.');
+  } finally {
+    TelegramRemote.liveFirstMs = prev;
+  }
 });

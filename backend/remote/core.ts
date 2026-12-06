@@ -156,6 +156,8 @@ export interface RemoteProgress {
   threadId: string;
   botName: string;
   items: ProgressItem[];
+  /** What the job is doing right now ("Reading recorder.ts"); '' when unknown. */
+  now?: string;
 }
 
 export class RemoteCore extends EventEmitter {
@@ -182,7 +184,11 @@ export class RemoteCore extends EventEmitter {
       }
       if (ev.type === 'run_start' && ev.userMsg?.content) this.prompts.set(ev.threadId, ev.userMsg.content);
       if (!['run_start', 'step_start', 'step_complete', 'checklist'].includes(ev.type)) return;
-      this.nowLines.set(ev.threadId, liveProgressLine({ checklist: ev.trace?.checklist, steps: ev.trace?.steps, prompt: this.prompts.get(ev.threadId) || '' }));
+      const line = liveProgressLine({ checklist: ev.trace?.checklist, steps: ev.trace?.steps, prompt: this.prompts.get(ev.threadId) || '' });
+      if (this.nowLines.get(ev.threadId) === line) return;
+      this.nowLines.set(ev.threadId, line);
+      // A checklist change is announced below with the same line; a step change is announced here
+      if (ev.type !== 'checklist') this.emit('progress', { threadId: ev.threadId, botName: this.botNameOf(ev.threadId), items: this.progress.get(ev.threadId) || [], now: line } satisfies RemoteProgress);
     });
     deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; trace?: { checklist?: ProgressItem[] } }) => {
       if (!ev.threadId) return;
@@ -192,7 +198,7 @@ export class RemoteCore extends EventEmitter {
       this.progress.set(ev.threadId, items);
       const thread = this.deps.store.getState().threads.find((t) => t.id === ev.threadId);
       const bot = this.bots().find((b) => b.id === thread?.projectId);
-      this.emit('progress', { threadId: ev.threadId, botName: bot?.name || 'Nimbus', items } satisfies RemoteProgress);
+      this.emit('progress', { threadId: ev.threadId, botName: bot?.name || 'Nimbus', items, now: this.nowLines.get(ev.threadId) || '' } satisfies RemoteProgress);
     });
     deps.routines?.on('run', (ev: RoutineRunEvent) => this.taskRan(ev));
     deps.mcpHub.on('approval:request', (req: { toolName: string; serverId: string; agentName?: string }) => {
@@ -204,6 +210,11 @@ export class RemoteCore extends EventEmitter {
   private progress = new Map<string, ProgressItem[]>();
   private nowLines = new Map<string, string>();
   private prompts = new Map<string, string>();
+
+  private botNameOf(threadId: string): string {
+    const thread = this.deps.store.getState().threads.find((t) => t.id === threadId);
+    return this.bots().find((b) => b.id === thread?.projectId)?.name || 'Nimbus';
+  }
 
   /** What the job running in this chat is doing right now, in one short line ('' when none is running). */
   nowFor(threadId: string | undefined): string {
