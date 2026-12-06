@@ -501,9 +501,36 @@ body.mode-studio {
   line-height: 1.45;
 }
 
-/* Expandable left bot rail width transition (disabled under reduced motion) */
+/* Expandable left bot rail & slide-out chats panel width transition (disabled under reduced motion) */
 .nimbus-rail-transition {
   transition: width 200ms ease-out;
+}
+
+/* Green running dot on bot avatars inside the left bot rail */
+.nimbus-bot-rail-avatar .bg-accent {
+  background-color: var(--success);
+}
+
+/* Section 59: Winter composer snow cap shake-off animation */
+@keyframes nimbus-snow-shake {
+  0%, 100% { transform: translateX(0); opacity: 0.95; }
+  20% { transform: translateX(-2px) translateY(1px); }
+  45% { transform: translateX(2px) translateY(2px); opacity: 0.65; }
+  75% { transform: translateX(-1px) translateY(3px); opacity: 0.25; }
+  100% { opacity: 0; }
+}
+
+@keyframes nimbus-snow-drop {
+  0% { transform: translate(0, 0) scale(1); opacity: 0.95; }
+  100% { transform: translate(var(--flake-dx, 0px), 26px) scale(0.45); opacity: 0; }
+}
+
+.nimbus-snow-cap-shake {
+  animation: nimbus-snow-shake 400ms ease-out forwards;
+}
+
+.nimbus-snow-flake-drop {
+  animation: nimbus-snow-drop 400ms ease-in forwards;
 }
 
 /* Calm voice-recording composer border (non-flashing; transition disabled under reduced motion) */
@@ -1331,6 +1358,9 @@ dialog.nimbus-dialog::backdrop {
   .nimbus-brand-ring,
   .nimbus-steering-live,
   .nimbus-steering-spinner,
+  .nimbus-bot-rail-avatar .animate-ping,
+  .nimbus-snow-cap-shake,
+  .nimbus-snow-flake-drop,
   dialog.nimbus-dialog[open],
   dialog.nimbus-dialog[data-closing="true"] {
     animation: none;

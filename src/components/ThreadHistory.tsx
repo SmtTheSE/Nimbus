@@ -14,7 +14,7 @@ interface Props {
   threads: ThreadWithBranch[];
   metadata: ThreadMetadata;
   activeThreadId?: string;
-  botName: string;
+  botName?: string;
   disabled: boolean;
   onSelect: (thread: Thread) => Promise<void>;
   onNewChat: () => void;
@@ -23,7 +23,7 @@ interface Props {
 }
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
-const iconButton = `h-8 w-8 shrink-0 rounded-full inline-flex items-center justify-center text-fg-muted hover:bg-hover hover:text-fg ${focus}`;
+const iconButton = `h-7 w-7 shrink-0 rounded-full inline-flex items-center justify-center text-fg-muted hover:bg-hover hover:text-fg ${focus}`;
 const groups = ['Pinned', 'Today', 'Yesterday', 'Previous 7 days', 'Older', 'Archived'];
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -238,15 +238,20 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
         />
       )}
       <div
-        className={`shrink-0 overflow-hidden transition-[width] duration-200 motion-reduce:transition-none max-[899px]:fixed max-[899px]:inset-y-0 max-[899px]:left-[62px] max-[899px]:z-40 max-[899px]:shadow-2xl ${open ? 'w-64' : 'w-0'}`}
+        className={`nimbus-rail-transition shrink-0 overflow-hidden max-[899px]:fixed max-[899px]:inset-y-0 max-[899px]:left-[52px] max-[899px]:z-40 max-[899px]:shadow-2xl ${open ? 'w-[200px]' : 'w-0'}`}
         inert={!open}
       >
-      <aside ref={panelRef} id="chat-history" aria-label={`${botName} chat history`} className="flex h-full w-64 flex-col border-r border-hairline bg-rail text-fg" onKeyDown={(event) => {
+      <aside ref={panelRef} id="chat-history" aria-label={botName?.trim() ? `${botName.trim()} chat history` : 'Chat history'} className="flex h-full w-[200px] flex-col border-r border-hairline bg-rail text-fg" onKeyDown={(event) => {
         if (event.key === 'Escape' && !editingId && !menuId && !confirmId) { event.stopPropagation(); onClose(); }
       }}>
-        <div className="flex h-[var(--d-header-h)] shrink-0 items-center justify-between px-3 nimbus-density-transition">
-          <h2 className="truncate text-[var(--d-ui-text)] font-medium">Chats</h2>
-          <div className="flex gap-1">
+        <div className="flex h-[var(--d-header-h)] shrink-0 items-center justify-between gap-1 px-2.5 nimbus-density-transition">
+          <h2
+            className="min-w-0 truncate text-[13px] font-medium text-fg"
+            title={botName?.trim() ? `${botName.trim()} chats` : 'Chats'}
+          >
+            {botName?.trim() ? `${botName.trim()} chats` : 'Chats'}
+          </h2>
+          <div className="flex shrink-0 gap-0.5">
             <button type="button" disabled={disabled} className={`${iconButton} disabled:opacity-50`} aria-label="New chat" title={isMac ? 'New chat (⌘⇧O)' : 'New chat (Ctrl+Shift+O)'} onClick={onNewChat}><SquarePen aria-hidden className="h-4 w-4" /></button>
             <button type="button" className={iconButton} aria-label={pinned ? 'Unpin history sidebar' : 'Keep history sidebar open'} aria-pressed={pinned} title={pinned ? 'Unpin sidebar' : 'Keep sidebar open'} onClick={() => onPinnedChange(!pinned)}><Pin aria-hidden className={`h-4 w-4 ${pinned ? 'text-accent-text fill-accent-tint' : ''}`} /></button>
             <button type="button" className={iconButton} aria-label="Close chat history" title="Close sidebar" onClick={onClose}><PanelLeftClose aria-hidden className="h-4 w-4" /></button>

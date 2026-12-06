@@ -9,11 +9,15 @@ const KEYS = {
   density: 'nimbus.density',
   titleBar: 'nimbus.layout.titleBar',
   railExpanded: 'nimbus.layout.railExpanded',
+  pinnedBots: 'nimbus.layout.pinnedBots',
+  seasonalEffects: 'nimbus.seasonalEffects',
 } as const;
 
 export type DensityMode = 'comfortable' | 'compact';
 export type TitleBarMode = 'separate' | 'merged';
 const TITLEBAR_EVENT = 'nimbus-titlebar-change';
+const PINNED_BOTS_EVENT = 'nimbus-pinned-bots-change';
+const SEASONAL_EVENT = 'nimbus-seasonal-effects-change';
 
 export const MIN_DRAWER_WIDTH = 300;
 export const MAX_DRAWER_WIDTH = 560;
@@ -42,9 +46,10 @@ export function saveHistoryOpen(open: boolean): void {
 
 export function loadSavedRailExpanded(): boolean {
   try {
-    return localStorage.getItem(KEYS.railExpanded) === 'true';
+    const raw = localStorage.getItem(KEYS.railExpanded);
+    return raw === null ? true : raw === 'true';
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -54,6 +59,93 @@ export function saveRailExpanded(expanded: boolean): void {
   } catch {
     // ignore storage errors
   }
+}
+
+export function loadPinnedBotIds(): string[] {
+  try {
+    const raw = localStorage.getItem(KEYS.pinnedBots);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savePinnedBotIds(ids: string[]): void {
+  try {
+    const unique = Array.from(new Set(ids));
+    localStorage.setItem(KEYS.pinnedBots, JSON.stringify(unique));
+    window.dispatchEvent(new Event(PINNED_BOTS_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function togglePinnedBotId(botId: string): string[] {
+  const current = loadPinnedBotIds();
+  const next = current.includes(botId) ? current.filter((id) => id !== botId) : [...current, botId];
+  savePinnedBotIds(next);
+  return next;
+}
+
+export function usePinnedBotIds() {
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => loadPinnedBotIds());
+
+  useEffect(() => {
+    const sync = () => setPinnedIds(loadPinnedBotIds());
+    window.addEventListener(PINNED_BOTS_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(PINNED_BOTS_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const togglePin = (botId: string) => {
+    setPinnedIds(togglePinnedBotId(botId));
+  };
+
+  return { pinnedIds, togglePin };
+}
+
+export function loadSavedSeasonalEffects(): boolean {
+  try {
+    const raw = localStorage.getItem(KEYS.seasonalEffects);
+    return raw === null ? true : raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
+export function saveSeasonalEffects(enabled: boolean): void {
+  try {
+    localStorage.setItem(KEYS.seasonalEffects, String(enabled));
+    window.dispatchEvent(new Event(SEASONAL_EVENT));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function useSeasonalEffects() {
+  const [seasonalEffects, setState] = useState<boolean>(() => loadSavedSeasonalEffects());
+
+  useEffect(() => {
+    const sync = () => setState(loadSavedSeasonalEffects());
+    window.addEventListener(SEASONAL_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(SEASONAL_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const setSeasonalEffects = (enabled: boolean) => {
+    saveSeasonalEffects(enabled);
+    setState(enabled);
+  };
+
+  return { seasonalEffects, setSeasonalEffects };
 }
 
 export function loadSavedDrawerTab(): InspectorTab | null {

@@ -5,6 +5,7 @@ import { appendTranscript } from '../../shared/prompt-voice.ts';
 import type { BotSkill, FileAttachment, ModelOption } from '../types';
 import type { QueuedMessage } from '../lib/turnControls';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
+import { ComposerSnowCap } from './SeasonalEffects';
 
 interface Props {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -38,6 +39,8 @@ interface Props {
   driveConnected?: boolean;
   onTakeScreenshot?: () => void;
   onAttachFolder?: () => void;
+  seasonalEffects?: boolean;
+  sendShakeCount?: number;
 }
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-input';
@@ -292,6 +295,8 @@ export function Composer({
   driveConnected = false,
   onTakeScreenshot,
   onAttachFolder,
+  seasonalEffects = false,
+  sendShakeCount = 0,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
@@ -591,6 +596,7 @@ export function Composer({
               : 'border-hairline focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint'
         }`}
       >
+        <ComposerSnowCap enabled={seasonalEffects} shakeKey={sendShakeCount} paused={running} />
         {!isVoiceActive && slashSuggestions.length > 0 && (
           <div role="listbox" aria-label="Slash skills and commands" className="nimbus-rollout absolute bottom-full left-0 right-0 z-50 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
             {slashSuggestions.map((item, idx) => (

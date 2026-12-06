@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Monitor, Moon, Sun } from 'lucide-react';
 import type { ThemePreference } from '../../theme';
 import type { DensityMode, TitleBarMode } from '../../layoutPrefs';
+import { useSeasonalEffects } from '../../layoutPrefs';
 import { PaneHeader, SettingRow, Switch, Segmented, controlClass, groupClass, inputClass } from './ui';
 import { DEFAULT_CLOUD_PERSONA } from '../../../shared/voice.ts';
 
@@ -149,6 +150,7 @@ export function AppearancePane({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const pending = busy || saving;
+  const { seasonalEffects, setSeasonalEffects } = useSeasonalEffects();
 
   return (
     <div className="space-y-6">
@@ -172,6 +174,13 @@ export function AppearancePane({
             label="Separate title bar"
             checked={titleBar === 'separate'}
             onChange={(checked) => onTitleBarChange(checked ? 'separate' : 'merged')}
+          />
+        </SettingRow>
+        <SettingRow label="Seasonal effects" hint="Subtle falling snow, petals, fireflies, or leaves by season.">
+          <Switch
+            label="Seasonal effects"
+            checked={seasonalEffects}
+            onChange={setSeasonalEffects}
           />
         </SettingRow>
       </div>

@@ -1,19 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUp,
   Square,
   ExternalLink,
-  X,
   Shield,
   Check,
-  Camera,
-  AppWindow,
-  Moon,
+  ChevronDown,
+  Search,
   Sparkles,
 } from 'lucide-react';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
-import type { FileAttachment, MascotMood, MascotState, McpSnapshot, NimbusState, PendingApproval } from '../types';
-import { BotAvatar } from './BotAvatar';
+import type { BotSkill, FileAttachment, MascotMood, MascotState, McpSnapshot, NimbusState, PendingApproval, Project } from '../types';
 import { botStatus } from '../lib/botStatus';
 import { useRunningThreads } from '../lib/useRunningThreads';
 import {
@@ -30,10 +28,12 @@ import {
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DictateButton } from './DictateButton';
 import { appendTranscript } from '../../shared/prompt-voice.ts';
+import { matchSlashSuggestions, type SlashSuggestion } from '../../shared/skill-slash.ts';
 import { LiveThinkingStatus, OrchestrationCard, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
 import { isBareCloudAck } from '../../shared/humanize-tool';
 import { useFollowSavedTheme } from '../theme';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
+import { usePinnedBotIds } from '../layoutPrefs';
 
 type PlacementSide = 'above' | 'below' | 'left' | 'right';
 type AnchorH = 'left' | 'right';
@@ -51,6 +51,23 @@ interface HudPlacement {
   tagBelow: boolean;
 }
 
+/** Work area in renderer coordinates, intersected with the transparent native window. */
+function popupBounds() {
+  const scr = window.screen as Screen & { availLeft?: number; availTop?: number };
+  const x = (scr.availLeft ?? 0) - window.screenX;
+  const y = (scr.availTop ?? 0) - window.screenY;
+  return {
+    left: Math.max(0, x) + EDGE_MARGIN,
+    top: Math.max(TOP_CLIP, y) + EDGE_MARGIN,
+    right: Math.min(window.innerWidth, x + scr.availWidth) - EDGE_MARGIN,
+    bottom: Math.min(window.innerHeight, y + scr.availHeight) - EDGE_MARGIN,
+  };
+}
+
+function clampPopup(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
 const HOVER_COUNT_KEY = 'nimbus.mascot.hoverCount';
 const ANCHOR_STORAGE_KEY = 'nimbus.mascot.anchor';
 const EDGE_MARGIN = 12;
@@ -59,6 +76,19 @@ const TOP_CLIP = 32;
 const CLOUD_SIZE = 92;
 /** Gap between the cloud and a pop-up. */
 const POP_GAP = 10;
+const DEFAULT_POP_W = 440;
+const DEFAULT_POP_H = 180;
+
+interface QuickSlashItem extends SlashSuggestion {
+  prompt?: string;
+}
+
+const QUICK_SLASH_ACTIONS: QuickSlashItem[] = [
+  { command: '/screen', label: 'screen', description: 'Take a screenshot', kind: 'command', prompt: 'take a screenshot' },
+  { command: '/apps', label: 'apps', description: 'List open apps', kind: 'command', prompt: 'list apps' },
+  { command: '/dark', label: 'dark', description: 'Toggle dark mode', kind: 'command', prompt: 'toggle dark mode' },
+  { command: '/qc', label: 'qc', description: 'Run a quick quality check', kind: 'command', prompt: '/qc' },
+];
 
 interface CloudRect {
   x: number;
@@ -119,39 +149,30 @@ function defaultCloudRect(): { left: number; top: number; right: number; bottom:
 
 /**
  * Which side of the cloud the pop-ups open on so they stay on screen. Only the pop-ups move;
- * the cloud and the window stay put. Prefers the default (up and to the left of the cloud).
+ * the cloud and the window stay put. Prefer rightward and below, then flip to fit.
  */
 function pickAnchorForScreen(cloudRect: DOMRect | null, popW: number, popH: number): MascotAnchor {
   const rect = cloudRect || defaultCloudRect();
-  const scr = window.screen as Screen & { availLeft?: number; availTop?: number };
-  const availLeft = typeof scr.availLeft === 'number' ? scr.availLeft : 0;
-  const availTop = typeof scr.availTop === 'number' ? scr.availTop : 0;
-  const availRight = availLeft + (scr.availWidth || window.screen.width);
-  const sx = window.screenX || 0;
-  const sy = window.screenY || 0;
-
-  // 'right': the pop-up's right edge lines up with the cloud's and it extends left.
-  const fitsLeftward = sx + rect.right - popW >= availLeft + EDGE_MARGIN;
-  const fitsRightward = sx + rect.left + popW <= availRight - EDGE_MARGIN;
-  const h: AnchorH = fitsLeftward || !fitsRightward ? 'right' : 'left';
-  // 'bottom': the pop-up opens above the cloud.
-  const fitsAbove = sy + rect.top - POP_GAP - popH >= availTop + EDGE_MARGIN;
-  const v: AnchorV = fitsAbove ? 'bottom' : 'top';
+  const bounds = popupBounds();
+  // Anchor names describe the aligned edge: 'right' extends leftward.
+  const h: AnchorH = rect.left + popW <= bounds.right ? 'left' : 'right';
+  const below = bounds.bottom - rect.bottom - POP_GAP;
+  const above = rect.top - POP_GAP - bounds.top;
+  const v: AnchorV = below >= popH || below >= above ? 'top' : 'bottom';
   return { h, v };
 }
 
 /** Where the HUD goes inside the window: beside the cloud on the anchor's side. */
 function computePlacement(anchor: MascotAnchor, cloudRect: DOMRect | null, popW: number, popH: number): HudPlacement {
-  const winW = window.innerWidth || 720;
-  const winH = window.innerHeight || 980;
+  const bounds = popupBounds();
   const rect = cloudRect || defaultCloudRect();
 
   const side: PlacementSide = anchor.v === 'top' ? 'below' : 'above';
   let left = anchor.h === 'left' ? rect.left : rect.right - popW;
   let top = anchor.v === 'top' ? rect.bottom + POP_GAP : rect.top - POP_GAP - popH;
 
-  left = Math.max(EDGE_MARGIN, Math.min(winW - popW - EDGE_MARGIN, left));
-  top = Math.max(TOP_CLIP + EDGE_MARGIN, Math.min(winH - popH - EDGE_MARGIN, top));
+  left = clampPopup(left, bounds.left, bounds.right - popW);
+  top = clampPopup(top, bounds.top, bounds.bottom - popH);
 
   return {
     side,
@@ -182,10 +203,16 @@ export const FloatingMascotApp: React.FC = () => {
   const runningThreads = useRunningThreads();
   const runningThreadsRef = useRef(runningThreads);
   runningThreadsRef.current = runningThreads;
-  const [toolCount, setToolCount] = useState(0);
   const [lastPromptByThread, setLastPromptByThread] = useState<Record<string, string>>({});
   const [replyTextByThread, setReplyTextByThread] = useState<Record<string, string>>({});
   const [whisperText, setWhisperText] = useState('');
+  const [botMenuOpen, setBotMenuOpen] = useState(false);
+  const [botQuery, setBotQuery] = useState('');
+  const [botMenuIndex, setBotMenuIndex] = useState(0);
+  const [skills, setSkills] = useState<BotSkill[]>([]);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const { pinnedIds } = usePinnedBotIds();
 
   const bots = nimbusState?.projects || [];
   const activeBot = bots.find((p) => p.id === nimbusState?.activeProjectId) || bots[0];
@@ -224,7 +251,7 @@ export const FloatingMascotApp: React.FC = () => {
   const ignoreLeaveUntilRef = useRef<number>(0);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const hitRafRef = useRef<number | null>(null);
-  const [placement, setPlacement] = useState<HudPlacement>(() => computePlacement(anchor, null, 380, 340));
+  const [placement, setPlacement] = useState<HudPlacement>(() => computePlacement(anchor, null, DEFAULT_POP_W, DEFAULT_POP_H));
 
   const dragRef = useRef<{
     active: boolean;
@@ -253,10 +280,15 @@ export const FloatingMascotApp: React.FC = () => {
   });
   const whisperTimerRef = useRef<number | null>(null);
   const hoverTagTimerRef = useRef<number | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const cloudRef = useRef<HTMLDivElement>(null);
   const cloudMotionRef = useRef<HTMLDivElement>(null);
   const hudRef = useRef<HTMLDivElement>(null);
+  const botMenuWrapRef = useRef<HTMLDivElement>(null);
+  const botMenuRef = useRef<HTMLDivElement>(null);
+  const botPillRef = useRef<HTMLButtonElement>(null);
+  const botSearchRef = useRef<HTMLInputElement>(null);
+  const botItemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const lastReportedRectRef = useRef<CloudRect | null>(null);
 
   const reportCloudRect = (rect: CloudRect) => {
@@ -308,16 +340,24 @@ export const FloatingMascotApp: React.FC = () => {
 
   const recalcPlacement = (nextAnchor: MascotAnchor = anchorRef.current) => {
     const rect = cloudRef.current?.getBoundingClientRect() || null;
-    const popW = hudRef.current?.offsetWidth || 380;
-    const popH = hudRef.current?.offsetHeight || 340;
-    setPlacement(computePlacement(nextAnchor, rect, popW, popH));
+    const popW = hudRef.current?.offsetWidth || DEFAULT_POP_W;
+    const popH = hudRef.current?.offsetHeight || DEFAULT_POP_H;
+    const next = computePlacement(nextAnchor, rect, popW, popH);
+    setPlacement((cur) => cur.left === next.left && cur.top === next.top && cur.side === next.side ? cur : next);
   };
 
   /** Re-pick which side the pop-ups open on for where the cloud is now. Never moves the cloud or the window. */
   const syncAnchorToScreen = () => {
+    const bounds = popupBounds();
+    const hud = hudRef.current;
+    if (hud) {
+      // The native window can straddle a display edge: constrain to its visible intersection too.
+      hud.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
+      hud.style.maxHeight = `${Math.max(0, bounds.bottom - bounds.top)}px`;
+    }
     const rect = cloudRef.current?.getBoundingClientRect() || null;
-    const popW = hudRef.current?.offsetWidth || 380;
-    const popH = hudRef.current?.offsetHeight || 340;
+    const popW = hudRef.current?.offsetWidth || DEFAULT_POP_W;
+    const popH = hudRef.current?.offsetHeight || DEFAULT_POP_H;
     const cur = anchorRef.current;
     const next = pickAnchorForScreen(rect, popW, popH);
     if (next.h !== cur.h || next.v !== cur.v) {
@@ -325,8 +365,48 @@ export const FloatingMascotApp: React.FC = () => {
       setAnchor(next);
       saveAnchor(next);
     }
-    setPlacement(computePlacement(next, rect, popW, popH));
+    const placed = computePlacement(next, rect, popW, popH);
+    setPlacement((cur) => cur.left === placed.left && cur.top === placed.top && cur.side === placed.side ? cur : placed);
+    // Apply before measuring the portalled menu, including the initial pre-paint layout pass.
+    if (hud) {
+      hud.style.left = `${placed.left}px`;
+      hud.style.top = `${placed.top}px`;
+    }
+    const menu = botMenuRef.current;
+    const pill = botPillRef.current;
+    if (menu && pill) {
+      const trigger = pill.getBoundingClientRect();
+      menu.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
+      const below = Math.max(0, bounds.bottom - trigger.bottom - 6);
+      const above = Math.max(0, trigger.top - bounds.top - 6);
+      const desired = menu.scrollHeight;
+      const upward = below < desired && above > below;
+      menu.style.maxHeight = `${upward ? above : below}px`;
+      const height = menu.offsetHeight;
+      menu.style.left = `${clampPopup(trigger.left, bounds.left, bounds.right - menu.offsetWidth)}px`;
+      menu.style.top = `${clampPopup(upward ? trigger.top - 6 - height : trigger.bottom + 6, bounds.top, bounds.bottom - height)}px`;
+    }
   };
+
+  useLayoutEffect(() => {
+    if (isDragging || (!hudOpen && approvals.length === 0)) return;
+    syncAnchorToScreen();
+    const observer = new ResizeObserver(syncAnchorToScreen);
+    for (const el of [hudRef.current, botMenuRef.current, cloudRef.current]) {
+      if (el) observer.observe(el);
+    }
+    // Window movement / work-area and DPI changes have no dependable renderer event.
+    // Poll only while visible, including after an OS-driven display reclamp.
+    const timer = window.setInterval(syncAnchorToScreen, 200);
+    window.addEventListener('resize', syncAnchorToScreen);
+    window.screen.orientation?.addEventListener('change', syncAnchorToScreen);
+    return () => {
+      observer.disconnect();
+      window.clearInterval(timer);
+      window.removeEventListener('resize', syncAnchorToScreen);
+      window.screen.orientation?.removeEventListener('change', syncAnchorToScreen);
+    };
+  }, [hudOpen, approvals.length, isDragging, botMenuOpen]);
 
   const flashWhisper = (text: string, durationMs = 5500) => {
     if (whisperTimerRef.current) window.clearTimeout(whisperTimerRef.current);
@@ -346,7 +426,6 @@ export const FloatingMascotApp: React.FC = () => {
       setMascotState(data.mascotState);
       setNimbusState(data.state);
       setApprovals(data.mcp.pendingApprovals || []);
-      setToolCount(data.mcp.totalTools);
     });
 
     const unsubs = [
@@ -383,7 +462,6 @@ export const FloatingMascotApp: React.FC = () => {
       }),
       api.onMcpStatus((snap: McpSnapshot) => {
         setApprovals(snap.pendingApprovals || []);
-        setToolCount(snap.totalTools);
       }),
       api.onApprovalRequest(() => {
         setHudOpen(true);
@@ -679,6 +757,310 @@ export const FloatingMascotApp: React.FC = () => {
   const mascotLook = useMascotLook(activeBot?.id);
   const botName = mascotLook?.name || activeBot?.name || 'Nimbus';
 
+  // Ordered bots: Pinned first (in pin order), then Recent (sorted by last activity), matching the sidebar.
+  const lastActivityByBot = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of nimbusState?.threads || []) {
+      const ts = Date.parse(t.updatedAt || t.createdAt || '') || 0;
+      if (ts > (map.get(t.projectId) ?? 0)) map.set(t.projectId, ts);
+    }
+    return map;
+  }, [nimbusState?.threads]);
+
+  const { pinnedBots, recentBots, orderedBots } = useMemo(() => {
+    const pinnedSet = new Set(pinnedIds);
+    const byId = new Map(bots.map((b) => [b.id, b]));
+    const pinned: Project[] = [];
+    for (const id of pinnedIds) {
+      const found = byId.get(id);
+      if (found) pinned.push(found);
+    }
+    const recent = bots
+      .filter((b) => !pinnedSet.has(b.id))
+      .sort((a, b) => {
+        const diff = (lastActivityByBot.get(b.id) ?? 0) - (lastActivityByBot.get(a.id) ?? 0);
+        return diff !== 0 ? diff : a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+      });
+    return { pinnedBots: pinned, recentBots: recent, orderedBots: [...pinned, ...recent] };
+  }, [bots, pinnedIds, lastActivityByBot]);
+
+  const showBotSearch = bots.length > 6;
+  const normalizedBotQuery = showBotSearch ? botQuery.trim().toLowerCase() : '';
+  const matchesBotQuery = useCallback(
+    (bot: Project) => {
+      if (!normalizedBotQuery) return true;
+      const customName = allMascotLooks[bot.id]?.name || '';
+      return (
+        customName.toLowerCase().includes(normalizedBotQuery) ||
+        bot.name.toLowerCase().includes(normalizedBotQuery)
+      );
+    },
+    [normalizedBotQuery, allMascotLooks],
+  );
+
+  const visiblePinnedBots = useMemo(() => pinnedBots.filter(matchesBotQuery), [pinnedBots, matchesBotQuery]);
+  const visibleRecentBots = useMemo(() => recentBots.filter(matchesBotQuery), [recentBots, matchesBotQuery]);
+  const visibleMenuBots = useMemo(
+    () => [...visiblePinnedBots, ...visibleRecentBots],
+    [visiblePinnedBots, visibleRecentBots],
+  );
+  // Last menu item is always "Open Studio".
+  const menuItemCount = visibleMenuBots.length + 1;
+
+  const selectBot = useCallback(
+    (bot: Project) => {
+      const st = botStatus(bot.id, nimbusState?.threads || [], runningThreadsRef.current);
+      window.nimbus?.setActive(bot.id, st.status === 'waiting' && st.threadId ? st.threadId : undefined);
+    },
+    [nimbusState?.threads],
+  );
+
+  const closeBotMenu = useCallback((returnFocusTo: 'pill' | 'input' | 'none' = 'none') => {
+    setBotMenuOpen(false);
+    setBotQuery('');
+    if (returnFocusTo === 'pill') {
+      requestAnimationFrame(() => botPillRef.current?.focus());
+    } else if (returnFocusTo === 'input') {
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, []);
+
+  const openBotMenu = useCallback(() => {
+    setBotQuery('');
+    const currentIdx = activeBot ? orderedBots.findIndex((b) => b.id === activeBot.id) : 0;
+    setBotMenuIndex(currentIdx >= 0 ? currentIdx : 0);
+    setBotMenuOpen(true);
+  }, [activeBot, orderedBots]);
+
+  // Autofocus textarea when popup opens; close bot menu when popup closes.
+  useEffect(() => {
+    if (hudOpen) {
+      const id = window.setTimeout(() => inputRef.current?.focus(), 40);
+      return () => window.clearTimeout(id);
+    }
+    setBotMenuOpen(false);
+    setBotQuery('');
+  }, [hudOpen]);
+
+  // Auto-grow spotlight textarea up to ~4 lines (96px).
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const maxH = 96;
+    el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
+    el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
+  }, [command, hudOpen]);
+
+  // Focus search input (when > 6 bots) or active item when bot menu opens.
+  useEffect(() => {
+    if (!botMenuOpen) return;
+    const id = requestAnimationFrame(() => {
+      if (showBotSearch) {
+        botSearchRef.current?.focus();
+      } else {
+        botItemRefs.current[botMenuIndex]?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [botMenuOpen, showBotSearch]);
+
+  // Keep botMenuIndex within bounds when search filters the list.
+  useEffect(() => {
+    if (!botMenuOpen) return;
+    if (botMenuIndex >= menuItemCount) {
+      setBotMenuIndex(Math.max(0, menuItemCount - 1));
+    }
+  }, [botMenuOpen, botMenuIndex, menuItemCount]);
+
+  // Scroll highlighted bot menu item into view.
+  useEffect(() => {
+    if (!botMenuOpen) return;
+    const item = botItemRefs.current[botMenuIndex];
+    item?.scrollIntoView({ block: 'nearest' });
+    if (!showBotSearch) item?.focus();
+  }, [botMenuOpen, botMenuIndex, showBotSearch]);
+
+  // Load saved skills when popup opens or when user types `/`.
+  useEffect(() => {
+    if (!hudOpen) return;
+    window.nimbus?.listSkills?.().then((list) => Array.isArray(list) && setSkills(list)).catch(() => {});
+  }, [hudOpen]);
+
+  useEffect(() => {
+    if (/^\/[a-z0-9_-]*$/i.test(command)) {
+      setSlashDismissed(false);
+      if (command === '/') {
+        window.nimbus?.listSkills?.().then((list) => Array.isArray(list) && setSkills(list)).catch(() => {});
+      }
+    }
+  }, [command]);
+
+  const slashSuggestions = useMemo<QuickSlashItem[]>(() => {
+    if (busy || slashDismissed) return [];
+    const m = /^\/([a-z0-9_-]*)$/i.exec(command);
+    if (!m) return [];
+    const q = m[1].toLowerCase();
+    const skillItems: QuickSlashItem[] = matchSlashSuggestions(command, skills);
+    const seen = new Set(skillItems.map((s) => s.command.toLowerCase()));
+    const quickItems = QUICK_SLASH_ACTIONS.filter((item) => {
+      if (seen.has(item.command.toLowerCase())) return false;
+      if (!q) return true;
+      return item.label.includes(q) || item.description.toLowerCase().includes(q);
+    });
+    return [...skillItems, ...quickItems].slice(0, 8);
+  }, [busy, slashDismissed, command, skills]);
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slashSuggestions.length, command]);
+
+  const applySlashItem = (item: QuickSlashItem | undefined) => {
+    if (!item) return;
+    setSlashDismissed(true);
+    if (item.prompt) {
+      void runQuick(item.prompt);
+      return;
+    }
+    setCommand(`${item.command} `);
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  // Click outside closes bot menu (if open inside HUD) or closes popup.
+  useEffect(() => {
+    if (!hudOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (botMenuOpen && botMenuWrapRef.current && !botMenuWrapRef.current.contains(target) && !botMenuRef.current?.contains(target)) {
+        setBotMenuOpen(false);
+        setBotQuery('');
+      }
+      if (
+        hudRef.current &&
+        !hudRef.current.contains(target) &&
+        !botMenuRef.current?.contains(target) &&
+        (!cloudRef.current || !cloudRef.current.contains(target))
+      ) {
+        setBotMenuOpen(false);
+        setBotQuery('');
+        setHudOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [hudOpen, botMenuOpen]);
+
+  // Global keyboard shortcuts while popup is open:
+  // - Escape closes bot menu first, then slash list, then popup.
+  // - Ctrl+Tab / Ctrl+Shift+Tab cycles bots in pinned -> recent order without opening the menu.
+  useEffect(() => {
+    if (!hudOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (orderedBots.length <= 1) return;
+        e.preventDefault();
+        const curIdx = activeBot ? orderedBots.findIndex((b) => b.id === activeBot.id) : 0;
+        const step = e.shiftKey ? -1 : 1;
+        const nextIdx = ((curIdx < 0 ? 0 : curIdx) + step + orderedBots.length) % orderedBots.length;
+        const nextBot = orderedBots[nextIdx];
+        if (nextBot) selectBot(nextBot);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented) return;
+        e.preventDefault();
+        if (botMenuOpen) {
+          closeBotMenu('pill');
+        } else if (slashSuggestions.length > 0) {
+          setSlashDismissed(true);
+        } else {
+          setHudOpen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hudOpen, botMenuOpen, slashSuggestions.length, orderedBots, activeBot, selectBot, closeBotMenu]);
+
+  const triggerBotMenuItem = (idx: number) => {
+    if (idx < visibleMenuBots.length) {
+      const picked = visibleMenuBots[idx];
+      if (picked) selectBot(picked);
+      closeBotMenu('input');
+    } else {
+      closeBotMenu('none');
+      window.nimbus?.openStudio();
+    }
+  };
+
+  const onBotMenuKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeBotMenu('pill');
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setBotMenuIndex((i) => (i + 1) % menuItemCount);
+      return;
+    }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setBotMenuIndex((i) => (i - 1 + menuItemCount) % menuItemCount);
+      return;
+    }
+    if (e.key === 'Home') {
+      if (e.target === botSearchRef.current && botQuery.length > 0) return;
+      e.preventDefault();
+      setBotMenuIndex(0);
+      return;
+    }
+    if (e.key === 'End') {
+      if (e.target === botSearchRef.current && botQuery.length > 0) return;
+      e.preventDefault();
+      setBotMenuIndex(Math.max(0, menuItemCount - 1));
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerBotMenuItem(botMenuIndex);
+    }
+  };
+
+  const onInputKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (slashSuggestions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIndex((i) => (i + 1) % slashSuggestions.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIndex((i) => (i - 1 + slashSuggestions.length) % slashSuggestions.length);
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        applySlashItem(slashSuggestions[slashIndex]);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setSlashDismissed(true);
+        return;
+      }
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void runQuick(command);
+    }
+  };
+
   const isWorkingMood = busy;
   const showWhisper = !isDragging && !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
 
@@ -712,9 +1094,62 @@ export const FloatingMascotApp: React.FC = () => {
     ...(anchor.v === 'top' ? { top: besideCloud } : { bottom: besideCloud }),
   };
 
+  const hasInputContent = Boolean(command.trim() || files.length > 0);
+  const showBelowBar =
+    files.length > 0 ||
+    slashSuggestions.length > 0 ||
+    approvals.length > 0 ||
+    Boolean(lastPrompt || isWorkingMood || replyText);
+
+  const renderBotMenuRow = (bot: Project, flatIdx: number) => {
+    const st = botStatus(bot.id, nimbusState?.threads || [], runningThreads);
+    const isCurrent = bot.id === activeBot?.id;
+    const isHighlighted = flatIdx === botMenuIndex;
+    const label = allMascotLooks[bot.id]?.name || bot.name;
+    const isRunning = st.status === 'working';
+    return (
+      <button
+        key={bot.id}
+        ref={(el) => {
+          botItemRefs.current[flatIdx] = el;
+        }}
+        type="button"
+        role="menuitemradio"
+        aria-checked={isCurrent}
+        onMouseEnter={() => setBotMenuIndex(flatIdx)}
+        onClick={() => triggerBotMenuItem(flatIdx)}
+        className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition motion-reduce:transition-none focus-visible:outline-none cursor-pointer ${
+          isCurrent
+            ? 'bg-subtle font-medium text-fg'
+            : isHighlighted
+              ? 'bg-hover text-fg'
+              : 'text-fg hover:bg-hover'
+        } ${isHighlighted && isCurrent ? 'ring-1 ring-hairline' : ''}`}
+      >
+        <CloudMascotAvatar
+          size={20}
+          bare
+          mood={st.status === 'waiting' ? 'approval' : isRunning ? 'thinking' : 'idle'}
+          accent={bot.accent}
+          look={allMascotLooks[bot.id]}
+          className="shrink-0"
+        />
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {isRunning && (
+          <span
+            className="h-2 w-2 rounded-full bg-success shrink-0"
+            title="Running"
+            aria-label="Running"
+          />
+        )}
+        {isCurrent && <Check aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />}
+      </button>
+    );
+  };
+
   return (
     <div className="relative h-screen w-screen pointer-events-none">
-      {/* Studio-Matched Floating Spotlight HUD (edge-clamped via E1) */}
+      {/* Spotlight Bar Popup (edge-clamped via E1) */}
       {!isDragging && (hudOpen || approvals.length > 0) && (
         <div
           ref={hudRef}
@@ -725,236 +1160,322 @@ export const FloatingMascotApp: React.FC = () => {
             top: placement.top,
             transformOrigin: hudOrigin,
           }}
-          className="animate-nimbus-hud-in pointer-events-auto z-30 w-[380px] max-w-[calc(100vw-24px)] rounded-[26px] border border-hairline bg-canvas/95 backdrop-blur-2xl shadow-2xl overflow-hidden text-fg"
+          className="animate-nimbus-hud-in pointer-events-auto z-30 w-[440px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[24px] border border-hairline bg-canvas/95 backdrop-blur-2xl shadow-2xl text-fg"
         >
-          {/* Header with mini live Cloud Mascot */}
-          <div className="flex items-center justify-between px-4 py-2.5 border-b border-hairline bg-surface">
-            <div className="flex items-center gap-2 min-w-0">
-              <CloudMascotAvatar mood={effectiveMood} size={24} className="shrink-0" accent={activeBot?.accent} look={mascotLook} />
-              <span className="text-xs font-semibold tracking-tight text-fg">{botName}</span>
-              {isWorkingMood ? (
-                <span className="inline-flex items-center gap-1.5 text-[10.5px] font-medium text-accent-text truncate">
-                  <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse shrink-0" />
-                  <span className="truncate">{currentStepLabel || 'Looking into it'}</span>
-                </span>
-              ) : (
-                <span className="rounded-full bg-subtle px-2 py-0.5 text-[10px] font-mono text-fg-muted">
-                  {toolCount} MCP
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => window.nimbus?.openStudio()}
-                className="inline-flex items-center gap-1 rounded-full border border-hairline bg-raised hover:bg-hover px-2.5 py-1 text-[10.5px] font-medium text-fg-muted hover:text-fg transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
-              >
-                <ExternalLink className="w-2.5 h-2.5" /> Studio
-              </button>
-              <button
-                type="button"
-                aria-label="Close popup"
-                onClick={() => {
-                  setHudOpen(false);
-                }}
-                className="p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Bot switcher: every bot with its status; the one picked answers what you type here */}
-          {bots.length > 1 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto px-3.5 pt-2.5">
-              {bots.map((bot) => {
-                const st = botStatus(bot.id, nimbusState?.threads || [], runningThreads);
-                const active = bot.id === activeBot?.id;
-                const label = allMascotLooks[bot.id]?.name || bot.name;
-                return (
-                  <button
-                    key={bot.id}
-                    type="button"
-                    onClick={() => window.nimbus?.setActive(bot.id, st.status === 'waiting' && st.threadId ? st.threadId : undefined)}
-                    title={`${label} · ${st.label}`}
-                    aria-label={`${label}, ${st.label}`}
-                    className={`flex shrink-0 items-center gap-1.5 rounded-full py-0.5 pl-0.5 pr-2.5 text-[11px] font-medium transition ${
-                      active ? 'bg-accent text-on-accent' : 'bg-subtle text-fg hover:bg-hover'
-                    }`}
-                  >
-                    <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={22} active={active} />
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Smart Guard Approvals */}
-          {approvals.map((apr) => (
-            <div key={apr.id} className="m-3 rounded-2xl border border-warning/60 bg-warning-tint p-3 space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warning-text">
-                <Shield className="w-3.5 h-3.5 text-warning-text" />
-                Approve <code className="font-mono text-fg">{apr.toolName}</code>?
-              </div>
-              <pre className="rounded-xl border border-hairline bg-canvas px-2.5 py-1.5 text-[10.5px] font-mono text-fg max-h-16 overflow-auto">
-                {JSON.stringify(apr.args)}
-              </pre>
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow')}
-                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-full bg-accent hover:opacity-90 py-1.5 text-[11px] font-semibold text-on-accent transition active:scale-95 cursor-pointer"
-                >
-                  <Check className="w-3 h-3" /> Allow
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow_session')}
-                  className="rounded-full border border-hairline bg-surface hover:bg-hover px-3 py-1.5 text-[11px] font-medium text-fg transition cursor-pointer"
-                >
-                  Always
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.nimbus?.resolveApproval(apr.id, 'deny')}
-                  className="rounded-full border border-danger/40 bg-surface hover:bg-danger-tint px-3 py-1.5 text-[11px] font-medium text-danger-text transition cursor-pointer"
-                >
-                  Deny
-                </button>
-              </div>
-            </div>
-          ))}
-
-          {/* Message Boxes & Quick Action Pills */}
-          <div className="px-3.5 pt-3 pb-2 space-y-2.5">
-            {(lastPrompt || isWorkingMood || replyText) && (
-              <div className="max-h-44 overflow-y-auto space-y-2 pr-0.5">
-                {lastPrompt && (
-                  <div className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl rounded-br-md bg-bubble-user px-3 py-1.5 text-[12px] text-fg leading-snug">
-                      {lastPrompt}
-                    </div>
-                  </div>
-                )}
-                {(isWorkingMood || replyText) && (
-                  <div className="rounded-2xl border border-hairline bg-surface px-3.5 py-2.5 text-xs text-fg leading-relaxed space-y-1.5">
-                    {isWorkingMood && (
-                      <>
-                        <LiveThinkingStatus
-                          trace={liveTrace}
-                          statusText={mascotState.statusText}
-                          mood={mascotState.mood}
-                          startedAt={runStartedAt}
-                          compact
-                        />
-                        {liveTrace && (
-                          <OrchestrationCard
-                            trace={liveTrace}
-                            live
-                            startedAt={runStartedAt}
-                            compact
-                            onStop={() => {
-                              window.nimbus?.cancelRun?.(activeThreadId).then((res) => { if (res?.message) flashWhisper(res.message); }).catch(() => {});
-                            }}
-                          />
-                        )}
-                      </>
-                    )}
-                    {replyText && (
-                      <div className="text-[12.5px] text-fg leading-relaxed whitespace-pre-wrap break-words">
-                        {replyText}
-                        {isWorkingMood && (
-                          <span className="inline-block ml-1 h-3 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="grid grid-cols-4 gap-1.5">
-              {[
-                { label: 'Screen', cmd: 'take a screenshot', icon: Camera },
-                { label: 'Apps', cmd: 'list apps', icon: AppWindow },
-                { label: 'Dark', cmd: 'toggle dark mode', icon: Moon },
-                { label: 'QC', cmd: '/qc', icon: Sparkles },
-              ].map((q) => {
-                const Icon = q.icon;
-                return (
-                  <button
-                    key={q.label}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => runQuick(q.cmd)}
-                    className="inline-flex items-center justify-center gap-1 rounded-full border border-hairline bg-raised hover:bg-hover hover:border-fg-faint/60 disabled:opacity-45 py-1.5 text-[11px] font-medium text-fg-muted hover:text-fg transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
-                  >
-                    <Icon className="w-3 h-3 text-fg-muted" />
-                    <span>{q.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Studio-Style Pill Composer */}
+          {/* Single clean spotlight row: [avatar + bot name ▾]  Ask <bot> anything…  [mic]  [send ↑] */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              runQuick(command);
+              void runQuick(command);
             }}
-            className="p-3 pt-1"
+            className="flex items-end gap-2 px-2.5 py-2"
           >
-            {files.length > 0 && (
-              <div className="mb-1.5 flex flex-wrap gap-1.5">
-                {files.map((f, i) => (
-                  <span key={`${f.path || f.name}-${i}`} className="inline-flex max-w-[170px] items-center gap-1 rounded-full border border-hairline bg-raised px-2 py-0.5 text-[10.5px] text-fg-muted">
-                    <span className="truncate">{f.name}</span>
-                    <button type="button" aria-label={`Remove ${f.name}`} className="cursor-pointer text-fg-faint hover:text-fg" onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}>
-                      ×
+            {/* Left bot switcher pill + popover menu */}
+            <div ref={botMenuWrapRef} className="relative shrink-0">
+              <button
+                ref={botPillRef}
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={botMenuOpen}
+                aria-label={`Switch bot, current bot ${botName}`}
+                title={`${botName} (Ctrl+Tab to switch)`}
+                onClick={() => (botMenuOpen ? closeBotMenu('pill') : openBotMenu())}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    openBotMenu();
+                  }
+                }}
+                className="inline-flex h-8 max-w-[144px] items-center gap-1.5 rounded-full border border-hairline bg-raised hover:bg-subtle px-2 text-xs font-medium text-fg transition motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+              >
+                <CloudMascotAvatar
+                  mood={effectiveMood}
+                  size={20}
+                  bare
+                  idleLoop
+                  seed={activeBot?.id}
+                  accent={activeBot?.accent}
+                  look={mascotLook}
+                  className="shrink-0"
+                />
+                <span className="truncate">{botName}</span>
+                <ChevronDown
+                  aria-hidden
+                  className={`h-3.5 w-3.5 shrink-0 text-fg-muted transition-transform duration-150 motion-reduce:transition-none ${
+                    botMenuOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {botMenuOpen && createPortal(
+                <div
+                  ref={botMenuRef}
+                  data-mascot-hit
+                  role="menu"
+                  aria-label="Switch bot"
+                  onKeyDown={onBotMenuKeyDown}
+                  className="fixed pointer-events-auto overflow-y-auto z-40 w-[236px] rounded-2xl border border-hairline bg-surface/98 backdrop-blur-2xl shadow-2xl p-1.5 text-fg"
+                >
+                  {showBotSearch && (
+                    <div className="relative mb-1.5 px-0.5">
+                      <Search
+                        aria-hidden
+                        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-fg-faint"
+                      />
+                      <input
+                        ref={botSearchRef}
+                        type="text"
+                        value={botQuery}
+                        onChange={(e) => {
+                          setBotQuery(e.target.value);
+                          setBotMenuIndex(0);
+                        }}
+                        placeholder="Search bots"
+                        aria-label="Search bots"
+                        className="w-full rounded-xl border border-hairline bg-input py-1.5 pl-8 pr-2.5 text-xs text-fg placeholder:text-fg-muted focus:border-accent focus:outline-none"
+                      />
+                    </div>
+                  )}
+
+                  <div className="space-y-0.5 pr-0.5">
+                    {visiblePinnedBots.length > 0 && (
+                      <>
+                        {visibleRecentBots.length > 0 && (
+                          <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-medium uppercase tracking-wider text-fg-faint">
+                            Pinned
+                          </div>
+                        )}
+                        {visiblePinnedBots.map((bot, i) => renderBotMenuRow(bot, i))}
+                      </>
+                    )}
+
+                    {visibleRecentBots.length > 0 && (
+                      <>
+                        {visiblePinnedBots.length > 0 && (
+                          <div className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-wider text-fg-faint">
+                            Recent
+                          </div>
+                        )}
+                        {visibleRecentBots.map((bot, i) =>
+                          renderBotMenuRow(bot, visiblePinnedBots.length + i),
+                        )}
+                      </>
+                    )}
+
+                    {visibleMenuBots.length === 0 && (
+                      <div className="px-2.5 py-3 text-center text-xs text-fg-muted">
+                        No matching bots
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-1.5 border-t border-hairline pt-1.5">
+                    <button
+                      ref={(el) => {
+                        botItemRefs.current[visibleMenuBots.length] = el;
+                      }}
+                      type="button"
+                      role="menuitem"
+                      onMouseEnter={() => setBotMenuIndex(visibleMenuBots.length)}
+                      onClick={() => triggerBotMenuItem(visibleMenuBots.length)}
+                      className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-fg-muted hover:text-fg transition motion-reduce:transition-none focus-visible:outline-none cursor-pointer ${
+                        botMenuIndex === visibleMenuBots.length ? 'bg-hover text-fg' : 'hover:bg-hover'
+                      }`}
+                    >
+                      <ExternalLink aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                      <span>Open Studio</span>
                     </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            <div className="relative flex items-center gap-1.5 rounded-full border border-hairline bg-input pl-3.5 pr-1.5 py-1.5 transition focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint">
-              <input
-                ref={inputRef}
-                value={command}
-                onChange={(e) => setCommand(e.target.value)}
-                placeholder={`Ask ${botName} anything…`}
-                className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-muted focus:outline-none"
-              />
+                  </div>
+                </div>, document.body,
+              )}
+            </div>
+
+            {/* Borderless auto-growing spotlight input */}
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+              onKeyDown={onInputKeyDown}
+              placeholder={`Ask ${botName} anything…`}
+              aria-label={`Ask ${botName} anything`}
+              className="min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-fg placeholder:text-fg-muted focus:outline-none max-h-[96px] overflow-y-auto"
+            />
+
+            {/* Mic + Send / Stop */}
+            <div className="flex items-center gap-1 shrink-0 pb-0.5">
               {!busy && (
                 <DictateButton
                   inputRef={inputRef}
                   compact
                   onTranscript={(spoken) => setCommand((cur) => appendTranscript(cur, spoken))}
-                  className="h-7 w-7 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition active:scale-95 shrink-0"
+                  className="h-7 w-7 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition motion-reduce:transition-none active:scale-95 shrink-0"
                 />
               )}
               {busy ? (
                 <button
                   type="button"
-                  onClick={() => { window.nimbus?.cancelRun(nimbusState?.activeThreadId).then((res) => { if (res?.message) flashWhisper(res.message); }).catch(() => {}); }}
+                  onClick={() => {
+                    window.nimbus?.cancelRun(activeThreadId).then((res) => { if (res?.message) flashWhisper(res.message); }).catch(() => {});
+                  }}
                   aria-label="Stop"
-                  className="h-7 w-7 rounded-full bg-danger hover:opacity-90 text-on-accent flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer"
+                  className="h-7 w-7 rounded-full bg-danger hover:opacity-90 text-on-accent flex items-center justify-center transition motion-reduce:transition-none active:scale-95 shrink-0 cursor-pointer"
                 >
                   <Square className="w-3 h-3 fill-current" />
                 </button>
               ) : (
                 <button
                   type="submit"
-                  disabled={!command.trim() && files.length === 0}
                   aria-label="Send"
-                  className="h-7 w-7 rounded-full bg-accent hover:opacity-90 disabled:bg-subtle disabled:text-fg-faint text-on-accent flex items-center justify-center transition active:scale-95 shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                  className={`h-7 w-7 rounded-full bg-fg text-canvas flex items-center justify-center transition motion-reduce:transition-none active:scale-95 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    hasInputContent ? 'hover:opacity-90' : 'opacity-40'
+                  }`}
                 >
                   <ArrowUp className="w-3.5 h-3.5 stroke-[2.25]" />
                 </button>
               )}
             </div>
           </form>
+
+          {/* Areas below the spotlight bar */}
+          {showBelowBar && (
+            <div className="border-t border-hairline px-3 py-2.5 space-y-2.5 rounded-b-[24px]">
+              {/* Attached files */}
+              {files.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {files.map((f, i) => (
+                    <span
+                      key={`${f.path || f.name}-${i}`}
+                      className="inline-flex max-w-[180px] items-center gap-1 rounded-full border border-hairline bg-raised px-2 py-0.5 text-[10.5px] text-fg-muted"
+                    >
+                      <span className="truncate">{f.name}</span>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${f.name}`}
+                        className="cursor-pointer text-fg-faint hover:text-fg"
+                        onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Slash-skill & quick-action list when typing `/` */}
+              {slashSuggestions.length > 0 && (
+                <div
+                  role="listbox"
+                  aria-label="Slash skills and quick actions"
+                  className="max-h-48 overflow-y-auto space-y-0.5"
+                >
+                  {slashSuggestions.map((item, idx) => (
+                    <button
+                      key={item.command}
+                      type="button"
+                      role="option"
+                      aria-selected={idx === slashIndex}
+                      onMouseEnter={() => setSlashIndex(idx)}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applySlashItem(item);
+                      }}
+                      className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition motion-reduce:transition-none cursor-pointer ${
+                        idx === slashIndex ? 'bg-subtle text-fg' : 'text-fg hover:bg-hover'
+                      }`}
+                    >
+                      <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
+                      <span className="font-mono text-[11.5px] font-medium text-fg shrink-0">{item.command}</span>
+                      <span className="min-w-0 flex-1 truncate text-[11px] text-fg-muted">{item.description}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {/* Smart Guard Approvals */}
+              {approvals.map((apr) => (
+                <div key={apr.id} className="rounded-2xl border border-warning/60 bg-warning-tint p-3 space-y-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warning-text">
+                    <Shield className="w-3.5 h-3.5 text-warning-text" />
+                    Approve <code className="font-mono text-fg">{apr.toolName}</code>?
+                  </div>
+                  <pre className="rounded-xl border border-hairline bg-canvas px-2.5 py-1.5 text-[10.5px] font-mono text-fg max-h-16 overflow-auto">
+                    {JSON.stringify(apr.args)}
+                  </pre>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow')}
+                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-full bg-accent hover:opacity-90 py-1.5 text-[11px] font-semibold text-on-accent transition motion-reduce:transition-none active:scale-95 cursor-pointer"
+                    >
+                      <Check className="w-3 h-3" /> Allow
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow_session')}
+                      className="rounded-full border border-hairline bg-surface hover:bg-hover px-3 py-1.5 text-[11px] font-medium text-fg transition motion-reduce:transition-none cursor-pointer"
+                    >
+                      Always
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => window.nimbus?.resolveApproval(apr.id, 'deny')}
+                      className="rounded-full border border-danger/40 bg-surface hover:bg-danger-tint px-3 py-1.5 text-[11px] font-medium text-danger-text transition motion-reduce:transition-none cursor-pointer"
+                    >
+                      Deny
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {/* Reply & Live Progress */}
+              {(lastPrompt || isWorkingMood || replyText) && (
+                <div className="max-h-44 overflow-y-auto space-y-2 pr-0.5">
+                  {lastPrompt && (
+                    <div className="flex justify-end">
+                      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-bubble-user px-3 py-1.5 text-[12px] text-fg leading-snug">
+                        {lastPrompt}
+                      </div>
+                    </div>
+                  )}
+                  {(isWorkingMood || replyText) && (
+                    <div className="rounded-2xl border border-hairline bg-surface px-3.5 py-2.5 text-xs text-fg leading-relaxed space-y-1.5">
+                      {isWorkingMood && (
+                        <>
+                          <LiveThinkingStatus
+                            trace={liveTrace}
+                            statusText={mascotState.statusText}
+                            mood={mascotState.mood}
+                            startedAt={runStartedAt}
+                            compact
+                          />
+                          {liveTrace && (
+                            <OrchestrationCard
+                              trace={liveTrace}
+                              live
+                              startedAt={runStartedAt}
+                              compact
+                              onStop={() => {
+                                window.nimbus?.cancelRun?.(activeThreadId).then((res) => { if (res?.message) flashWhisper(res.message); }).catch(() => {});
+                              }}
+                            />
+                          )}
+                        </>
+                      )}
+                      {replyText && (
+                        <div className="text-[12.5px] text-fg leading-relaxed whitespace-pre-wrap break-words">
+                          {replyText}
+                          {isWorkingMood && (
+                            <span className="inline-block ml-1 h-3 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret motion-reduce:animate-none" />
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
