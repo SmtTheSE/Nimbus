@@ -1,5 +1,4 @@
 import React from 'react';
-import { Bot } from 'lucide-react';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { useMascotLook } from '../mascot/looks';
 
@@ -70,7 +69,9 @@ export const TitleStrip: React.FC<TitleStripProps> = ({
               aria-label={`Open Bots (current: ${botName})`}
               className="app-no-drag nimbus-density-transition inline-flex shrink-0 items-center gap-1.5 rounded-full px-1.5 py-0.5 text-[12px] font-normal text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
             >
-              <Bot aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] shrink-0 nimbus-density-transition" />
+              <span className="nimbus-mascot-idle inline-flex h-[var(--d-icon)] w-[var(--d-icon)] shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full nimbus-density-transition">
+                <CloudMascotAvatar size={18} bare accent={botAccent} look={look} />
+              </span>
               <span className="max-w-[140px] truncate">{botName}</span>
             </button>
           </>

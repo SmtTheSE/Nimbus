@@ -94,7 +94,10 @@ try {
   $rec.SetInputToWaveFile($WavPath)
   $parts = New-Object System.Collections.Generic.List[string]
   while ($true) {
-    $res = $rec.Recognize()
+    # Recognize() throws (instead of returning null) once the file is used up while speech was still
+    # going, i.e. the clip ends without trailing silence (normal when people stop right after speaking).
+    # Treat that as the end of the clip and keep what was already recognised.
+    try { $res = $rec.Recognize() } catch [System.InvalidOperationException] { break } catch { if ($_.Exception.InnerException -is [System.InvalidOperationException]) { break } else { throw } }
     if ($null -eq $res) { break }
     if ($res.Text) { $parts.Add($res.Text) }
   }
@@ -106,7 +109,7 @@ try {
     @{ ok = $false; error = "No speech detected. Speak clearly and try again." } | ConvertTo-Json -Compress
   }
 } catch {
-  @{ ok = $false; error = "Local Windows speech recognition is unavailable. Press Win + H or add a free Gemini key in Settings, Phone, Voice." } | ConvertTo-Json -Compress
+  @{ ok = $false; error = "Local Windows speech recognition is unavailable. Press Win + H or add a free Gemini key in Settings, Phone, Voice."; detail = ("{0}: {1}" -f $_.Exception.GetType().FullName, $_.Exception.Message) } | ConvertTo-Json -Compress
 }
 `;
 
@@ -119,7 +122,11 @@ function parseHelperJson(stdout: string): LocalSpeechResult | null {
   for (const line of lines) {
     if (!line.startsWith('{')) continue;
     try {
-      const parsed = JSON.parse(line) as { ok?: boolean; text?: string; error?: string };
+      const parsed = JSON.parse(line) as { ok?: boolean; text?: string; error?: string; detail?: string };
+      // The helper keeps its user-facing error plain; the real exception goes to the main-process log.
+      if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
+        console.warn('[voice] local speech recognition failed:', parsed.detail.trim());
+      }
       if (parsed.ok && typeof parsed.text === 'string' && parsed.text.trim()) {
         return { ok: true, text: parsed.text.trim() };
       }
@@ -173,7 +180,9 @@ export async function transcribeWavLocally(wavBytes: Buffer): Promise<LocalSpeec
     }
 
     return { ok: false, error: 'Add a free Google AI Studio key in Settings, Phone, Voice to transcribe voice prompts.' };
-  } catch {
+  } catch (err) {
+    // Timeout, missing powershell/swift, or too much output: log the real reason, keep the message plain.
+    console.warn('[voice] local speech helper failed:', err instanceof Error ? err.message : err);
     return {
       ok: false,
       error:

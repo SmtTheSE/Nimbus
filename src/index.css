@@ -495,12 +495,25 @@ body.mode-studio {
   align-items: baseline;
   gap: 6px;
   margin: 8px 0;
-  padding: 4px 10px;
-  border-left: 2px solid #3186ff;
-  border-radius: 0 8px 8px 0;
-  background: var(--accent-tint);
+  padding: 2px 0;
+  color: var(--fg-muted);
   font-size: 13px;
   line-height: 1.45;
+}
+
+/* Expandable left bot rail width transition (disabled under reduced motion) */
+.nimbus-rail-transition {
+  transition: width 200ms ease-out;
+}
+
+/* Calm voice-recording composer border (non-flashing; transition disabled under reduced motion) */
+.nimbus-composer-recording {
+  transition: border-color 180ms ease;
+}
+
+.nimbus-composer-recording,
+.nimbus-composer-recording:focus-within {
+  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
 }
 
 /* Redirect steer header above a replaced reply (Round 31) */
@@ -1282,7 +1295,9 @@ dialog.nimbus-dialog::backdrop {
   .nimbus-user-actions,
   .nimbus-reply-action-btn,
   .nimbus-theme-thumb,
-  .nimbus-segmented-pill {
+  .nimbus-segmented-pill,
+  .nimbus-rail-transition,
+  .nimbus-composer-recording {
     transition: none;
   }
   .nimbus-cloud-lift,

@@ -8,6 +8,7 @@ const KEYS = {
   lastThreadByBot: 'nimbus.layout.lastThreadByBot',
   density: 'nimbus.density',
   titleBar: 'nimbus.layout.titleBar',
+  railExpanded: 'nimbus.layout.railExpanded',
 } as const;
 
 export type DensityMode = 'comfortable' | 'compact';
@@ -34,6 +35,22 @@ export function loadSavedHistoryOpen(): boolean {
 export function saveHistoryOpen(open: boolean): void {
   try {
     localStorage.setItem(KEYS.historyOpen, String(open));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadSavedRailExpanded(): boolean {
+  try {
+    return localStorage.getItem(KEYS.railExpanded) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+export function saveRailExpanded(expanded: boolean): void {
+  try {
+    localStorage.setItem(KEYS.railExpanded, String(expanded));
   } catch {
     // ignore storage errors
   }

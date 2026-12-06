@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, Clock, CornerDownRight, Paperclip, Pencil, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronRight, Clock, Cloud, CornerDownRight, Folder, Paperclip, Pencil, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton } from './DictateButton';
 import { appendTranscript } from '../../shared/prompt-voice.ts';
 import type { BotSkill, FileAttachment, ModelOption } from '../types';
@@ -35,10 +35,182 @@ interface Props {
   models: Pick<ModelOption, 'id' | 'label'>[];
   onModelChange: (model: string) => void;
   modelBusy: boolean;
+  driveConnected?: boolean;
+  onTakeScreenshot?: () => void;
+  onAttachFolder?: () => void;
 }
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-input';
 const iconButton = `flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full nimbus-density-transition transition hover:bg-hover active:scale-95 ${focus}`;
+
+const isMacPlatform = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent);
+
+interface AttachMenuProps {
+  driveConnected?: boolean;
+  onPickFiles: () => void;
+  onTakeScreenshot: () => void;
+  onAddFolder: () => void;
+  onFromGoogleDrive: () => void;
+  onUseSkill: () => void;
+}
+
+function AttachMenu({
+  driveConnected = false,
+  onPickFiles,
+  onTakeScreenshot,
+  onAddFolder,
+  onFromGoogleDrive,
+  onUseSkill,
+}: AttachMenuProps) {
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const menuId = useId();
+
+  const items = useMemo(() => {
+    const list: {
+      id: string;
+      label: string;
+      icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
+      hint?: string;
+      chevron?: boolean;
+      action: () => void;
+    }[] = [
+      { id: 'files', label: 'Files or photos', icon: Paperclip, hint: isMacPlatform ? '⌘U' : 'Ctrl+U', action: onPickFiles },
+      { id: 'screenshot', label: 'Take a screenshot', icon: Camera, action: onTakeScreenshot },
+      { id: 'folder', label: 'Add a folder', icon: Folder, action: onAddFolder },
+    ];
+    if (driveConnected) {
+      list.push({ id: 'drive', label: 'From Google Drive', icon: Cloud, action: onFromGoogleDrive });
+    }
+    list.push({ id: 'skill', label: 'Use a skill', icon: Sparkles, chevron: true, action: onUseSkill });
+    return list;
+  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill]);
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', outside);
+    return () => document.removeEventListener('mousedown', outside);
+  }, [open]);
+
+  useEffect(() => {
+    if (open) itemRefs.current[activeIndex]?.focus();
+  }, [open, activeIndex]);
+
+  useEffect(() => {
+    if (activeIndex >= items.length) setActiveIndex(Math.max(0, items.length - 1));
+  }, [items.length, activeIndex]);
+
+  const closeAndReturnFocus = () => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
+
+  const openMenu = (startIndex = 0) => {
+    setActiveIndex(startIndex);
+    setOpen(true);
+  };
+
+  const triggerItem = (item: (typeof items)[number] | undefined) => {
+    if (!item) return;
+    setOpen(false);
+    item.action();
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className="relative"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+      }}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-label="Add to message"
+        title="Add files, screenshot, folder, or skill"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => (open ? closeAndReturnFocus() : openMenu(0))}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            openMenu(0);
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            openMenu(items.length - 1);
+          }
+        }}
+        className={`${iconButton} cursor-pointer text-fg-muted hover:text-fg ${open ? 'bg-hover text-fg' : ''}`}
+      >
+        <Plus aria-hidden className={`h-[var(--d-icon)] w-[var(--d-icon)] transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-45' : ''}`} />
+      </button>
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label="Add to message"
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              closeAndReturnFocus();
+            } else if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              triggerItem(items[activeIndex]);
+            } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+              event.preventDefault();
+              setActiveIndex((i) =>
+                event.key === 'Home'
+                  ? 0
+                  : event.key === 'End'
+                    ? items.length - 1
+                    : (i + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length,
+              );
+            }
+          }}
+          className="nimbus-rollout absolute bottom-full left-0 z-50 mb-2 w-60 max-w-[calc(100vw-3rem)] rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg"
+        >
+          {items.map((item, i) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  itemRefs.current[i] = el;
+                }}
+                type="button"
+                role="menuitem"
+                tabIndex={i === activeIndex ? 0 : -1}
+                onFocus={() => setActiveIndex(i)}
+                onMouseMove={() => setActiveIndex(i)}
+                onClick={() => triggerItem(item)}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-fg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer ${i === activeIndex ? 'bg-hover' : 'hover:bg-hover'}`}
+              >
+                <Icon aria-hidden className="h-4 w-4 shrink-0 text-fg-muted" />
+                <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {item.hint && (
+                  <span className="shrink-0 font-mono text-[11px] text-fg-muted">{item.hint}</span>
+                )}
+                {item.chevron && (
+                  <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
+                )}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function ModelPicker({ model, models, onModelChange, running, modelBusy }: Pick<Props, 'model' | 'models' | 'onModelChange' | 'running' | 'modelBusy'>) {
   const [open, setOpen] = useState(false);
@@ -117,9 +289,16 @@ export function Composer({
   models,
   onModelChange,
   modelBusy,
+  driveConnected = false,
+  onTakeScreenshot,
+  onAttachFolder,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
   const queueEditRef = useRef<HTMLInputElement>(null);
+  const [voicePhase, setVoicePhase] = useState<'idle' | 'recording' | 'transcribing'>('idle');
+  const prevVoicePhaseRef = useRef<'idle' | 'recording' | 'transcribing'>('idle');
+  const isVoiceActive = voicePhase !== 'idle';
   const [skills, setSkills] = useState<Pick<BotSkill, 'name' | 'description'>[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -130,6 +309,13 @@ export function Composer({
   useEffect(() => {
     window.nimbus?.listSkills?.().then((list) => Array.isArray(list) && setSkills(list)).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (prevVoicePhaseRef.current !== 'idle' && voicePhase === 'idle') {
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+    prevVoicePhaseRef.current = voicePhase;
+  }, [voicePhase, inputRef]);
 
   useEffect(() => {
     if (/^\/[a-z0-9_-]*$/i.test(value)) {
@@ -382,17 +568,30 @@ export function Composer({
 
       <form
         aria-label="Message composer"
+        onKeyDown={(event) => {
+          if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'u') {
+            event.preventDefault();
+            fileRef.current?.click();
+          }
+        }}
         onSubmit={(event) => {
           event.preventDefault();
+          if (isVoiceActive) return;
           if (running) {
             if (canQueueWhileRunning) onQueue?.();
           } else if (canSendIdle) {
             onSend();
           }
         }}
-        className={`nimbus-composer-form nimbus-density-transition relative w-full rounded-[22px] border bg-raised transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint ${dragging ? 'border-accent ring-2 ring-accent-tint' : 'border-hairline'}`}
+        className={`nimbus-composer-form nimbus-density-transition relative w-full rounded-[22px] border bg-raised transition-[border-color,box-shadow] ${
+          isVoiceActive
+            ? 'nimbus-composer-recording border-danger/45 ring-2 ring-danger-tint'
+            : dragging
+              ? 'border-accent ring-2 ring-accent-tint focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint'
+              : 'border-hairline focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint'
+        }`}
       >
-        {slashSuggestions.length > 0 && (
+        {!isVoiceActive && slashSuggestions.length > 0 && (
           <div role="listbox" aria-label="Slash skills and commands" className="nimbus-rollout absolute bottom-full left-0 right-0 z-50 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
             {slashSuggestions.map((item, idx) => (
               <button
@@ -412,13 +611,45 @@ export function Composer({
           </div>
         )}
         <input ref={fileRef} type="file" multiple className="hidden" onChange={(event) => { onFiles(event.target.files); event.target.value = ''; }} />
-        {files.length > 0 && <ul aria-label="Attachments" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
+        <input
+          ref={folderRef}
+          type="file"
+          multiple
+          {...({ webkitdirectory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+          className="hidden"
+          onChange={(event) => {
+            const picked = event.target.files;
+            if (picked && picked.length > 0) {
+              const first = picked[0];
+              const fullPath = window.nimbus?.pathForFile?.(first) || '';
+              const rel = (first as File & { webkitRelativePath?: string }).webkitRelativePath || '';
+              if (fullPath && rel && rel.includes('/')) {
+                const subPath = rel.split('/').slice(1).join('/');
+                const normalizedFull = fullPath.replace(/\\/g, '/');
+                if (normalizedFull.endsWith(`/${subPath}`)) {
+                  const sep = fullPath.includes('\\') ? '\\' : '/';
+                  const folderPath = fullPath.slice(0, fullPath.length - subPath.length - 1).replace(/\//g, sep);
+                  if (folderPath && picked.length > 12) {
+                    const prefix = value.trim() ? `${value.trimEnd()} ` : '';
+                    onChange(`${prefix}${folderPath} `);
+                    requestAnimationFrame(() => inputRef.current?.focus());
+                    event.target.value = '';
+                    return;
+                  }
+                }
+              }
+              onFiles(picked);
+            }
+            event.target.value = '';
+          }}
+        />
+        {!isVoiceActive && files.length > 0 && <ul aria-label="Attachments" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
           {files.map((file, index) => <li key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1.5 rounded-full border border-hairline bg-surface py-1 pl-2.5 pr-1 text-xs text-fg">
             <Paperclip aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" /><span className="max-w-44 truncate" title={file.name}>{file.name}</span>
             <button type="button" aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(index)} className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg ${focus}`}><X aria-hidden className="h-3.5 w-3.5" /></button>
           </li>)}
         </ul>}
-        {dragging && <p role="status" className="mb-2 px-2 text-sm text-accent-text">Drop files to attach</p>}
+        {!isVoiceActive && dragging && <p role="status" className="mb-2 px-2 text-sm text-accent-text">Drop files to attach</p>}
         <div className="nimbus-composer-body">
           <textarea
             ref={inputRef}
@@ -482,20 +713,51 @@ export function Composer({
                 }
               }
             }}
-            className="nimbus-composer-input nimbus-density-transition block min-h-7 max-h-40 w-full resize-none bg-transparent px-2 py-1 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none"
+            className={`nimbus-composer-input nimbus-density-transition min-h-7 max-h-40 w-full resize-none bg-transparent px-2 py-1 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none ${isVoiceActive ? 'hidden' : 'block'}`}
           />
           <div className="nimbus-composer-toolbar">
-            <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
-              <button type="button" onClick={() => fileRef.current?.click()} aria-label="Attach file" title="Attach files" className={`${iconButton} text-fg-muted hover:text-fg`}><Plus aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)]" /></button>
-              <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
-            </div>
-            <div className="nimbus-composer-right relative flex shrink-0 items-center gap-1.5">
+            {!isVoiceActive && (
+              <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
+                <AttachMenu
+                  driveConnected={driveConnected}
+                  onPickFiles={() => fileRef.current?.click()}
+                  onTakeScreenshot={() => {
+                    if (onTakeScreenshot) {
+                      onTakeScreenshot();
+                    } else {
+                      onChange('Take a screenshot of my screen.');
+                      requestAnimationFrame(() => inputRef.current?.focus());
+                    }
+                  }}
+                  onAddFolder={() => {
+                    if (onAttachFolder) {
+                      onAttachFolder();
+                    } else {
+                      folderRef.current?.click();
+                    }
+                  }}
+                  onFromGoogleDrive={() => {
+                    onChange('Find and open a file from my Google Drive: ');
+                    requestAnimationFrame(() => inputRef.current?.focus());
+                  }}
+                  onUseSkill={() => {
+                    setSlashDismissed(false);
+                    onChange('/');
+                    requestAnimationFrame(() => inputRef.current?.focus());
+                  }}
+                />
+                <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
+              </div>
+            )}
+            <div className={`nimbus-composer-right relative flex items-center gap-1.5 ${isVoiceActive ? 'w-full' : 'shrink-0'}`}>
               <DictateButton
                 inputRef={inputRef}
+                fullWidth
+                onPhaseChange={setVoicePhase}
                 onTranscript={(spoken) => onChange(appendTranscript(value, spoken))}
                 className={`${iconButton} text-fg-muted hover:text-fg`}
               />
-              {running ? (
+              {!isVoiceActive && (running ? (
                 <>
                   <button
                     type="submit"
@@ -529,8 +791,8 @@ export function Composer({
                 >
                   <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
                 </button>
-              )}
-              {!running && canStop && (
+              ))}
+              {!isVoiceActive && !running && canStop && (
                 <button
                   type="button"
                   onClick={onStop}

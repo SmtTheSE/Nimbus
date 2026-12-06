@@ -11,10 +11,12 @@ import {
   loadSavedDrawerTab,
   loadSavedDrawerWidth,
   loadSavedHistoryOpen,
+  loadSavedRailExpanded,
   saveDrawerTab,
   saveDrawerWidth,
   saveHistoryOpen,
   saveLastThreadForBot,
+  saveRailExpanded,
   useDensity,
   useTitleBarMode,
 } from '../layoutPrefs';
@@ -61,6 +63,8 @@ import {
   CornerDownLeft,
   CornerDownRight,
   GitBranch,
+  ChevronsLeft,
+  ChevronsRight,
 } from 'lucide-react';
 import {
   classifySteerLocal,
@@ -117,6 +121,7 @@ import { InstallWizardModal } from './InstallWizardModal';
 import { PlanUsageChip } from './PlanUsageMeter';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { buildReplyRewriteRequest, isReplyRewritePrompt, type ReplyRewriteMode } from '../../shared/reply-rewrite';
+import { botTemplate } from '../../shared/bot-templates.ts';
 
 
 function formatBytes(bytes?: number) {
@@ -174,6 +179,16 @@ function extractFileCardsFromText(text: string): FileAttachment[] {
   return list.slice(0, 3);
 }
 
+function botJobLine(bot: Project): string {
+  const desc = bot.description?.trim();
+  if (desc) return desc;
+  if (bot.templateId) {
+    const tpl = botTemplate(bot.templateId);
+    if (tpl?.tagline) return tpl.tagline.trim();
+  }
+  return '';
+}
+
 const ReplyBodyWithSteers: React.FC<{
   content: string;
   steers: SteerNote[];
@@ -206,9 +221,9 @@ const ReplyBodyWithSteers: React.FC<{
             <MarkdownLite key={`t-${idx}`} content={seg.content} streaming={streaming && idx === lastTextIdx} />
           ) : (
             <div key={seg.steer.clientId || `${seg.steer.at}-a-${idx}`} className="nimbus-steer-note">
-              <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-accent-text self-center" aria-hidden />
+              <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-fg-muted self-center" aria-hidden />
               <span className="font-medium text-fg-muted shrink-0">you:</span>
-              <span className="text-fg break-words">{seg.steer.text}</span>
+              <span className="text-fg-muted break-words">{seg.steer.text}</span>
             </div>
           ),
         )
@@ -326,6 +341,14 @@ export const StudioApp: React.FC = () => {
     try { return localStorage.getItem('nimbus.historyPinned') === 'true'; } catch { return false; }
   });
   const [historyOpen, setHistoryOpen] = useState(() => historyPinned || loadSavedHistoryOpen());
+  const [railExpanded, setRailExpanded] = useState<boolean>(() => loadSavedRailExpanded());
+  const toggleRailExpanded = () => {
+    setRailExpanded((prev) => {
+      const next = !prev;
+      saveRailExpanded(next);
+      return next;
+    });
+  };
   const [pendingThreadIds, setPendingThreadIds] = useState<Set<string>>(new Set());
   const [pendingRoutineIds, setPendingRoutineIds] = useState<Set<string>>(new Set());
   const [pendingServerIds, setPendingServerIds] = useState<Set<string>>(new Set());
@@ -1424,7 +1447,64 @@ export const StudioApp: React.FC = () => {
   const accent = activeBot.accent || 'var(--accent)';
   const botDisplayName = activeLook?.name || activeBot.name;
   const botShortName = botDisplayName;
+  const activeBotJob = botJobLine(activeBot);
   const activeStatus = botStatus(activeBot.id, state.threads, runningThreads);
+  const isDriveMatch = (text?: string | null) =>
+    Boolean(text && /\b(gdrive|google[\s_-]*drive)\b/i.test(text));
+  const driveConnected = Boolean(
+    antigravity?.integrations?.some(
+      (i) => i.connected && (isDriveMatch(i.id) || isDriveMatch(i.name)),
+    ) ||
+      antigravity?.mcpOptions?.some(
+        (o) =>
+          o.connected &&
+          (isDriveMatch(o.id) || isDriveMatch(o.name) || isDriveMatch(o.pluginId) || isDriveMatch(o.serverName)),
+      ) ||
+      mcp.servers.some(
+        (s) => s.status === 'connected' && (isDriveMatch(s.id) || isDriveMatch(s.name)),
+      ),
+  );
+  const handleTakeScreenshot = () => {
+    const fallbackScreenshot = () => {
+      if (!isRunning) {
+        void sendPrompt('Take a screenshot of my screen.');
+      } else {
+        setPromptInput((cur) =>
+          cur.trim() ? `${cur}\nTake a screenshot of my screen.` : 'Take a screenshot of my screen.',
+        );
+        composerRef.current?.focus();
+      }
+    };
+    const osServer = mcp.servers.find((s) => s.id === 'nimbus-os-control' && s.status === 'connected');
+    const captureTool = osServer?.tools?.find((t) => t.name === 'os_screen_capture');
+    if (window.nimbus?.callMcpTool && captureTool) {
+      void window.nimbus
+        .callMcpTool('nimbus-os-control', 'os_screen_capture', {})
+        .then((res) => {
+          if (res?.denied || res?.isError) {
+            fallbackScreenshot();
+            return;
+          }
+          const rawPath =
+            (typeof res?.parsed?.filePath === 'string' && res.parsed.filePath) ||
+            (typeof res?.parsed?.path === 'string' && res.parsed.path) ||
+            (typeof res?.text === 'string' &&
+              res.text.match(/(?:\/[^\s"'`]+|[A-Za-z]:\\[^\s"'`]+)\.(?:png|jpe?g|webp)/i)?.[0]) ||
+            '';
+          if (rawPath) {
+            const name = rawPath.split(/[\\/]/).pop() || 'screenshot.png';
+            const ext = name.split('.').pop()?.toLowerCase() || 'png';
+            setPendingFiles((prev) => [...prev, { name, path: rawPath, ext }]);
+            composerRef.current?.focus();
+          } else {
+            fallbackScreenshot();
+          }
+        })
+        .catch(() => fallbackScreenshot());
+      return;
+    }
+    fallbackScreenshot();
+  };
   const pendingApprovals: PendingApproval[] = mcp.pendingApprovals || [];
   const isMac = platform === 'darwin';
   const messages = (activeThread?.messages || []).filter(
@@ -1519,17 +1599,25 @@ export const StudioApp: React.FC = () => {
       )}
 
       <div className={`flex flex-1 min-h-0 overflow-hidden ${separateTitleBar ? 'border-t-[0.8px] border-hairline' : ''}`}>
-      {/* SLIM LEFT ICON RAIL */}
-      <aside className={`w-[62px] shrink-0 border-r-[0.8px] border-hairline bg-rail flex flex-col items-center pb-3 select-none ${isMac && !separateTitleBar ? 'pt-11' : 'pt-3'}`}>
+      {/* SLIM LEFT ICON RAIL (expandable) */}
+      <aside
+        className={`nimbus-rail-transition shrink-0 border-r-[0.8px] border-hairline bg-rail flex flex-col pb-3 select-none ${
+          railExpanded ? 'w-[210px] items-stretch px-2.5' : 'w-[62px] items-center'
+        } ${isMac && !separateTitleBar ? 'pt-11' : 'pt-3'}`}
+      >
         {/* Top chat actions: Search, Chat history toggle, New chat */}
-        <div role="group" aria-label="Chat actions" className="flex flex-col items-center gap-1">
+        <div
+          role="group"
+          aria-label="Chat actions"
+          className={`flex items-center gap-1 ${railExpanded ? 'flex-row' : 'flex-col'}`}
+        >
           {!historyOpen && (
             <button
               type="button"
               aria-label="Search chats"
               title="Search chats · Ctrl+K"
               onClick={() => openHistory()}
-              className="w-9 h-9 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+              className="w-9 h-9 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer shrink-0"
             >
               <Search aria-hidden className="w-4 h-4 stroke-[1.75]" />
             </button>
@@ -1542,7 +1630,7 @@ export const StudioApp: React.FC = () => {
             aria-controls="chat-history"
             title="Chat history · Ctrl+K"
             onClick={() => (historyOpen ? closeHistory() : openHistory())}
-            className={`w-9 h-9 rounded-full flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer shrink-0 ${
               historyOpen ? 'bg-accent-tint text-accent-text' : 'text-fg-muted hover:text-fg hover:bg-hover'
             }`}
           >
@@ -1555,23 +1643,33 @@ export const StudioApp: React.FC = () => {
               disabled={creatingThread}
               title="New chat · Ctrl+Shift+O"
               aria-label="New chat"
-              className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50 cursor-pointer"
+              className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:pointer-events-none disabled:opacity-50 cursor-pointer shrink-0"
             >
               <Plus className="w-4 h-4 stroke-[1.75]" />
             </button>
           )}
         </div>
 
-        <div role="separator" aria-label="Chat actions and bots" className="my-2 w-6 border-t border-hairline" />
+        <div
+          role="separator"
+          aria-label="Chat actions and bots"
+          className={`my-2 border-t border-hairline ${railExpanded ? 'w-full' : 'w-6'}`}
+        />
 
         {/* Bot switcher tiles + Bots button (drag bots to reorder) */}
-        <nav aria-label="Bots" className="flex flex-col items-center gap-3 w-full py-1">
+        <nav
+          aria-label="Bots"
+          className={`flex flex-col w-full py-1 ${
+            railExpanded ? 'items-stretch gap-1.5' : 'items-center gap-3'
+          }`}
+        >
           {orderedProjectsRef.current.map((bot, botIdx) => {
             const active = bot.id === activeBot.id;
             const st = botStatus(bot.id, state.threads, runningThreads);
             const popoverOpen = mascotPopoverBotId === bot.id;
             const isBeingDragged = railDrag?.botId === bot.id;
             const showDropBefore = Boolean(railDrag && !isBeingDragged && railDrag.targetIndex === botIdx);
+            const job = botJobLine(bot);
             return (
               <div
                 key={bot.id}
@@ -1580,12 +1678,14 @@ export const StudioApp: React.FC = () => {
                   else botSlotRefs.current.delete(bot.id);
                   if (popoverOpen) (mascotPopoverRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
                 }}
-                className="group/bot relative flex items-center justify-center"
+                className={`group/bot relative flex items-center ${railExpanded ? 'w-full' : 'justify-center'}`}
               >
                 {showDropBefore && (
                   <span
                     aria-hidden
-                    className="pointer-events-none absolute -top-2 left-1/2 h-0.5 w-8 -translate-x-1/2 rounded-full bg-accent"
+                    className={`pointer-events-none absolute -top-1.5 h-0.5 rounded-full bg-accent ${
+                      railExpanded ? 'left-2 right-2' : 'left-1/2 w-8 -translate-x-1/2'
+                    }`}
                   />
                 )}
                 <button
@@ -1612,26 +1712,53 @@ export const StudioApp: React.FC = () => {
                     const nextThreadId = st.status === 'waiting' && st.threadId ? st.threadId : lastThreadId;
                     window.nimbus?.setActive(bot.id, nextThreadId);
                   }}
-                  title={`${displayNameOf(bot)} · ${st.label}${orderedProjectsRef.current.length > 1 ? ' · Drag to reorder' : ''}`}
+                  title={`${displayNameOf(bot)}${job ? ` · ${job}` : ''} · ${st.label}${orderedProjectsRef.current.length > 1 ? ' · Drag to reorder' : ''}`}
                   aria-label={`${displayNameOf(bot)}, ${st.label}`}
                   aria-current={active ? 'true' : undefined}
                   style={active ? ({ '--bot-ring': bot.accent || 'var(--accent)' } as React.CSSProperties) : undefined}
-                  className={`relative flex leading-none rounded-2xl transition-[opacity,transform,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                  className={`relative flex transition-[opacity,transform,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    railExpanded
+                      ? 'w-full items-center gap-2.5 rounded-2xl p-1.5 pr-7 text-left'
+                      : 'leading-none rounded-2xl'
+                  } ${
                     isBeingDragged
                       ? 'opacity-35 scale-95 cursor-grabbing'
                       : orderedProjectsRef.current.length > 1
                         ? 'cursor-grab'
                         : 'cursor-pointer'
                   } ${
-                    active ? 'nimbus-active-bot-ring' : 'hover:bg-hover'
+                    active
+                      ? railExpanded
+                        ? 'bg-hover'
+                        : 'nimbus-active-bot-ring'
+                      : 'hover:bg-hover'
                   }`}
                 >
                   <span
-                    className={`nimbus-mascot-idle ${active ? 'nimbus-mascot-idle--lively' : ''}`}
+                    className={`nimbus-mascot-idle shrink-0 ${active ? 'nimbus-mascot-idle--lively' : ''}`}
                     style={{ '--mascot-delay': `${botIdx * 0.7}s` } as React.CSSProperties}
                   >
-                    <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} active={active} ring={false} />
+                    <BotAvatar
+                      botId={bot.id}
+                      accent={bot.accent}
+                      status={st.status}
+                      active={active}
+                      size={railExpanded ? 36 : 40}
+                      ring={railExpanded ? active : false}
+                    />
                   </span>
+                  {railExpanded && (
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[13px] font-medium text-fg truncate leading-tight">
+                        {displayNameOf(bot)}
+                      </span>
+                      {job && (
+                        <span className="block text-[11px] text-fg-muted truncate leading-tight mt-0.5">
+                          {job}
+                        </span>
+                      )}
+                    </span>
+                  )}
                 </button>
 
                 {active && (
@@ -1645,7 +1772,9 @@ export const StudioApp: React.FC = () => {
                       e.stopPropagation();
                       setMascotPopoverBotId((cur) => (cur === bot.id ? null : bot.id));
                     }}
-                    className={`absolute -bottom-1.5 -right-1.5 z-20 flex h-5 w-5 items-center justify-center rounded-full border-[0.8px] shadow-sm transition-[opacity,background-color,color,border-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:-translate-y-px hover:-translate-y-px cursor-pointer ${
+                    className={`absolute z-20 flex h-5 w-5 items-center justify-center rounded-full border-[0.8px] shadow-sm transition-[opacity,background-color,color,border-color,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent hover:-translate-y-px cursor-pointer ${
+                      railExpanded ? 'right-1.5 top-1/2 -translate-y-1/2' : '-bottom-1.5 -right-1.5 focus-visible:-translate-y-px'
+                    } ${
                       popoverOpen
                         ? 'opacity-100 border-accent bg-accent text-on-accent'
                         : 'opacity-0 group-hover/bot:opacity-100 group-focus-within/bot:opacity-100 border-hairline bg-surface text-fg hover:border-accent hover:bg-accent hover:text-on-accent focus-visible:border-accent focus-visible:bg-accent focus-visible:text-on-accent'
@@ -1676,26 +1805,54 @@ export const StudioApp: React.FC = () => {
             }}
             title="Bots: add or manage"
             aria-label="Bots: add or manage"
-            className="w-9 h-9 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+            className={`text-fg-muted hover:text-fg hover:bg-hover flex items-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer shrink-0 ${
+              railExpanded
+                ? 'w-full h-9 rounded-xl px-2.5 gap-2.5 justify-start'
+                : 'w-9 h-9 rounded-full justify-center'
+            }`}
           >
-            <Users aria-hidden className="w-4 h-4 stroke-[1.75]" />
+            <Users aria-hidden className="w-4 h-4 stroke-[1.75] shrink-0" />
+            {railExpanded && <span className="text-[13px] font-medium truncate">Bots</span>}
           </button>
         </nav>
 
-        {/* Bottom app controls: Apps, Theme roll-out, Settings */}
-        <div role="group" aria-label="App controls" className="mt-auto flex flex-col items-center gap-1">
-          <div ref={themePickerRef} className="flex w-9 items-center justify-center">
-            <ThemePicker />
+        {/* Bottom app controls: Theme roll-out, Settings, Rail expand/collapse */}
+        <div
+          role="group"
+          aria-label="App controls"
+          className={`mt-auto flex items-center gap-1 ${
+            railExpanded ? 'flex-row justify-between pt-2 border-t border-hairline/60' : 'flex-col'
+          }`}
+        >
+          <div className={`flex items-center gap-1 ${railExpanded ? 'flex-row' : 'flex-col'}`}>
+            <div ref={themePickerRef} className="flex w-9 items-center justify-center">
+              <ThemePicker />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              title="Settings & Install"
+              aria-label="Settings & Install"
+              className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+            >
+              <Settings className="w-4 h-4 stroke-[1.75]" />
+            </button>
           </div>
 
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
-            title="Settings & Install"
-            aria-label="Settings & Install"
-            className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+            onClick={toggleRailExpanded}
+            aria-label={railExpanded ? 'Collapse bot rail' : 'Expand bot rail'}
+            aria-expanded={railExpanded}
+            title={railExpanded ? 'Collapse bot rail' : 'Expand bot rail'}
+            className="w-9 h-9 rounded-full hover:bg-hover text-fg-muted hover:text-fg flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer shrink-0"
           >
-            <Settings className="w-4 h-4 stroke-[1.75]" />
+            {railExpanded ? (
+              <ChevronsLeft className="w-4 h-4 stroke-[1.75]" aria-hidden />
+            ) : (
+              <ChevronsRight className="w-4 h-4 stroke-[1.75]" aria-hidden />
+            )}
           </button>
         </div>
       </aside>
@@ -2360,9 +2517,14 @@ export const StudioApp: React.FC = () => {
                 <h1 className="mt-4 text-2xl font-semibold tracking-tight text-fg">
                   {new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening'}. What should {botShortName} do?
                 </h1>
-                <p className="mt-2 text-sm text-fg-muted max-w-md leading-relaxed">
-                  {activeBot.description ||
-                    `Drop a file or ask anything. I handle your ${isMac ? 'Mac' : 'computer'} and connected apps.`}
+                <p className="mt-1.5 max-w-lg text-[13.5px] text-fg-muted leading-relaxed">
+                  <span className="font-medium text-fg">{botDisplayName}</span>
+                  {activeBotJob && (
+                    <>
+                      <span aria-hidden className="mx-1.5 text-fg-faint">·</span>
+                      <span>{activeBotJob}</span>
+                    </>
+                  )}
                 </p>
 
                 {/* Suggestion cards with icons (V1) */}
@@ -2435,6 +2597,8 @@ export const StudioApp: React.FC = () => {
               onFiles={attachFiles}
               onPasteFiles={(files) => void pasteFiles(files)}
               onRemoveFile={(index) => setPendingFiles((files) => files.filter((_, i) => i !== index))}
+              driveConnected={driveConnected}
+              onTakeScreenshot={handleTakeScreenshot}
               running={isRunning}
               canStop={Boolean(activeThread?.id && backgroundThreads.has(activeThread.id))}
               dragging={isDraggingFile}

@@ -9,6 +9,10 @@ interface Props {
   onTranscript?: (text: string) => void;
   /** Compact variant for the Floating Cloud quick prompt pill. */
   compact?: boolean;
+  /** Full-width message-box recorder presentation for Studio Composer. */
+  fullWidth?: boolean;
+  /** Notifies the parent composer when recording or transcribing starts/ends. */
+  onPhaseChange?: (phase: 'idle' | 'recording' | 'transcribing') => void;
   disabled?: boolean;
 }
 
@@ -55,9 +59,21 @@ registerProcessor('nimbus-prompt-capture', NimbusPromptCapture);
  * - Transcribes via Gemini when a free Google AI Studio key is connected in Settings > Phone > Voice,
  *   or via on-device macOS Speech Recognition / Windows System.Speech when no key is configured.
  */
-export function DictateButton({ inputRef, className, onTranscript, compact = false, disabled = false }: Props) {
-  const barCount = compact ? 6 : 10;
+export function DictateButton({
+  inputRef,
+  className,
+  onTranscript,
+  compact = false,
+  fullWidth = false,
+  onPhaseChange,
+  disabled = false,
+}: Props) {
+  const barCount = fullWidth ? 32 : compact ? 6 : 10;
   const [phase, setPhase] = useState<'idle' | 'recording' | 'transcribing'>('idle');
+
+  useEffect(() => {
+    onPhaseChange?.(phase);
+  }, [phase, onPhaseChange]);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [bars, setBars] = useState<number[]>(() => Array.from({ length: barCount }, () => 0.16));
   const [hint, setHint] = useState('');
@@ -260,6 +276,59 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
     }
   };
 
+  if (phase === 'recording' && fullWidth) {
+    return (
+      <div
+        role="status"
+        aria-label="Recording voice prompt"
+        className="flex min-h-[44px] w-full items-center gap-3 py-1 text-fg"
+      >
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-danger animate-pulse motion-reduce:animate-none" aria-hidden />
+          <span className="font-mono text-xs font-medium tabular-nums text-fg">
+            {formatVoiceDuration(elapsedMs)}
+          </span>
+        </div>
+
+        <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1">
+          <span className="flex h-6 w-full items-center justify-center gap-[3px]" aria-hidden>
+            {bars.map((h, i) => (
+              <span
+                key={i}
+                style={{ height: `${Math.max(3, Math.round(h * 22))}px` }}
+                className="flex-1 max-w-[3px] rounded-full bg-accent/85 transition-[height] duration-75 motion-reduce:transition-none"
+              />
+            ))}
+          </span>
+          <span className="text-[11px] leading-none text-fg-muted">
+            Listening… Esc to cancel
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={cancelRecording}
+            aria-label="Cancel recording"
+            title="Cancel (Esc)"
+            className="flex h-8 w-8 items-center justify-center rounded-full border border-hairline bg-surface text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => void finishRecording()}
+            aria-label="Done recording"
+            title="Done (Enter)"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface hover:opacity-90 active:scale-95 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
+            <Check className="h-4 w-4 stroke-[2.25]" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (phase === 'recording') {
     return (
       <div
@@ -302,6 +371,19 @@ export function DictateButton({ inputRef, className, onTranscript, compact = fal
         >
           <Check className="h-3 w-3 stroke-[2.25]" />
         </button>
+      </div>
+    );
+  }
+
+  if (phase === 'transcribing' && fullWidth) {
+    return (
+      <div
+        role="status"
+        aria-label="Transcribing voice prompt"
+        className="flex min-h-[44px] w-full items-center justify-center gap-2 py-1 text-sm text-fg-muted"
+      >
+        <Loader2 className="h-4 w-4 animate-spin text-accent motion-reduce:animate-none" />
+        <span>Transcribing…</span>
       </div>
     );
   }
