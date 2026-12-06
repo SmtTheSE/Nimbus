@@ -385,7 +385,7 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
 /** The bot's standing permissions, as a short note after the prep reminder ('' when it has none). */
 /** A conversation opened under the other mode hears the current one on each new turn (one short line). */
 /** Version of SPEED_RULES; a conversation that started before them gets them once in its next turn. */
-export const SPEED_RULES_VERSION = 1;
+export const SPEED_RULES_VERSION = 2;
 
 function speedPrep(continuing: boolean, held: BotSession | null): string {
   if (!continuing || !held || (held.speedRules || 0) >= SPEED_RULES_VERSION) return '';

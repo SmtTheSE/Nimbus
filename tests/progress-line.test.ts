@@ -65,3 +65,13 @@ test('no tech words reach the progress line: identifiers, server prefixes, code 
     assert.equal(plainProgressLabel(line), line);
   }
 });
+
+test("the bot's own step summary becomes the live line when it is plain, never when it is technical", () => {
+  const step = (toolSummary: string) => ({ status: 'running', toolName: 'run_command', args: { CommandLine: 'gmail mutate send --to x@y.z', toolSummary } });
+  assert.equal(liveProgressLine({ steps: [step('Send intro email to Haru')] }), 'Sending intro email to Haru');
+  assert.equal(liveProgressLine({ steps: [step('Compile and check macOS Swift helper')] }), 'Compiling and checking macOS Swift helper');
+  assert.equal(liveProgressLine({ steps: [step('Check MCP server schemas')] }), 'Sending your email', 'technical words fall back to what the step does');
+  assert.equal(liveProgressLine({ steps: [step('gmail mutate send')] }), 'Sending your email');
+  assert.equal(liveProgressLine({ steps: [step('Edit bot.ts and run tests')] }), 'Sending your email');
+  assert.equal(describeToolStep('run_command', { CommandLine: 'gmail mutate send', toolSummary: 'Send intro email to Haru' }, false), 'Sent your email', 'a finished step uses the plain past tense');
+});

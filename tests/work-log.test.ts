@@ -43,3 +43,10 @@ test('the bot is told to be quick: no setup checks, one-command email, memory sh
   assert.match(p, /Nimbus adds the dated Work log line/);
   assert.doesNotMatch(p, /a dated Work log \(one line per finished job\)/);
 });
+
+test('speed rules: foreground waits long enough, independent calls together, no plan mode for everyday jobs', () => {
+  const all = SPEED_RULES.join('\n');
+  assert.match(all, /WaitMsBeforeAsync 30000/);
+  assert.match(all, /together in one step/);
+  assert.match(all, /Do not use plan mode/);
+});

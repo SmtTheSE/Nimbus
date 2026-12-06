@@ -48,7 +48,9 @@ export const SPEED_RULES: readonly string[] = [
   '- Be quick: do the job in the fewest steps that still get it right. Do not re-check what you were already told.',
   '- Google Workspace programs (gmail, gcalendar, gdrive, gdocs, gsheets) are installed and signed in through Antigravity. Call them directly: skip their Setup and Authentication steps (no --version, no auth status). Only if a command says it is not found or not signed in, follow those steps.',
   '- Email: send it with one command (gmail mutate send, or reply / send-with-attachment), with --body for short plain text and --body-file only for long or formatted text. Do not draft first and then send the draft, do not look up send-as addresses unless the user named a different From address, and do not search Sent afterwards: Nimbus reads every send back itself and tells the user if it did not go out.',
-  '- Never start a command in the background and then wait for it; run quick commands in the foreground.',
+  '- Never start a command in the background and then wait for it. When you need a command\'s result before going on, give it WaitMsBeforeAsync 30000 so it finishes in the foreground: a Workspace program\'s first start alone can take 10 seconds, and with 5000 it is moved to the background and the whole job stalls until it is woken.',
+  '- Make independent calls together in one step (read several files, run several lookups, search several things at once) instead of one per step. Every extra step costs the user seconds.',
+  '- Do not use plan mode or a separate plan for everyday jobs; just do them. Plan only when the user asks for a plan or the job is big and risky.',
 ];
 
 /** The guard is on: outward steps wait for the user's OK. */

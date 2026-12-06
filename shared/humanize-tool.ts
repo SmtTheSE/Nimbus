@@ -1,3 +1,5 @@
+import { VERBS, ingOf } from './verbs.ts';
+
 /** Plain progress text; raw tool names and arguments remain in the execution trace. */
 export function unwrapToolCall(toolName: string, args?: Record<string, unknown>): { effectiveTool: string; effectiveArgs: Record<string, unknown> } {
   const raw = (toolName || '').trim();
@@ -33,6 +35,20 @@ const TECH_WORDS = new RegExp([
   '[`{}<>\\\\/|=]', '\\b\\w+_\\w+\\b', '\\b\\w+\\.(?:tsx?|jsx?|mjs|cjs|py|json|md|ya?ml|sh|exe|db|log)\\b',
   '\\bos(?:[ _-]+\\w+|$)', '\\b(?:fs|mcp|api|cli|stdout|stderr|stdin|exec|shell|bash|zsh|sudo|argv|args|json|regex|grep|sed|awk|ripgrep|rg|cwd|env|pid|uuid|http|url|endpoint|repo|git|npm|npx|pnpm|node|tsc|typecheck|lint|subagent|orchestrat\\w*|synthesiz\\w*|llm|tokens?|gemini|gpt|claude|flash|model|antigravity|agy|acp|tool ?call|call_mcp_tool|run_command|mutate|readonly|send-draft|create-draft)\\b',
 ].join('|'), 'i');
+
+/**
+ * Antigravity's per-step `toolSummary`, written by the bot for this very step, as a progress line. Only
+ * when it starts with a plain verb and passes the tech-word check; otherwise '' and the tool decides.
+ */
+export function summaryLine(summary: unknown): string {
+  const text = typeof summary === 'string' ? summary.replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '') : '';
+  const [first, ...rest] = text.split(' ');
+  if (!first || !rest.length || !VERBS.has(first.toLowerCase())) return '';
+  // "Compile and check X" -> "Compiling and checking X"
+  const tail = rest.join(' ').replace(/\b(and|then) (\w+)\b/gi, (m, joint: string, verb: string) => (VERBS.has(verb.toLowerCase()) ? `${joint} ${ingOf(verb).toLowerCase()}` : m));
+  const line = `${ingOf(first)} ${tail}`;
+  return line.length <= 60 && plainProgressLabel(line) === line ? line : '';
+}
 
 /** Model-written milestones must not expose internal identifiers or paths. */
 export function plainProgressLabel(value: string, running = true): string {
@@ -118,6 +134,11 @@ function commandStep(command: string, running: boolean): string | null {
 
 /** One short line for a tool step, specific to what it acts on. Unknown tools get a safe phrase, never an identifier. */
 export function describeToolStep(toolName: string, args?: Record<string, unknown>, running = false): string {
+  // The bot's own words for this step ("Find Nimbus repository path" -> "Finding Nimbus repository path"), when plain
+  if (running) {
+    const own = summaryLine(args?.toolSummary);
+    if (own) return own;
+  }
   const { effectiveTool, effectiveArgs: a } = unwrapToolCall(toolName, args);
   const lower = effectiveTool.toLowerCase();
   const phrase = (doing: string, done: string) => (running ? doing : done);
