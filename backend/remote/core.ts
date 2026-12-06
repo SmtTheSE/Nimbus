@@ -8,6 +8,7 @@ import { parseFaces, type MascotFace } from '../../shared/mascot-svg.ts';
 import { MAX_PHONE_TASKS, parseTaskRequest, taskLines } from '../../shared/remote-tasks.ts';
 import { PAGE_DEFAULT_MINUTES, parsePageWatchRequest } from '../../shared/page-watch.ts';
 import { parseOnceTaskRequest, parseReminderRequest, whenWords } from '../../shared/reminders.ts';
+import { alarmKindOf } from '../../shared/alarm.ts';
 import { listText, parseRepeatReminderRequest, parseRoutineCommand, pickRoutines, repeatWords } from '../../shared/routine-words.ts';
 import { describeSchedule, isReminder, type Schedule } from '../../shared/schedule.ts';
 import { MAX_FILES_PER_REPLY, pathsInReply, phoneReplyText, reportIdsInReply, safeFileName, whyNotSendable, type FileFacts } from '../../shared/remote-files.ts';
@@ -133,6 +134,8 @@ export interface RemotePush {
   files?: OutFile[];
   /** Send the whole reply (a task result), not a short preview. */
   full?: boolean;
+  /** An alarm, timer or wake-up: Telegram repeats it until you answer; the Wi-Fi page rings. */
+  alarm?: boolean;
 }
 
 const AUDIT_FILE = 'remote-audit.jsonl';
@@ -151,6 +154,9 @@ export interface RemoteProgress {
 }
 
 export class RemoteCore extends EventEmitter {
+  /** The last alarm that went off, for the Wi-Fi page to ring (it asks every few seconds). */
+  lastAlarm: { id: string; text: string; at: number } | null = null;
+
   private recent = new Map<string, number>();
   private deps: RemoteDeps;
   constructor(deps: RemoteDeps) {
@@ -481,7 +487,10 @@ export class RemoteCore extends EventEmitter {
       if (run.status !== 'succeeded') return;
       const said = this.deps.store.getState().threads.find((t) => t.id === run.threadId)?.messages.filter((m) => m.role === 'assistant').at(-1)?.content;
       const bot = this.bots().find((b) => b.id === routine.projectId)?.name || 'Nimbus';
-      if (said) this.emit('push', { threadId: run.threadId || '', botName: bot, text: said, askApproval: false, full: true } satisfies RemotePush);
+      if (!said) return;
+      const alarm = alarmKindOf(routine.name) !== null;
+      if (alarm) this.lastAlarm = { id: `${routine.id}:${Date.now()}`, text: said, at: Date.now() };
+      this.emit('push', { threadId: run.threadId || '', botName: bot, text: said, askApproval: false, full: true, ...(alarm ? { alarm: true } : {}) } satisfies RemotePush);
       return;
     }
     if (!this.taskIds().includes(routine.id)) return;

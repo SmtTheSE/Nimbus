@@ -668,6 +668,20 @@ test('tasks: a repeating reminder from the phone, listed and stopped in words', 
   assert.equal(a.runs.length, 0);
 });
 
+test('an alarm reaches the phone marked as one, and the Wi-Fi page is told to ring', async () => {
+  const a = app();
+  const pushes: { alarm?: boolean; text: string }[] = [];
+  a.core.on('push', (p) => pushes.push(p));
+  const s = { botId: 'p2' };
+  await a.core.handle({ kind: 'send', text: 'set an alarm in 5 minutes for business meeting' }, s, 'test');
+  await a.core.handle({ kind: 'send', text: 'remind me in 5 minutes to stretch' }, s, 'test');
+  await a.routines.runNow('rtn_1', 'schedule', 'succeeded', 'Reminder: Business meeting');
+  assert.equal(pushes.at(-1)!.alarm, true);
+  assert.equal(a.core.lastAlarm?.text, 'Reminder: Business meeting');
+  await a.routines.runNow('rtn_2', 'schedule', 'succeeded', 'Reminder: Stretch');
+  assert.equal(pushes.at(-1)!.alarm, undefined, 'a plain reminder does not ring');
+});
+
 test('tasks on Telegram and the Wi-Fi page', async () => {
   const a = app();
   const tg = fakeTelegram();

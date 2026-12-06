@@ -8,6 +8,7 @@ import type { MailHeader, MailSource } from './mail-source.ts';
 import { fetchPage } from './page-source.ts';
 import type { PageFetcher } from './page-source.ts';
 import { checkPage, describeCondition, PAGE_DEFAULT_MINUTES, pageContext, parsePageWatchRequest } from '../shared/page-watch.ts';
+import { SNOOZE_MINUTES, alarmKindOf, alarmTitle } from '../shared/alarm.ts';
 import { lateNote, parseOnceTaskRequest, parseReminderRequest, reminderText, whenWords } from '../shared/reminders.ts';
 import { listText, listed, parseRepeatReminderRequest, parseRepeatTaskRequest, parseRoutineCommand, pickRoutines, repeatWords } from '../shared/routine-words.ts';
 
@@ -53,7 +54,7 @@ export interface RoutineRunPromptResult {
 export interface RoutineOrchestrator {
   runPrompt(input: RoutineRunPromptInput): Promise<RoutineRunPromptResult>;
   /** Says `text` in the bot's thread and notifies, with no model turn (reminders). */
-  remind?(input: { text: string; projectId: string; threadId: string | undefined; title: string }): Promise<RoutineRunPromptResult> | RoutineRunPromptResult;
+  remind?(input: { text: string; projectId: string; threadId: string | undefined; title: string; alarm?: { routineId: string } }): Promise<RoutineRunPromptResult> | RoutineRunPromptResult;
 }
 
 export interface RoutineSchedulerOptions {
@@ -323,10 +324,11 @@ export class RoutineScheduler extends EventEmitter {
       const once = routine.schedule.kind === 'once' ? routine.schedule : null;
       if (once && source === 'schedule') context = [lateNote(once.at, this.now()), context].filter(Boolean).join('\n\n');
       const prompt = context ? `${routine.prompt}\n\n${context}` : routine.prompt;
+      const ringing = alarmKindOf(routine.name);
       const said = once ? reminderText(routine.prompt, once.at, source === 'schedule' ? this.now() : Date.parse(once.at)) : `Reminder: ${routine.prompt}`;
       const res =
         isReminder(routine.schedule) && this.orchestrator.remind
-          ? await this.orchestrator.remind({ text: said, projectId: routine.projectId, threadId, title: 'Reminder' })
+          ? await this.orchestrator.remind({ text: said, projectId: routine.projectId, threadId, title: ringing ? alarmTitle(ringing) : 'Reminder', ...(ringing ? { alarm: { routineId: routine.id } } : {}) })
           : await this.orchestrator.runPrompt({ prompt, projectId: routine.projectId, threadId, source: source === 'test' ? 'routine-test' : 'routine' });
       const agy = res?.trace?.antigravity || null;
       run.threadId = res?.threadId || threadId;
@@ -543,6 +545,14 @@ export class RoutineScheduler extends EventEmitter {
     return reply
       ? { ok: true, text: reply }
       : { ok: false, text: `Could not read "${moment}" as a moment. Use words like "in 5 minutes", "at 17:00", "tomorrow at 9am", "on friday at 3pm", "every weekday at 8:00", "every 2 hours", or an ISO time.` };
+  }
+
+  /** Snooze on a ringing alarm: the same alarm again in a few minutes, in the same chat. */
+  snooze(id: string, minutes = SNOOZE_MINUTES): Routine | null {
+    const r = this.get(id);
+    if (!r) return null;
+    const at = new Date(this.now() + minutes * 60_000).toISOString();
+    return this.create({ name: r.name, prompt: r.prompt, projectId: r.projectId, schedule: { kind: 'once', at, remind: true }, enabled: true, threadId: r.threadId ?? null });
   }
 
   /** "what are my reminders?", "stop reminding me to drink water", "cancel reminder 2". */

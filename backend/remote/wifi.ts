@@ -180,6 +180,8 @@ export class WifiRemote {
       progress: this.core.progressFor(thread?.id),
       tasks: this.core.tasks().map((t) => ({ name: t.name, when: describeSchedule(t.schedule), on: t.enabled && !t.pausedReason })),
       ask: held ? `${bot?.name || 'The bot'} wants your OK:\n${held}` : tool ? `${tool.agentName || 'A bot'} wants to use ${tool.toolName}.` : null,
+      // An alarm that went off in the last 2 minutes: the page rings it once
+      alarm: this.core.lastAlarm && Date.now() - this.core.lastAlarm.at < 120_000 ? { id: this.core.lastAlarm.id, text: this.core.lastAlarm.text } : null,
       messages: (thread?.messages || []).slice(-30).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content.slice(0, 8000) })),
     };
   }

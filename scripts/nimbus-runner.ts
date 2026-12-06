@@ -20,6 +20,7 @@ import { antigravityAsk } from '../backend/ask.ts';
 import { defaultMailSource } from '../backend/mail-source.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { approvalHookStatus } from '../backend/antigravity-bot/approval-hook-install.ts';
+import { ringAlarm } from '../backend/alarm-sound.ts';
 
 const once = process.argv.includes('--once');
 const dataDir = getDataDir();
@@ -51,7 +52,12 @@ const initiative = new Initiative({
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
 
 // No windows here: tell the user through macOS notifications (approvals, finished work)
-orchestrator.on('bot:notify', ({ title, body, reminder }: { title: string; body: string; reminder?: boolean }) => {
+orchestrator.on('bot:notify', ({ title, body, reminder, alarm }: { title: string; body: string; reminder?: boolean; alarm?: { routineId: string } }) => {
+  // An alarm rings until answered, with Snooze; on Windows its alarm toast is the notification
+  if (alarm) {
+    void ringAlarm({ title, body, onSnooze: () => routines.snooze(alarm.routineId) });
+    if (process.platform === 'win32') return;
+  }
   if (process.platform === 'darwin') {
     const esc = (s: unknown): string => String(s || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     execFile('osascript', ['-e', `display notification "${esc(body)}" with title "${esc(title)}"${reminder ? ' sound name "Glass"' : ''}`], () => {});

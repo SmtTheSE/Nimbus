@@ -35,6 +35,7 @@ import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../back
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
+import { ringAlarm } from '../backend/alarm-sound.ts';
 import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
 import { parseSchedule } from '../shared/schedule.ts';
 import { checkForUpdate, downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
@@ -98,6 +99,8 @@ interface BotNotifyEvent {
   body: string;
   /** A reminder you set: shown with a sound even when banners are off, since you asked for it. */
   reminder?: boolean;
+  /** An alarm, timer or wake-up: it rings until answered (backend/alarm-sound.ts), with Snooze. */
+  alarm?: { routineId: string };
 }
 
 /** Renderer payload for turning a learned skill into a routine. */
@@ -1652,8 +1655,28 @@ orchestrator.on('antigravity:usage', (u: unknown) => broadcast('nimbus:antigravi
 
 // Proactive follow-up: when background work lands, deliver quietly inside Nimbus by default.
 // Only pops an OS banner if the user explicitly turned on "OS notification banners" in Settings.
-orchestrator.on('bot:notify', ({ threadId, title, body, reminder }: BotNotifyEvent) => {
+orchestrator.on('bot:notify', ({ threadId, title, body, reminder, alarm }: BotNotifyEvent) => {
   const state = store.getState();
+  if (alarm) {
+    const open = () => {
+      store.setActive(undefined, threadId);
+      broadcast('nimbus:state:updated', store.getState());
+      bringAppToFront();
+    };
+    void ringAlarm({
+      title,
+      body,
+      onSnooze: () => routines.snooze(alarm.routineId),
+      // Windows: its own alarm toast, which loops the sound until Snooze or Dismiss
+      showWindowsToast: (toastXml) => {
+        const n = new Notification({ title, body, toastXml });
+        n.on('click', open);
+        n.show();
+      },
+    });
+    // The Mac also keeps a banner in Notification Centre; Windows already has its toast
+    if (process.platform !== 'darwin' || !Notification.isSupported()) return;
+  }
   if (state.settings.desktopNotifications !== true && !reminder) return;
   const studioFocused = Boolean(studioWindow && !studioWindow.isDestroyed() && studioWindow.isFocused());
   const idleSeconds = powerMonitor.getSystemIdleTime();

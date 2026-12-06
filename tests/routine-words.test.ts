@@ -94,12 +94,13 @@ function setup() {
   const state: RoutineStoreState = { routines: [], threads: [{ id: 'chat1' }], activeProjectId: 'p1', lastUserActivityAt: NOW.toISOString() };
   const runs: RoutineRunPromptInput[] = [];
   const said: { text: string; threadId: string | undefined }[] = [];
+  const rung: { title: string; alarm?: { routineId: string } }[] = [];
   const orchestrator = {
     async runPrompt(p: RoutineRunPromptInput) {
       runs.push(p);
       return { ok: true };
     },
-    remind: (r: { text: string; projectId: string; threadId: string | undefined; title: string }) => (said.push({ text: r.text, threadId: r.threadId }), { ok: true, threadId: r.threadId }),
+    remind: (r: { text: string; projectId: string; threadId: string | undefined; title: string; alarm?: { routineId: string } }) => (said.push({ text: r.text, threadId: r.threadId }), rung.push({ title: r.title, alarm: r.alarm }), { ok: true, threadId: r.threadId }),
   };
   const sched = new RoutineScheduler({ getState: () => state, scheduleSave() {}, createThread: () => ({ id: 'own' }) }, orchestrator, { now: () => clock });
   const tickAt = async (ms: number) => {
@@ -107,7 +108,7 @@ function setup() {
     sched._tick();
     await new Promise((r) => setTimeout(r, 10));
   };
-  return { sched, runs, said, tickAt, state };
+  return { sched, runs, said, rung, tickAt, state };
 }
 
 test('"remind me every friday at 5pm": confirmed in words, said each Friday in that chat, never a model turn, even after a long time away', async () => {
@@ -235,4 +236,20 @@ test('quick messages with typos and filler still read as alarms', () => {
 test('a reminder Nimbus cannot read itself is still recognised, so the bot uses its tool instead of waiting', () => {
   for (const t of ['set an alarm for when the build ends', 'remind me after lunch to call Sam', 'set a timer for 30 seconds', 'wake me up early tomorrow', 'set alrm for later']) assert.equal(asksForReminder(t), true, t);
   for (const t of ['what are my reminders?', 'cancel the alarm', 'summarise my inbox', 'the timer app crashed?'.replace('timer', 'stopwatch')]) assert.equal(asksForReminder(t), false, t);
+});
+
+test('an alarm rings with its own title and can be snoozed; a plain reminder does not ring', async () => {
+  const { sched, said, rung, tickAt } = setup();
+  await sched.fromWords('set an alarm in 5 minutes for business meeting', 'p1', 'chat1');
+  await sched.fromWords('remind me in 5 minutes to stretch', 'p1', 'chat1');
+  await tickAt(L(9, 10, 5));
+  const alarm = sched.list()[0];
+  assert.deepEqual(rung, [{ title: 'Alarm', alarm: { routineId: alarm.id } }, { title: 'Reminder', alarm: undefined }]);
+  const again = sched.snooze(alarm.id)!;
+  assert.deepEqual(again.schedule, { kind: 'once', at: new Date(L(9, 10, 10)).toISOString(), remind: true });
+  assert.equal(again.name, 'Alarm: business meeting');
+  assert.equal(again.threadId, 'chat1');
+  await tickAt(L(9, 10, 10));
+  assert.equal(said.at(-1)!.text, 'Reminder: Business meeting');
+  assert.equal(rung.at(-1)!.title, 'Alarm');
 });

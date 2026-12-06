@@ -560,14 +560,14 @@ export class NimbusOrchestrator extends EventEmitter {
    * A reminder going off: the text is said in the chat (no model, no tokens) and a notification goes
    * out that shows even with banners off, because you asked for it.
    */
-  remind({ text, projectId, threadId, title }: { text: string; projectId: string; threadId: string | undefined; title: string }): { ok: boolean; threadId?: string; error?: string; assistantMsg?: Message | null } {
+  remind({ text, projectId, threadId, title, alarm }: { text: string; projectId: string; threadId: string | undefined; title: string; alarm?: { routineId: string } }): { ok: boolean; threadId?: string; error?: string; assistantMsg?: Message | null } {
     const state = this.store.getState();
     const thread = (threadId && state.threads.find((t) => t.id === threadId)) || state.threads.find((t) => t.projectId === projectId) || this.store.createThread(projectId, 'Reminders', { activate: false });
     if (!thread) return { ok: false, error: 'No chat to say the reminder in.' };
     const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: text, proactive: true });
     this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
     const bot = state.projects.find((p) => p.id === projectId)?.name;
-    this.emit('bot:notify', { threadId: thread.id, title: bot ? `${title} · ${bot}` : title, body: text.slice(0, 180), reminder: true });
+    this.emit('bot:notify', { threadId: thread.id, title: bot ? `${title} · ${bot}` : title, body: text.slice(0, 180), reminder: true, ...(alarm ? { alarm } : {}) });
     return { ok: true, threadId: thread.id, assistantMsg };
   }
 
