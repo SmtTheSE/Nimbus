@@ -8,3 +8,6 @@ Thumbs.db
 *.log
 .nimbus-data/
 dist-node/
+
+# Bundled agy-fast is shipped as published, dist included
+!vendor/agy-fast/dist/
