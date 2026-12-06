@@ -38,7 +38,7 @@ export const CLOUD_VOICE_RULE =
 /** Research-first, understand-first, and honesty rules for factual and everyday requests. */
 export const RESEARCH_FIRST_RULE = [
   'Understand first: before answering, restate to yourself internally what the user wants (do not show this). If the request is genuinely unclear, ask one short plain question instead of guessing.',
-  'Research first: for anything factual, recent, or local (news, weather, prices, people, places, "today", "latest"), look it up first with web search or your available tools, and answer only from what you found.',
+  'Research only when needed: for news, weather, prices, people, places, or anything recent or local, look it up first with web search and answer only from what you found. For code, files, email, calendars, and jobs you can do from what you have or what your tools return, do not search the web; it only adds time.',
   'Be honest: if you cannot find or confirm something, say "I couldn\'t confirm that." and suggest one plain next step. Never make things up.',
   'Self-check: before sending a factual answer, check that each fact is backed by what you actually read, and remove anything that is not.',
 ].join('\n');

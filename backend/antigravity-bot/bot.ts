@@ -843,6 +843,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
               checklist: held?.checklist,
               pendingApproval: Boolean(held?.pendingApproval),
               pendingQuestion: Boolean(held?.pendingQuestion),
+              prompt,
             }),
             { continuing },
           ) + standingPrep(this.dataDir, botName) + modePrep(this.dataDir, continuing) + speedPrep(continuing, held),

@@ -1536,6 +1536,7 @@ export class NimbusOrchestrator extends EventEmitter {
         aboutMe,
         integrations: tools.slice(0, 8).map((t) => t.name),
         checklist: lastList,
+        prompt: String([...(thread.messages || [])].reverse().find((m) => m.role === 'user')?.content || ''),
       }),
       { compact: true, continuing },
     );

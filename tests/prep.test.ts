@@ -66,3 +66,10 @@ test('the note tells the bot the list is for it, and the compact form stays one 
   assert.match(compact, /do not read this back/);
   assert.ok(compact.length <= 700);
 });
+
+test('research is open only when the message asks for outside facts', () => {
+  const research = (prompt?: string) => buildPrep({ prompt }).find((item) => item.id === 'research')!;
+  assert.equal(research('fix the login bug in app.ts').state, 'done');
+  assert.match(research('fix the login bug in app.ts').detail, /do not search the web/);
+  assert.equal(research('latest news on Apple').state, 'open');
+});
