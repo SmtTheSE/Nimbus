@@ -3,6 +3,7 @@ import { readDurable, sweepTemps, writeDurable } from '../durable-file.ts';
 import { standingNote, standingOwner, usedToday } from '../../shared/standing.ts';
 import { readOrders, readUses } from '../standing-store.ts';
 import { planConversation, maxContextTokens } from './model-switch.ts';
+import { writeHandover } from './handover.ts';
 import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
 import { readBack, planReadBacks, execRunner, antigravityBinDir, type ReadBackDeps } from './read-back.ts';
 import { EventEmitter } from 'node:events';
@@ -56,6 +57,11 @@ const today = (): string => new Date().toISOString().slice(0, 10);
 const zeroTokens = (): TokenCounts => ({ input: 0, output: 0, cacheRead: 0 });
 
 /** Opens the earlier-conversation block when a thread moves to a fresh conversation because the old one grew too large. */
+/** Where the whole earlier conversation is, for exact details the recent messages leave out. */
+export function handoverPointer(file: string): string {
+  return `The whole earlier conversation (each request, reply, tool call and the start and end of each result) is in ${file}. Read it with os_fs_read when you need an exact path, command, error or decision from before; do not read it all up front.`;
+}
+
 export const ROLLOVER_NOTE =
   'This thread continues from an earlier conversation that grew too long to keep re-reading. Anything you changed then is already on disk: read the files you need again rather than assuming. The recent messages were:';
 const slug = (name: unknown): string => String(name || 'bot').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'bot';
@@ -930,7 +936,12 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         this.state.sessions[threadKey] = session;
         // Persist before the first message: the approval hook identifies bot conversations from this file
         await this.flush();
-        const handover = rollover ? `${ROLLOVER_NOTE}\n${historyContext}`.trim() : historyContext;
+        let handover = historyContext;
+        if (rollover) {
+          // The old conversation, written out whole, so exact paths, commands and errors can be read back
+          const file = previous?.conversationId ? await writeHandover(this.dataDir, threadKey, previous.conversationId, title || botName).catch(() => null) : null;
+          handover = [ROLLOVER_NOTE, historyContext, file ? handoverPointer(file) : ''].filter(Boolean).join('\n');
+        }
         await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext: handover, prompt, prep: loaded.prep }), { model: modelTier });
       }
       // Both are set on every path that reaches here (reused session or a fresh one)
