@@ -429,32 +429,11 @@ export async function discoverLanguageServer({ address = '', csrfToken = '' }: {
 discoverLanguageServer.lastTried = [] as string[];
 
 /**
- * Starts Antigravity silently so Nimbus can talk to its language server with zero windows or notifications:
- *   1. Prefers Antigravity's own headless hub daemon (`~/.gemini/bin/agy --hub --app_data_dir=antigravity`)
- *      so Antigravity.app never has to open a GUI or fire desktop alerts.
- *   2. Falls back to `open -g -j -a Antigravity` on macOS only if the headless binary is unavailable.
+ * Starts Antigravity silently so Nimbus can talk to its language server: hidden and in the background
+ * (`open -g -j` on macOS, a hidden window on Windows). There is no `agy --hub` mode: `agy` with no
+ * prompt starts its terminal UI, which exits at once without a terminal, so it is not tried.
  */
 export async function launchAntigravityApp(): Promise<boolean> {
-  const agyBin = await findHeadlessAgyBinary();
-  if (agyBin) {
-    try {
-      const child = spawn(agyBin, ['--hub', '--app_data_dir=antigravity'], {
-        detached: true,
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-      child.unref();
-      // Give the headless hub up to 3s to publish daemon/hub_<port>.json and answer ping()
-      for (let i = 0; i < 10; i++) {
-        await new Promise((r) => setTimeout(r, 300));
-        const live = await discoverLanguageServer().catch(() => null);
-        if (live) return true;
-      }
-      return true;
-    } catch {
-      // Fall through to hidden app launch on macOS
-    }
-  }
   if (process.platform === 'darwin') {
     try {
       await execFileAsync('open', ['-g', '-j', '-a', 'Antigravity'], { timeout: 8000 });
