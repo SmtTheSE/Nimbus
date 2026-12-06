@@ -198,8 +198,9 @@ export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'targ
   const v = evaluateCall(actions, call, rules, modes, extra);
   // Nimbus's own tools that only tell you something (a notification, a reminder you asked for) never wait for an OK
   if (v.decision === 'allow' && !actions.length && call.kind === 'mcp' && isHarmlessNimbusTool(approval.target)) return { ...v, code: 'harmless', reason: 'Only tells you something.', agentReason: '' };
-  // Antigravity held this step for a reason: with nothing that says "allow", the user decides
-  if (v.decision === 'allow' && !actions.length && v.code !== 'rule:allow') return { ...v, decision: 'ask', code: 'unclassified', reason: 'Nimbus has no setting for this action, so it asks.', agentReason: 'Nimbus has no setting for this action, so it asks.' };
+  // Antigravity held this step for a reason: with nothing that says "allow" (a rule of yours, or Autonomous
+  // mode, which lets the bot act on anything not locked), the user decides
+  if (v.decision === 'allow' && !actions.length && v.code !== 'rule:allow' && v.code !== 'autonomous') return { ...v, decision: 'ask', code: 'unclassified', reason: 'Nimbus has no setting for this action, so it asks.', agentReason: 'Nimbus has no setting for this action, so it asks.' };
   return v;
 }
 
