@@ -717,6 +717,34 @@ server.tool(
   }
 );
 
+// 10c. os_list: the user's lists (shopping, to-do, packing ...), the same ones they change in chat and on the phone
+server.tool(
+  'os_list',
+  'Read or change the user\'s own lists in Nimbus (shopping, to-do, packing, gift ideas ...), the same lists they change by saying "add milk to my shopping list" in chat or on their phone. Use it whenever the user mentions one of their lists, e.g. to add a recipe\'s ingredients to the shopping list or to read the to-do list. No approval is needed. Reply with what it returns.',
+  {
+    action: z.enum(['show', 'add', 'remove', 'clear', 'lists']).describe('show one list, add or remove items, clear (empty) a list, or lists to see which lists exist'),
+    list: z.string().optional().describe('Which list, in plain words: "shopping", "to-do", "packing". Not needed for lists'),
+    items: z.array(z.string()).optional().describe('For add and remove: one entry per item, short as on a list ("milk", "2 lemons"); for remove an item\'s number also works'),
+  },
+  async ({ action, list, items }) => {
+    const gw = readGateway(DATA_DIR);
+    if (!gw) return errText(new Error('Nimbus is not running, so the lists cannot be reached. Open Nimbus and try again.'));
+    try {
+      const res = await fetch(`${gw.baseUrl}/api/lists`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${gw.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, list, items }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.ok) return { content: [{ type: 'text', text: out.text || out.error || `Nimbus answered ${res.status}.` }], isError: true };
+      return { content: [{ type: 'text', text: out.text }] };
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
 // 11. os_speak
 server.tool(
   'os_speak',

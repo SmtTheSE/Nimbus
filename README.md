@@ -161,6 +161,15 @@ From then on Nimbus runs `gmail readonly search` itself, with no model turn, and
 
 Moments understood: in N minutes, hours, days or weeks (also "an hour", "half an hour", "an hour and a half"); at 5pm, 17:30, noon; today, tonight, this evening, tomorrow (morning); a weekday, "next friday"; a date like "dec 24" or "24 december"; and the time before or after the day ("at 9 on friday"). A bare hour means what people usually mean: "at 5" is 17:00 and "at 9" said after 9 in the morning is 21:00. A day with no time is 09:00. All in local time, at least a minute and at most a year ahead. On the phone, `/tasks` lists them and `/cancel` removes one.
 
+**Lists in words.** Shopping, to-do, packing or any list you name, kept by Nimbus (`lists.json` in the data folder) and answered at once with no model, in Studio chat and from the phone:
+
+- `add milk, eggs and bread to my shopping list`, `put call the plumber on my to-do list`, `packing list: passport, charger`. Repeats are skipped and said so.
+- `what's on my shopping list?`, `show my to-do list`, `what lists do I have?`.
+- `cross off milk from my shopping list`, `take eggs and bread off my grocery list`, `remove 2 from the packing list` (a number is the item's place in the list as shown; a word that fits two items asks you which).
+- `clear my shopping list` empties it and says what was on it.
+
+"Grocery" and "groceries" are the shopping list; "todo" and "to do" are the to-do list. Items are split on commas and "and", so write "mac and cheese" as the only item or after a comma. The bot reads and changes the same lists with its `os_list` tool (show, add, remove, clear, lists), so "add what I need for lasagna to my shopping list" lands on the same list; it never needs an OK. Up to 50 lists of 200 items.
+
 **Initiative.** Once a day each bot that isn't muted gets one read-only turn on the fast model: look at recent mail, the next 7 days of calendar and recent files for due dates, unanswered threads, renewals and meeting prep, and reply in a fixed JSON form. Each finding becomes an offer ("Want me to…?"). Nothing runs until you accept one; accepting starts a normal run in a new thread for that bot.
 
 | Setting (`settings.initiative`) | Default | |
@@ -472,7 +481,7 @@ npm run test:mcp
 ```text
 nimbus-orchestrator/
 ├── mcp-server/
-│   ├── os-control-mcp.mjs      # 30-tool cross-platform macOS & Windows MCP server (incl. os_memory_read/write, os_reminder_set)
+│   ├── os-control-mcp.mjs      # 31-tool cross-platform macOS & Windows MCP server (incl. os_memory_read/write, os_reminder_set, os_list)
 │   ├── memory-file.mjs         # Compare-and-swap memory writes under a lock
 │   ├── permissions.mjs         # Device permissions, locked paths, audit
 │   ├── macos-control-mcp.mjs   # Compatibility alias entrypoint

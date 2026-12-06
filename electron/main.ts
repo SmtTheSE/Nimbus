@@ -36,6 +36,7 @@ import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { ringAlarm } from '../backend/alarm-sound.ts';
+import { ListStore } from '../backend/lists.ts';
 import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
 import { parseSchedule } from '../shared/schedule.ts';
 import { checkForUpdate, downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
@@ -144,6 +145,8 @@ const APP_ICON_PATH = path.join(ASSETS_DIR, 'icon.png');
 
 let studioWindow: BrowserWindow | null = null;
 let mascotWindow: BrowserWindow | null = null;
+/** True while the cloud page lets clicks through (the cursor is not over the cloud itself). */
+let mascotPageIgnores = true;
 let tray: Tray | null = null;
 let isQuitting = false;
 let hotkeyStatus: HotkeyStatus = {
@@ -365,7 +368,9 @@ const routines = new RoutineScheduler(store, orchestrator, {
   mail: defaultMailSource(ask),
   approvalGateOn: async () => (await approvalHookStatus()).installed,
 });
-orchestrator.routineFromChat = ({ prompt, projectId, threadId }) => routines.fromWords(prompt, projectId, threadId);
+const lists = new ListStore(store.dataDir);
+// Reminders, routines, page watches and lists said in words: set up by Nimbus itself, with no model turn
+orchestrator.routineFromChat = async ({ prompt, projectId, threadId }) => (await routines.fromWords(prompt, projectId, threadId)) ?? lists.fromWords(prompt);
 const initiative = new Initiative({
   store,
   ask,
@@ -382,7 +387,7 @@ routines.on('updated', (list: Array<{ history?: Array<{ status: string }> }>) =>
     routineBlocker = null;
   }
 });
-const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
+const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists });
 const phoneRemote = new PhoneRemote({
   store,
   orchestrator,
@@ -1519,7 +1524,7 @@ function registerIpc(): void {
 
   // The page asks for click-through; over the cloud the window stays interactive so a file dragged
   // from Finder or Explorer can land on it (a click-through window never sees drags)
-  let mascotPageIgnores = true;
+  mascotPageIgnores = true;
   interface MascotDragState {
     timer: NodeJS.Timeout;
     startCursor: Electron.Point;
@@ -1826,6 +1831,25 @@ app.whenReady().then(async () => {
 app.on('activate', () => {
   createStudioWindow();
 });
+
+// Cmd+Tab (or Spotlight, or the app switcher) to Nimbus with Studio closed: show Studio. macOS only sends
+// 'activate' for a Dock click, so switching apps used to land on nothing. A click on the floating cloud
+// also makes Nimbus active; that one is left to the cloud.
+app.on('did-become-active', () => {
+  setTimeout(() => {
+    if (isQuitting) return;
+    if (studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && !studioWindow.isMinimized()) return;
+    if (mascotWindow && !mascotWindow.isDestroyed() && mascotWindow.isVisible() && !mascotPageIgnores && cursorOver(mascotWindow)) return;
+    createStudioWindow();
+    if (studioWindow?.isMinimized()) studioWindow.restore();
+  }, 120);
+});
+
+function cursorOver(win: BrowserWindow): boolean {
+  const p = screen.getCursorScreenPoint();
+  const b = win.getBounds();
+  return p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+}
 
 // Electron does not wait for an async before-quit, so the saves used to be cut off when the app
 // exited. Hold the quit, save everything (each step on its own, at most 8 s in all), then exit.

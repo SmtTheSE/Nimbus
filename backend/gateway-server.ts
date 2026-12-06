@@ -1,3 +1,4 @@
+import { ListStore } from './lists.ts';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -51,6 +52,8 @@ export interface GatewayServerOptions {
   mcpHub: McpHub;
   orchestrator: GatewayOrchestrator;
   routines: RoutineScheduler;
+  /** The user's lists, for the bot's os_list tool. */
+  lists?: ListStore;
   preferredPort?: number;
   /** Where the token file lives (default: the Nimbus data dir). */
   dataDir?: string;
@@ -96,7 +99,10 @@ export class NimbusGatewayServer {
   tokenFile: string;
   _token: string | null;
 
-  constructor({ store, mcpHub, orchestrator, routines, preferredPort = 47821, dataDir = getDataDir() }: GatewayServerOptions) {
+  private lists: ListStore;
+
+  constructor({ store, mcpHub, orchestrator, routines, lists, preferredPort = 47821, dataDir = getDataDir() }: GatewayServerOptions) {
+    this.lists = lists ?? new ListStore(dataDir);
     this.store = store;
     this.mcpHub = mcpHub;
     this.orchestrator = orchestrator;
@@ -341,6 +347,13 @@ export class NimbusGatewayServer {
           isError: Boolean(out.isError || out.denied),
           content: Array.isArray(out.raw?.content) ? out.raw.content : [{ type: 'text', text: out.text }],
         });
+      }
+
+      // The bot's os_list tool: the user's lists (shopping, to-do ...), the same ones chat and the phone use
+      if (req.method === 'POST' && p === '/api/lists') {
+        const body = await this._readJson(req);
+        const out = this.lists.fromTool({ action: String(body.action || ''), list: body.list === undefined ? undefined : String(body.list), items: Array.isArray(body.items) ? body.items.map(String) : body.items === undefined ? undefined : String(body.items) });
+        return this._sendJson(res, out.ok ? 200 : 400, { ok: out.ok, text: out.text, error: out.ok ? undefined : out.text });
       }
 
       // The bot's os_reminder_set tool: a reminder said by Nimbus itself, in the chat the bot is answering

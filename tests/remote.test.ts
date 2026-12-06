@@ -682,6 +682,16 @@ test('an alarm reaches the phone marked as one, and the Wi-Fi page is told to ri
   assert.equal(pushes.at(-1)!.alarm, undefined, 'a plain reminder does not ring');
 });
 
+test('lists from the phone are answered at once, with no bot run', async () => {
+  const a = app();
+  const s = { botId: 'p2' };
+  const r = await a.core.handle({ kind: 'send', text: 'add milk and eggs to my shopping list' }, s, 'test');
+  assert.equal(r.started, undefined);
+  assert.equal(r.text, 'Added milk and eggs to your shopping list. 2 items now.');
+  assert.equal((await a.core.handle({ kind: 'send', text: "what's on my shopping list?" }, s, 'test')).text, 'Shopping list (2):\n1. milk\n2. eggs');
+  assert.equal(a.runs.length, 0);
+});
+
 test('tasks on Telegram and the Wi-Fi page', async () => {
   const a = app();
   const tg = fakeTelegram();

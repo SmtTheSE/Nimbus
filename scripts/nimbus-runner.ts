@@ -21,6 +21,7 @@ import { defaultMailSource } from '../backend/mail-source.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { approvalHookStatus } from '../backend/antigravity-bot/approval-hook-install.ts';
 import { ringAlarm } from '../backend/alarm-sound.ts';
+import { ListStore } from '../backend/lists.ts';
 
 const once = process.argv.includes('--once');
 const dataDir = getDataDir();
@@ -49,7 +50,7 @@ const initiative = new Initiative({
   startRun: ({ prompt, projectId, threadId }) => orchestrator.runPrompt({ prompt, projectId, threadId, source: 'studio' }),
   log,
 });
-const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
+const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists: new ListStore(store.dataDir) });
 
 // No windows here: tell the user through macOS notifications (approvals, finished work)
 orchestrator.on('bot:notify', ({ title, body, reminder, alarm }: { title: string; body: string; reminder?: boolean; alarm?: { routineId: string } }) => {

@@ -16,6 +16,7 @@ export const SAFE_TOOLS = new Set([
   'os_reveal_file',
   'os_notify',
   'os_reminder_set',
+  'os_list',
   'os_speak',
   'os_open_app',
   'os_open_url',

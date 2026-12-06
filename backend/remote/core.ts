@@ -9,6 +9,7 @@ import { MAX_PHONE_TASKS, parseTaskRequest, taskLines } from '../../shared/remot
 import { PAGE_DEFAULT_MINUTES, parsePageWatchRequest } from '../../shared/page-watch.ts';
 import { parseOnceTaskRequest, parseReminderRequest, whenWords } from '../../shared/reminders.ts';
 import { alarmKindOf } from '../../shared/alarm.ts';
+import { ListStore } from '../lists.ts';
 import { listText, parseRepeatReminderRequest, parseRoutineCommand, pickRoutines, repeatWords } from '../../shared/routine-words.ts';
 import { describeSchedule, isReminder, type Schedule } from '../../shared/schedule.ts';
 import { MAX_FILES_PER_REPLY, pathsInReply, phoneReplyText, reportIdsInReply, safeFileName, whyNotSendable, type FileFacts } from '../../shared/remote-files.ts';
@@ -34,6 +35,8 @@ export interface RemoteThread {
 }
 
 export interface RemoteDeps {
+  /** The user's lists ("add milk to my shopping list"); answered with no model. Defaults to lists.json in the data folder. */
+  lists?: { fromWords(text: string): string | null };
   store: {
     dataDir: string;
     getState(): { projects: RemoteBot[]; threads: RemoteThread[]; activeProjectId?: string | null };
@@ -317,7 +320,8 @@ export class RemoteCore extends EventEmitter {
       case 'send':
         // "every morning at 8, ..." is a task, not a one-off job
         if (!action.files?.length) {
-          const made = (await this.makeTask(action.text, session)) ?? this.taskWords(action.text);
+          const listed = (this.deps.lists ?? (this.deps.lists = new ListStore(this.deps.store.dataDir))).fromWords(action.text);
+          const made = listed !== null ? { text: listed } : (await this.makeTask(action.text, session)) ?? this.taskWords(action.text);
           if (made) return made;
         }
         if (this.running(session)) return { text: 'Still working on the last message. Send /stop to stop it, or wait for the reply.' };

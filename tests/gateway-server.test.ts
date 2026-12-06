@@ -230,3 +230,14 @@ test('the bot\'s reminder tool sets a reminder in the chat the bot is answering'
   assert.equal(bad.body.error, 'Could not read "whenever" as a moment.');
   assert.equal((await call('POST', '/api/reminders', { headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
 });
+
+test('the bot\'s list tool reads and changes the user\'s lists', async () => {
+  const auth = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const add = await call('POST', '/api/lists', { headers: auth, body: JSON.stringify({ action: 'add', list: 'shopping', items: ['milk', 'eggs'] }) });
+  assert.equal(add.status, 200);
+  assert.equal(add.body.text, 'Added milk and eggs to your shopping list. 2 items now.');
+  const show = await call('POST', '/api/lists', { headers: auth, body: JSON.stringify({ action: 'show', list: 'shopping' }) });
+  assert.equal(show.body.text, 'Shopping list (2):\n1. milk\n2. eggs');
+  assert.equal((await call('POST', '/api/lists', { headers: auth, body: JSON.stringify({ action: 'nope', list: 'x' }) })).status, 400);
+  assert.equal((await call('POST', '/api/lists', { headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+});

@@ -203,8 +203,8 @@ export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'targ
   return v;
 }
 
-/** Nimbus OS tools that change nothing and send nothing anywhere: they only show or read back to you. */
-const HARMLESS_NIMBUS_TOOLS = new Set(['os_notify', 'os_reminder_set', 'os_system_info', 'os_list_apps', 'os_list_windows']);
+/** Nimbus OS tools that send nothing anywhere and touch nothing outside Nimbus: they show you something, or keep your reminders and lists. */
+const HARMLESS_NIMBUS_TOOLS = new Set(['os_notify', 'os_reminder_set', 'os_list', 'os_system_info', 'os_list_apps', 'os_list_windows']);
 
 /** "nimbus-os-control/os_notify" and the like. A rule of yours that says "ask" or "deny" still wins. */
 export function isHarmlessNimbusTool(target: string): boolean {
