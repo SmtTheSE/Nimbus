@@ -2111,7 +2111,9 @@ export const StudioApp: React.FC = () => {
           return (
             <nav
               aria-label="Bots"
-              className={`flex-1 min-h-0 overflow-y-auto flex flex-col w-full ${
+              // overflow-x-hidden: a working bot's pulsing status dot reaches past the edge; without it
+              // a sideways scrollbar flickers on and off just above the + button
+              className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col w-full ${
                 railExpanded ? 'px-2 pb-2 gap-0.5' : 'items-center px-1 pb-2 gap-1.5'
               }`}
             >
