@@ -101,7 +101,23 @@ export interface McpApprovalRequest {
 }
 
 interface PendingApproval extends McpApprovalRequest {
-  resolve: (decision: ApprovalDecision) => void;
+  resolve: (decision: ApprovalDecision | 'expired') => void;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+export const DEFAULT_APPROVAL_MINUTES = 30;
+
+/** How long an approval card waits for an answer: settings.approvalTimeoutMinutes, 1 minute to 1 day (default 30). */
+export function approvalTimeoutMinutes(settings: { approvalTimeoutMinutes?: unknown } | undefined): number {
+  const n = Number(settings?.approvalTimeoutMinutes);
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_APPROVAL_MINUTES;
+  return Math.min(24 * 60, Math.max(1, Math.round(n)));
+}
+
+/** What the bot (and so the user) is told when nobody answered in time: plainly not run, not "denied". */
+export function expiredApprovalText(toolName: string, minutes: number): string {
+  const span = minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? '' : 's'}` : `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  return `Nobody answered the approval card for "${toolName}" within ${span}, so it was not run. Tell the user it expired and ask again when they are back.`;
 }
 
 export interface McpServerSnapshot extends McpServerConfig {
@@ -431,7 +447,7 @@ export class McpHub extends EventEmitter {
         };
       }),
       totalTools: this.getAllTools().length,
-      pendingApprovals: Array.from(this.pendingApprovals.values()).map(({ resolve, ...rest }) => rest),
+      pendingApprovals: Array.from(this.pendingApprovals.values()).map(({ resolve: _r, timer: _t, ...rest }) => rest),
       exportSnippet: this.getAntigravityExportSnippet(),
     };
   }
@@ -470,6 +486,9 @@ export class McpHub extends EventEmitter {
         risk,
         agentName: context.agentName || 'Nimbus OS Operator',
       });
+      if (decision === 'expired') {
+        return { denied: true, text: expiredApprovalText(toolName, approvalTimeoutMinutes(this.store.getState().settings)), raw: null };
+      }
       if (decision === 'deny') {
         return {
           denied: true,
@@ -511,8 +530,8 @@ export class McpHub extends EventEmitter {
     };
   }
 
-  _requestApproval({ serverId, toolName, args, risk, agentName }: Omit<McpApprovalRequest, 'id' | 'createdAt'>): Promise<ApprovalDecision> {
-    return new Promise<ApprovalDecision>((resolve) => {
+  _requestApproval({ serverId, toolName, args, risk, agentName }: Omit<McpApprovalRequest, 'id' | 'createdAt'>): Promise<ApprovalDecision | 'expired'> {
+    return new Promise<ApprovalDecision | 'expired'>((resolve) => {
       const id = `apr_${crypto.randomBytes(4).toString('hex')}`;
       const payload: PendingApproval = {
         id,
@@ -524,6 +543,17 @@ export class McpHub extends EventEmitter {
         createdAt: new Date().toISOString(),
         resolve,
       };
+      // An unanswered card used to wait forever, holding the job; now it expires and says so
+      const minutes = approvalTimeoutMinutes(this.store.getState().settings);
+      payload.timer = setTimeout(() => {
+        if (this.pendingApprovals.get(id) !== payload) return;
+        this.pendingApprovals.delete(id);
+        resolve('expired');
+        this.emit('approval:expired', { id, toolName, agentName, minutes });
+        this.emit('approval:resolved', { id, decision: 'expired' });
+        this.emit('status', this.getSnapshot());
+      }, minutes * 60_000);
+      payload.timer.unref?.();
       this.pendingApprovals.set(id, payload);
       this.emit('approval:request', {
         id,
@@ -542,6 +572,7 @@ export class McpHub extends EventEmitter {
     const entry = this.pendingApprovals.get(approvalId);
     if (!entry) return false;
     this.pendingApprovals.delete(approvalId);
+    clearTimeout(entry.timer);
     entry.resolve(decision); // 'allow' | 'allow_session' | 'deny'
     this.emit('approval:resolved', { id: approvalId, decision });
     this.emit('status', this.getSnapshot());

@@ -314,6 +314,19 @@ test('a phone job keeps the computer awake until its reply lands, even one that 
   assert.deepEqual(seen, [true, false, true, false]);
 });
 
+test('a phone job waiting for your OK keeps the computer awake until you answer', async () => {
+  const a = app();
+  const s = {};
+  await (await a.core.handle({ kind: 'send', text: 'first' }, s, 'test')).started;
+  a.hold({ description: 'Send the email to Sam' });
+  const r = await (await a.core.handle({ kind: 'send', text: 'email Sam the notes' }, s, 'test')).started;
+  assert.equal(r!.askApproval, true);
+  assert.equal(a.core.awake, true, 'held for your OK: not let go');
+  a.hold(null);
+  await (await a.core.handle({ kind: 'send', text: 'Yes' }, s, 'test')).started;
+  assert.equal(a.core.awake, false);
+});
+
 test('telegram: a reply that could not be sent is kept, and sent after a restart', async () => {
   const a = app();
   const tg = fakeTelegram();

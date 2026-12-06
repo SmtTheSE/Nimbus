@@ -7,6 +7,8 @@ import { findMissingConnector } from '../shared/connector-hints.ts';
 import { AntigravityBot, BotError } from './antigravity-bot/bot.ts';
 import type { AntigravityBotOptions, Approval, ChecklistItem, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
 import { milestoneLine } from './antigravity-bot/checklist.ts';
+import path from 'node:path';
+import { RunLedger, interruptedNote } from './run-ledger.ts';
 import { quickAnswer } from '../shared/quick-answers.ts';
 import { tryFastLocalCommand } from './fast-router.ts';
 import { REMINDER_TOOL_NOTE, asksForReminder } from '../shared/reminders.ts';
@@ -320,6 +322,8 @@ export class NimbusOrchestrator extends EventEmitter {
   store: NimbusStore;
   mcpHub: McpHub;
   activeRuns: Map<string, OrchestrationTrace>;
+  /** Chat runs in flight, on disk, so one cut off by a crash is reported on the next start. */
+  runLedger?: RunLedger;
   _cancelByThread: Map<string, () => void>;
   private _steeredRuns?: Map<string, SteeredRun>;
   mascotState: MascotState;
@@ -342,6 +346,7 @@ export class NimbusOrchestrator extends EventEmitter {
     super();
     this.store = store;
     this.mcpHub = mcpHub;
+    this.runLedger = new RunLedger(path.join(store.dataDir, 'runs-in-flight.json'));
     this.activeRuns = new Map();
     this._cancelByThread = new Map();
     this.mascotState = {
@@ -468,8 +473,25 @@ export class NimbusOrchestrator extends EventEmitter {
   private _finishRun(threadId: string, trace: OrchestrationTrace): void {
     if (this._runsMap().get(threadId) !== trace) return;
     this._runsMap().delete(threadId);
+    this.runLedger?.finish(threadId);
     this._cancelsMap().delete(threadId);
     this._steersMap().delete(threadId);
+  }
+
+  /**
+   * Call once the store is loaded: each chat run that was cut off when Nimbus last stopped gets a note in
+   * its thread (and on the phone, for a phone thread) saying so, instead of being lost in silence.
+   */
+  reportInterruptedRuns(): number {
+    const threads = new Set(this.store.getState().threads.map((t) => t.id));
+    let n = 0;
+    for (const entry of this.runLedger?.leftovers.splice(0) ?? []) {
+      if (!threads.has(entry.threadId)) continue;
+      const assistantMsg = this.store.appendMessage(entry.threadId, { role: 'assistant', content: interruptedNote(entry), proactive: true });
+      this.emit('orchestrator:event', { type: 'proactive_message', threadId: entry.threadId, assistantMsg });
+      n++;
+    }
+    return n;
   }
 
   /** Most recent active run (backwards-compatible view over `activeRuns`). */
@@ -630,6 +652,7 @@ export class NimbusOrchestrator extends EventEmitter {
     };
 
     this._runsMap().set(thread.id, trace);
+    if (USER_SOURCES.has(source) || source === 'remote') this.runLedger?.start({ threadId: thread.id, prompt, source });
     const steered: SteeredRun = {
       trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false, prefix: '', suppressOutput: false,
       supported: settings.provider === 'antigravity-pro' || String(settings.provider).startsWith('cli-') || settings.provider === 'ollama' || (settings.provider !== 'local' && Boolean(settings.apiKeys?.[settings.provider as keyof typeof settings.apiKeys])),
@@ -1200,9 +1223,11 @@ export class NimbusOrchestrator extends EventEmitter {
       this._finishRun(thread.id, trace);
 
       const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Done';
+      // Say what is really true: a turn still running, or held for the user, is not "Done"
+      const left = trace.antigravity;
       this.setMascotState({
         mood: trace.qc.status === 'warn' ? 'speaking' : 'success',
-        statusText: 'Done',
+        statusText: left?.approval ? 'Needs your OK' : left?.question ? 'Needs your answer' : left?.pending ? 'Still working in the background' : 'Done',
         activeAgent: AGENT_ROSTER[4],
         activeTool: null,
         lastReplyPreview: shortPreview.slice(0, 140),
@@ -1219,7 +1244,8 @@ export class NimbusOrchestrator extends EventEmitter {
       }, 4500);
 
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
-      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
+      // pending: the bot keeps working and its reply lands later (as a proactive message)
+      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace, ...(left?.pending ? { pending: true } : {}) };
     } catch (err) {
       const errorMessage = (err as Error | undefined)?.message || String(err);
       trace.qc = {

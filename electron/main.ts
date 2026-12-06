@@ -1656,6 +1656,10 @@ mcpHub.on('approval:request', (req: unknown) => {
     mascotWindow.webContents.send('nimbus:mascot:toggleHud', { open: true });
   }
 });
+// An approval card nobody answered: say so, rather than the job quietly going nowhere
+mcpHub.on('approval:expired', ({ toolName, minutes }: { toolName: string; minutes: number }) => {
+  if (Notification.isSupported()) new Notification({ title: 'Approval expired', body: `No answer within ${minutes} min, so ${toolName} was not run. Ask again when you're back.`, silent: true }).show();
+});
 orchestrator.on('orchestrator:event', (ev: OrchestratorEvent) => {
   broadcast('nimbus:orchestrator:event', ev);
   // Routine / gateway runs and proactive "work landed" messages must show up live too
@@ -1762,6 +1766,8 @@ app.whenReady().then(async () => {
     app.whenReady().then(() => dialog.showMessageBox({ type: 'warning', message: 'Nimbus recovered its saved data', detail: body, buttons: ['OK'] })).catch(() => {});
   }
   registerIpc();
+  // A chat run cut off when Nimbus last stopped (crash, force quit, restart): say so in its thread
+  orchestrator.reportInterruptedRuns();
   createStudioWindow();
   if (store.getState().settings.mascotVisible !== false) {
     createMascotWindow();

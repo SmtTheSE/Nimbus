@@ -398,6 +398,13 @@ Studio's inspector has a **What the bot may do on this computer** panel. Each pe
   - Nimbus's OS MCP server checks again at the moment a tool runs, for any client.
   - The Nimbus hub checks tool calls made by Nimbus's own orchestrator.
   - Matching command lines decides when to ask; it is not a sandbox.
+- **Unanswered cards:** an approval card waits 30 minutes (`settings.approvalTimeoutMinutes`, 1 minute to 1 day), then expires: the tool is not run, a notification says so, and the bot tells you it expired instead of treating it as your no.
+
+**When work is cut off or still running.** Nimbus says what is really true about a job:
+
+- A turn still working in the background, or waiting for your OK or your answer, shows that on the cloud and the phone ("Still working", "Needs your OK"), never "Done". From the phone you get what is ready so far and the rest when it lands.
+- While a phone job works on in the background or waits for your OK, the computer is kept awake (at most 2 hours), so it is not cut off when the screen sleeps.
+- If Nimbus closes in the middle of a chat or phone job (a crash, a force quit, a restart), the next start puts a note in that chat, and on the phone for a phone job, saying what was stopped. It is not redone on its own, since part of it may already have happened; say "continue" and the bot picks up in the same conversation. Replies to Telegram are written to disk before sending and go out after a restart.
 - **Fail-closed:** if `permissions.json` can't be read, everything is Never and every refusal says why. Settings change only in Studio, never over the local HTTP gateway.
 - **Audit log:** decisions go to `logs/permissions.jsonl` in Nimbus's data folder (owner-only). It records what was decided and why, never file contents or message text. Studio shows the latest ones, including actions allowed because Autonomous mode was on.
 - **macOS:** it also has to allow Antigravity itself (System Settings > Privacy & Security: Full Disk Access for Mail and Messages, Accessibility and Screen Recording for computer use). Nimbus settings can only narrow what macOS allows.

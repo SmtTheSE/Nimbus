@@ -48,7 +48,7 @@ export interface RemoteDeps {
       ok: boolean;
       threadId?: string;
       error?: string;
-      assistantMsg?: { content?: string } | null;
+      assistantMsg?: { content?: string; orchestration?: unknown } | null;
       pending?: boolean;
     }>;
     cancelActiveRun(threadId?: string): { stopped: boolean; message?: string };
@@ -556,13 +556,20 @@ export class RemoteCore extends EventEmitter {
       .runPrompt({ prompt: attached.length ? `[Attached files: ${attached.join(', ')}]\n${text}` : text, projectId: bot.id, threadId: session.threadId, source: 'remote' })
       .then((r): RemoteAnswer => {
         if (r.threadId) session.threadId = r.threadId;
-        if (!r.pending) this.jobDone(threadId); // pending: Antigravity keeps working; its reply lands later
+        const waiting = r.ok && (Boolean((r.assistantMsg?.orchestration as { antigravity?: { approval?: unknown } | null } | null | undefined)?.antigravity?.approval) || this.heldStep(session.threadId) !== null);
+        // Keep the computer awake while the bot works on in the background or waits for your OK (capped, see
+        // AWAKE_CAP_MS); the hold ends when the reply lands, or with the next message you send
+        if (!r.pending && !waiting) this.jobDone(threadId);
         if (!r.ok) return { text: `${bot.name} couldn't do that: ${r.error || 'unknown error'}`, failed: true };
-        if (r.pending) return { text: `${bot.name} is on it. The reply comes here when it lands.`, later: true };
         const reply = r.assistantMsg?.content || '';
+        if (r.pending) {
+          const sofar = this.outgoing(reply).text.trim();
+          if (reply) this.seen(session.threadId, reply);
+          return { text: sofar ? `${sofar}\n\nStill working. The rest comes here when it lands.` : `${bot.name} is on it. The reply comes here when it lands.`, later: true };
+        }
         this.seen(session.threadId, reply);
         const out = this.outgoing(reply);
-        return { text: out.text || 'Done.', askApproval: this.heldStep(session.threadId) !== null, files: out.files };
+        return { text: out.text || 'Done.', askApproval: waiting, files: out.files };
       })
       .catch((err: Error): RemoteAnswer => {
         this.jobDone(threadId);

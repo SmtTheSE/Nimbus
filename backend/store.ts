@@ -28,6 +28,8 @@ export interface Settings {
   apiKeys: ApiKeys;
   ollamaBaseUrl: string;
   safetyMode: SafetyMode;
+  /** How long a tool's approval card waits before it expires (and the tool is not run). Default 30. */
+  approvalTimeoutMinutes?: number;
   sessionApprovedTools: string[];
   mascotVisible: boolean;
   mascotVoice: boolean;
