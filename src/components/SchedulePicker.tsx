@@ -54,6 +54,8 @@ interface Draft {
   pageEvery: number;
   onceAt: string;
   remind: boolean;
+  /** For the repeating kinds: say the text each time instead of running the bot. */
+  repeatRemind: boolean;
 }
 
 const two = (n: number) => String(n).padStart(2, '0');
@@ -66,6 +68,11 @@ function nextHour(): string {
 
 /** The schedule a draft describes, or null while it is incomplete (no time, no folder). */
 function toSchedule(d: Draft): Schedule | null {
+  const s = baseSchedule(d);
+  return s && d.repeatRemind && (s.kind === 'every' || s.kind === 'weekly') ? { ...s, remind: true } : s;
+}
+
+function baseSchedule(d: Draft): Schedule | null {
   const at = parseClock(d.at);
   switch (d.mode) {
     case 'manual':
@@ -121,7 +128,7 @@ const inputCls =
 
 /** Picks when a routine runs. Reports null while the choice is incomplete. */
 export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMode?: Mode; onChange: (s: Schedule | null) => void }) {
-  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', webhookEvent: '', webhookSecret: '', pageUrl: '', pageWhen: 'changes', pageValue: '', pageEvery: 60, onceAt: nextHour(), remind: true });
+  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', webhookEvent: '', webhookSecret: '', pageUrl: '', pageWhen: 'changes', pageValue: '', pageEvery: 60, onceAt: nextHour(), remind: true, repeatRemind: false });
   useEffect(() => onChange(toSchedule(d)), [d, onChange]);
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }));
   const timed = d.mode === 'daily' || d.mode === 'weekdays' || d.mode === 'weekly';
@@ -197,6 +204,14 @@ export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMod
             className={`${inputCls} cursor-pointer`}
           />
         </div>
+      )}
+
+      {/* A repeating schedule can be a reminder too */}
+      {(timed || d.mode.startsWith('every')) && (
+        <label className="flex cursor-pointer items-center gap-1.5 pl-1 text-[11px] text-fg-muted">
+          <input type="checkbox" checked={d.repeatRemind} onChange={(e) => set({ repeatRemind: e.target.checked })} className="cursor-pointer accent-accent" />
+          Just remind me each time (no bot run, no tokens)
+        </label>
       )}
 
       {/* One time: a date and time, and whether it is just a reminder */}

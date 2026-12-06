@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { AppState, Routine, RoutineRun, RoutineRunSource, Thread } from './store.ts';
-import { isClockDue, MANUAL } from '../shared/schedule.ts';
+import { isClockDue, isReminder, MANUAL } from '../shared/schedule.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import { FolderMissingError, lookAtFolder } from './folder-watch.ts';
 import type { MailHeader, MailSource } from './mail-source.ts';
@@ -9,6 +9,7 @@ import { fetchPage } from './page-source.ts';
 import type { PageFetcher } from './page-source.ts';
 import { checkPage, describeCondition, PAGE_DEFAULT_MINUTES, pageContext, parsePageWatchRequest } from '../shared/page-watch.ts';
 import { lateNote, parseOnceTaskRequest, parseReminderRequest, reminderText, whenWords } from '../shared/reminders.ts';
+import { listText, listed, parseRepeatReminderRequest, parseRepeatTaskRequest, parseRoutineCommand, pickRoutines, repeatWords } from '../shared/routine-words.ts';
 
 export type { Routine, RoutineRun, RoutineRunSource } from './store.ts';
 
@@ -322,9 +323,10 @@ export class RoutineScheduler extends EventEmitter {
       const once = routine.schedule.kind === 'once' ? routine.schedule : null;
       if (once && source === 'schedule') context = [lateNote(once.at, this.now()), context].filter(Boolean).join('\n\n');
       const prompt = context ? `${routine.prompt}\n\n${context}` : routine.prompt;
+      const said = once ? reminderText(routine.prompt, once.at, source === 'schedule' ? this.now() : Date.parse(once.at)) : `Reminder: ${routine.prompt}`;
       const res =
-        once?.remind && this.orchestrator.remind
-          ? await this.orchestrator.remind({ text: reminderText(routine.prompt, once.at, source === 'schedule' ? this.now() : Date.parse(once.at)), projectId: routine.projectId, threadId, title: 'Reminder' })
+        isReminder(routine.schedule) && this.orchestrator.remind
+          ? await this.orchestrator.remind({ text: said, projectId: routine.projectId, threadId, title: 'Reminder' })
           : await this.orchestrator.runPrompt({ prompt, projectId: routine.projectId, threadId, source: source === 'test' ? 'routine-test' : 'routine' });
       const agy = res?.trace?.antigravity || null;
       run.threadId = res?.threadId || threadId;
@@ -403,7 +405,7 @@ export class RoutineScheduler extends EventEmitter {
       const trigger = this._trigger(r, now);
       if (!trigger) continue;
       // Something you asked for at a set moment goes off even after a long time away
-      if (away && r.schedule.kind !== 'once') {
+      if (away && r.schedule.kind !== 'once' && !isReminder(r.schedule)) {
         r.pausedReason = away;
         this._changed();
         continue;
@@ -421,9 +423,13 @@ export class RoutineScheduler extends EventEmitter {
       case 'webhook':
       case 'page':
         return null;
-      case 'every':
       case 'once':
         return isClockDue(s, Date.parse(r.lastRunAt ?? '') || 0, now) ? { context: '' } : null;
+      case 'every': {
+        // A repeating reminder first goes off one interval after it was set, not at once
+        const since = Math.max(Date.parse(r.lastRunAt ?? '') || 0, s.remind ? Date.parse(r.enabledAt ?? r.createdAt) || 0 : 0);
+        return isClockDue(s, since, now) ? { context: '' } : null;
+      }
       case 'weekly': {
         const since = Math.max(Date.parse(r.lastRunAt ?? '') || 0, Date.parse(r.enabledAt ?? r.createdAt) || 0);
         return isClockDue(s, since, now) ? { context: '' } : null;
@@ -497,7 +503,40 @@ export class RoutineScheduler extends EventEmitter {
    * to, and answers in words, with no model turn. Null when the words are not a page watch.
    */
   async fromWords(text: string, projectId: string, threadId?: string): Promise<string | null> {
-    return (await this.watchFromWords(text, projectId)) ?? this.onceFromWords(text, projectId, threadId);
+    return (await this.watchFromWords(text, projectId)) ?? this.repeatFromWords(text, projectId, threadId) ?? this.onceFromWords(text, projectId, threadId) ?? this.commandFromWords(text);
+  }
+
+  /**
+   * "remind me every friday at 5pm to submit my timesheet" (said each time, no tokens) or "every
+   * weekday at 9, brief me on my mail" (the bot does it each time). Null when the words are neither.
+   */
+  repeatFromWords(text: string, projectId: string, threadId?: string): string | null {
+    const rem = parseRepeatReminderRequest(text);
+    const req = rem ?? parseRepeatTaskRequest(text);
+    if (!req) return null;
+    const twin = this.list().find((r) => r.projectId === projectId && r.enabled && r.prompt === req.prompt && JSON.stringify(r.schedule) === JSON.stringify(req.schedule));
+    if (twin) return `That's already set: "${twin.name}", ${repeatWords(req.schedule)}.`;
+    this.create({ name: req.name, prompt: req.prompt, projectId, schedule: req.schedule, enabled: true, threadId: rem ? threadId ?? null : null });
+    const when = repeatWords(req.schedule);
+    const what = req.prompt.charAt(0).toLowerCase() + req.prompt.slice(1);
+    return rem
+      ? `OK, I'll remind you ${when}: ${what}.\nIt goes off here, as a notification, and on your phone if it's linked, with no tokens spent. Say "what are my reminders?" to see them, or "stop reminding me to ${what}" to stop it.`
+      : `OK, ${when} I'll do this: ${req.prompt}\nEach result lands in its own thread. It's "${req.name}" in Routines if you want to change or stop it.`;
+  }
+
+  /** "what are my reminders?", "stop reminding me to drink water", "cancel reminder 2". */
+  commandFromWords(text: string): string | null {
+    const cmd = parseRoutineCommand(text);
+    if (!cmd) return null;
+    const list = listed(this.list(), cmd.reminders);
+    if (cmd.kind === 'list') return listText(list, cmd.reminders);
+    const hits = pickRoutines(list, cmd.words);
+    // Nothing matched: the words go to the bot, which may know what was meant
+    if (!hits.length) return null;
+    if (hits.length > 1) return [`More than one matches "${cmd.words}":`, ...hits.map((r) => `${list.indexOf(r) + 1}. ${r.name}`), `Say "cancel ${cmd.reminders ? 'reminder' : 'routine'} <number>" for the one to stop.`].join('\n');
+    const [r] = hits;
+    this.update(r.id, { enabled: false });
+    return `Stopped: ${r.name}. It stays in Routines, switched off, if you want it back.`;
   }
 
   /**

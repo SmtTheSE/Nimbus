@@ -646,6 +646,28 @@ test('tasks: "remind me in 20 minutes to ..." from the phone is set in words and
   assert.match((await a.core.handle({ kind: 'task', text: 'tomorrow at 8, brief me on my calendar' }, s, 'test')).text, /^Task 2: Brief me on my calendar\nOnce, tomorrow at 08:00, by Research\./);
 });
 
+test('tasks: a repeating reminder from the phone, listed and stopped in words', async () => {
+  const a = app();
+  const pushes: { botName: string; text: string }[] = [];
+  a.core.on('push', (p) => pushes.push(p));
+  const s = { botId: 'p2' };
+  const made = await a.core.handle({ kind: 'send', text: 'remind me every friday at 5pm to submit my timesheet' }, s, 'test');
+  assert.equal(made.started, undefined);
+  assert.equal(made.text, 'Reminder set: Submit your timesheet\nEvery Friday at 17:00, while this computer is on. No tokens spent.');
+  assert.equal(made.hint, '/cancel 1 cancels it.');
+  assert.deepEqual(a.routineList[0].schedule, { kind: 'weekly', days: [5], at: '17:00', remind: true });
+  await a.routines.runNow('rtn_1', 'schedule', 'succeeded', 'Reminder: Submit your timesheet');
+  assert.deepEqual(pushes.at(-1), { threadId: 'rt_rtn_1', botName: 'Research', text: 'Reminder: Submit your timesheet', askApproval: false, full: true });
+  await a.core.handle({ kind: 'send', text: 'every day at 18:30, check my inbox for invoices' }, s, 'test');
+  const list = await a.core.handle({ kind: 'send', text: 'what are my reminders?' }, s, 'test');
+  assert.equal(list.started, undefined);
+  assert.equal(list.text, 'Your reminders:\n1. Remind: submit your timesheet\n   Reminder, every Friday at 17:00\nSay "stop reminding me to ..." or send /tasks and /cancel N.');
+  assert.match((await a.core.handle({ kind: 'send', text: 'stop reminding me to submit my timesheet' }, s, 'test')).text, /^Stopped: Remind: submit your timesheet\./);
+  assert.equal(a.routineList[0].enabled, false);
+  assert.match((await a.core.handle({ kind: 'tasks' }, s, 'test')).text, /^1\. Check my inbox for invoices/);
+  assert.equal(a.runs.length, 0);
+});
+
 test('tasks on Telegram and the Wi-Fi page', async () => {
   const a = app();
   const tg = fakeTelegram();

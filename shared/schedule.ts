@@ -13,9 +13,10 @@ export type Clock = string & { readonly __brand: 'Clock' };
 
 export type Schedule =
   | { kind: 'manual' }
-  | { kind: 'every'; minutes: number }
-  /** Daily is all seven days; weekdays is Monday to Friday. */
-  | { kind: 'weekly'; days: readonly Weekday[]; at: Clock }
+  /** `remind`: a repeating reminder; Nimbus says the prompt itself each time, with no model and no tokens. */
+  | { kind: 'every'; minutes: number; remind?: true }
+  /** Daily is all seven days; weekdays is Monday to Friday. `remind` as for `every`. */
+  | { kind: 'weekly'; days: readonly Weekday[]; at: Clock; remind?: true }
   /** Runs when a new file lands in `dir` (top level only). `extensions` is lower-case without the dot; empty matches any file. */
   | { kind: 'folder'; dir: string; extensions: readonly string[] }
   /** Runs when new mail matches `query` (Gmail search syntax: from:, subject:, label:), checked every `everyMinutes`. */
@@ -68,14 +69,14 @@ export function parseSchedule(raw: unknown): Schedule {
     case 'every': {
       const minutes = Number(r.minutes);
       if (!Number.isInteger(minutes) || minutes < 1) throw new ScheduleError('"Every" needs a whole number of minutes, at least 1.');
-      return { kind: 'every', minutes };
+      return r.remind === true ? { kind: 'every', minutes, remind: true } : { kind: 'every', minutes };
     }
     case 'weekly': {
       const at = parseClock(r.at);
       if (!at) throw new ScheduleError('The time must look like 08:30.');
       if (!Array.isArray(r.days) || !r.days.length || !r.days.every(isWeekday)) throw new ScheduleError('Pick at least one day.');
       const days = [...new Set(r.days as Weekday[])].sort((a, b) => a - b);
-      return { kind: 'weekly', days, at };
+      return r.remind === true ? { kind: 'weekly', days, at, remind: true } : { kind: 'weekly', days, at };
     }
     case 'folder': {
       const dir = String(r.dir ?? '').trim();
@@ -180,7 +181,13 @@ export function isClockDue(s: Schedule, sinceMs: number, nowMs: number): boolean
   }
 }
 
+/** A reminder: Nimbus says the prompt itself when it goes off, with no model and no tokens. */
+export function isReminder(s: Schedule): boolean {
+  return (s.kind === 'once' || s.kind === 'every' || s.kind === 'weekly') && s.remind === true;
+}
+
 export function describeSchedule(s: Schedule): string {
+  if ((s.kind === 'every' || s.kind === 'weekly') && s.remind) return `Reminder, ${describeSchedule({ ...s, remind: undefined }).replace(/^Every/, 'every').replace(/^Daily/, 'daily').replace(/^Weekdays/, 'weekdays')}`;
   switch (s.kind) {
     case 'manual':
       return 'Manual';

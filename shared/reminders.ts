@@ -182,8 +182,18 @@ function whenAtEnd(text: string, now: Date): { when: WhenMatch; before: string }
   return null;
 }
 
+/**
+ * What follows "remind me" / "set a reminder for" / "reminder:" (spaces folded, a closing "?" dropped),
+ * or null when the words do not ask for a reminder.
+ */
+export function reminderLead(text: string): string | null {
+  const s = text.trim().replace(/\s+/g, ' ');
+  const lead = /^(?:(?:hey |ok |okay )?(?:please |pls |can you |could you )?(?:remind me|set (?:a|me a) reminder|reminder:?)(?![a-z])) ?(?:for |that )?/i.exec(s);
+  return lead ? s.slice(lead[0].length).replace(/[?]+$/, '') : null;
+}
+
 /** "to call my mom" said to Nimbus reads back as "call your mom". */
-function whatOf(raw: string): string {
+export function whatOf(raw: string): string {
   return raw
     .trim()
     .replace(/^[\s,:;-]+/, '')
@@ -206,8 +216,8 @@ export interface OnceRequest {
   name: string;
 }
 
-const short = (s: string) => (s.length > 48 ? `${s.slice(0, 47).trimEnd()}...` : s);
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const short = (s: string) => (s.length > 48 ? `${s.slice(0, 47).trimEnd()}...` : s);
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * "remind me to call mom at 5pm", "remind me in 20 minutes to take the pasta out",
@@ -215,10 +225,8 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
  * Null when the words are not a reminder, or say no time.
  */
 export function parseReminderRequest(text: string, now: Date): OnceRequest | null {
-  const s = text.trim().replace(/\s+/g, ' ');
-  const lead = /^(?:(?:hey |ok |okay )?(?:please |pls |can you |could you )?(?:remind me|set (?:a|me a) reminder|reminder:?)) ?(?:for |that )?/i.exec(s);
-  if (!lead) return null;
-  const rest = s.slice(lead[0].length).replace(/[?]+$/, '');
+  const rest = reminderLead(text);
+  if (rest === null) return null;
   let when: WhenMatch | null = readWhen(rest, now);
   let what = '';
   if (when) what = rest.slice(when.length);
