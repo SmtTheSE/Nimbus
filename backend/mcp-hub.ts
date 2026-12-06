@@ -465,7 +465,8 @@ export class McpHub extends EventEmitter {
     // Device permissions first: Never and locked files stop the call; Ask always shows the approval card
     const dataDir = getDataDir();
     const actions = classifyMcpCall(serverId, toolName, args || {}, { dataDir });
-    const verdict = actions.length ? decide(actions, loadPolicy(dataDir).modes, { autonomous: isAutonomous(dataDir) }) : null;
+    const autonomous = isAutonomous(dataDir);
+    const verdict = actions.length ? decide(actions, loadPolicy(dataDir).modes, { autonomous }) : null;
     if (verdict && (verdict.decision !== 'allow' || verdict.code === 'autonomous')) {
       audit(dataDir, { source: 'hub', tool: toolKey, decision: verdict.decision, code: verdict.code, key: verdict.key, target: verdict.target });
     }
@@ -476,6 +477,8 @@ export class McpHub extends EventEmitter {
     const needsApproval =
       !context.skipApproval &&
       !this.sessionAllowSet.has(toolKey) &&
+      // Autonomous: no card at all (locked paths were already refused above)
+      !autonomous &&
       (verdict?.decision === 'ask' || requiresApproval(safetyMode, toolName, toolMeta?.annotations));
 
     if (needsApproval) {

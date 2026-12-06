@@ -790,7 +790,7 @@ export interface NimbusBridge {
   getStanding?: () => Promise<StandingSnapshot>;
   setStanding?: (bot: string, kind: StandingKind, perDay: number) => Promise<StandingSnapshot>;
   getAutonomous: () => Promise<AutonomousState>;
-  setAutonomous: (enabled: boolean) => Promise<AutonomousState>;
+  setAutonomous: (enabled: boolean, opts?: { keepRunning?: boolean }) => Promise<AutonomousState>;
   /** Omit projectId for the shared "about me" memory. */
   getMemory: (projectId?: string) => Promise<BotMemory>;
   setMemory: (text: string, expectedHash: string, projectId?: string) => Promise<MemorySave>;

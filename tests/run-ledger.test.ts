@@ -79,3 +79,33 @@ test('an approval card nobody answers expires, is said so, and is gone', async (
   assert.equal(hub.pendingApprovals.size, 0);
   assert.deepEqual(expired.map((e) => (e as { minutes: number }).minutes), [2]);
 });
+
+test('with Autonomous on, an MCP call runs straight away; with the guard on, it waits for a card', async (t) => {
+  const { McpHub } = await import('../backend/mcp-hub.ts');
+  const { writeAutonomous } = await import('../mcp-server/autonomous.mjs');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nimbus-auto-hub-'));
+  const prev = process.env.NIMBUS_DATA_DIR;
+  process.env.NIMBUS_DATA_DIR = dir;
+  t.after(async () => {
+    if (prev === undefined) delete process.env.NIMBUS_DATA_DIR;
+    else process.env.NIMBUS_DATA_DIR = prev;
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const store = { dataDir: dir, getState: () => ({ settings: { safetyMode: 'strict' }, mcpServers: [] }) };
+  const hub = new McpHub(store as never);
+  let ran = 0;
+  const client = { callTool: async () => (ran++, { content: [{ type: 'text', text: 'done' }] }) };
+  hub.connections.set('agy', { client, transport: null, status: 'connected', tools: [{ name: 'run_checks' }] } as never);
+
+  writeAutonomous(dir, true);
+  const res = await hub.callTool('agy', 'run_checks', { commands: [{ command: 'node build.js' }] });
+  assert.equal(res.text, 'done');
+  assert.equal(hub.pendingApprovals.size, 0, 'no card');
+
+  writeAutonomous(dir, false);
+  void hub.callTool('agy', 'run_checks', { commands: [{ command: 'node build.js' }] });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(hub.pendingApprovals.size, 1, 'the guard asks');
+  assert.equal(ran, 1);
+  for (const p of hub.pendingApprovals.values()) p.resolve('deny');
+});

@@ -69,7 +69,7 @@ import { startDrivingOverlay } from './driving-overlay.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
 import { readRoadmapFile, writeRoadmapFile } from '../mcp-server/roadmap-file.mjs';
-import { readAutonomous, writeAutonomous } from '../mcp-server/autonomous.mjs';
+import { ensureAutonomousDefault, readAutonomous, writeAutonomous } from '../mcp-server/autonomous.mjs';
 import { readOrders, readUses, writeOrders } from '../backend/standing-store.ts';
 import { STANDING_KINDS, setOrder, type StandingKind } from '../shared/standing.ts';
 import { checkMacTeachPermissions } from '../mcp-server/mac-ax.mjs';
@@ -1131,9 +1131,10 @@ function registerIpc(): void {
     return { orders, uses: readUses(store.dataDir, 200) };
   });
   ipcMain.handle('nimbus:autonomous:get', () => readAutonomous(store.dataDir));
-  ipcMain.handle('nimbus:autonomous:set', (_e: IpcMainInvokeEvent, enabled: unknown) => {
+  ipcMain.handle('nimbus:autonomous:set', (_e: IpcMainInvokeEvent, enabled: unknown, opts?: { keepRunning?: boolean }) => {
     const next = writeAutonomous(store.dataDir, Boolean(enabled));
-    if (!next.enabled) orchestrator.cancelActiveRun();
+    // The Teamwork Stop is a kill switch; turning the guard on in Settings leaves the current job running
+    if (!next.enabled && !opts?.keepRunning) orchestrator.cancelActiveRun();
     return next;
   });
 
@@ -2037,6 +2038,12 @@ app.whenReady().then(async () => {
         ? `Nimbus could not read its saved chats and bots (${r.problem}), so it opened the last good copy. The damaged file is kept next to it as nimbus-state.json.damaged-*.`
         : `Nimbus could not read its saved chats and bots (${r.problem}) and found no good copy, so it started empty. The damaged file is kept as nimbus-state.json.damaged-* in ${store.dataDir}.`;
     app.whenReady().then(() => dialog.showMessageBox({ type: 'warning', message: 'Nimbus recovered its saved data', detail: body, buttons: ['OK'] })).catch(() => {});
+  }
+  // The bot acts without asking until the person turns the guard on (Settings > Permissions)
+  try {
+    ensureAutonomousDefault(store.dataDir);
+  } catch (err) {
+    console.warn('[autonomous] could not write the default:', (err as Error).message);
   }
   registerIpc();
   // A chat run cut off when Nimbus last stopped (crash, force quit, restart): say so in its thread

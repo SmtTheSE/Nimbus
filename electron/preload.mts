@@ -99,7 +99,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   getStanding: () => ipcRenderer.invoke('nimbus:standing:get'),
   setStanding: (bot: string, kind: string, perDay: number) => ipcRenderer.invoke('nimbus:standing:set', bot, kind, perDay),
   getAutonomous: () => ipcRenderer.invoke('nimbus:autonomous:get'),
-  setAutonomous: (enabled: boolean) => ipcRenderer.invoke('nimbus:autonomous:set', enabled),
+  setAutonomous: (enabled: boolean, opts?: { keepRunning?: boolean }) => ipcRenderer.invoke('nimbus:autonomous:set', enabled, opts),
   // Memory: omit projectId for the shared "about me" memory
   getMemory: (projectId?: string) => ipcRenderer.invoke('nimbus:memory:get', projectId ?? null),
   setMemory: (text: string, expectedHash: string, projectId?: string) => ipcRenderer.invoke('nimbus:memory:set', { projectId: projectId ?? null, text, expectedHash }),
