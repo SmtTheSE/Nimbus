@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { EVERY_DAY, MANUAL, WEEKDAYS, parseClock, type Schedule, type Weekday } from '../../shared/schedule.ts';
 import { readAmount, watchableUrl, type PageCondition } from '../../shared/page-watch.ts';
 
-type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'folder' | 'webhook' | 'page';
+type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'once' | 'folder' | 'webhook' | 'page';
 type PageWhen = PageCondition['kind'];
 
 const PAGE_WHEN: { value: PageWhen; label: string }[] = [
@@ -20,6 +20,7 @@ const MODES: { value: Mode; label: string; title: string }[] = [
   { value: 'daily', label: 'Daily', title: 'Daily at a set time' },
   { value: 'weekdays', label: 'Weekdays', title: 'Monday to Friday at a set time' },
   { value: 'weekly', label: 'A day', title: 'Once a week on a chosen day' },
+  { value: 'once', label: 'Once', title: 'One time, at a date and time (or just a reminder, with no tokens)' },
   { value: 'folder', label: 'Folder', title: 'When a file lands in a folder' },
   { value: 'webhook', label: 'Webhook', title: 'When a webhook fires (GitHub, Linear, custom JSON)' },
   { value: 'page', label: 'Page', title: 'When a web page changes, a price drops, or a text appears (Nimbus reads it, no tokens)' },
@@ -51,6 +52,16 @@ interface Draft {
   pageWhen: PageWhen;
   pageValue: string;
   pageEvery: number;
+  onceAt: string;
+  remind: boolean;
+}
+
+const two = (n: number) => String(n).padStart(2, '0');
+/** A datetime-local value ("2026-12-06T17:00") for an hour from now, on the hour. */
+function nextHour(): string {
+  const d = new Date(Date.now() + 3600_000);
+  d.setMinutes(0, 0, 0);
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:00`;
 }
 
 /** The schedule a draft describes, or null while it is incomplete (no time, no folder). */
@@ -82,6 +93,11 @@ function toSchedule(d: Draft): Schedule | null {
       if (secret && secret.length < 8) return null;
       return secret ? { kind: 'webhook', event, secret } : { kind: 'webhook', event };
     }
+    case 'once': {
+      // datetime-local is local time; the schedule keeps the instant
+      const ms = new Date(d.onceAt).getTime();
+      return Number.isFinite(ms) && ms > Date.now() ? { kind: 'once', at: new Date(ms).toISOString(), remind: d.remind } : null;
+    }
     case 'page': {
       const url = watchableUrl(d.pageUrl.trim());
       if (!url) return null;
@@ -105,7 +121,7 @@ const inputCls =
 
 /** Picks when a routine runs. Reports null while the choice is incomplete. */
 export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMode?: Mode; onChange: (s: Schedule | null) => void }) {
-  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', webhookEvent: '', webhookSecret: '', pageUrl: '', pageWhen: 'changes', pageValue: '', pageEvery: 60 });
+  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', webhookEvent: '', webhookSecret: '', pageUrl: '', pageWhen: 'changes', pageValue: '', pageEvery: 60, onceAt: nextHour(), remind: true });
   useEffect(() => onChange(toSchedule(d)), [d, onChange]);
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }));
   const timed = d.mode === 'daily' || d.mode === 'weekdays' || d.mode === 'weekly';
@@ -116,7 +132,7 @@ export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMod
       <div
         role="radiogroup"
         aria-label="Routine schedule"
-        className="grid grid-cols-5 gap-0.5 rounded-2xl border border-hairline bg-raised p-1"
+        className="grid grid-cols-4 gap-0.5 rounded-2xl border border-hairline bg-raised p-1"
       >
         {MODES.map((m) => {
           const selected = d.mode === m.value;
@@ -180,6 +196,24 @@ export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMod
             onChange={(e) => set({ at: e.target.value })}
             className={`${inputCls} cursor-pointer`}
           />
+        </div>
+      )}
+
+      {/* One time: a date and time, and whether it is just a reminder */}
+      {d.mode === 'once' && (
+        <div className="space-y-1.5">
+          <input
+            type="datetime-local"
+            aria-label="Date and time"
+            value={d.onceAt}
+            onChange={(e) => set({ onceAt: e.target.value })}
+            className={`${inputCls} cursor-pointer`}
+          />
+          <label className="flex cursor-pointer items-center gap-1.5 pl-1 text-[11px] text-fg-muted">
+            <input type="checkbox" checked={d.remind} onChange={(e) => set({ remind: e.target.checked })} className="cursor-pointer accent-accent" />
+            Just remind me (Nimbus says the text; no bot run, no tokens)
+          </label>
+          {d.onceAt && !(new Date(d.onceAt).getTime() > Date.now()) && <div className="pl-1 text-[10.5px] text-warning-text">Pick a moment that is still ahead.</div>}
         </div>
       )}
 

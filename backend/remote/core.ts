@@ -7,6 +7,7 @@ import { REMOTE_HELP, findBot, type ProgressItem, type RemoteAction } from '../.
 import { parseFaces, type MascotFace } from '../../shared/mascot-svg.ts';
 import { MAX_PHONE_TASKS, parseTaskRequest, taskLines } from '../../shared/remote-tasks.ts';
 import { PAGE_DEFAULT_MINUTES, parsePageWatchRequest } from '../../shared/page-watch.ts';
+import { parseOnceTaskRequest, parseReminderRequest, whenWords } from '../../shared/reminders.ts';
 import { describeSchedule, type Schedule } from '../../shared/schedule.ts';
 import { MAX_FILES_PER_REPLY, pathsInReply, phoneReplyText, reportIdsInReply, safeFileName, whyNotSendable, type FileFacts } from '../../shared/remote-files.ts';
 
@@ -58,7 +59,7 @@ export interface RemoteDeps {
   /** Nimbus routines: a phone task is a routine whose results come back to the phone. */
   routines?: EventEmitter & {
     list(): RemoteRoutine[];
-    create(input: { name: string; prompt: string; projectId: string; schedule: Schedule; enabled: boolean }): RemoteRoutine;
+    create(input: { name: string; prompt: string; projectId: string; schedule: Schedule; enabled: boolean; threadId?: string | null }): RemoteRoutine;
     update(id: string, patch: { enabled: boolean }): RemoteRoutine | null;
     runNow(id: string, source?: 'routine' | 'test'): Promise<unknown>;
     /** Whether the approval gate is on: page watches only run while it is. */
@@ -79,6 +80,7 @@ export interface RemoteRoutine {
   enabled: boolean;
   pausedReason?: string | null;
   threadId?: string | null;
+  lastRunAt?: string | null;
 }
 
 /** A routine run as the scheduler reports it ('run' event). */
@@ -405,7 +407,8 @@ export class RemoteCore extends EventEmitter {
 
   /** A routine from the phone's words, run by the bot the phone is talking to. Null when they are not a task. */
   private async makeTask(text: string, session: RemoteSession): Promise<RemoteAnswer | null> {
-    const req = parseTaskRequest(text) ?? parsePageWatchRequest(text);
+    const now = new Date();
+    const req = parseTaskRequest(text) ?? parsePageWatchRequest(text) ?? parseReminderRequest(text, now) ?? parseOnceTaskRequest(text, now);
     if (!req) return null;
     const page = 'url' in req ? req : null;
     const routines = this.deps.routines;
@@ -417,15 +420,21 @@ export class RemoteCore extends EventEmitter {
     if (page && routines.approvalGateOn && !(await routines.approvalGateOn())) {
       return { text: 'Page watches only run while the approval gate is on, so nothing is bought, sent or booked without your OK. Turn it on in Nimbus (Settings, Approval gate), then send this again.' };
     }
-    const schedule: Schedule = 'url' in req ? { kind: 'page', url: req.url, when: req.when, everyMinutes: PAGE_DEFAULT_MINUTES } : req.schedule;
-    const r = routines.create({ name: req.name, prompt: req.prompt, projectId: bot.id, schedule, enabled: true });
+    const once = 'remind' in req ? req : null;
+    const schedule: Schedule = 'url' in req ? { kind: 'page', url: req.url, when: req.when, everyMinutes: PAGE_DEFAULT_MINUTES } : 'remind' in req ? { kind: 'once', at: req.at, remind: req.remind } : req.schedule;
+    // A reminder goes off in this phone chat; everything else runs in a thread of its own
+    const r = routines.create({ name: req.name, prompt: req.prompt, projectId: bot.id, schedule, enabled: true, threadId: once?.remind ? this.thread(session)?.id ?? null : null });
     const ids = [...mine.map((t) => t.id), r.id];
     this.saveTaskIds(ids);
     return {
       text: page
         ? `Task ${ids.length}: ${req.name}\nNimbus reads the page every hour (no tokens) and ${bot.name} messages you here only when it happens, while this computer is on.`
-        : `Task ${ids.length}: ${req.name}\n${describeWhen(schedule)}, by ${bot.name}. Each result comes here while this computer is on.`,
-      hint: `/run ${ids.length} tries it now, /cancel ${ids.length} stops it.`,
+        : once?.remind
+          ? `Reminder set: ${once.prompt}\n${cap(whenWords(once.at, now))}. It comes here then, while this computer is on.`
+          : once
+            ? `Task ${ids.length}: ${req.name}\nOnce, ${whenWords(once.at, now)}, by ${bot.name}. The result comes here.`
+            : `Task ${ids.length}: ${req.name}\n${describeWhen(schedule)}, by ${bot.name}. Each result comes here while this computer is on.`,
+      hint: once?.remind ? `/cancel ${ids.length} cancels it.` : `/run ${ids.length} tries it now, /cancel ${ids.length} stops it.`,
     };
   }
 
@@ -446,6 +455,14 @@ export class RemoteCore extends EventEmitter {
 
   /** A phone task ran: its result goes to the phone in full; a quiet run (nothing new) sends nothing. */
   private taskRan({ routine, run }: RoutineRunEvent) {
+    // A reminder reaches the phone wherever it was set, under the bot's name, as it was said
+    if (routine.schedule.kind === 'once' && routine.schedule.remind) {
+      if (run.status !== 'succeeded') return;
+      const said = this.deps.store.getState().threads.find((t) => t.id === run.threadId)?.messages.filter((m) => m.role === 'assistant').at(-1)?.content;
+      const bot = this.bots().find((b) => b.id === routine.projectId)?.name || 'Nimbus';
+      if (said) this.emit('push', { threadId: run.threadId || '', botName: bot, text: said, askApproval: false, full: true } satisfies RemotePush);
+      return;
+    }
     if (!this.taskIds().includes(routine.id)) return;
     const threadId = run.threadId || routine.threadId || '';
     const name = `Task: ${routine.name}`;
@@ -551,6 +568,8 @@ function describeWhen(s: Schedule): string {
   const d = describeSchedule(s);
   return d.replace(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\b/, 'Every $1').replace(/^Daily/, 'Every day').replace(/^Weekdays/, 'Every weekday').replace(/^Every (\d+)h$/, 'Every $1 hours').replace(/^Every (\d+)m$/, 'Every $1 minutes').replace(/^Every 1 hours$/, 'Every hour');
 }
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function hashOf(v: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);

@@ -51,10 +51,22 @@ const initiative = new Initiative({
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
 
 // No windows here: tell the user through macOS notifications (approvals, finished work)
-orchestrator.on('bot:notify', ({ title, body }: { title: string; body: string }) => {
-  if (process.platform !== 'darwin') return;
-  const esc = (s: unknown): string => String(s || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  execFile('osascript', ['-e', `display notification "${esc(body)}" with title "${esc(title)}"`], () => {});
+orchestrator.on('bot:notify', ({ title, body, reminder }: { title: string; body: string; reminder?: boolean }) => {
+  if (process.platform === 'darwin') {
+    const esc = (s: unknown): string => String(s || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    execFile('osascript', ['-e', `display notification "${esc(body)}" with title "${esc(title)}"${reminder ? ' sound name "Glass"' : ''}`], () => {});
+  } else if (process.platform === 'win32') {
+    // A Windows toast under Nimbus's own app id; the text travels in env vars, never in the script
+    const script = [
+      '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null',
+      '$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)',
+      '$t = $x.GetElementsByTagName("text")',
+      '$t.Item(0).AppendChild($x.CreateTextNode($env:NIMBUS_TITLE)) > $null',
+      '$t.Item(1).AppendChild($x.CreateTextNode($env:NIMBUS_BODY)) > $null',
+      '[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("io.github.smtthese.nimbus").Show([Windows.UI.Notifications.ToastNotification]::new($x))',
+    ].join('; ');
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env: { ...process.env, NIMBUS_TITLE: String(title || ''), NIMBUS_BODY: String(body || '') }, windowsHide: true }, () => {});
+  }
 });
 routines.on('run', ({ routine, run }: { routine: { name: string }; run: { status: string; reason?: string } }) => log(`routine "${routine.name}": ${run.status}${run.reason ? ` (${run.reason})` : ''}`));
 

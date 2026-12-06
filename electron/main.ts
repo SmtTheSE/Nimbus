@@ -96,6 +96,8 @@ interface BotNotifyEvent {
   threadId: string;
   title: string;
   body: string;
+  /** A reminder you set: shown with a sound even when banners are off, since you asked for it. */
+  reminder?: boolean;
 }
 
 /** Renderer payload for turning a learned skill into a routine. */
@@ -360,7 +362,7 @@ const routines = new RoutineScheduler(store, orchestrator, {
   mail: defaultMailSource(ask),
   approvalGateOn: async () => (await approvalHookStatus()).installed,
 });
-orchestrator.pageWatchFromChat = ({ prompt, projectId }) => routines.watchFromWords(prompt, projectId);
+orchestrator.routineFromChat = ({ prompt, projectId, threadId }) => routines.fromWords(prompt, projectId, threadId);
 const initiative = new Initiative({
   store,
   ask,
@@ -1650,14 +1652,14 @@ orchestrator.on('antigravity:usage', (u: unknown) => broadcast('nimbus:antigravi
 
 // Proactive follow-up: when background work lands, deliver quietly inside Nimbus by default.
 // Only pops an OS banner if the user explicitly turned on "OS notification banners" in Settings.
-orchestrator.on('bot:notify', ({ threadId, title, body }: BotNotifyEvent) => {
+orchestrator.on('bot:notify', ({ threadId, title, body, reminder }: BotNotifyEvent) => {
   const state = store.getState();
-  if (state.settings.desktopNotifications !== true) return;
+  if (state.settings.desktopNotifications !== true && !reminder) return;
   const studioFocused = Boolean(studioWindow && !studioWindow.isDestroyed() && studioWindow.isFocused());
   const idleSeconds = powerMonitor.getSystemIdleTime();
-  if (studioFocused && state.activeThreadId === threadId && idleSeconds < 60) return;
+  if (!reminder && studioFocused && state.activeThreadId === threadId && idleSeconds < 60) return;
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title, body, silent: true });
+  const n = new Notification({ title, body, silent: !reminder });
   n.on('click', () => {
     store.setActive(undefined, threadId);
     broadcast('nimbus:state:updated', store.getState());

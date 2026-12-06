@@ -323,8 +323,11 @@ export class NimbusOrchestrator extends EventEmitter {
   mascotState: MascotState;
   agBot: AntigravityBot;
   handoffs: Handoffs;
-  /** Set by the app: answers "tell me when <url> changes" by making a page watch, or null when it isn't one. */
-  pageWatchFromChat: ((input: { prompt: string; projectId: string }) => Promise<string | null>) | null = null;
+  /**
+   * Set by the app: answers "tell me when <url> changes", "remind me at 5pm to ..." and "tomorrow at 8,
+   * do ..." by making the routine, or null when the words are none of those.
+   */
+  routineFromChat: ((input: { prompt: string; projectId: string; threadId: string }) => Promise<string | null>) | null = null;
   reports: ReportStore;
   recorder: WorkflowRecorder;
   /** Threads with a lead run still in flight (first turn, workers, or collect). */
@@ -552,6 +555,21 @@ export class NimbusOrchestrator extends EventEmitter {
   /**
    * Main entrypoint for both Studio IDE and Floating Cloud Mascot.
    */
+  /**
+   * A reminder going off: the text is said in the chat (no model, no tokens) and a notification goes
+   * out that shows even with banners off, because you asked for it.
+   */
+  remind({ text, projectId, threadId, title }: { text: string; projectId: string; threadId: string | undefined; title: string }): { ok: boolean; threadId?: string; error?: string; assistantMsg?: Message | null } {
+    const state = this.store.getState();
+    const thread = (threadId && state.threads.find((t) => t.id === threadId)) || state.threads.find((t) => t.projectId === projectId) || this.store.createThread(projectId, 'Reminders', { activate: false });
+    if (!thread) return { ok: false, error: 'No chat to say the reminder in.' };
+    const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: text, proactive: true });
+    this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
+    const bot = state.projects.find((p) => p.id === projectId)?.name;
+    this.emit('bot:notify', { threadId: thread.id, title: bot ? `${title} · ${bot}` : title, body: text.slice(0, 180), reminder: true });
+    return { ok: true, threadId: thread.id, assistantMsg };
+  }
+
   async runPrompt({ prompt, threadId, projectId, source = 'studio', handoff, replaceMessageId, rewriteMode }: RunPromptOptions): Promise<RunPromptResult> {
     const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
@@ -635,13 +653,13 @@ export class NimbusOrchestrator extends EventEmitter {
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     }
 
-    // "tell me when <url> drops below $500": Nimbus sets up the watch itself; no model turn is needed
-    const watched = !rewriteOnly && USER_SOURCES.has(source) && userMsg && this.pageWatchFromChat ? await this.pageWatchFromChat({ prompt, projectId: project.id }).catch(() => null) : null;
+    // "tell me when <url> drops below $500", "remind me at 5pm to ...": Nimbus sets it up itself, no model turn
+    const watched = !rewriteOnly && USER_SOURCES.has(source) && userMsg && this.routineFromChat ? await this.routineFromChat({ prompt, projectId: project.id, threadId: thread.id }).catch(() => null) : null;
     if (watched) {
       trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
       this._finishRun(thread.id, trace);
       const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: watched });
-      this.setMascotState({ mood: 'success', statusText: 'Watching the page', activeTool: null });
+      this.setMascotState({ mood: 'success', statusText: 'Set up', activeTool: null });
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     }

@@ -628,6 +628,24 @@ test('tasks: "tell me when <url> drops below $X" from the phone is a page watch,
   assert.deepEqual(a.routineList[0].schedule, { kind: 'page', url: 'https://shop.example.com/kettle', when: { kind: 'below', amount: 500 }, everyMinutes: 60 });
 });
 
+test('tasks: "remind me in 20 minutes to ..." from the phone is set in words and comes back to the phone as said', async () => {
+  const a = app();
+  const pushes: { botName: string; text: string }[] = [];
+  a.core.on('push', (p) => pushes.push(p));
+  const s = { botId: 'p2' };
+  const made = await a.core.handle({ kind: 'send', text: 'remind me in 20 minutes to take the pasta out' }, s, 'test');
+  assert.equal(made.started, undefined, 'a reminder is set, not sent to the bot');
+  assert.match(made.text, /^Reminder set: Take the pasta out\nIn 20 minutes \(\d\d:\d\d\)\. It comes here then/);
+  assert.equal(made.hint, '/cancel 1 cancels it.');
+  assert.equal(a.runs.length, 0);
+  const r = a.routineList[0] as unknown as { schedule: { kind: string; remind: boolean }; prompt: string };
+  assert.equal(r.schedule.kind, 'once');
+  assert.equal(r.schedule.remind, true);
+  await a.routines.runNow('rtn_1', 'schedule', 'succeeded', 'Reminder: Take the pasta out');
+  assert.deepEqual(pushes.at(-1), { threadId: 'rt_rtn_1', botName: 'Research', text: 'Reminder: Take the pasta out', askApproval: false, full: true });
+  assert.match((await a.core.handle({ kind: 'task', text: 'tomorrow at 8, brief me on my calendar' }, s, 'test')).text, /^Task 2: Brief me on my calendar\nOnce, tomorrow at 08:00, by Research\./);
+});
+
 test('tasks on Telegram and the Wi-Fi page', async () => {
   const a = app();
   const tg = fakeTelegram();

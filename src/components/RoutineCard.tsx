@@ -95,6 +95,7 @@ export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: P
       <div className="truncate font-mono text-[11px] text-fg-muted">{r.skill ? `skill: ${r.skill}` : r.prompt}</div>
       <div className="flex items-center gap-1.5 text-[10px] text-fg-faint">
         <span>{schedule}</span>
+        {r.schedule.kind === 'once' && !r.enabled && r.lastRunAt && <span className="font-semibold text-success-text">· done</span>}
         <span>· {r.runCount} runs</span>
         {r.lastRunAt && <span>· last {when(r.lastRunAt)}</span>}
         <StatusBadge status={r.lastStatus} />

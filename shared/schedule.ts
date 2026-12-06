@@ -23,7 +23,12 @@ export type Schedule =
   /** Runs when an external webhook (GitHub, Linear, custom JSON) hits `/api/webhooks/<routineId>`. */
   | { kind: 'webhook'; event: string; secret?: string }
   /** Runs when a web page changes, or a price on it crosses a line, or a text appears or goes (shared/page-watch.ts). */
-  | { kind: 'page'; url: string; when: PageCondition; everyMinutes: number };
+  | { kind: 'page'; url: string; when: PageCondition; everyMinutes: number }
+  /**
+   * Once, at `at` (an ISO instant). `remind`: Nimbus says the prompt itself at that moment, with no
+   * model and no tokens; otherwise the bot does the prompt once. Switched off after it goes off.
+   */
+  | { kind: 'once'; at: string; remind: boolean };
 
 export type ScheduleKind = Schedule['kind'];
 export type { PageCondition };
@@ -35,6 +40,7 @@ export const MAIL_DEFAULT_MINUTES = 15;
 export const MAIL_MIN_MINUTES = 5;
 
 import { PAGE_DEFAULT_MINUTES, PAGE_MIN_MINUTES, describeCondition, watchableUrl, type PageCondition } from './page-watch.ts';
+import { dateWords } from './reminders.ts';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -105,6 +111,11 @@ export function parseSchedule(raw: unknown): Schedule {
       if (!Number.isInteger(everyMinutes) || everyMinutes < PAGE_MIN_MINUTES) throw new ScheduleError(`A page is checked at most every ${PAGE_MIN_MINUTES} minutes.`);
       return { kind: 'page', url, when, everyMinutes };
     }
+    case 'once': {
+      const ms = Date.parse(String(r.at ?? ''));
+      if (!Number.isFinite(ms)) throw new ScheduleError('Pick a date and time.');
+      return { kind: 'once', at: new Date(ms).toISOString(), remind: r.remind === true };
+    }
     case 'webhook': {
       const event = String(r.event ?? '').trim();
       if (event.length > 80 || /[\r\n]/.test(event)) throw new ScheduleError('The webhook event filter must be one line, at most 80 characters.');
@@ -156,6 +167,10 @@ export function isClockDue(s: Schedule, sinceMs: number, nowMs: number): boolean
       return nowMs - sinceMs >= s.minutes * 60_000;
     case 'weekly':
       return latestSlot(s, nowMs) > sinceMs;
+    case 'once': {
+      const at = Date.parse(s.at);
+      return nowMs >= at && sinceMs < at;
+    }
     case 'manual':
     case 'folder':
     case 'mail':
@@ -191,6 +206,8 @@ export function describeSchedule(s: Schedule): string {
       const every = s.everyMinutes % 60 === 0 ? `${s.everyMinutes / 60}h` : `${s.everyMinutes}m`;
       return `When ${host} ${describeCondition(s.when)} (checked every ${every})`;
     }
+    case 'once':
+      return `${s.remind ? 'Reminder' : 'Once'}, ${dateWords(s.at)}`;
     case 'folder':
       return `When ${s.extensions.length ? s.extensions.map((e) => `.${e}`).join('/') : 'a file'} lands in ${s.dir}`;
   }
