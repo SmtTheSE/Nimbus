@@ -30,12 +30,13 @@ import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs, collectPrompt, cancelSummary } from './handoffs.ts';
 import { ReportStore } from './reports.ts';
+import { wantsVisualReport } from '../shared/report.ts';
 import type { Handoff, HandoffNote, HandoffRunResult, LeadJob } from './handoffs.ts';
 import { parseSlashSkill } from '../shared/skill-slash.ts';
 import { buildSkillReplayPrompt, extractPromptParams, matchSkillForPrompt } from '../shared/skill-match.ts';
 import { parseFanoutCommand, runFanout } from './fanout.ts';
 import { WorkflowRecorder } from './workflow-recorder.ts';
-import { pickCloudLine, CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
+import { CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
 import { plainReply } from '../shared/plain-reply.ts';
 import { findDisallowedJargon, buildJargonRewritePrompt } from '../shared/jargon.ts';
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
@@ -895,7 +896,7 @@ export class NimbusOrchestrator extends EventEmitter {
       if (!continuing && instantReply !== null) {
         finalReply = instantReply;
       } else if (!continuing && bareFanout) {
-        finalReply = `${pickCloudLine('agree', 12)}. Try \`/fanout <topic>\` or \`/fanout task 1; task 2; task 3\` (up to 4 parallel read-only tracks).`;
+        finalReply = `Try \`/fanout <topic>\` or \`/fanout task 1; task 2; task 3\` (up to 4 parallel read-only tracks).`;
       } else if (!continuing && missing) {
         finalReply = missing.reply;
         this.setMascotState({ mood: 'idle', statusText: `Connect ${missing.service.label}`, activeTool: null });
@@ -987,8 +988,7 @@ export class NimbusOrchestrator extends EventEmitter {
               this.emit('orchestrator:event', { type: 'checklist', threadId: thread.id, trace });
             },
           });
-          const lead = pickCloudLine(summary.succeeded > 0 ? 'agree' : 'oops', summary.markdown.length);
-          finalReply = `${lead}. ${summary.markdown}`;
+          finalReply = summary.markdown;
         } finally {
           this._clearProviderCancel(thread.id, trace);
         }
@@ -1498,7 +1498,13 @@ export class NimbusOrchestrator extends EventEmitter {
   /** Stores the report blocks in a reply and puts "Open report" links in their place. Never breaks a reply. */
   _publishReports(text: string, projectId: string | null, threadId: string): string {
     try {
-      return this.reports.publishFromReply(text, { projectId, threadId }).text;
+      // Drawn only when the user asked for a visual report (or said yes to the offer)
+      const messages = this.store.getState().threads.find((t) => t.id === threadId)?.messages || [];
+      const lastUser = messages.reduce((at, m, i) => (m.role === 'user' ? i : at), -1);
+      const prompt = lastUser >= 0 ? String(messages[lastUser].content || '') : '';
+      const before = messages.slice(0, Math.max(0, lastUser)).reverse().find((m) => m.role === 'assistant');
+      const asked = wantsVisualReport(prompt, String(before?.content || ''));
+      return this.reports.publishFromReply(text, { projectId, threadId, asked }).text;
     } catch (err) {
       console.warn('[reports] could not store a report:', (err as Error).message);
       return text;

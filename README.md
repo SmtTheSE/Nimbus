@@ -26,13 +26,14 @@ Installed apps check the latest release daily and in Studio's inspector (**Updat
 
 We're building **Antigravity Bot**: a personal agent that acts like a human assistant and runs entirely on your own **Antigravity (Google AI Pro) plan**, with no separate API key or token bill.
 
-Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is for everything else. You hand it a job, and it does the whole job with its tools while you do something else. It remembers every thread, follows up when background work finishes, and runs routines on a schedule. It talks like a small cloudy mascot: Woopie, Doopie, Yayyyyyy, then the result. Ops when something goes wrong. No tool chatter, and a question only when it really needs you.
+Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is for everything else. You hand it a job, and it does the whole job with its tools while you do something else. It remembers every thread, follows up when background work finishes, and runs routines on a schedule. It answers like a direct assistant: the result first, in plain words, with no filler or sound words. No tool chatter, and a question only when it really needs you.
 
 **Principles**
 - **Runs on your plan.** It drives your signed-in Antigravity app locally, so every turn uses the subscription you already pay for.
 - **Persistent, not one-shot.** Each thread is a long-lived conversation with memory, not a fresh prompt every time.
 - **Does the work, then reports.** It finishes the task end to end before replying and leads with the outcome.
-- **Proactive but quiet.** It picks a job up with one cute sound (Woopie, Doopie, Yayyyyyy), then only real news: results, blockers, questions. Ops when something goes wrong.
+- **Visual reports only when you ask.** Research and analysis are answered in chat. The hand-sketched report page is drawn only when you say so ("create report visualization", "make a visual report") or say yes to the bot's one-line offer; a report block the bot writes unasked is shown as plain text instead.
+- **Proactive but quiet.** It picks a job up without a canned ack, then only real news: results, blockers, questions.
 - **Safe by default.** It does ordinary, reversible steps on its own. It drafts and asks before anything irreversible or outward-facing: sending messages, purchases, deleting data.
 - **Local-first.** Your files, apps and screen stay on your machine and are reached through the Nimbus OS Control MCP.
 
@@ -372,7 +373,7 @@ npm run dev
   - macOS and Windows (`agy.exe`, process-tree stop on quit). `backend/antigravity-bot/acp-engine.ts`, `acp-protocol.ts`. Setting `antigravityEngine: 'app'` switches bots back to the app.
 - **Approval hook for both**: the app reads a hook reply of `{}` as "no opinion", the headless agent reads it as "deny". The hook now answers each the way it understands, so it also no longer blocks your own `agy` sessions (`backend/antigravity-bot/hook-reply.ts`).
 - **Persistent memory per thread**: each Nimbus thread maps to one Antigravity conversation. Follow-ups go into that same conversation, so the bot remembers the thread.
-- **Cloudy mascot contract**: speaks in the first person, picks the job up with one cute sound (Woopie, Doopie, Yayyyyyy, Yippee; Ops when something goes wrong), then the result. Before it acts it reads a prep note of important work that is done or still open. It doesn't narrate tools, and asks before anything irreversible.
+- **Cloudy mascot contract**: speaks in the first person, opens with the result, never with a sound word (a saved personality that still asks for Woopie or Ops is cleaned on launch, and a reply that opens with one has it dropped). Before it acts it reads a prep note of important work that is done or still open. It doesn't narrate tools, and asks before anything irreversible.
 - **Always-on inbox**: every bot conversation is watched. Results that arrive later (subagents, background tasks, Antigravity's own scheduled wake-ups, slow turns) are posted into the thread with an OS notification (skipped if you're already looking at that thread). When there's nothing worth saying, the bot replies `[silent]` and nothing is posted.
 - **Clear errors**: quota used up, signed out, overloaded and network failures each get a plain message; temporary failures are retried once automatically.
 - **Sources**: when a bot researches on the web, its answer shows the pages it really used: each web search's numbered sources and each page its browser opened, read from its tool calls and their results, never from links it writes itself. One quiet line with each site's mark opens into cards that open in your browser (at most 8, no page twice, nothing on this computer or the local network; no icons are fetched). Links from the app only ever open web pages or mail, never files or other apps (`shared/sources.ts`).

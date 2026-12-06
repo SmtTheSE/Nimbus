@@ -6,6 +6,7 @@
  */
 
 import { stripNextSteps } from './next-steps.ts';
+import { stripCuteOpener } from './voice.ts';
 
 const FENCED_CODE_RE = /```[\s\S]*?```/g;
 const INLINE_CODE_RE = /`[^`\n]+`/g;
@@ -38,6 +39,8 @@ function restore(input: string, slots: string[]): string {
 
 export function plainReply(text: string): string {
   if (!text) return '';
+  // No sound-word openers ("Woopie.", "Yayyyyyy!"): the reply starts with the answer
+  text = stripCuteOpener(text);
   // Suggested next steps are shown as buttons, never as text (shared/next-steps.ts)
   text = stripNextSteps(text);
   const slots: string[] = [];

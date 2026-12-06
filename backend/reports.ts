@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseReportSpec, renderReportHtml, reportLink, extractReports } from '../shared/report.ts';
+import { parseReportSpec, renderReportHtml, reportLink, extractReports, reportAsText, REPORT_OFFER } from '../shared/report.ts';
 import type { ReportSpec } from '../shared/report.ts';
 import type { ReportShare } from './report-share.ts';
 
@@ -108,9 +108,14 @@ export class ReportStore {
    * A bot's reply with its report blocks stored and swapped for "Open report" links. A broken block
    * is named in one plain line instead of silently disappearing.
    */
-  publishFromReply(reply: string, where: { projectId?: string | null; threadId?: string | null } = {}): { text: string; reports: StoredReport[] } {
+  publishFromReply(reply: string, where: { projectId?: string | null; threadId?: string | null; asked?: boolean } = {}): { text: string; reports: StoredReport[] } {
     if (!reply.includes('```nimbus-report')) return { text: reply, reports: [] };
     const { text, reports, errors } = extractReports(reply);
+    // Not asked for: the content stays in chat as text, and the user is offered the drawn page once.
+    if (where.asked === false) {
+      const body = [text, ...reports.map(reportAsText)].filter(Boolean).join('\n\n');
+      return { text: reports.length ? `${body}\n\n${REPORT_OFFER}` : body, reports: [] };
+    }
     const saved = reports.map((spec) => this.save(spec, where));
     const lines = [text, ...saved.map((r) => reportLink(r.id, r.title)), ...errors.map((e) => `I couldn't draw the report: ${e}`)].filter(Boolean);
     return { text: lines.join('\n\n'), reports: saved };

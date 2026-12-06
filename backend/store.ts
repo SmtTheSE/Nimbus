@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { legacySchedule, parseSchedule, ScheduleError } from '../shared/schedule.ts';
-import { DEFAULT_CLOUD_JOB, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
+import { DEFAULT_CLOUD_JOB, DEFAULT_CLOUD_PERSONA, dropCuteSounds } from '../shared/voice.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import type { MailCost } from './mail-source.ts';
 import type { SteerKind } from '../shared/classify-steer.ts';
@@ -473,7 +473,8 @@ export class NimbusStore {
         'Nimbus — snappy, human-like coding & everyday task agent with smooth quality control.',
         "Talks like a person already on the job: On it, Got it, I'm in. Then the result. No corporate filler.",
       ]);
-      if (retiredPersonas.has(oldPersona) || /^Nimbus — snappy, \S+-style coding & everyday task cloud agent/.test(oldPersona)) {
+      // The retired sound-word style ("Woopie … Ops when …") resets to the plain default
+      if (retiredPersonas.has(oldPersona) || /^Nimbus — snappy, \S+-style coding & everyday task cloud agent/.test(oldPersona) || dropCuteSounds(oldPersona) !== oldPersona) {
         this.state.settings.mascotPersona = defaults.settings.mascotPersona;
         this.scheduleSave();
       }
@@ -484,8 +485,14 @@ export class NimbusStore {
       const freshNimbusJob = defaults.projects.find((p) => p.name === 'nimbus')?.instructions;
       if (freshNimbusJob) {
         for (const project of this.state.projects) {
-          if (retiredJobs.has(project.instructions || '')) {
+          const job = project.instructions || '';
+          if (retiredJobs.has(job)) {
             project.instructions = freshNimbusJob;
+            this.scheduleSave();
+          } else if (dropCuteSounds(job) !== job) {
+            // Sentences about the old sound words go; whatever else the user wrote stays
+            const kept = dropCuteSounds(job).replace(/\bThen the result\.\s*/i, '').trim();
+            project.instructions = project.name === 'nimbus' || !kept || /^You are Nimbus, a small cloudy mascot\.?$/i.test(kept) ? freshNimbusJob : kept;
             this.scheduleSave();
           }
         }

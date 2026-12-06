@@ -10,10 +10,10 @@ import { DEFAULT_CLOUD_PERSONA } from '../../../shared/voice.ts';
 export const DEFAULT_PERSONA = DEFAULT_CLOUD_PERSONA;
 const PRESETS = {
   Cloudy: DEFAULT_CLOUD_PERSONA,
-  Friendly: 'Be a warm little cloud. Plain language, one helpful next step, and a clear result.',
-  Concise: 'One cute word, then only what I need to act.',
-  Formal: 'Keep the one cute word, then professional, precise language and a measured tone.',
-  Playful: 'Extra bouncy. Woopie when it works, Ops when it does not, and a little wonder in the result.',
+  Friendly: 'Warm and plain. One helpful next step and a clear result.',
+  Concise: 'Only what I need to act. No preamble.',
+  Formal: 'Professional, precise language and a measured tone.',
+  Playful: 'Quick and a little witty when it fits, never at the cost of the answer.',
 };
 
 const DENSITY_CARDS: Array<{ value: DensityMode; title: string; subtitle: string }> = [

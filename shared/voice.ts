@@ -1,25 +1,28 @@
-/** Cute agree-sounds. One of these opens a reply when Nimbus is in, agrees, or the job landed. */
-export const CLOUD_AGREE = ['Woopie', 'Doopie', 'Yayyyyyy', 'Yippee'] as const;
+/**
+ * The old cute sound words ("Woopie", "Doopie", "Yayyyyyy", "Ops") are retired: replies open with the
+ * answer, like any plain, direct assistant. These two rules clean up what still carries them.
+ */
+const CUTE_WORD = /\b(?:woopie|doopie|ya+y+|yippee|oopsie)\b|\bops\b(?= when|[.!,])/i;
 
-/** Cute oops-sounds. One of these opens a reply when something went wrong or Nimbus is blocked. */
-export const CLOUD_OOPS = ['Ops', 'Oopsie'] as const;
-
-/** Agree-sounds, kept under the old name so a run still picks one stable ack. */
-export const HUMAN_ACKS = CLOUD_AGREE;
-
-export type HumanAck = (typeof HUMAN_ACKS)[number];
-export type CloudMood = 'agree' | 'oops';
-
-/** Stable for a run: pass the start time so the same job keeps one sound. */
-export function pickCloudLine(kind: CloudMood, seed: number): string {
-  const list = kind === 'oops' ? CLOUD_OOPS : CLOUD_AGREE;
-  const n = Number.isFinite(seed) ? Math.abs(Math.trunc(seed)) : 0;
-  return list[n % list.length];
+/** A reply that still opens with a sound word ("Woopie. Done." -> "Done."). Only the opener goes. */
+export function stripCuteOpener(reply: string): string {
+  const text = String(reply || '');
+  const out = text.replace(/^\s*(?:woopie|doopie|ya+y+|yippee|oopsie|ops)\b[\s.!,~]*(?=\S|$)/i, '');
+  return out && out !== text ? `${out[0].toUpperCase()}${out.slice(1)}` : out || text;
 }
 
-/** Stable for a run: pass the start time so the same job keeps one ack. */
-export function pickHumanAck(seed: number): HumanAck {
-  return pickCloudLine('agree', seed) as HumanAck;
+/**
+ * A saved personality or bot instruction with the retired sound-word style: the sentences about the
+ * sounds go, the rest is kept. Returns '' when nothing else was in it (the caller uses its default).
+ */
+export function dropCuteSounds(text: string): string {
+  const value = String(text || '');
+  if (!CUTE_WORD.test(value)) return value;
+  return value
+    .split(/(?<=[.!?])\s+/)
+    .filter((s) => !CUTE_WORD.test(s))
+    .join(' ')
+    .trim();
 }
 
 /** Reply rules shared by every model-backed route; also refreshed in continuing conversations. */
@@ -64,7 +67,7 @@ export const PREP_VOICE_RULE =
 
 /** Default personality text for a fresh install and for the Appearance pane. */
 export const DEFAULT_CLOUD_PERSONA =
-  'Warm and straightforward. Short replies in everyday words, with the result first.';
+  'Direct and straightforward. The result first, in everyday words, with no filler.';
 
 /** Default standing instructions for the built-in Nimbus project. */
 export const DEFAULT_CLOUD_JOB =

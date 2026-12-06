@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { extractReports, parseReportSpec, renderReportHtml, reportLink, REPORT_GUIDE, ReportError } from '../shared/report.ts';
+import { extractReports, parseReportSpec, renderReportHtml, reportLink, REPORT_GUIDE, ReportError, REPORT_OFFER, wantsVisualReport } from '../shared/report.ts';
 import { ReportStore } from '../backend/reports.ts';
 import { buildPersonaPreamble } from '../backend/antigravity-bot/persona.ts';
 
@@ -97,8 +97,8 @@ test('stored reports: a reply becomes a link; ids cannot leave the reports folde
 test('every bot is told to always deliver research and reports as a drawn report', () => {
   const persona = buildPersonaPreamble({ botName: 'Deal', platform: 'darwin' });
   assert.ok(persona.includes(REPORT_GUIDE));
-  assert.match(REPORT_GUIDE, /whenever the user asks you to research something/);
-  assert.match(REPORT_GUIDE, /always deliver it as a report/);
+  assert.match(REPORT_GUIDE, /answer in chat by default/);
+  assert.ok(REPORT_GUIDE.includes(REPORT_OFFER));
 });
 
 test('report links open inside Nimbus', () => {
@@ -131,4 +131,33 @@ test('stat cards adapt grid width, font size and wrapping for long text values',
 
   const longHtml = renderStats(['Cloud vs. Local', 'Auto vs. Checkpointed', 'AI vs. Deterministic']);
   assert.match(longHtml, /<div class="stats stats-wide">/);
+});
+
+test('a visual report is drawn only when the user asks for one in their own words, or says yes to the offer', () => {
+  assert.equal(wantsVisualReport('create report visualization of last month sales'), true);
+  assert.equal(wantsVisualReport('Make a visual report for the team'), true);
+  assert.equal(wantsVisualReport('can you visualize this as a report?'), true);
+  assert.equal(wantsVisualReport('research the best flights to Bangkok'), false);
+  assert.equal(wantsVisualReport('compare these three laptops'), false);
+  assert.equal(wantsVisualReport('write a report on our outreach'), false);
+  assert.equal(wantsVisualReport('yes', `Done. ${REPORT_OFFER}`), true);
+  assert.equal(wantsVisualReport('yes please', 'Should I send the email?'), false);
+  assert.equal(wantsVisualReport('no thanks', `Done. ${REPORT_OFFER}`), false);
+});
+
+test('a report nobody asked for stays in chat as text, with one offer, and nothing is stored', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-reports-'));
+  const store = new ReportStore(dir);
+  const { text, reports } = store.publishFromReply(`Facebook brings the reach.\n\n${block(SPEC)}`, { threadId: 't1', asked: false });
+  assert.equal(reports.length, 0);
+  assert.deepEqual(store.list(), []);
+  assert.ok(!text.includes('nimbus-report'));
+  assert.match(text, /^Facebook brings the reach\./);
+  assert.match(text, /\*\*Outreach report\*\*/);
+  assert.match(text, /- Views: 1154 \(86% from Facebook\)/);
+  assert.match(text, /\| Platform \| Posts \|/);
+  assert.match(text, /- 25 Nov · Records: 277/);
+  assert.match(text, /Sources: Posts sheet, exported 3 Dec/);
+  assert.ok(text.endsWith(REPORT_OFFER));
+  fs.rmSync(dir, { recursive: true, force: true });
 });

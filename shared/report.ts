@@ -427,9 +427,45 @@ ${body}
 `;
 }
 
+/** The one line a bot ends with when a visual report would help but was not asked for. */
+export const REPORT_OFFER = 'Want this as a visual report? Say "create report visualization".';
+
+/**
+ * Whether the user asked for a visual report: they said so in their own words ("create report
+ * visualization", "make a visual report", "visualize this as a report"), or they said yes to the offer.
+ * Research, analysis and comparisons on their own get a plain chat answer.
+ */
+export function wantsVisualReport(prompt: string, lastAssistant = ''): boolean {
+  const p = String(prompt || '').toLowerCase();
+  if (/\breport visuali[sz]ation\b|\bvisual(?:i[sz]ed)? report\b|\bvisuali[sz]e\b[^.?!\n]{0,40}\breport\b|\breport\b[^.?!\n]{0,40}\bvisuali[sz]e\b/.test(p)) return true;
+  const offered = String(lastAssistant || '').includes('create report visualization');
+  return offered && /^\s*(?:y|yes|yeah|yep|yup|sure|ok|okay|please|do it|go ahead|create it|make it)\b/.test(p);
+}
+
+/** A report the user did not ask to see drawn, as plain chat text, so nothing in it is lost. */
+export function reportAsText(spec: ReportSpec): string {
+  const out: string[] = [`**${spec.title}**`];
+  if (spec.subtitle) out.push(spec.subtitle);
+  const walk = (sections: ReportSection[]): void => {
+    for (const s of sections) {
+      if (s.type === 'heading') out.push(`**${s.text}**`);
+      else if (s.type === 'text' || s.type === 'note') out.push(s.text);
+      else if (s.type === 'bullets') out.push(s.items.map((i) => `- ${i}`).join('\n'));
+      else if (s.type === 'stats') out.push(s.items.map((i) => `- ${i.label}: ${i.value}${i.hint ? ` (${i.hint})` : ''}`).join('\n'));
+      else if (s.type === 'bars') out.push([s.title ? `**${s.title}**` : '', ...s.items.map((i) => `- ${i.label}: ${i.value}${s.unit ? ` ${s.unit}` : ''}`)].filter(Boolean).join('\n'));
+      else if (s.type === 'table') out.push([`| ${s.columns.join(' | ')} |`, `| ${s.columns.map(() => '---').join(' | ')} |`, ...s.rows.map((r) => `| ${r.join(' | ')} |`)].join('\n'));
+      else if (s.type === 'tabs') for (const t of s.tabs) { out.push(`**${t.label}**`); walk(t.sections); }
+    }
+  };
+  walk(spec.sections);
+  if (spec.sources.length) out.push(`Sources: ${spec.sources.join('; ')}`);
+  return out.join('\n\n');
+}
+
 /** What a bot is told about writing reports (see backend/antigravity-bot/persona.ts). */
 export const REPORT_GUIDE = [
-  'Reports: whenever the user asks you to research something, or asks for a report, an analysis, a summary of data, a comparison, a plan to present, or a presentation, always deliver it as a report, never as a long chat message. Give two or three lines in chat (the main finding), and put the report itself in one block at the end of your reply:',
+  'Visual reports: answer in chat by default, research and analysis included. Only when the user asks for a visual report in their own words (for example "create report visualization" or "make a visual report"), or says yes after you offered one, give two or three lines in chat (the main finding) and put the report in one block at the end of your reply. When a report would really help (many numbers, a comparison over time) but was not asked for, end with this one line and nothing more: ' + REPORT_OFFER,
+  'The block:',
   '```' + REPORT_FENCE,
   '{"title": "...", "subtitle": "one line", "sources": ["where each fact or number came from"], "sections": [',
   ' {"type": "heading", "text": "..."}, {"type": "text", "text": "..."}, {"type": "bullets", "items": ["..."]}, {"type": "note", "text": "an aside"},',
