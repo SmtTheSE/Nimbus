@@ -13,23 +13,35 @@ export type Clock = string & { readonly __brand: 'Clock' };
 
 export type Schedule =
   | { kind: 'manual' }
-  | { kind: 'every'; minutes: number }
-  /** Daily is all seven days; weekdays is Monday to Friday. */
-  | { kind: 'weekly'; days: readonly Weekday[]; at: Clock }
+  /** `remind`: a repeating reminder; Nimbus says the prompt itself each time, with no model and no tokens. */
+  | { kind: 'every'; minutes: number; remind?: true }
+  /** Daily is all seven days; weekdays is Monday to Friday. `remind` as for `every`. */
+  | { kind: 'weekly'; days: readonly Weekday[]; at: Clock; remind?: true }
   /** Runs when a new file lands in `dir` (top level only). `extensions` is lower-case without the dot; empty matches any file. */
   | { kind: 'folder'; dir: string; extensions: readonly string[] }
   /** Runs when new mail matches `query` (Gmail search syntax: from:, subject:, label:), checked every `everyMinutes`. */
   | { kind: 'mail'; query: string; everyMinutes: number }
   /** Runs when an external webhook (GitHub, Linear, custom JSON) hits `/api/webhooks/<routineId>`. */
-  | { kind: 'webhook'; event: string; secret?: string };
+  | { kind: 'webhook'; event: string; secret?: string }
+  /** Runs when a web page changes, or a price on it crosses a line, or a text appears or goes (shared/page-watch.ts). */
+  | { kind: 'page'; url: string; when: PageCondition; everyMinutes: number }
+  /**
+   * Once, at `at` (an ISO instant). `remind`: Nimbus says the prompt itself at that moment, with no
+   * model and no tokens; otherwise the bot does the prompt once. Switched off after it goes off.
+   */
+  | { kind: 'once'; at: string; remind: boolean };
 
 export type ScheduleKind = Schedule['kind'];
+export type { PageCondition };
 
 export const EVERY_DAY: readonly Weekday[] = Object.freeze([0, 1, 2, 3, 4, 5, 6]);
 export const WEEKDAYS: readonly Weekday[] = Object.freeze([1, 2, 3, 4, 5]);
 export const MANUAL: Schedule = Object.freeze({ kind: 'manual' });
 export const MAIL_DEFAULT_MINUTES = 15;
 export const MAIL_MIN_MINUTES = 5;
+
+import { PAGE_DEFAULT_MINUTES, PAGE_MIN_MINUTES, describeCondition, watchableUrl, type PageCondition } from './page-watch.ts';
+import { dateWords } from './reminders.ts';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -57,14 +69,14 @@ export function parseSchedule(raw: unknown): Schedule {
     case 'every': {
       const minutes = Number(r.minutes);
       if (!Number.isInteger(minutes) || minutes < 1) throw new ScheduleError('"Every" needs a whole number of minutes, at least 1.');
-      return { kind: 'every', minutes };
+      return r.remind === true ? { kind: 'every', minutes, remind: true } : { kind: 'every', minutes };
     }
     case 'weekly': {
       const at = parseClock(r.at);
       if (!at) throw new ScheduleError('The time must look like 08:30.');
       if (!Array.isArray(r.days) || !r.days.length || !r.days.every(isWeekday)) throw new ScheduleError('Pick at least one day.');
       const days = [...new Set(r.days as Weekday[])].sort((a, b) => a - b);
-      return { kind: 'weekly', days, at };
+      return r.remind === true ? { kind: 'weekly', days, at, remind: true } : { kind: 'weekly', days, at };
     }
     case 'folder': {
       const dir = String(r.dir ?? '').trim();
@@ -80,6 +92,30 @@ export function parseSchedule(raw: unknown): Schedule {
       const everyMinutes = r.everyMinutes === undefined ? MAIL_DEFAULT_MINUTES : Number(r.everyMinutes);
       if (!Number.isInteger(everyMinutes) || everyMinutes < MAIL_MIN_MINUTES) throw new ScheduleError(`Mail is checked at most every ${MAIL_MIN_MINUTES} minutes.`);
       return { kind: 'mail', query, everyMinutes };
+    }
+    case 'page': {
+      const url = watchableUrl(String(r.url ?? ''));
+      if (!url) throw new ScheduleError('Give the address of a public web page, starting with https://');
+      const w = (r.when && typeof r.when === 'object' ? r.when : { kind: 'changes' }) as Record<string, unknown>;
+      let when: PageCondition;
+      if (w.kind === 'changes') when = { kind: 'changes' };
+      else if (w.kind === 'below' || w.kind === 'above') {
+        const amount = Number(w.amount);
+        if (!Number.isFinite(amount) || amount <= 0) throw new ScheduleError('The price must be a number above 0.');
+        when = { kind: w.kind, amount };
+      } else if (w.kind === 'appears' || w.kind === 'disappears') {
+        const text = String(w.text ?? '').replace(/\s+/g, ' ').trim();
+        if (text.length < 2 || text.length > 80) throw new ScheduleError('The text to look for must be 2 to 80 characters.');
+        when = { kind: w.kind, text };
+      } else throw new ScheduleError('Pick what to watch for: any change, a price, or a text.');
+      const everyMinutes = r.everyMinutes === undefined ? PAGE_DEFAULT_MINUTES : Number(r.everyMinutes);
+      if (!Number.isInteger(everyMinutes) || everyMinutes < PAGE_MIN_MINUTES) throw new ScheduleError(`A page is checked at most every ${PAGE_MIN_MINUTES} minutes.`);
+      return { kind: 'page', url, when, everyMinutes };
+    }
+    case 'once': {
+      const ms = Date.parse(String(r.at ?? ''));
+      if (!Number.isFinite(ms)) throw new ScheduleError('Pick a date and time.');
+      return { kind: 'once', at: new Date(ms).toISOString(), remind: r.remind === true };
     }
     case 'webhook': {
       const event = String(r.event ?? '').trim();
@@ -132,15 +168,26 @@ export function isClockDue(s: Schedule, sinceMs: number, nowMs: number): boolean
       return nowMs - sinceMs >= s.minutes * 60_000;
     case 'weekly':
       return latestSlot(s, nowMs) > sinceMs;
+    case 'once': {
+      const at = Date.parse(s.at);
+      return nowMs >= at && sinceMs < at;
+    }
     case 'manual':
     case 'folder':
     case 'mail':
     case 'webhook':
+    case 'page':
       return false;
   }
 }
 
+/** A reminder: Nimbus says the prompt itself when it goes off, with no model and no tokens. */
+export function isReminder(s: Schedule): boolean {
+  return (s.kind === 'once' || s.kind === 'every' || s.kind === 'weekly') && s.remind === true;
+}
+
 export function describeSchedule(s: Schedule): string {
+  if ((s.kind === 'every' || s.kind === 'weekly') && s.remind) return `Reminder, ${describeSchedule({ ...s, remind: undefined }).replace(/^Every/, 'every').replace(/^Daily/, 'daily').replace(/^Weekdays/, 'weekdays')}`;
   switch (s.kind) {
     case 'manual':
       return 'Manual';
@@ -155,6 +202,19 @@ export function describeSchedule(s: Schedule): string {
       return `When mail matches ${s.query} (checked every ${s.everyMinutes}m)`;
     case 'webhook':
       return s.event ? `When webhook fires (${s.event})` : 'When webhook fires';
+    case 'page': {
+      const host = (() => {
+        try {
+          return new URL(s.url).hostname.replace(/^www\d?\./, '');
+        } catch {
+          return s.url;
+        }
+      })();
+      const every = s.everyMinutes % 60 === 0 ? `${s.everyMinutes / 60}h` : `${s.everyMinutes}m`;
+      return `When ${host} ${describeCondition(s.when)} (checked every ${every})`;
+    }
+    case 'once':
+      return `${s.remind ? 'Reminder' : 'Once'}, ${dateWords(s.at)}`;
     case 'folder':
       return `When ${s.extensions.length ? s.extensions.map((e) => `.${e}`).join('/') : 'a file'} lands in ${s.dir}`;
   }

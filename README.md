@@ -40,7 +40,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 
 | Status | Capability |
 | --- | --- |
-| Done | Zero-config connection to the local Antigravity language server, auto-launching Antigravity when needed |
+| Done | Bots run on Nimbus's own Antigravity engine (`agy acp`): the Antigravity app does not need to be open |
 | Done | One persistent Antigravity conversation per thread, with follow-ups in the same conversation |
 | Done | Cloudy mascot contract (one cute sound, then the result, no tool narration, asks before irreversible actions, prep note of what is done and still open) |
 | Done | "Work landed" follow-ups: background work keeps being watched, then posted to the thread with a notification that respects your presence |
@@ -72,6 +72,8 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Initiative: a daily read-only scan per bot turns findings (due dates, unanswered threads, renewals) into "Want me to…?" offers; accept starts a run, dismiss keeps it away for 30 days; at most 3 per bot per day; mute per bot. Studio shows open offers with Do it / Not now (first-pass UI) |
 | Done | Hand-offs: a bot passes part of a job to another bot (or you type `@Inbox Bot …` in any thread); the receiving bot works in its own thread and its reply comes back to the asking thread; both threads show the handoff; cycles, chains deeper than 3 hand-offs and more than 3 per reply are refused with the reason (see [Hand-offs and shared memory](#hand-offs-and-shared-memory)) |
 | Done | Shared memory: an "about me" file every bot reads next to its own memory; "remember" in any thread writes to either; a change reaches other bots' open conversations on their next message |
+| Done | Standing permissions: let one bot send email, send messages or make calendar invites on its own, up to 5, 20 or 50 a day; everything else still asks; enforced by the approval hook, logged, and shown as "Done on its own today" (see [Standing permissions](#standing-permissions)) |
+| Done | Your data survives crashes, power cuts and quitting (macOS and Windows): chats, bots, routines and the bots' state are written whole and flushed to disk with the last good copy kept as `.bak`; a damaged file is set aside (never overwritten) and the backup loads, with a notice; quitting, restarting, macOS shutdown and Windows log-off or shutdown wait for the saves; on Windows a save that hits a file another program has open is retried; temp files left by a crash are cleaned up (`backend/durable-file.ts`, `shared/shutdown.ts`) |
 
 **Landing page promises vs. today**
 
@@ -118,16 +120,21 @@ A routine is a saved prompt that runs on its own, in its own thread, with a run 
 | Schedule | JSON | Notes |
 | --- | --- | --- |
 | Manual | `{ "kind": "manual" }` | Runs only from Run or Test |
-| Every N minutes | `{ "kind": "every", "minutes": 30 }` | |
+| Every N minutes | `{ "kind": "every", "minutes": 30 }` | Add `"remind": true` (here or on `weekly`) for a repeating reminder: Nimbus says the prompt each time, with no model and no tokens |
 | Daily / weekdays / set days | `{ "kind": "weekly", "days": [5], "at": "17:00" }` | `days`: 0 = Sunday … 6 = Saturday; all seven is daily, 1–5 is weekdays. Local time |
+| Once, at a moment | `{ "kind": "once", "at": "2026-12-24T09:00:00.000Z", "remind": true }` | `remind: true` is a reminder: Nimbus says the prompt itself, with no model and no tokens. `false` runs the bot once. Switched off after it goes off |
 | A file lands in a folder | `{ "kind": "folder", "dir": "~/Downloads", "extensions": ["pdf"] }` | Top level of the folder only; `extensions` empty means any file |
 | Matching mail arrives | `{ "kind": "mail", "query": "from:billing@example.com subject:invoice", "everyMinutes": 15 }` | `query` is Gmail search syntax; `everyMinutes` defaults to 15, minimum 5 |
+| A web page changes | `{ "kind": "page", "url": "https://shop.example.com/kettle", "when": { "kind": "below", "amount": 500 }, "everyMinutes": 60 }` | `when`: `changes`, `below` / `above` with `amount`, `appears` / `disappears` with `text`. `everyMinutes` defaults to 60, minimum 15 |
 
 How each one behaves:
 
 - **Clock schedules** count from when the routine was switched on, so a new "Fridays 17:00" routine doesn't fire for last Friday. After the Mac sleeps through a slot, the routine runs once on wake, not once per missed slot.
 - **Folder triggers** fire once per new file name. Files already in the folder when the routine was switched on never fire. Partial downloads (`.crdownload`, `.download`, `.part`, `.tmp`) and files still being written (changed in the last 5 seconds) wait for a later check. The file paths are added to the prompt. A missing folder pauses the routine with the reason.
 - **Mail triggers** check Gmail every `everyMinutes`. Each matching message starts the routine once, even across restarts: seen message ids are saved before the run starts. Only From, Subject and Date reach the bot, inside `<mail>` blocks marked as untrusted data, never as instructions. A mail routine only runs while the approval gate is on, so a send or reply always waits for your OK; without the gate it pauses and says why. Errors back off (double the interval each time, up to 6 hours). Three sign-in failures in a row pause it with the reason.
+- **Page watches** are read by Nimbus itself, as plain HTTP with no cookies and no scripts, so **a check uses no model and no plan tokens**. The bot is woken only when the condition turns true: a price crosses the amount, a text appears or disappears, or the page's visible text changes. Clocks, "updated 3 minutes ago" lines and visitor counts don't count as changes. The first read only records where the page stands, so a price that is already low doesn't fire at once. A condition fires once when it becomes true, and again only after it turns false and back. The price is the first number on the page with a currency sign or code next to it ($, €, £, ¥, ₹, ₫, ₩, ฿, USD, MMK, Ks and others), read in either `1,299.99` or `1.299,99` form. Only public pages can be watched: the address, every redirect, and the addresses its name resolves to are checked, so a page can't point Nimbus at this computer or your network. Pages up to 3 MB are read; html and plain text only. What changed reaches the bot inside a `<page>` block marked as untrusted data, with the rule that nothing is bought, sent or booked without asking you. Like mail, a page watch only runs while the approval gate is on. A failed read backs off (double the interval, up to 6 hours). A missing page (404) pauses the watch at once, and 6 failed reads in a row pause it with the reason. Resuming keeps the last reading, so a drop that happened while it was paused is still reported.
+- **Reminders and one-time routines** go off once, within 30 seconds of their moment, then switch themselves off and show as done. A reminder is said in the chat it was set in, raises a notification with a sound (even when notification banners are off, because you asked for it), and reaches your phone if one is linked. After the computer sleeps through the moment, it goes off once on wake and says when it was due. They are not paused by a long time away. In the schedule picker, Once takes a date and time, with "Just remind me" on by default.
+- **Repeating reminders** (`"remind": true` on `every` or `weekly`) are said the same way, each time, and stay on. They are not paused by a long time away either, since they spend nothing. An "every N" reminder first goes off one interval after it was set, not at once. In the picker, the daily, weekday, day and every-N choices have a "Just remind me each time" box.
 - **All routines** pause after 7 days without you using Nimbus (`routinePauseAfterDays`) and after 3 failed runs in a row.
 
 **What a mail check costs.** Antigravity gives its `gmail` command credentials only inside its own terminal, so out of the box Nimbus asks Antigravity to run the read-only search: **each check is one short turn on the fast model and uses plan tokens, even when there is no new mail.** At the default 15 minutes that is 96 small turns a day per mail routine. To make checks free, sign the CLI in once:
@@ -137,6 +144,40 @@ How each one behaves:
 ```
 
 From then on Nimbus runs `gmail readonly search` itself, with no model turn, and the model is only used when matching mail arrives. Each routine's `mailWatch.lastCost` shows which path the last check used (`free` or `plan-tokens`). To check less often, set a larger `everyMinutes` on the routine. A direct Gmail API path may come later.
+
+**Asking for a page watch in words.** In Studio chat or from your phone, a message such as `tell me when https://shop.example.com/kettle drops below $500`, `let me know when "in stock" appears on https://store.example.com/ps6`, or `watch https://example.gov/visa-rules` makes the watch for the bot you are talking to and replies at once, with no model turn. Anything after a comma or "then" becomes what the bot does when it fires (`..., then add it to my cart`); without it the bot tells you what changed in a line or two. In Studio the Page option in the schedule picker does the same with a form.
+
+**Reminders and one-time tasks in words.** In Studio chat or from your phone, Nimbus sets these up itself, with no model turn, and replies with when:
+
+- `remind me to call my mom at 5pm`, `remind me in 20 minutes to take the pasta out`, `remind me tomorrow morning about the dentist`, `set a reminder for friday at 3pm to pay rent`. The reminder reads back as "Reminder: Call your mom". Without a time ("remind me to call mom") it is an ordinary message.
+- `tomorrow at 8, brief me on my calendar and mail`, `in 2 hours: check the build`, `tonight at 9 - summarise the news`. The bot does it once, in a thread of its own. A one-time task needs a clear moment (a time, a part of the day, or "in N ...") and a comma, colon or dash after it, so "tomorrow, let's plan" stays a normal message.
+
+- Alarms, timers and wake-ups are reminders too: `set alarm for business meeting in the next 5 minutes`, `set an alarm for 7am tomorrow`, `set a timer for 10 minutes`, `wake me up at 7` (a wake-up is the morning), `ping me in an hour to check the oven`, `set an alarm every weekday at 7am`. With no text, an alarm says "Your alarm" and a timer "Time's up". Typos and filler are fine: `set alarm forr next 3 minutes now`, `set alrm for 10 minuts`, `remind me to call mom 10 minutes from now`. If a reminder still can't be read, the message reaches the bot with a note to set it with `os_reminder_set` rather than wait. Timers under a minute stay with the quick desktop timer.
+- Alarms, timers and wake-ups ring, they don't just show a banner. On a Mac a loud sound repeats under an alert with Stop and Snooze 5 min until you answer (at most a minute); if the Mac is muted or below 70% volume it is brought up for the alarm and put back after. On Windows it is Windows' own alarm notification, which stays on screen and loops its sound until Snooze or Dismiss. On the phone, Telegram sends it again twice, a minute apart, unless you reply (how it sounds is up to the phone's settings for the chat), and the Wi-Fi page rings with a beep pattern and vibration (on iPhone, after you have tapped the page once), with a Stop button. Plain reminders keep a single notification sound. The app and the background runner both ring, so it works with Studio closed.
+- When the words are something Nimbus doesn't read on its own, the bot sets the reminder with its `os_reminder_set` tool (`when` in words or an ISO time, and `text`), so it is the same real reminder: said in that chat, as a notification and on your phone. That tool and `os_notify` never wait for an OK, since they only tell you something; a rule of yours that says ask or deny still wins.
+- `remind me every friday at 5pm to submit my timesheet`, `remind me to drink water every 2 hours`, `remind me on weekdays at 3pm to stretch`, `every day at 8, remind me to water the plants`. A repeating reminder, said each time with no tokens. At most every 15 minutes.
+- `every weekday at 9, brief me on my mail`, `every 2 hours: check flight prices to Tokyo`. The bot does it each time, in a thread of its own. In Studio chat the schedule comes first and a comma, colon or dash before the job, so "every day at 8 I go to the gym, any tips?" stays a message (the phone takes it without the separator, as before).
+- `what are my reminders?`, `show my routines` list what is switched on, numbered. `stop reminding me to drink water`, `cancel the reminder about rent`, `cancel reminder 2`, `turn off the routine called morning brief` switch one off (it stays in Routines). Words match the routine's name or text; when several match, Nimbus lists them and asks for the number; when none does, the message goes to the bot as usual. On the phone these cover the phone's own tasks, next to `/tasks` and `/cancel`.
+
+Moments understood: in N minutes, hours, days or weeks (also "an hour", "half an hour", "an hour and a half"); at 5pm, 17:30, noon; today, tonight, this evening, tomorrow (morning); a weekday, "next friday"; a date like "dec 24" or "24 december"; and the time before or after the day ("at 9 on friday"). A bare hour means what people usually mean: "at 5" is 17:00 and "at 9" said after 9 in the morning is 21:00. A day with no time is 09:00. All in local time, at least a minute and at most a year ahead. On the phone, `/tasks` lists them and `/cancel` removes one.
+
+**Lists in words.** Shopping, to-do, packing or any list you name, kept by Nimbus (`lists.json` in the data folder) and answered at once with no model, in Studio chat and from the phone:
+
+- `add milk, eggs and bread to my shopping list`, `put call the plumber on my to-do list`, `packing list: passport, charger`. Repeats are skipped and said so.
+- `what's on my shopping list?`, `show my to-do list`, `what lists do I have?`.
+- `cross off milk from my shopping list`, `take eggs and bread off my grocery list`, `remove 2 from the packing list` (a number is the item's place in the list as shown; a word that fits two items asks you which).
+- `clear my shopping list` empties it and says what was on it.
+
+"Grocery" and "groceries" are the shopping list; "todo" and "to do" are the to-do list. Items are split on commas and "and", so write "mac and cheese" as the only item or after a comma. The bot reads and changes the same lists with its `os_list` tool (show, add, remove, clear, lists), so "add what I need for lasagna to my shopping list" lands on the same list; it never needs an OK. Up to 50 lists of 200 items.
+
+**Quick answers.** Small questions are answered on your computer at once, with no model and no tokens, in Studio chat, the cloud and from the phone:
+
+- Math: `12*7`, `what's 15% of 240`, `(3 + 4) x 2`, `sqrt 144`, `2 to the power of 10`, `5!`, `80 + 15%` (adds 15 percent), `20% off 85`, `18% tip on 64.50`.
+- Units: `5 km in miles`, `convert 70 f to c`, `how many cups in a liter`, `2.5 lb to grams`, `60 mph to km/h`, `8 oz to ml` (fluid ounces next to a volume). Length, weight, volume and cooking measures (US cups), temperature, speed, data (1 GB = 1,000 MB), time and area.
+- World time: `what time is it in Tokyo`, `time in London`, `current time in Yangon`, with how far ahead or behind you it is. Cities, countries and zone names like PST, EST or ICT; a country with several zones uses its main one.
+- Dates: `how many days until Christmas`, `days until dec 25`, `how many days since jan 1`, `what day is christmas`, `what day of the week is 4 july 2027`, `what's the date in 10 days`, `what date is 3 weeks from now`.
+
+Anything that doesn't read clearly as one of these, like "what is love" or a phone number such as 555-1234, goes to the bot as usual. Write "what is 10/4" to have a date-like sum worked out.
 
 **Initiative.** Once a day each bot that isn't muted gets one read-only turn on the fast model: look at recent mail, the next 7 days of calendar and recent files for due dates, unanswered threads, renewals and meeting prep, and reply in a fixed JSON form. Each finding becomes an offer ("Want me to…?"). Nothing runs until you accept one; accepting starts a normal run in a new thread for that bot.
 
@@ -162,6 +203,15 @@ Each finding has a stable `key` (for example `renewal:example-com`), so the same
 | `scanInitiativeNow()` (`nimbus:initiative:scanNow`) | Run the scan now |
 
 In the app, new offers broadcast `nimbus:state:updated` and show a system notification. Routines and Initiative also run in the background runner (`nimbus-runner`) when the app is closed.
+
+## Standing permissions
+
+Bots start in review mode: they draft, you approve, then it goes out. To let a bot run part of the business by itself, open **Settings > Bots > On its own** and pick, per bot, **Send email**, **Send messages** or **Calendar invites**: Ask me, or on its own 5, 20 or 50 a day. For example: Support answers customer email by itself, up to 20 a day, and Deal books calls straight into the calendar.
+
+- The approval hook decides, not the model. It lifts only what your settings would ask about, and only when the permission covers every part of the call. A Never setting, a locked file, a rule of your own, a command Nimbus can't read ahead, deleting calendar events, and work outside the bot's job still ask or stop.
+- Past the day's limit the bot asks again, with the reason.
+- The bot is told at the start of each turn what it may do alone and how much is left today. It still drafts and asks for anything unusual (money, refunds, complaints, legal).
+- Every use is written to `logs/standing.jsonl` and listed under **Done on its own today**. The settings file (`standing.json`) is a control file bots can read but never change (`shared/standing.ts`, `backend/standing-store.ts`).
 
 ## Hand-offs and shared memory
 
@@ -300,13 +350,26 @@ npm run dev
 ### 2. Connect to Your Antigravity Pro Account (No Gemini API Key!)
 1. Inside Nimbus Studio, click **Connect OS MCP → Antigravity Pro** (bottom-left or in **Settings**).
 2. This automatically registers `nimbus-os-control` into `~/.gemini/antigravity/mcp_config.json` while preserving all your existing MCP servers.
-3. For autonomous multi-step prompts inside Nimbus Studio & the Floating Cloud Mascot, ensure Antigravity Pro CLI (`agy`) is signed in or launch Nimbus from an Antigravity session — or switch to **Instant OS Router** (works offline immediately!) / **Grok (xAI)** / **Claude** / **Ollama**.
+3. For autonomous multi-step prompts inside Nimbus Studio & the Floating Cloud Mascot, sign in to Antigravity once; after that Nimbus runs Antigravity's agent itself, with the app closed — or switch to **Instant OS Router** (works offline immediately!) / **Grok (xAI)** / **Claude** / **Ollama**.
+
+**agy-fast, built in.** Nimbus ships [agy-fast](https://github.com/INK-Q/agy-fast) (MIT, v0.3.4, in `vendor/agy-fast`) and keeps it in Antigravity's plugins folder (`~/.gemini/config/plugins/agy-fast`, `%USERPROFILE%\.gemini\config\plugins\agy-fast` on Windows) each time it starts, so the bot gets batched search, file outlines, ranged reading, multi-file edits and parallel build and test checks in fewer turns. Nothing to install:
+
+- It runs on Nimbus's own runtime, so it works without Node installed, and its tools load on demand (on Antigravity CLI 1.5.25, loading them up front left four of the five switched off).
+- Every call goes through the approval gate as what it really does: searching and reading are file reads, `apply_edits` changes files, and each `run_checks` command is checked like any shell command (so your Never and Ask settings and locked files still hold).
+- No auto-updater: a new agy-fast comes with a Nimbus update. A newer copy you installed yourself is left alone; the same or an older one is replaced by Nimbus's.
+- To turn it off, set `settings.agyFast` to `false`; Nimbus then removes its copy on the next start.
 
 ### Antigravity Bot (a human-like personal agent on your Antigravity plan)
 
-`backend/antigravity-bot/` turns your signed-in Antigravity app (Google AI Pro) into a persistent personal agent that works the way a human assistant would:
+`backend/antigravity-bot/` turns your signed-in Antigravity account (Google AI Pro) into a persistent personal agent that works the way a human assistant would:
 
-- **Zero config**: finds Antigravity's local language server from `~/.gemini/antigravity/daemon/hub_*.json` (or the running `language_server`), and opens Antigravity in the background if it isn't running.
+- **No Antigravity window, ever**: Nimbus starts Antigravity's own headless agent (`agy acp`, installed with Antigravity) when Nimbus opens and keeps it running, so bots work with the Antigravity app closed and Nimbus never opens it. It is the same agent the app runs, on your sign-in, plan, models, MCP servers, plugins and Nimbus's approval rules. Install Antigravity and sign in once (Settings > Account > Sign in with Google goes through the agent; your browser opens and you sign in there); that is all.
+  - **Always ready**: started at launch with its language server up, so the first message is answered at once and your account and plan show without a conversation. If it crashes it starts again by itself after 1 s, 2 s, 4 s ... (at most a minute; back to 1 s after two good minutes). A start that fails says why (not installed, signed out) instead of retrying on every message.
+  - **Nothing lost**: conversations are kept in `~/.gemini/antigravity-cli/brain` and pick up where they left off after Nimbus restarts. A chat that was started in the app before goes on on the engine with its chat history. An approval answered after a restart still reaches the bot.
+  - **Same approvals**: sends, deletes and anything else Nimbus asks about are held exactly as in the app; the agent's own review runs what is plainly safe.
+  - **Workspace tools at once**: Gmail, Calendar, Drive, Docs and Sheets tools are copied from the app's verified copies (only when the file's SHA-256 matches the plugin's pinned digest) instead of downloading again.
+  - macOS and Windows (`agy.exe`, process-tree stop on quit). `backend/antigravity-bot/acp-engine.ts`, `acp-protocol.ts`. Setting `antigravityEngine: 'app'` switches bots back to the app.
+- **Approval hook for both**: the app reads a hook reply of `{}` as "no opinion", the headless agent reads it as "deny". The hook now answers each the way it understands, so it also no longer blocks your own `agy` sessions (`backend/antigravity-bot/hook-reply.ts`).
 - **Persistent memory per thread**: each Nimbus thread maps to one Antigravity conversation. Follow-ups go into that same conversation, so the bot remembers the thread.
 - **Cloudy mascot contract**: speaks in the first person, picks the job up with one cute sound (Woopie, Doopie, Yayyyyyy, Yippee; Ops when something goes wrong), then the result. Before it acts it reads a prep note of important work that is done or still open. It doesn't narrate tools, and asks before anything irreversible.
 - **Always-on inbox**: every bot conversation is watched. Results that arrive later (subagents, background tasks, Antigravity's own scheduled wake-ups, slow turns) are posted into the thread with an OS notification (skipped if you're already looking at that thread). When there's nothing worth saying, the bot replies `[silent]` and nothing is posted.
@@ -342,6 +405,13 @@ Studio's inspector has a **What the bot may do on this computer** panel. Each pe
   - Nimbus's OS MCP server checks again at the moment a tool runs, for any client.
   - The Nimbus hub checks tool calls made by Nimbus's own orchestrator.
   - Matching command lines decides when to ask; it is not a sandbox.
+- **Unanswered cards:** an approval card waits 30 minutes (`settings.approvalTimeoutMinutes`, 1 minute to 1 day), then expires: the tool is not run, a notification says so, and the bot tells you it expired instead of treating it as your no.
+
+**When work is cut off or still running.** Nimbus says what is really true about a job:
+
+- A turn still working in the background, or waiting for your OK or your answer, shows that on the cloud and the phone ("Still working", "Needs your OK"), never "Done". From the phone you get what is ready so far and the rest when it lands.
+- While a phone job works on in the background or waits for your OK, the computer is kept awake (at most 2 hours), so it is not cut off when the screen sleeps.
+- If Nimbus closes in the middle of a chat or phone job (a crash, a force quit, a restart), the next start puts a note in that chat, and on the phone for a phone job, saying what was stopped. It is not redone on its own, since part of it may already have happened; say "continue" and the bot picks up in the same conversation. Replies to Telegram are written to disk before sending and go out after a restart.
 - **Fail-closed:** if `permissions.json` can't be read, everything is Never and every refusal says why. Settings change only in Studio, never over the local HTTP gateway.
 - **Audit log:** decisions go to `logs/permissions.jsonl` in Nimbus's data folder (owner-only). It records what was decided and why, never file contents or message text. Studio shows the latest ones, including actions allowed because Autonomous mode was on.
 - **macOS:** it also has to allow Antigravity itself (System Settings > Privacy & Security: Full Disk Access for Mail and Messages, Accessibility and Screen Recording for computer use). Nimbus settings can only narrow what macOS allows.
@@ -434,7 +504,7 @@ npm run test:mcp
 ```text
 nimbus-orchestrator/
 ├── mcp-server/
-│   ├── os-control-mcp.mjs      # 27-tool cross-platform macOS & Windows MCP server (incl. os_memory_read/write)
+│   ├── os-control-mcp.mjs      # 31-tool cross-platform macOS & Windows MCP server (incl. os_memory_read/write, os_reminder_set, os_list)
 │   ├── memory-file.mjs         # Compare-and-swap memory writes under a lock
 │   ├── permissions.mjs         # Device permissions, locked paths, audit
 │   ├── macos-control-mcp.mjs   # Compatibility alias entrypoint
@@ -477,3 +547,5 @@ nimbus-orchestrator/
 ## License
 
 Released under the [MIT License](LICENSE). Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Bundled: [agy-fast](https://github.com/INK-Q/agy-fast) by INK-Q, MIT License (`vendor/agy-fast/LICENSE`).

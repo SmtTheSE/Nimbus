@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises';
+import type { PageSnapshot } from '../shared/page-watch.ts';
+import { readDurable, sweepTemps, writeDurable, type DurableSource } from './durable-file.ts';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
@@ -26,6 +28,10 @@ export interface Settings {
   apiKeys: ApiKeys;
   ollamaBaseUrl: string;
   safetyMode: SafetyMode;
+  /** agy-fast in Antigravity: faster search, reading, edits and checks for the bot (default on). */
+  agyFast?: boolean;
+  /** How long a tool's approval card waits before it expires (and the tool is not run). Default 30. */
+  approvalTimeoutMinutes?: number;
   sessionApprovedTools: string[];
   mascotVisible: boolean;
   mascotVoice: boolean;
@@ -44,6 +50,8 @@ export interface Settings {
   routinePauseAfterDays?: number;
   antigravityBotModel?: string;
   antigravityTurnTimeoutMs?: number;
+  /** 'engine' (default): bots run on Nimbus's own Antigravity engine; the app never needs to be open. 'app': through the Antigravity app. */
+  antigravityEngine?: 'engine' | 'app';
   /** Daily "Want me to…?" scan (backend/initiative.ts). Missing means the defaults. */
   initiative?: InitiativeSettings;
   /** Bots passing work to each other (backend/handoffs.ts). Missing means the defaults. */
@@ -187,6 +195,8 @@ export interface Routine {
   folderSeen?: string[];
   /** Mail routines: what the checks have seen and when the next one is due. */
   mailWatch?: MailWatch;
+  /** Page routines: what the page looked like at the last check, and when the next one is due. */
+  pageWatch?: PageWatch;
   skill?: string;
   threadId?: string | null;
   pausedReason?: string | null;
@@ -195,6 +205,16 @@ export interface Routine {
   runCount: number;
   history?: RoutineRun[];
   createdAt: string;
+}
+
+export interface PageWatch {
+  /** The last check's lines, price and whether the condition held (null before the first check). */
+  snapshot: PageSnapshot | null;
+  failures: number;
+  /** Epoch ms; later after failures (backoff). */
+  nextCheckAt: number;
+  lastCheckAt: string | null;
+  lastError: string | null;
 }
 
 export interface MailWatch {
@@ -408,6 +428,8 @@ export function readRoutine(saved: Routine): Routine {
 export class NimbusStore {
   dataDir: string;
   filePath: string;
+  /** Set when the saved state could not be read as it was: where it came from instead, and why. */
+  recovery: { source: DurableSource; problem: string } | null = null;
   state: AppState;
   _saveTimer: ReturnType<typeof setTimeout> | null;
   _writing: Promise<void>;
@@ -423,8 +445,12 @@ export class NimbusStore {
   async load(): Promise<AppState> {
     try {
       await fs.mkdir(this.dataDir, { recursive: true });
-      const raw = await fs.readFile(this.filePath, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<AppState>;
+      sweepTemps(this.filePath);
+      const read = await readDurable<Partial<AppState>>(this.filePath);
+      this.recovery = read.problem ? { source: read.source, problem: read.problem } : null;
+      if (read.problem) console.error(`[store] ${read.problem}; loaded ${read.source === 'backup' ? 'the backup' : 'nothing'}`);
+      if (!read.data) throw new Error(read.problem || 'no saved state');
+      const parsed = read.data;
       const defaults = createDefaultState();
       this.state = {
         ...defaults,
@@ -483,7 +509,9 @@ export class NimbusStore {
       }
     } catch {
       this.state = createDefaultState();
-      await this.saveNow();
+      // A first start saves the defaults. After a damaged file (set aside as .damaged-*), nothing is
+      // written until the person changes something, so a recovery stays possible.
+      if (!this.recovery) await this.saveNow();
     }
     return this.state;
   }
@@ -503,10 +531,7 @@ export class NimbusStore {
   }
 
   private async _writeAtomic(): Promise<void> {
-    await fs.mkdir(this.dataDir, { recursive: true });
-    const tmp = `${this.filePath}.${process.pid}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(this.state, null, 2), 'utf8');
-    await fs.rename(tmp, this.filePath);
+    await writeDurable(this.filePath, JSON.stringify(this.state, null, 2));
   }
 
   getState(): AppState {

@@ -1,3 +1,4 @@
+import { PHONE_REPEATS, PHONE_REPEAT_MS, phoneRepeatText } from '../../shared/alarm.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -168,6 +169,9 @@ export class TelegramRemote {
   }
 
   /** Exposed for tests: one update from Telegram. */
+  /** When this phone last sent anything (an unanswered alarm repeats until then). */
+  private heardAt = 0;
+
   async onUpdate(token: string, u: TgUpdate) {
     const cfg = this.config.read().telegram;
     if (!cfg) return;
@@ -185,6 +189,7 @@ export class TelegramRemote {
     if (!m) return;
     if (cfg.chatId) {
       if (m.chat.id !== cfg.chatId) return; // someone else found the bot: say nothing
+      this.heardAt = Date.now(); // you answered: an alarm stops repeating
       if (m.voice) return this.receiveVoice(token, m.voice);
       if (m.document || m.photo?.length) return this.receive(token, m);
       if (typeof m.text === 'string') return this.run(token, m.text);
@@ -342,6 +347,20 @@ export class TelegramRemote {
     if (p.threadId) await this.endLive(cfg.token, p.threadId, 'finished');
     const text = mine ? p.text : p.full ? `${p.botName}\n\n${p.text}` : `${p.botName}: ${p.text.length > 600 ? `${p.text.slice(0, 600)}...` : p.text}`;
     await this.deliver(cfg.token, text, p.askApproval, p.files);
+    if (p.alarm) this.repeatAlarm(text);
+  }
+
+  /** An alarm nobody answered is sent again, a minute apart; any message from you stops it. */
+  private repeatAlarm(text: string) {
+    const since = this.heardAt;
+    for (let n = 1; n <= PHONE_REPEATS; n++) {
+      const t = setTimeout(() => {
+        const cfg = this.config.read().telegram;
+        if (!cfg?.token || !cfg.chatId || this.heardAt !== since) return;
+        void this.deliver(cfg.token, phoneRepeatText(text, n), false).catch(() => {});
+      }, n * PHONE_REPEAT_MS);
+      t.unref?.();
+    }
   }
 
   /** A job in the chat this phone is in moved on: show it in the live message (made on the first change). */

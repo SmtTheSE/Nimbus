@@ -576,14 +576,14 @@ test('a Studio save based on an old version does not overwrite what a bot wrote 
   assert.equal(merged.ok, true);
 });
 
-test('when Antigravity is not running, the error says so plainly', async () => {
+test('when Antigravity can\'t be reached and is not installed, the error says to install it (never to open the app)', async () => {
   const bot = new AntigravityBot({
     dataDir,
     timings: TIMINGS,
     launchApp: async () => false,
     getSettings: () => ({ antigravityLsAddress: '127.0.0.1:1', antigravityCsrfToken: 'x' }),
   });
-  await assert.rejects(turn(bot, 't14', 'hello'), (err: KindError) => err.kind === 'not_running' && /open Antigravity.*try again/.test(err.message));
+  await assert.rejects(turn(bot, 't14', 'hello'), (err: KindError) => err.kind === 'not_installed' && /not installed/.test(err.message) && !/open Antigravity/i.test(err.message));
 });
 
 test('bot state survives a restart (sessions and delivered steps are persisted)', async () => {

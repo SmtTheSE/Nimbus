@@ -424,12 +424,12 @@ export const StudioApp: React.FC = () => {
 
   const showActionError = (msg: string) => {
     const lower = msg.toLowerCase();
-    if (/antigravity.*not running|launch antigravity|antigravity isn/.test(lower)) {
+    if (/antigravity.*not running|launch antigravity|antigravity isn|start antigravity|sign in to antigravity|not answering/.test(lower)) {
       pushToast({
         text: msg,
         tone: 'danger',
         durationMs: 7000,
-        action: { label: 'Open Antigravity', onClick: () => { void window.nimbus?.launchAntigravity(); } },
+        action: { label: /sign in/.test(lower) ? 'Sign in' : 'Connect', onClick: () => { void window.nimbus?.launchAntigravity(); } },
       });
       return;
     }
@@ -3044,13 +3044,10 @@ export const StudioApp: React.FC = () => {
         }}
         onLaunchAntigravity={async () => {
           if (!window.nimbus) return;
+          showToast('Connecting Antigravity…');
           const res = await window.nimbus.launchAntigravity?.().catch(() => ({ ok: false }));
-          if (!res?.ok) {
-            await window.nimbus
-              .callMcpTool('nimbus-os-control', 'os_open_app', { appName: 'Antigravity' })
-              .catch(() => {});
-          }
-          showToast('Opening Antigravity…');
+          setAntigravity(await window.nimbus.getAntigravityStatus());
+          showToast(res?.ok ? 'Antigravity is connected' : 'Antigravity could not connect. See Settings > Account.');
         }}
         onRunLiveTest={async () => {
           if (!window.nimbus) return 'Unavailable';

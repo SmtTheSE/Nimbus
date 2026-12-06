@@ -133,6 +133,6 @@ try {
   console.error(err.kind ? `${err.message}${process.env.AGBOT_DEBUG && err.detail ? `\n  (${err.detail})` : ''}` : `agbot: ${err.message}`);
   process.exitCode = 1;
 } finally {
-  bot.stopAll();
+  await bot.stopAll();
   await bot.flush().catch(() => {});
 }

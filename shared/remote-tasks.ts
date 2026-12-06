@@ -123,9 +123,11 @@ export function parseTaskRequest(text: string): TaskRequest | null {
 }
 
 /** One line per task for the phone: its number, on or off, when, what. */
-export function taskLines(tasks: readonly { name: string; schedule: Schedule; enabled: boolean; pausedReason?: string | null }[]): string {
-  if (!tasks.length) return 'No tasks yet. Send one like:\nevery morning at 8, brief me on my calendar and mail';
+export function taskLines(tasks: readonly { name: string; schedule: Schedule; enabled: boolean; pausedReason?: string | null; lastRunAt?: string | null }[]): string {
+  if (!tasks.length) return 'No tasks yet. Send one like:\nevery morning at 8, brief me on my calendar and mail\nremind me at 5pm to call mom';
+  const state = (t: (typeof tasks)[number]) =>
+    t.pausedReason ? ' (paused)' : t.enabled ? '' : t.schedule.kind === 'once' && t.lastRunAt ? ' (done)' : ' (off)';
   return tasks
-    .map((t, i) => `${i + 1}. ${t.name}\n   ${describeSchedule(t.schedule)}${t.pausedReason ? ' (paused)' : t.enabled ? '' : ' (off)'}`)
+    .map((t, i) => `${i + 1}. ${t.name}\n   ${describeSchedule(t.schedule)}${state(t)}`)
     .join('\n');
 }

@@ -157,7 +157,19 @@ function render(s){
   go.setAttribute('aria-label',s.running?'Stop':'Send');
   go.disabled=!s.running&&!box.value.trim();
 }
-function refresh(){return api('GET').then(render).catch(function(){})}
+var heardAlarm=null,ac=null,ringing=null;
+function unlockSound(){try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();if(ac.state==='suspended')ac.resume()}catch(e){}}
+document.addEventListener('touchend',unlockSound,{passive:true});document.addEventListener('click',unlockSound);
+function stopAlarm(){if(ringing){clearInterval(ringing.t);ringing.el.remove();ringing=null}try{navigator.vibrate&&navigator.vibrate(0)}catch(e){}}
+function ringAlarm(text){stopAlarm();var el=document.createElement('div');el.setAttribute('role','alertdialog');
+  el.style.cssText='position:fixed;inset:0;z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:rgba(17,17,17,.92);color:#fff;font:600 22px system-ui;text-align:center;padding:24px';
+  var t=document.createElement('div');t.textContent=text;var b=document.createElement('button');b.textContent='Stop';
+  b.style.cssText='font:600 18px system-ui;padding:14px 44px;border-radius:999px;border:0;background:#fff;color:#111';
+  el.append(t,b);el.addEventListener('click',stopAlarm);document.body.append(el);
+  var started=Date.now();function beep(){if(Date.now()-started>60000)return stopAlarm();try{navigator.vibrate&&navigator.vibrate([400,150,400])}catch(e){}
+    if(!ac)return;for(var i=0;i<3;i++){var o=ac.createOscillator(),g=ac.createGain();o.type='square';o.frequency.value=i%2?1046:880;g.gain.value=0.6;o.connect(g);g.connect(ac.destination);o.start(ac.currentTime+i*0.22);o.stop(ac.currentTime+i*0.22+0.16)}}
+  beep();ringing={t:setInterval(beep,1200),el:el}}
+function refresh(){return api('GET').then(function(s){if(s&&s.alarm&&s.alarm.id!==heardAlarm){heardAlarm=s.alarm.id;ringAlarm(s.alarm.text)}render(s)}).catch(function(){})}
 function act(body){return api('POST',body).then(function(r){if(r.state)render(r.state);if(r.text&&!r.started&&body.action!=='stop'&&body.action!=='new'&&body.action!=='use')toast(r.text);return r}).catch(function(e){if(e.message!=='401')alert(e.message)})}
 $('f').addEventListener('submit',function(ev){ev.preventDefault();
   if(state&&state.running){act({action:'stop'});return}

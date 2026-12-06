@@ -241,6 +241,15 @@ test('held MCP steps are decided by category; unknown ones still go to the user'
   assert.equal(approvalVerdict({ action: 'mcp', target: 'weather/get_forecast' }, { allow: ['mcp(weather/*)'] }, modes()).decision, 'allow');
 });
 
+test('a notification or a reminder the user asked for never waits for an OK, unless a rule of theirs says so', () => {
+  assert.equal(approvalVerdict({ action: 'mcp', target: 'nimbus-os-control/os_notify' }, {}, modes()).decision, 'allow');
+  assert.equal(approvalVerdict({ action: 'mcp', target: 'nimbus-os-control/os_reminder_set' }, {}, modes()).decision, 'allow');
+  assert.equal(approvalVerdict({ action: 'mcp', target: 'nimbus-os-control/os_list' }, {}, modes()).decision, 'allow');
+  assert.equal(approvalVerdict({ action: 'mcp', target: 'nimbus-os-control/os_notify' }, { ask: ['mcp(nimbus-os-control/os_notify)'] }, modes()).decision, 'ask');
+  assert.equal(approvalVerdict({ action: 'mcp', target: 'other-server/os_notify' }, {}, modes()).decision, 'ask', 'only Nimbus\'s own tool');
+  assert.equal(approvalVerdict({ action: 'mcp', target: 'nimbus-os-control/os_open_url' }, {}, modes()).decision, 'ask');
+});
+
 // ---- the hook --------------------------------------------------------------------------------
 
 test('the hook gates every tool in bot conversations only', () => {

@@ -18,6 +18,7 @@ import {
   session,
   net,
 } from 'electron';
+import { runShutdown } from '../shared/shutdown.ts';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
 import os from 'node:os';
 import { ReportSharing } from '../backend/report-share.ts';
@@ -34,6 +35,8 @@ import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../back
 import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
+import { ringAlarm } from '../backend/alarm-sound.ts';
+import { ListStore } from '../backend/lists.ts';
 import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
 import { parseSchedule } from '../shared/schedule.ts';
 import { checkForUpdate, downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
@@ -57,6 +60,7 @@ import { promisify } from 'node:util';
 import { backgroundRunnerStatus, setBackgroundRunner, windowsVbsPath } from '../backend/background-runner.ts';
 
 const execFileAsync = promisify(execFile);
+import { ensureAgyFast } from '../backend/agy-fast.ts';
 import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/approval-hook-install.ts';
 import type { MemoryTarget } from '../backend/antigravity-bot/bot.ts';
 import { getDataDir } from '../backend/store.ts';
@@ -66,6 +70,8 @@ import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
 import { readRoadmapFile, writeRoadmapFile } from '../mcp-server/roadmap-file.mjs';
 import { readAutonomous, writeAutonomous } from '../mcp-server/autonomous.mjs';
+import { readOrders, readUses, writeOrders } from '../backend/standing-store.ts';
+import { STANDING_KINDS, setOrder, type StandingKind } from '../shared/standing.ts';
 
 type WindowMode = 'studio' | 'mascot';
 type SafetyMode = 'smart' | 'auto' | 'strict';
@@ -93,6 +99,10 @@ interface BotNotifyEvent {
   threadId: string;
   title: string;
   body: string;
+  /** A reminder you set: shown with a sound even when banners are off, since you asked for it. */
+  reminder?: boolean;
+  /** An alarm, timer or wake-up: it rings until answered (backend/alarm-sound.ts), with Snooze. */
+  alarm?: { routineId: string };
 }
 
 /** Renderer payload for turning a learned skill into a routine. */
@@ -136,6 +146,8 @@ const APP_ICON_PATH = path.join(ASSETS_DIR, 'icon.png');
 
 let studioWindow: BrowserWindow | null = null;
 let mascotWindow: BrowserWindow | null = null;
+/** True while the cloud page lets clicks through (the cursor is not over the cloud itself). */
+let mascotPageIgnores = true;
 let tray: Tray | null = null;
 let isQuitting = false;
 let hotkeyStatus: HotkeyStatus = {
@@ -338,7 +350,7 @@ function summonNimbusAll(): void {
 
 function toggleStudioWindow(): void {
   if (studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && studioWindow.isFocused()) {
-    studioWindow.hide();
+    hideStudioAndStepAside();
     return;
   }
   bringAppToFront();
@@ -357,6 +369,9 @@ const routines = new RoutineScheduler(store, orchestrator, {
   mail: defaultMailSource(ask),
   approvalGateOn: async () => (await approvalHookStatus()).installed,
 });
+const lists = new ListStore(store.dataDir);
+// Reminders, routines, page watches and lists said in words: set up by Nimbus itself, with no model turn
+orchestrator.routineFromChat = async ({ prompt, projectId, threadId }) => (await routines.fromWords(prompt, projectId, threadId)) ?? lists.fromWords(prompt);
 const initiative = new Initiative({
   store,
   ask,
@@ -373,7 +388,7 @@ routines.on('updated', (list: Array<{ history?: Array<{ status: string }> }>) =>
     routineBlocker = null;
   }
 });
-const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
+const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists });
 const phoneRemote = new PhoneRemote({
   store,
   orchestrator,
@@ -504,12 +519,19 @@ function createStudioWindow(): BrowserWindow {
 
   loadAppUrl(studioWindow, 'studio');
   studioWindow.once('ready-to-show', () => studioWindow!.show());
+  // Windows: log off, restart or shut down. Start saving as soon as Windows asks, before it ends the app.
+  studioWindow.on('query-session-end', () => void saveAndStop());
+  studioWindow.on('session-end', () => void saveAndStop());
 
+  // Minimised to the Dock: same as closing, Nimbus would stay active with nothing on screen
+  studioWindow.on('minimize', () => {
+    if (process.platform === 'darwin' && !isQuitting && appActive && !(mascotWindow && !mascotWindow.isDestroyed() && mascotWindow.isFocused())) stepAsideKeepingCloud();
+  });
   studioWindow.on('close', (e) => {
     // Keep Nimbus alive in Tray + Floating Cloud Mascot until explicit Quit
     if (!isQuitting) {
       e.preventDefault();
-      studioWindow!.hide();
+      hideStudioAndStepAside();
     }
   });
 
@@ -584,6 +606,9 @@ function createMascotWindow(): BrowserWindow {
 
   // Keep the page's <title> from becoming the window title (and that tooltip).
   mascotWindow.on('page-title-updated', (event) => event.preventDefault());
+  mascotWindow.webContents.on('input-event', (_e, input) => {
+    if (input.type === 'mouseDown') mascotPressedAt = Date.now();
+  });
 
   // Windows: on some focus and click-through changes, Windows paints a title bar onto this transparent
   // window's surface (a light strip along its top edge) that stays until the frame is redrawn. The
@@ -765,6 +790,7 @@ function registerIpc(): void {
       detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
         lsAddress: settings.antigravityLsAddress,
         csrfToken: settings.antigravityCsrfToken,
+        engine: () => orchestrator.agBot.engineCheck(),
       }),
       getInstallStatus(),
     ]);
@@ -955,6 +981,14 @@ function registerIpc(): void {
     return writeRoadmapFile(store.dataDir, id, payload?.roadmap, expectedHash);
   });
 
+  // Standing permissions: written only from Studio (a control file bots can't change)
+  ipcMain.handle('nimbus:standing:get', () => ({ orders: readOrders(store.dataDir), uses: readUses(store.dataDir, 200) }));
+  ipcMain.handle('nimbus:standing:set', (_e: IpcMainInvokeEvent, bot: unknown, kind: unknown, perDay: unknown) => {
+    if (typeof bot !== 'string' || !bot.trim() || !STANDING_KINDS.includes(kind as StandingKind)) throw new Error('Unknown standing permission.');
+    const n = Number(perDay);
+    const orders = writeOrders(store.dataDir, setOrder(readOrders(store.dataDir), bot, kind as StandingKind, Number.isFinite(n) ? n : 0));
+    return { orders, uses: readUses(store.dataDir, 200) };
+  });
   ipcMain.handle('nimbus:autonomous:get', () => readAutonomous(store.dataDir));
   ipcMain.handle('nimbus:autonomous:set', (_e: IpcMainInvokeEvent, enabled: unknown) => {
     const next = writeAutonomous(store.dataDir, Boolean(enabled));
@@ -1158,8 +1192,8 @@ function registerIpc(): void {
     return openPrivacyWithTccRegistration(pane);
   });
 
-  ipcMain.handle('nimbus:app:relaunch', () => {
-    isQuitting = true;
+  ipcMain.handle('nimbus:app:relaunch', async () => {
+    await saveAndStop(); // app.exit skips before-quit: save first
     app.relaunch();
     app.exit(0);
     return true;
@@ -1201,6 +1235,7 @@ function registerIpc(): void {
     return detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
       lsAddress: settings.antigravityLsAddress,
       csrfToken: settings.antigravityCsrfToken,
+      engine: () => orchestrator.agBot.engineCheck(),
     });
   });
 
@@ -1214,7 +1249,7 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:antigravity:registerMcp', async () => {
     const res = await registerNimbusMcpInAntigravity(mcpHub.getBuiltinMcpPath());
-    const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath());
+    const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), { engine: () => orchestrator.agBot.engineCheck() });
     return { ...res, status };
   });
 
@@ -1229,6 +1264,7 @@ function registerIpc(): void {
     const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
       lsAddress: settings.antigravityLsAddress,
       csrfToken: settings.antigravityCsrfToken,
+      engine: () => orchestrator.agBot.engineCheck(),
     });
     broadcast('nimbus:state:updated', store.getState());
     return {
@@ -1239,9 +1275,20 @@ function registerIpc(): void {
     };
   });
 
+  // "Connect Antigravity": start Nimbus's own engine, or sign in with Google through it. The
+  // Antigravity app is opened only when the user switched bots back to it (antigravityEngine 'app').
   ipcMain.handle('nimbus:antigravity:launch', async () => {
-    const launched = await launchAntigravityApp();
-    return { ok: launched };
+    if (store.getState().settings.antigravityEngine === 'app') return { ok: await launchAntigravityApp() };
+    const check = await orchestrator.agBot.engineCheck();
+    if (check.ready) return { ok: true };
+    if (!check.installed) return { ok: false, error: 'Antigravity is not installed.' };
+    try {
+      if (check.signedOut) await orchestrator.agBot.signIn();
+      else await orchestrator.agBot.warm();
+      return { ok: (await orchestrator.agBot.engineCheck()).ready };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
   });
 
   ipcMain.handle('nimbus:settings:update', (_e: IpcMainInvokeEvent, patch: any) => {
@@ -1485,7 +1532,7 @@ function registerIpc(): void {
 
   // The page asks for click-through; over the cloud the window stays interactive so a file dragged
   // from Finder or Explorer can land on it (a click-through window never sees drags)
-  let mascotPageIgnores = true;
+  mascotPageIgnores = true;
   interface MascotDragState {
     timer: NodeJS.Timeout;
     startCursor: Electron.Point;
@@ -1526,6 +1573,7 @@ function registerIpc(): void {
   ipcMain.on('nimbus:mascot:dragStart', (e: IpcMainEvent) => {
     stopMascotDrag();
     if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents) return;
+    mascotPressedAt = Date.now();
     mascotWindow.setIgnoreMouseEvents(false);
     const [wx, wy] = mascotWindow.getPosition() as [number, number];
     const drag: MascotDragState = {
@@ -1609,6 +1657,10 @@ mcpHub.on('approval:request', (req: unknown) => {
     mascotWindow.webContents.send('nimbus:mascot:toggleHud', { open: true });
   }
 });
+// An approval card nobody answered: say so, rather than the job quietly going nowhere
+mcpHub.on('approval:expired', ({ toolName, minutes }: { toolName: string; minutes: number }) => {
+  if (Notification.isSupported()) new Notification({ title: 'Approval expired', body: `No answer within ${minutes} min, so ${toolName} was not run. Ask again when you're back.`, silent: true }).show();
+});
 orchestrator.on('orchestrator:event', (ev: OrchestratorEvent) => {
   broadcast('nimbus:orchestrator:event', ev);
   // Routine / gateway runs and proactive "work landed" messages must show up live too
@@ -1621,14 +1673,34 @@ orchestrator.on('antigravity:usage', (u: unknown) => broadcast('nimbus:antigravi
 
 // Proactive follow-up: when background work lands, deliver quietly inside Nimbus by default.
 // Only pops an OS banner if the user explicitly turned on "OS notification banners" in Settings.
-orchestrator.on('bot:notify', ({ threadId, title, body }: BotNotifyEvent) => {
+orchestrator.on('bot:notify', ({ threadId, title, body, reminder, alarm }: BotNotifyEvent) => {
   const state = store.getState();
-  if (state.settings.desktopNotifications !== true) return;
+  if (alarm) {
+    const open = () => {
+      store.setActive(undefined, threadId);
+      broadcast('nimbus:state:updated', store.getState());
+      bringAppToFront();
+    };
+    void ringAlarm({
+      title,
+      body,
+      onSnooze: () => routines.snooze(alarm.routineId),
+      // Windows: its own alarm toast, which loops the sound until Snooze or Dismiss
+      showWindowsToast: (toastXml) => {
+        const n = new Notification({ title, body, toastXml });
+        n.on('click', open);
+        n.show();
+      },
+    });
+    // The Mac also keeps a banner in Notification Centre; Windows already has its toast
+    if (process.platform !== 'darwin' || !Notification.isSupported()) return;
+  }
+  if (state.settings.desktopNotifications !== true && !reminder) return;
   const studioFocused = Boolean(studioWindow && !studioWindow.isDestroyed() && studioWindow.isFocused());
   const idleSeconds = powerMonitor.getSystemIdleTime();
-  if (studioFocused && state.activeThreadId === threadId && idleSeconds < 60) return;
+  if (!reminder && studioFocused && state.activeThreadId === threadId && idleSeconds < 60) return;
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title, body, silent: true });
+  const n = new Notification({ title, body, silent: !reminder });
   n.on('click', () => {
     store.setActive(undefined, threadId);
     broadcast('nimbus:state:updated', store.getState());
@@ -1685,7 +1757,24 @@ app.whenReady().then(async () => {
     if (!app.isPackaged && !dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
   }
   await store.load();
+  if (store.recovery) {
+    // Say so plainly: the damaged file was set aside, never overwritten, so it can still be recovered
+    const r = store.recovery;
+    const body =
+      r.source === 'backup'
+        ? `Nimbus could not read its saved chats and bots (${r.problem}), so it opened the last good copy. The damaged file is kept next to it as nimbus-state.json.damaged-*.`
+        : `Nimbus could not read its saved chats and bots (${r.problem}) and found no good copy, so it started empty. The damaged file is kept as nimbus-state.json.damaged-* in ${store.dataDir}.`;
+    app.whenReady().then(() => dialog.showMessageBox({ type: 'warning', message: 'Nimbus recovered its saved data', detail: body, buttons: ['OK'] })).catch(() => {});
+  }
   registerIpc();
+  // A chat run cut off when Nimbus last stopped (crash, force quit, restart): say so in its thread
+  orchestrator.reportInterruptedRuns();
+  // agy-fast in Antigravity's plugins, run by this Nimbus (a dev run leaves the installed app's copy alone)
+  if (app.isPackaged || process.env.NIMBUS_AGY_FAST_DIR) {
+    void ensureAgyFast({ enabled: store.getState().settings.agyFast !== false, runtime: { execPath: process.execPath, electron: Boolean(process.versions.electron) } })
+      .then((st) => console.log(`[agy-fast] ${st}`))
+      .catch((err: Error) => console.warn('[agy-fast] not set up:', err.message));
+  }
   createStudioWindow();
   if (store.getState().settings.mascotVisible !== false) {
     createMascotWindow();
@@ -1744,6 +1833,8 @@ app.whenReady().then(async () => {
 
   // Always-on inbox: deliver Antigravity Bot results that land after a turn (subagents, schedules, slow jobs)
   orchestrator.agBot.startInbox();
+  // Antigravity's agent, started now and kept running: the first message is answered at once, no app needed
+  void orchestrator.agBot.warm();
 
   // "Nimbus is driving" frame and the take-over key while the bot clicks or types
   stopDrivingOverlay = startDrivingOverlay({
@@ -1762,17 +1853,91 @@ app.on('activate', () => {
   createStudioWindow();
 });
 
-app.on('before-quit', async () => {
-  isQuitting = true;
-  stopDrivingOverlay?.();
-  globalShortcut.unregisterAll();
-  routines.stop();
-  initiative.stop();
-  orchestrator.agBot.stopAll();
-  await orchestrator.agBot.flush().catch(() => {});
-  await gateway.stop().catch(() => {});
-  await phoneRemote.stop().catch(() => {});
-  await store.saveNow().catch(() => {});
-  await mcpHub.shutdown().catch(() => {});
-  runnerLock?.release();
+// Cmd+Tab (or Spotlight, or the app switcher) to Nimbus with Studio closed: show Studio. macOS only sends
+// 'activate' for a Dock click, so switching apps used to land on nothing. A click on the floating cloud
+// also makes Nimbus active; that one is left to the cloud.
+app.on('did-become-active', () => {
+  setTimeout(() => {
+    if (isQuitting) return;
+    if (studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && !studioWindow.isMinimized()) return;
+    if (cloudJustClicked()) return;
+    createStudioWindow();
+    if (studioWindow?.isMinimized()) studioWindow.restore();
+  }, 120);
+});
+
+// macOS: after Studio closes, Nimbus used to stay the active app with no window. Picking it in Cmd+Tab
+// then did nothing (an app that is already active is not activated again). So hand the focus back to
+// the app underneath, keep the cloud and any other open Nimbus window on screen, and the next Cmd+Tab
+// to Nimbus activates it and opens Studio.
+let appActive = false;
+app.on('did-resign-active', () => {
+  appActive = false;
+});
+app.on('did-become-active', () => {
+  appActive = true;
+});
+function hideStudioAndStepAside(): void {
+  if (!studioWindow || studioWindow.isDestroyed()) return;
+  // Read before hiding: once Studio hides, macOS hands key focus to the cloud.
+  const stepAside = process.platform === 'darwin' && !isQuitting && appActive && studioWindow.isFocused();
+  studioWindow.hide();
+  if (stepAside) stepAsideKeepingCloud();
+}
+
+/** Hand the focus to the app underneath without taking the cloud (or any other open Nimbus window) off screen. */
+function stepAsideKeepingCloud(): void {
+  const keep = BrowserWindow.getAllWindows().filter((w) => w !== studioWindow && !w.isDestroyed() && w.isVisible() && !w.isMinimized());
+  app.hide();
+  // macOS finishes hiding a little later, and how much later varies, so watch for a while and put each
+  // one back as soon as it is hidden (showing them straight away just gets them hidden again).
+  const started = Date.now();
+  const watch = setInterval(() => {
+    for (const w of keep) if (!w.isDestroyed() && !w.isVisible()) w.showInactive();
+    if (Date.now() - started > 2000) clearInterval(watch);
+  }, 30);
+}
+
+/** A click on the cloud or its panel just made Nimbus active (not Cmd+Tab). The cloud's window is far bigger
+ *  than the cloud, so the cursor merely resting inside it says nothing: only a real press counts. */
+let mascotPressedAt = 0;
+function cloudJustClicked(): boolean {
+  if (!mascotWindow || mascotWindow.isDestroyed() || !mascotWindow.isVisible()) return false;
+  if (Date.now() - mascotPressedAt < 1000) return true;
+  return cursorOverCloud(mascotWindow.getBounds(), mascotCloudRect, screen.getCursorScreenPoint());
+}
+
+// Electron does not wait for an async before-quit, so the saves used to be cut off when the app
+// exited. Hold the quit, save everything (each step on its own, at most 8 s in all), then exit.
+let shutdown: Promise<void> | null = null;
+function saveAndStop(): Promise<void> {
+  shutdown ??= (async () => {
+    isQuitting = true;
+    const { failed } = await runShutdown([
+      { name: 'overlay', run: () => stopDrivingOverlay?.() },
+      { name: 'shortcuts', run: () => globalShortcut.unregisterAll() },
+      { name: 'routines', run: () => routines.stop() },
+      { name: 'initiative', run: () => initiative.stop() },
+      { name: 'bots', run: () => orchestrator.agBot.stopAll() },
+      { name: 'bot state', run: () => orchestrator.agBot.flush() },
+      { name: 'chats', run: () => store.saveNow() },
+      { name: 'gateway', run: () => gateway.stop() },
+      { name: 'phone', run: () => phoneRemote.stop() },
+      { name: 'servers', run: () => mcpHub.shutdown() },
+      { name: 'lock', run: () => runnerLock?.release() },
+    ]);
+    if (failed.length) console.warn('[quit] not finished:', failed.join(', '));
+  })();
+  return shutdown;
+}
+
+app.on('before-quit', (event) => {
+  if (shutdown) return; // already saved (or saving): let this quit through
+  event.preventDefault();
+  void saveAndStop().finally(() => app.quit());
+});
+
+// macOS and Linux: the computer is shutting down or restarting
+powerMonitor.on('shutdown', () => {
+  void saveAndStop();
 });

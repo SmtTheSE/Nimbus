@@ -1,3 +1,4 @@
+import type { StandingKind, StandingOrders, StandingUse } from '../shared/standing.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import type { Roadmap } from '../shared/tasks.ts';
 import type { PlanUsage } from '../shared/plan-usage.ts';
@@ -426,6 +427,8 @@ export interface AntigravityStatus {
   lsSource?: string | null;
   lsVersion?: string | null;
   conversationServiceError?: string | null;
+  /** Antigravity needs a one-time Google sign-in (the app itself never needs to be open). */
+  signedOut?: boolean;
   mcpConfigPath: string;
   mcpRegistered: boolean;
   existingServers: string[];
@@ -448,6 +451,8 @@ export interface NimbusSettings {
   provider: ProviderId;
   model: string;
   antigravityLsAddress?: string;
+  /** 'engine' (default): bots run on Nimbus's own Antigravity engine, the app never needs to be open. 'app': through the Antigravity app. */
+  antigravityEngine?: 'engine' | 'app';
   antigravityCsrfToken?: string;
   apiKeys: Record<string, string>;
   ollamaBaseUrl: string;
@@ -504,6 +509,13 @@ export interface Routine {
   /** Set when the routine paused itself (user away, repeated failures). */
   pausedReason?: string | null;
   history?: RoutineRun[];
+  /** Page-watch routines: what Nimbus last read from the page. */
+  pageWatch?: {
+    snapshot: { amount: number | null; holds: boolean } | null;
+    failures: number;
+    lastCheckAt: string | null;
+    lastError: string | null;
+  };
 }
 
 export type RoutineRunStatus = 'running' | 'succeeded' | 'quiet' | 'needs_approval' | 'failed';
@@ -675,7 +687,7 @@ export interface NimbusBridge {
   getAntigravityStatus: () => Promise<AntigravityStatus>;
   registerInAntigravity: () => Promise<{ ok: boolean; configPath: string; status: AntigravityStatus }>;
   setAntigravityMcp: (id: string, connected: boolean) => Promise<{ ok: boolean; error?: string; status: AntigravityStatus; snapshot: McpSnapshot }>;
-  launchAntigravity: () => Promise<{ ok: boolean }>;
+  launchAntigravity: () => Promise<{ ok: boolean; error?: string }>;
   getApprovalRules: () => Promise<AntigravityApprovalRules>;
   setApprovalRules: (rules: Partial<Pick<AntigravityApprovalRules, 'allow' | 'ask' | 'deny'>>) => Promise<AntigravityApprovalRules>;
   getAntigravityBotStatus: () => Promise<AntigravityBotStatus>;
@@ -724,6 +736,9 @@ export interface NimbusBridge {
   listJobs: () => Promise<LeadJob[]>;
   getRoadmap: (projectId: string) => Promise<{ hash: string; roadmap: Roadmap }>;
   setRoadmap: (projectId: string, roadmap: Roadmap, expectedHash: string) => Promise<RoadmapSave>;
+  /** Standing permissions: what each bot may do on its own, per day, and what it did. */
+  getStanding?: () => Promise<StandingSnapshot>;
+  setStanding?: (bot: string, kind: StandingKind, perDay: number) => Promise<StandingSnapshot>;
   getAutonomous: () => Promise<AutonomousState>;
   setAutonomous: (enabled: boolean) => Promise<AutonomousState>;
   /** Omit projectId for the shared "about me" memory. */
@@ -754,3 +769,10 @@ export interface PhoneRemoteStatus {
   voice?: { on: boolean; maskedKey: string | null; model: string; relayReady: boolean; relayId: string | null; miniAppUrl?: string | null; error: string | null };
 }
 export type PhoneRemoteResult = { ok: true; status: PhoneRemoteStatus } | { ok: false; error: string; status: PhoneRemoteStatus };
+
+export interface StandingSnapshot {
+  orders: StandingOrders;
+  /** Newest first. */
+  uses: StandingUse[];
+}
+export type { StandingKind };

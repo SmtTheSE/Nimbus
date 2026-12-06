@@ -1,10 +1,16 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { AppState, Routine, RoutineRun, RoutineRunSource, Thread } from './store.ts';
-import { isClockDue, MANUAL } from '../shared/schedule.ts';
+import { isClockDue, isReminder, MANUAL } from '../shared/schedule.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import { FolderMissingError, lookAtFolder } from './folder-watch.ts';
 import type { MailHeader, MailSource } from './mail-source.ts';
+import { fetchPage } from './page-source.ts';
+import type { PageFetcher } from './page-source.ts';
+import { checkPage, describeCondition, PAGE_DEFAULT_MINUTES, pageContext, parsePageWatchRequest } from '../shared/page-watch.ts';
+import { SNOOZE_MINUTES, alarmKindOf, alarmTitle } from '../shared/alarm.ts';
+import { lateNote, parseOnceTaskRequest, parseReminderRequest, reminderText, whenWords } from '../shared/reminders.ts';
+import { listText, listed, parseRepeatReminderRequest, parseRepeatTaskRequest, parseRoutineCommand, pickRoutines, repeatWords } from '../shared/routine-words.ts';
 
 export type { Routine, RoutineRun, RoutineRunSource } from './store.ts';
 
@@ -47,6 +53,8 @@ export interface RoutineRunPromptResult {
 
 export interface RoutineOrchestrator {
   runPrompt(input: RoutineRunPromptInput): Promise<RoutineRunPromptResult>;
+  /** Says `text` in the bot's thread and notifies, with no model turn (reminders). */
+  remind?(input: { text: string; projectId: string; threadId: string | undefined; title: string; alarm?: { routineId: string } }): Promise<RoutineRunPromptResult> | RoutineRunPromptResult;
 }
 
 export interface RoutineSchedulerOptions {
@@ -58,7 +66,12 @@ export interface RoutineSchedulerOptions {
   mail?: MailSource;
   /** Whether the approval gate (Antigravity hook) is installed. Mail routines only run while it is. */
   approvalGateOn?: () => boolean | Promise<boolean>;
+  /** Reads a page for page-watch routines (tests pass a stand-in). Defaults to a plain, public-only fetch. */
+  pages?: PageFetcher;
 }
+
+/** A page watch pauses itself after this many failed reads in a row, with the last reason. */
+const MAX_PAGE_FAILURES = 6;
 
 const MAX_BACKOFF_MS = 6 * 3600_000;
 const MAX_AUTH_FAILURES = 3;
@@ -73,6 +86,8 @@ export interface CreateRoutineInput {
   schedule?: Schedule;
   enabled?: boolean;
   skill?: string;
+  /** The chat a reminder goes off in (the one it was asked in); otherwise the routine gets its own. */
+  threadId?: string | null;
 }
 
 export type RoutinePatch = Partial<Pick<Routine, 'name' | 'prompt' | 'projectId' | 'schedule' | 'enabled' | 'pausedReason' | 'skill'>>;
@@ -196,10 +211,12 @@ export class RoutineScheduler extends EventEmitter {
   mail: MailSource | null;
   approvalGateOn: () => boolean | Promise<boolean>;
   _checkingMail: Set<string>;
+  pages: PageFetcher;
+  _checkingPage: Set<string>;
   _timer: ReturnType<typeof setInterval> | null;
   _runningIds: Set<string>;
 
-  constructor(store: RoutineStore, orchestrator: RoutineOrchestrator, { now = () => Date.now(), tickMs = 30000, settleMs = 5000, mail, approvalGateOn = () => false }: RoutineSchedulerOptions = {}) {
+  constructor(store: RoutineStore, orchestrator: RoutineOrchestrator, { now = () => Date.now(), tickMs = 30000, settleMs = 5000, mail, approvalGateOn = () => false, pages = (url) => fetchPage(url) }: RoutineSchedulerOptions = {}) {
     super();
     this.store = store;
     this.orchestrator = orchestrator;
@@ -209,6 +226,8 @@ export class RoutineScheduler extends EventEmitter {
     this.mail = mail ?? null;
     this.approvalGateOn = approvalGateOn;
     this._checkingMail = new Set<string>();
+    this.pages = pages;
+    this._checkingPage = new Set<string>();
     this._timer = null;
     this._runningIds = new Set<string>();
   }
@@ -235,7 +254,7 @@ export class RoutineScheduler extends EventEmitter {
     return this.list().find((r) => r.id === id) || null;
   }
 
-  create({ name, prompt, projectId, schedule = MANUAL, enabled = false, skill = '' }: CreateRoutineInput): Routine {
+  create({ name, prompt, projectId, schedule = MANUAL, enabled = false, skill = '', threadId = null }: CreateRoutineInput): Routine {
     const state = this.store.getState();
     if (!Array.isArray(state.routines)) state.routines = [];
     const routine: Routine = {
@@ -247,7 +266,7 @@ export class RoutineScheduler extends EventEmitter {
       enabled: Boolean(enabled),
       enabledAt: enabled ? new Date(this.now()).toISOString() : null,
       skill: skill || '',
-      threadId: null,
+      threadId,
       pausedReason: null,
       lastRunAt: null,
       lastStatus: null,
@@ -271,6 +290,10 @@ export class RoutineScheduler extends EventEmitter {
       r.enabledAt = new Date(this.now()).toISOString();
       r.folderSeen = undefined;
       r.mailWatch = undefined;
+      // A new page or condition starts over; resuming the same watch keeps what the page last looked
+      // like, so a drop that happened while it was paused is still reported
+      if (patch.schedule) r.pageWatch = undefined;
+      else if (r.pageWatch) Object.assign(r.pageWatch, { failures: 0, nextCheckAt: 0, lastError: null });
     }
     this._changed();
     return r;
@@ -296,8 +319,17 @@ export class RoutineScheduler extends EventEmitter {
     this._changed();
     try {
       const threadId = this._threadFor(routine);
+      // Run by hand, a page watch still says which page and what it waits for
+      if (!context && routine.schedule.kind === 'page') context = `This is a check by hand of ${routine.schedule.url} (waiting until: ${describeCondition(routine.schedule.when)}). Read the page and tell me where it stands now.`;
+      const once = routine.schedule.kind === 'once' ? routine.schedule : null;
+      if (once && source === 'schedule') context = [lateNote(once.at, this.now()), context].filter(Boolean).join('\n\n');
       const prompt = context ? `${routine.prompt}\n\n${context}` : routine.prompt;
-      const res = await this.orchestrator.runPrompt({ prompt, projectId: routine.projectId, threadId, source: source === 'test' ? 'routine-test' : 'routine' });
+      const ringing = alarmKindOf(routine.name);
+      const said = once ? reminderText(routine.prompt, once.at, source === 'schedule' ? this.now() : Date.parse(once.at)) : `Reminder: ${routine.prompt}`;
+      const res =
+        isReminder(routine.schedule) && this.orchestrator.remind
+          ? await this.orchestrator.remind({ text: said, projectId: routine.projectId, threadId, title: ringing ? alarmTitle(ringing) : 'Reminder', ...(ringing ? { alarm: { routineId: routine.id } } : {}) })
+          : await this.orchestrator.runPrompt({ prompt, projectId: routine.projectId, threadId, source: source === 'test' ? 'routine-test' : 'routine' });
       const agy = res?.trace?.antigravity || null;
       run.threadId = res?.threadId || threadId;
       run.tokens = agy ? (agy.tokens?.input || 0) + (agy.tokens?.output || 0) : 0;
@@ -325,6 +357,8 @@ export class RoutineScheduler extends EventEmitter {
       routine.lastRunAt = run.finishedAt;
       routine.lastStatus = run.status;
       routine.runCount = (routine.runCount || 0) + 1;
+      // A one-time routine is done once it has gone off on its own
+      if (source === 'schedule' && routine.schedule.kind === 'once') routine.enabled = false;
       if (source !== 'test' && run.status === 'failed' && this._failuresInARow(routine) >= MAX_FAILURES_IN_A_ROW) {
         routine.pausedReason = `Paused after ${MAX_FAILURES_IN_A_ROW} failed runs in a row. Last error: ${run.reason}`;
       }
@@ -360,9 +394,20 @@ export class RoutineScheduler extends EventEmitter {
         this.checkMail(r.id).catch((err) => console.warn('[routine] mail check error:', err?.message || err));
         continue;
       }
+      if (r.schedule.kind === 'page') {
+        if (this._checkingPage.has(r.id) || (r.pageWatch && now < r.pageWatch.nextCheckAt)) continue;
+        if (away) {
+          r.pausedReason = away;
+          this._changed();
+          continue;
+        }
+        this.checkPageWatch(r.id).catch((err) => console.warn('[routine] page check error:', err?.message || err));
+        continue;
+      }
       const trigger = this._trigger(r, now);
       if (!trigger) continue;
-      if (away) {
+      // Something you asked for at a set moment goes off even after a long time away
+      if (away && r.schedule.kind !== 'once' && !isReminder(r.schedule)) {
         r.pausedReason = away;
         this._changed();
         continue;
@@ -378,9 +423,15 @@ export class RoutineScheduler extends EventEmitter {
       case 'manual':
       case 'mail':
       case 'webhook':
+      case 'page':
         return null;
-      case 'every':
+      case 'once':
         return isClockDue(s, Date.parse(r.lastRunAt ?? '') || 0, now) ? { context: '' } : null;
+      case 'every': {
+        // A repeating reminder first goes off one interval after it was set, not at once
+        const since = Math.max(Date.parse(r.lastRunAt ?? '') || 0, s.remind ? Date.parse(r.enabledAt ?? r.createdAt) || 0 : 0);
+        return isClockDue(s, since, now) ? { context: '' } : null;
+      }
       case 'weekly': {
         const since = Math.max(Date.parse(r.lastRunAt ?? '') || 0, Date.parse(r.enabledAt ?? r.createdAt) || 0);
         return isClockDue(s, since, now) ? { context: '' } : null;
@@ -446,6 +497,155 @@ export class RoutineScheduler extends EventEmitter {
       if (fresh.length) await this.runNow(id, 'schedule', mailContext(query, fresh));
     } finally {
       this._checkingMail.delete(id);
+    }
+  }
+
+  /**
+   * "tell me when <url> drops below $500": makes a page-watch routine for the bot the user is talking
+   * to, and answers in words, with no model turn. Null when the words are not a page watch.
+   */
+  async fromWords(text: string, projectId: string, threadId?: string): Promise<string | null> {
+    return (await this.watchFromWords(text, projectId)) ?? this.repeatFromWords(text, projectId, threadId) ?? this.onceFromWords(text, projectId, threadId) ?? this.commandFromWords(text);
+  }
+
+  /**
+   * "remind me every friday at 5pm to submit my timesheet" (said each time, no tokens) or "every
+   * weekday at 9, brief me on my mail" (the bot does it each time). Null when the words are neither.
+   */
+  repeatFromWords(text: string, projectId: string, threadId?: string): string | null {
+    const rem = parseRepeatReminderRequest(text);
+    const req = rem ?? parseRepeatTaskRequest(text);
+    if (!req) return null;
+    const twin = this.list().find((r) => r.projectId === projectId && r.enabled && r.prompt === req.prompt && JSON.stringify(r.schedule) === JSON.stringify(req.schedule));
+    if (twin) return `That's already set: "${twin.name}", ${repeatWords(req.schedule)}.`;
+    this.create({ name: req.name, prompt: req.prompt, projectId, schedule: req.schedule, enabled: true, threadId: rem ? threadId ?? null : null });
+    const when = repeatWords(req.schedule);
+    const what = req.prompt.charAt(0).toLowerCase() + req.prompt.slice(1);
+    return rem
+      ? `OK, I'll remind you ${when}: ${what}.\nIt goes off here, as a notification, and on your phone if it's linked, with no tokens spent. Say "what are my reminders?" to see them, or "stop reminding me to ${what}" to stop it.`
+      : `OK, ${when} I'll do this: ${req.prompt}\nEach result lands in its own thread. It's "${req.name}" in Routines if you want to change or stop it.`;
+  }
+
+  /**
+   * The bot's os_reminder_set tool: a reminder from a moment in words ("in 5 minutes", "at 17:00",
+   * "tomorrow at 9", "every friday at 5pm", "every 2 hours", or an ISO time) and what to say. Set
+   * exactly like "remind me ..." typed in chat: said with no model, here and on the phone.
+   */
+  reminderFromTool({ when, text, projectId, threadId }: { when: string; text: string; projectId: string; threadId?: string }): { ok: boolean; text: string } {
+    const what = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 300) || 'Your reminder';
+    const moment = String(when || '').replace(/\s+/g, ' ').trim();
+    const now = new Date(this.now());
+    const iso = /^\d{4}-\d{2}-\d{2}T/.test(moment) ? Date.parse(moment) : NaN;
+    if (Number.isFinite(iso)) {
+      if (iso - now.getTime() < 60_000) return { ok: false, text: 'That moment has passed or is less than a minute away. Give a time at least a minute ahead.' };
+      return { ok: true, text: this.onceFromWords(`remind me in 1 minute to ${what}`, projectId, threadId, iso) ?? '' };
+    }
+    const words = `remind me ${/^(?:in|at|on|every|each|daily|tomorrow|today|tonight|this|next|within)\b/i.test(moment) ? moment : `at ${moment}`} to ${what}`;
+    const reply = this.repeatFromWords(words, projectId, threadId) ?? this.onceFromWords(words, projectId, threadId);
+    return reply
+      ? { ok: true, text: reply }
+      : { ok: false, text: `Could not read "${moment}" as a moment. Use words like "in 5 minutes", "at 17:00", "tomorrow at 9am", "on friday at 3pm", "every weekday at 8:00", "every 2 hours", or an ISO time.` };
+  }
+
+  /** Snooze on a ringing alarm: the same alarm again in a few minutes, in the same chat. */
+  snooze(id: string, minutes = SNOOZE_MINUTES): Routine | null {
+    const r = this.get(id);
+    if (!r) return null;
+    const at = new Date(this.now() + minutes * 60_000).toISOString();
+    return this.create({ name: r.name, prompt: r.prompt, projectId: r.projectId, schedule: { kind: 'once', at, remind: true }, enabled: true, threadId: r.threadId ?? null });
+  }
+
+  /** "what are my reminders?", "stop reminding me to drink water", "cancel reminder 2". */
+  commandFromWords(text: string): string | null {
+    const cmd = parseRoutineCommand(text);
+    if (!cmd) return null;
+    const list = listed(this.list(), cmd.reminders);
+    if (cmd.kind === 'list') return listText(list, cmd.reminders);
+    const hits = pickRoutines(list, cmd.words);
+    // Nothing matched: the words go to the bot, which may know what was meant
+    if (!hits.length) return null;
+    if (hits.length > 1) return [`More than one matches "${cmd.words}":`, ...hits.map((r) => `${list.indexOf(r) + 1}. ${r.name}`), `Say "cancel ${cmd.reminders ? 'reminder' : 'routine'} <number>" for the one to stop.`].join('\n');
+    const [r] = hits;
+    this.update(r.id, { enabled: false });
+    return `Stopped: ${r.name}. It stays in Routines, switched off, if you want it back.`;
+  }
+
+  /**
+   * "remind me at 5pm to call mom" (said at that moment with no model and no tokens) or
+   * "tomorrow at 8, brief me on my calendar" (the bot does it once). Null when the words are neither.
+   */
+  onceFromWords(text: string, projectId: string, threadId?: string, atMs?: number): string | null {
+    const now = new Date(this.now());
+    const parsed = parseReminderRequest(text, now) ?? parseOnceTaskRequest(text, now);
+    if (!parsed) return null;
+    const req = atMs === undefined ? parsed : { ...parsed, at: new Date(atMs).toISOString() };
+    // A reminder goes off in the chat it was asked in; a task runs in a thread of its own
+    this.create({ name: req.name, prompt: req.prompt, projectId, schedule: { kind: 'once', at: req.at, remind: req.remind }, enabled: true, threadId: req.remind ? threadId ?? null : null });
+    const when = whenWords(req.at, now);
+    const kind = /^(Alarm|Timer|Wake up)\b(?::\s*(.+))?$/.exec(req.name);
+    const set = kind ? `OK, ${kind[1].toLowerCase()} set, ${when}${kind[2] ? `: ${kind[2]}` : ''}.` : `OK, I'll remind you ${when}: ${req.prompt.charAt(0).toLowerCase()}${req.prompt.slice(1)}.`;
+    return req.remind
+      ? `${set}\nIt goes off here, as a notification, and on your phone if it's linked. It's in Routines if you want to move or cancel it.`
+      : `OK, ${when} I'll do this once: ${req.prompt}\nThe result lands in its own thread. It's "${req.name}" in Routines if you want to move or cancel it.`;
+  }
+
+  async watchFromWords(text: string, projectId: string): Promise<string | null> {
+    const req = parsePageWatchRequest(text);
+    if (!req) return null;
+    if (!(await this.approvalGateOn())) {
+      return 'I can watch that page, but page watches only run while the approval gate is on, so nothing is bought, sent or booked without your OK. Turn it on in Settings, then ask me again.';
+    }
+    const twin = this.list().find((r) => r.projectId === projectId && r.enabled && !r.pausedReason && r.schedule.kind === 'page' && r.schedule.url === req.url && JSON.stringify(r.schedule.when) === JSON.stringify(req.when));
+    if (twin) return `I'm already watching that: "${twin.name}". It's in Routines if you want to change or stop it.`;
+    const r = this.create({ name: req.name, prompt: req.prompt, projectId, schedule: { kind: 'page', url: req.url, when: req.when, everyMinutes: PAGE_DEFAULT_MINUTES }, enabled: true });
+    const host = new URL(req.url).hostname.replace(/^www\./, '');
+    return [
+      `Watching ${host}: I'll tell you when ${describeCondition(req.when)}.`,
+      `Nimbus reads the page itself every hour, so checking costs no tokens; I only step in when it happens${req.when.kind === 'changes' ? '' : ' (the first read just records where it stands now)'}.`,
+      `It's "${r.name}" in Routines, where you can change how often it looks or stop it.`,
+    ].join('\n');
+  }
+
+  /**
+   * One read of a watched page, then a run if the condition just turned true. No model and no plan
+   * tokens are spent on reads; the bot is only woken for the change. The snapshot and the next check
+   * time are saved before the run starts, so a crash or restart never tells you twice.
+   */
+  async checkPageWatch(id: string): Promise<void> {
+    const r = this.get(id);
+    if (!r || r.schedule.kind !== 'page' || this._checkingPage.has(id)) return;
+    const { url, when, everyMinutes } = r.schedule;
+    const pause = (reason: string) => {
+      r.pausedReason = reason;
+      this._changed();
+    };
+    this._checkingPage.add(id);
+    try {
+      if (!(await this.approvalGateOn())) {
+        return pause('Page watches only run while the approval gate is on, so nothing is bought, sent or booked without your OK. Turn it on, then switch the routine on again.');
+      }
+      const startedMs = this.now();
+      const w = (r.pageWatch ??= { snapshot: null, failures: 0, nextCheckAt: 0, lastCheckAt: null, lastError: null });
+      const res = await this.pages(url);
+      w.lastCheckAt = new Date(startedMs).toISOString();
+      if (!res.ok) {
+        w.failures += 1;
+        w.lastError = res.error;
+        w.nextCheckAt = startedMs + Math.min(everyMinutes * 60_000 * 2 ** w.failures, MAX_BACKOFF_MS);
+        if (res.permanent) return pause(`Paused: ${res.error} Check the address, then switch the routine on again.`);
+        if (w.failures >= MAX_PAGE_FAILURES) return pause(`Paused: the page could not be read ${MAX_PAGE_FAILURES} times in a row (${res.error}). Switch the routine on again to retry.`);
+        this._changed();
+        return;
+      }
+      const check = checkPage(when, w.snapshot, res.html);
+      w.snapshot = check.snapshot;
+      w.failures = 0;
+      w.lastError = null;
+      w.nextCheckAt = startedMs + everyMinutes * 60_000;
+      this._changed();
+      if (check.fire) await this.runNow(id, 'schedule', pageContext(url, when, check.snapshot, check.added, check.removed));
+    } finally {
+      this._checkingPage.delete(id);
     }
   }
 

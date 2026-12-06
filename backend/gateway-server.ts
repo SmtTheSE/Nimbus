@@ -1,3 +1,4 @@
+import { ListStore } from './lists.ts';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -42,6 +43,8 @@ export interface GatewayOrchestrator extends EventEmitter {
   getAntigravityApprovalRules(): Promise<unknown>;
   agBot: { skills: { list(): Promise<unknown> } };
   runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string }): Promise<GatewayRunResult>;
+  /** Threads with a bot turn in progress, oldest first. */
+  activeRuns?: Map<string, unknown>;
 }
 
 export interface GatewayServerOptions {
@@ -49,6 +52,8 @@ export interface GatewayServerOptions {
   mcpHub: McpHub;
   orchestrator: GatewayOrchestrator;
   routines: RoutineScheduler;
+  /** The user's lists, for the bot's os_list tool. */
+  lists?: ListStore;
   preferredPort?: number;
   /** Where the token file lives (default: the Nimbus data dir). */
   dataDir?: string;
@@ -94,7 +99,10 @@ export class NimbusGatewayServer {
   tokenFile: string;
   _token: string | null;
 
-  constructor({ store, mcpHub, orchestrator, routines, preferredPort = 47821, dataDir = getDataDir() }: GatewayServerOptions) {
+  private lists: ListStore;
+
+  constructor({ store, mcpHub, orchestrator, routines, lists, preferredPort = 47821, dataDir = getDataDir() }: GatewayServerOptions) {
+    this.lists = lists ?? new ListStore(dataDir);
     this.store = store;
     this.mcpHub = mcpHub;
     this.orchestrator = orchestrator;
@@ -339,6 +347,24 @@ export class NimbusGatewayServer {
           isError: Boolean(out.isError || out.denied),
           content: Array.isArray(out.raw?.content) ? out.raw.content : [{ type: 'text', text: out.text }],
         });
+      }
+
+      // The bot's os_list tool: the user's lists (shopping, to-do ...), the same ones chat and the phone use
+      if (req.method === 'POST' && p === '/api/lists') {
+        const body = await this._readJson(req);
+        const out = this.lists.fromTool({ action: String(body.action || ''), list: body.list === undefined ? undefined : String(body.list), items: Array.isArray(body.items) ? body.items.map(String) : body.items === undefined ? undefined : String(body.items) });
+        return this._sendJson(res, out.ok ? 200 : 400, { ok: out.ok, text: out.text, error: out.ok ? undefined : out.text });
+      }
+
+      // The bot's os_reminder_set tool: a reminder said by Nimbus itself, in the chat the bot is answering
+      if (req.method === 'POST' && p === '/api/reminders') {
+        const body = await this._readJson(req);
+        const state = this.store.getState();
+        const running = [...(this.orchestrator.activeRuns?.keys?.() ?? [])].at(-1);
+        const thread = state.threads.find((t) => t.id === running) ?? null;
+        const projectId = thread?.projectId || state.activeProjectId;
+        const out = this.routines.reminderFromTool({ when: String(body.when || ''), text: String(body.text || ''), projectId, threadId: thread?.id });
+        return this._sendJson(res, out.ok ? 200 : 400, { ok: out.ok, text: out.text, error: out.ok ? undefined : out.text });
       }
 
       if (req.method === 'GET' && p === '/api/bots') {

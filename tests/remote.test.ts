@@ -314,6 +314,19 @@ test('a phone job keeps the computer awake until its reply lands, even one that 
   assert.deepEqual(seen, [true, false, true, false]);
 });
 
+test('a phone job waiting for your OK keeps the computer awake until you answer', async () => {
+  const a = app();
+  const s = {};
+  await (await a.core.handle({ kind: 'send', text: 'first' }, s, 'test')).started;
+  a.hold({ description: 'Send the email to Sam' });
+  const r = await (await a.core.handle({ kind: 'send', text: 'email Sam the notes' }, s, 'test')).started;
+  assert.equal(r!.askApproval, true);
+  assert.equal(a.core.awake, true, 'held for your OK: not let go');
+  a.hold(null);
+  await (await a.core.handle({ kind: 'send', text: 'Yes' }, s, 'test')).started;
+  assert.equal(a.core.awake, false);
+});
+
 test('telegram: a reply that could not be sent is kept, and sent after a restart', async () => {
   const a = app();
   const tg = fakeTelegram();
@@ -616,6 +629,88 @@ test('tasks: the phone makes, lists, runs and stops them, and every result comes
   assert.equal(a.routineList[0].enabled, false, 'stopping switches the routine off; it is not deleted');
   assert.match((await a.core.handle({ kind: 'tasks' }, s, 'test')).text, /^1\. Summarise unread mail/);
   assert.match((await a.core.handle({ kind: 'cancel', n: 5 }, s, 'test')).text, /There is no task 5\. You have 1 task\./);
+});
+
+test('tasks: "tell me when <url> drops below $X" from the phone is a page watch, checked without tokens', async () => {
+  const a = app();
+  const s = { botId: 'p2' };
+  const made = await a.core.handle({ kind: 'send', text: 'tell me when https://shop.example.com/kettle drops below $500' }, s, 'test');
+  assert.equal(made.started, undefined, 'a watch is made, not run as a one-off job');
+  assert.match(made.text, /^Task 1: Watch shop\.example\.com: price drops below 500\nNimbus reads the page every hour \(no tokens\) and Research messages you here only when it happens/);
+  assert.equal(a.runs.length, 0);
+  assert.deepEqual(a.routineList[0].schedule, { kind: 'page', url: 'https://shop.example.com/kettle', when: { kind: 'below', amount: 500 }, everyMinutes: 60 });
+});
+
+test('tasks: "remind me in 20 minutes to ..." from the phone is set in words and comes back to the phone as said', async () => {
+  const a = app();
+  const pushes: { botName: string; text: string }[] = [];
+  a.core.on('push', (p) => pushes.push(p));
+  const s = { botId: 'p2' };
+  const made = await a.core.handle({ kind: 'send', text: 'remind me in 20 minutes to take the pasta out' }, s, 'test');
+  assert.equal(made.started, undefined, 'a reminder is set, not sent to the bot');
+  assert.match(made.text, /^Reminder set: Take the pasta out\nIn 20 minutes \(\d\d:\d\d\)\. It comes here then/);
+  assert.equal(made.hint, '/cancel 1 cancels it.');
+  assert.equal(a.runs.length, 0);
+  const r = a.routineList[0] as unknown as { schedule: { kind: string; remind: boolean }; prompt: string };
+  assert.equal(r.schedule.kind, 'once');
+  assert.equal(r.schedule.remind, true);
+  await a.routines.runNow('rtn_1', 'schedule', 'succeeded', 'Reminder: Take the pasta out');
+  assert.deepEqual(pushes.at(-1), { threadId: 'rt_rtn_1', botName: 'Research', text: 'Reminder: Take the pasta out', askApproval: false, full: true });
+  assert.match((await a.core.handle({ kind: 'task', text: 'tomorrow at 8, brief me on my calendar' }, s, 'test')).text, /^Task 2: Brief me on my calendar\nOnce, tomorrow at 08:00, by Research\./);
+});
+
+test('tasks: a repeating reminder from the phone, listed and stopped in words', async () => {
+  const a = app();
+  const pushes: { botName: string; text: string }[] = [];
+  a.core.on('push', (p) => pushes.push(p));
+  const s = { botId: 'p2' };
+  const made = await a.core.handle({ kind: 'send', text: 'remind me every friday at 5pm to submit my timesheet' }, s, 'test');
+  assert.equal(made.started, undefined);
+  assert.equal(made.text, 'Reminder set: Submit your timesheet\nEvery Friday at 17:00, while this computer is on. No tokens spent.');
+  assert.equal(made.hint, '/cancel 1 cancels it.');
+  assert.deepEqual(a.routineList[0].schedule, { kind: 'weekly', days: [5], at: '17:00', remind: true });
+  await a.routines.runNow('rtn_1', 'schedule', 'succeeded', 'Reminder: Submit your timesheet');
+  assert.deepEqual(pushes.at(-1), { threadId: 'rt_rtn_1', botName: 'Research', text: 'Reminder: Submit your timesheet', askApproval: false, full: true });
+  await a.core.handle({ kind: 'send', text: 'every day at 18:30, check my inbox for invoices' }, s, 'test');
+  const list = await a.core.handle({ kind: 'send', text: 'what are my reminders?' }, s, 'test');
+  assert.equal(list.started, undefined);
+  assert.equal(list.text, 'Your reminders:\n1. Remind: submit your timesheet\n   Reminder, every Friday at 17:00\nSay "stop reminding me to ..." or send /tasks and /cancel N.');
+  assert.match((await a.core.handle({ kind: 'send', text: 'stop reminding me to submit my timesheet' }, s, 'test')).text, /^Stopped: Remind: submit your timesheet\./);
+  assert.equal(a.routineList[0].enabled, false);
+  assert.match((await a.core.handle({ kind: 'tasks' }, s, 'test')).text, /^1\. Check my inbox for invoices/);
+  assert.equal(a.runs.length, 0);
+});
+
+test('an alarm reaches the phone marked as one, and the Wi-Fi page is told to ring', async () => {
+  const a = app();
+  const pushes: { alarm?: boolean; text: string }[] = [];
+  a.core.on('push', (p) => pushes.push(p));
+  const s = { botId: 'p2' };
+  await a.core.handle({ kind: 'send', text: 'set an alarm in 5 minutes for business meeting' }, s, 'test');
+  await a.core.handle({ kind: 'send', text: 'remind me in 5 minutes to stretch' }, s, 'test');
+  await a.routines.runNow('rtn_1', 'schedule', 'succeeded', 'Reminder: Business meeting');
+  assert.equal(pushes.at(-1)!.alarm, true);
+  assert.equal(a.core.lastAlarm?.text, 'Reminder: Business meeting');
+  await a.routines.runNow('rtn_2', 'schedule', 'succeeded', 'Reminder: Stretch');
+  assert.equal(pushes.at(-1)!.alarm, undefined, 'a plain reminder does not ring');
+});
+
+test('lists from the phone are answered at once, with no bot run', async () => {
+  const a = app();
+  const s = { botId: 'p2' };
+  const r = await a.core.handle({ kind: 'send', text: 'add milk and eggs to my shopping list' }, s, 'test');
+  assert.equal(r.started, undefined);
+  assert.equal(r.text, 'Added milk and eggs to your shopping list. 2 items now.');
+  assert.equal((await a.core.handle({ kind: 'send', text: "what's on my shopping list?" }, s, 'test')).text, 'Shopping list (2):\n1. milk\n2. eggs');
+  assert.equal(a.runs.length, 0);
+});
+
+test('quick answers from the phone come back at once, as plain text', async () => {
+  const a = app();
+  const s = { botId: 'p3' };
+  assert.equal((await a.core.handle({ kind: 'send', text: "what's 15% of 240" }, s, 'test')).text, '15% of 240 = 36');
+  assert.equal((await a.core.handle({ kind: 'send', text: '5 km in miles' }, s, 'test')).text, '5 kilometers is 3.11 miles.');
+  assert.equal(a.runs.length, 0);
 });
 
 test('tasks on Telegram and the Wi-Fi page', async () => {

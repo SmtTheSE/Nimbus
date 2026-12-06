@@ -7,7 +7,11 @@ import { findMissingConnector } from '../shared/connector-hints.ts';
 import { AntigravityBot, BotError } from './antigravity-bot/bot.ts';
 import type { AntigravityBotOptions, Approval, ChecklistItem, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
 import { milestoneLine } from './antigravity-bot/checklist.ts';
+import path from 'node:path';
+import { RunLedger, interruptedNote } from './run-ledger.ts';
+import { quickAnswer } from '../shared/quick-answers.ts';
 import { tryFastLocalCommand } from './fast-router.ts';
+import { REMINDER_TOOL_NOTE, asksForReminder } from '../shared/reminders.ts';
 import type { FastToolResult } from './fast-router.ts';
 import {
   runNativeCliAgent,
@@ -318,11 +322,18 @@ export class NimbusOrchestrator extends EventEmitter {
   store: NimbusStore;
   mcpHub: McpHub;
   activeRuns: Map<string, OrchestrationTrace>;
+  /** Chat runs in flight, on disk, so one cut off by a crash is reported on the next start. */
+  runLedger?: RunLedger;
   _cancelByThread: Map<string, () => void>;
   private _steeredRuns?: Map<string, SteeredRun>;
   mascotState: MascotState;
   agBot: AntigravityBot;
   handoffs: Handoffs;
+  /**
+   * Set by the app: answers "tell me when <url> changes", "remind me at 5pm to ..." and "tomorrow at 8,
+   * do ..." by making the routine, or null when the words are none of those.
+   */
+  routineFromChat: ((input: { prompt: string; projectId: string; threadId: string }) => Promise<string | null>) | null = null;
   reports: ReportStore;
   recorder: WorkflowRecorder;
   /** Threads with a lead run still in flight (first turn, workers, or collect). */
@@ -335,6 +346,7 @@ export class NimbusOrchestrator extends EventEmitter {
     super();
     this.store = store;
     this.mcpHub = mcpHub;
+    this.runLedger = new RunLedger(path.join(store.dataDir, 'runs-in-flight.json'));
     this.activeRuns = new Map();
     this._cancelByThread = new Map();
     this.mascotState = {
@@ -461,8 +473,25 @@ export class NimbusOrchestrator extends EventEmitter {
   private _finishRun(threadId: string, trace: OrchestrationTrace): void {
     if (this._runsMap().get(threadId) !== trace) return;
     this._runsMap().delete(threadId);
+    this.runLedger?.finish(threadId);
     this._cancelsMap().delete(threadId);
     this._steersMap().delete(threadId);
+  }
+
+  /**
+   * Call once the store is loaded: each chat run that was cut off when Nimbus last stopped gets a note in
+   * its thread (and on the phone, for a phone thread) saying so, instead of being lost in silence.
+   */
+  reportInterruptedRuns(): number {
+    const threads = new Set(this.store.getState().threads.map((t) => t.id));
+    let n = 0;
+    for (const entry of this.runLedger?.leftovers.splice(0) ?? []) {
+      if (!threads.has(entry.threadId)) continue;
+      const assistantMsg = this.store.appendMessage(entry.threadId, { role: 'assistant', content: interruptedNote(entry), proactive: true });
+      this.emit('orchestrator:event', { type: 'proactive_message', threadId: entry.threadId, assistantMsg });
+      n++;
+    }
+    return n;
   }
 
   /** Most recent active run (backwards-compatible view over `activeRuns`). */
@@ -550,6 +579,21 @@ export class NimbusOrchestrator extends EventEmitter {
   /**
    * Main entrypoint for both Studio IDE and Floating Cloud Mascot.
    */
+  /**
+   * A reminder going off: the text is said in the chat (no model, no tokens) and a notification goes
+   * out that shows even with banners off, because you asked for it.
+   */
+  remind({ text, projectId, threadId, title, alarm }: { text: string; projectId: string; threadId: string | undefined; title: string; alarm?: { routineId: string } }): { ok: boolean; threadId?: string; error?: string; assistantMsg?: Message | null } {
+    const state = this.store.getState();
+    const thread = (threadId && state.threads.find((t) => t.id === threadId)) || state.threads.find((t) => t.projectId === projectId) || this.store.createThread(projectId, 'Reminders', { activate: false });
+    if (!thread) return { ok: false, error: 'No chat to say the reminder in.' };
+    const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: text, proactive: true });
+    this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
+    const bot = state.projects.find((p) => p.id === projectId)?.name;
+    this.emit('bot:notify', { threadId: thread.id, title: bot ? `${title} · ${bot}` : title, body: text.slice(0, 180), reminder: true, ...(alarm ? { alarm } : {}) });
+    return { ok: true, threadId: thread.id, assistantMsg };
+  }
+
   async runPrompt({ prompt, threadId, projectId, source = 'studio', handoff, replaceMessageId, rewriteMode }: RunPromptOptions): Promise<RunPromptResult> {
     const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
@@ -608,6 +652,7 @@ export class NimbusOrchestrator extends EventEmitter {
     };
 
     this._runsMap().set(thread.id, trace);
+    if (USER_SOURCES.has(source) || source === 'remote') this.runLedger?.start({ threadId: thread.id, prompt, source });
     const steered: SteeredRun = {
       trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false, prefix: '', suppressOutput: false,
       supported: settings.provider === 'antigravity-pro' || String(settings.provider).startsWith('cli-') || settings.provider === 'ollama' || (settings.provider !== 'local' && Boolean(settings.apiKeys?.[settings.provider as keyof typeof settings.apiKeys])),
@@ -629,6 +674,19 @@ export class NimbusOrchestrator extends EventEmitter {
       this._finishRun(thread.id, trace);
       const assistantMsg = thread.messages[thread.messages.length - 1] ?? null;
       this.setMascotState({ mood: 'success', statusText: handedOff.status === 'refused' ? 'Not handed off' : 'Handed off', activeTool: null });
+      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
+      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
+    }
+
+    // "tell me when <url> drops below $500", "remind me at 5pm to ...": Nimbus sets it up itself, no model turn
+    // "what's 15% of 240", "5 km in miles", "time in Tokyo", "days until Christmas": answered at once, no model turn
+    const quick = !rewriteOnly && USER_SOURCES.has(source) && userMsg ? quickAnswer(prompt) : null;
+    const watched = quick ?? (!rewriteOnly && USER_SOURCES.has(source) && userMsg && this.routineFromChat ? await this.routineFromChat({ prompt, projectId: project.id, threadId: thread.id }).catch(() => null) : null);
+    if (watched) {
+      trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
+      this._finishRun(thread.id, trace);
+      const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: watched });
+      this.setMascotState({ mood: 'success', statusText: quick ? 'Answered' : 'Set up', activeTool: null });
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     }
@@ -738,6 +796,8 @@ export class NimbusOrchestrator extends EventEmitter {
       // Resolve `/skill-name [args]` against saved nimbus-* skills (keeping the user's raw message in chat)
       const slashSkill = !rewriteOnly && instantReply === null && prompt.trimStart().startsWith('/') ? parseSlashSkill(prompt, await this.agBot.skills.list().catch(() => [])) : null;
       let effectivePrompt = slashSkill ? slashSkill.expandedPrompt : prompt;
+      // A reminder in words Nimbus could not read itself: the bot sets it with its tool, never by waiting
+      if (!rewriteOnly && !slashSkill && USER_SOURCES.has(source) && asksForReminder(prompt)) effectivePrompt = `${prompt}\n\n${REMINDER_TOOL_NOTE}`;
       const bareFanout = instantReply === null && !slashSkill && /^\/fanout\s*$/i.test(prompt.trim());
       const fanoutCmd = instantReply === null && !slashSkill && !bareFanout ? parseFanoutCommand(prompt) : null;
 
@@ -1163,9 +1223,11 @@ export class NimbusOrchestrator extends EventEmitter {
       this._finishRun(thread.id, trace);
 
       const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Done';
+      // Say what is really true: a turn still running, or held for the user, is not "Done"
+      const left = trace.antigravity;
       this.setMascotState({
         mood: trace.qc.status === 'warn' ? 'speaking' : 'success',
-        statusText: 'Done',
+        statusText: left?.approval ? 'Needs your OK' : left?.question ? 'Needs your answer' : left?.pending ? 'Still working in the background' : 'Done',
         activeAgent: AGENT_ROSTER[4],
         activeTool: null,
         lastReplyPreview: shortPreview.slice(0, 140),
@@ -1182,7 +1244,8 @@ export class NimbusOrchestrator extends EventEmitter {
       }, 4500);
 
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
-      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
+      // pending: the bot keeps working and its reply lands later (as a proactive message)
+      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace, ...(left?.pending ? { pending: true } : {}) };
     } catch (err) {
       const errorMessage = (err as Error | undefined)?.message || String(err);
       trace.qc = {

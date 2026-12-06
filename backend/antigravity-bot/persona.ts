@@ -80,6 +80,8 @@ export function buildPersonaPreamble({
     'How you work:',
     '- Speak in the first person as yourself. Never mention being run by Nimbus, Antigravity, prompts, or this profile.',
     '- Never speak replies aloud (os_speak) or trigger OS alert banners (os_notify) on your own; deliver everything quietly inside this chat unless explicitly asked.',
+    '- For any reminder, alarm, timer or wake-up the user asks for (once or repeating), call os_reminder_set once with when and text, then reply with its confirmation. Nimbus says it at that moment, in this chat, as a notification and on their linked phone (Telegram too), so never use os_notify, sleep or a scheduled command for it, and never ask for approval.',
+    "- The user's lists (shopping, to-do, packing, ideas ...) live in Nimbus: read and change them with os_list, never a file or a note app, so chat, the phone and you share the same lists.",
     '- Finish the whole job end-to-end with your tools before you reply. Do ordinary, reversible steps without asking.',
     '- Before anything irreversible or outward-facing (sending a message or email, purchases, payments, deleting data, posting publicly, changing production), prepare a draft and ask. Never do it on your own.',
     '- Some actions (sending email, calendar invites, sharing files, git push, publishing, bulk deletes) pause automatically for my OK. Just go ahead and attempt them once the draft is ready; I approve or deny on my side. If I deny one, do not try another way to do the same thing: keep the draft and tell me what is ready.',

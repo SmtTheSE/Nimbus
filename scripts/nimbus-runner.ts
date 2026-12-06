@@ -20,6 +20,8 @@ import { antigravityAsk } from '../backend/ask.ts';
 import { defaultMailSource } from '../backend/mail-source.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { approvalHookStatus } from '../backend/antigravity-bot/approval-hook-install.ts';
+import { ringAlarm } from '../backend/alarm-sound.ts';
+import { ListStore } from '../backend/lists.ts';
 
 const once = process.argv.includes('--once');
 const dataDir = getDataDir();
@@ -48,13 +50,30 @@ const initiative = new Initiative({
   startRun: ({ prompt, projectId, threadId }) => orchestrator.runPrompt({ prompt, projectId, threadId, source: 'studio' }),
   log,
 });
-const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines });
+const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists: new ListStore(store.dataDir) });
 
 // No windows here: tell the user through macOS notifications (approvals, finished work)
-orchestrator.on('bot:notify', ({ title, body }: { title: string; body: string }) => {
-  if (process.platform !== 'darwin') return;
-  const esc = (s: unknown): string => String(s || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-  execFile('osascript', ['-e', `display notification "${esc(body)}" with title "${esc(title)}"`], () => {});
+orchestrator.on('bot:notify', ({ title, body, reminder, alarm }: { title: string; body: string; reminder?: boolean; alarm?: { routineId: string } }) => {
+  // An alarm rings until answered, with Snooze; on Windows its alarm toast is the notification
+  if (alarm) {
+    void ringAlarm({ title, body, onSnooze: () => routines.snooze(alarm.routineId) });
+    if (process.platform === 'win32') return;
+  }
+  if (process.platform === 'darwin') {
+    const esc = (s: unknown): string => String(s || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    execFile('osascript', ['-e', `display notification "${esc(body)}" with title "${esc(title)}"${reminder ? ' sound name "Glass"' : ''}`], () => {});
+  } else if (process.platform === 'win32') {
+    // A Windows toast under Nimbus's own app id; the text travels in env vars, never in the script
+    const script = [
+      '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null',
+      '$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)',
+      '$t = $x.GetElementsByTagName("text")',
+      '$t.Item(0).AppendChild($x.CreateTextNode($env:NIMBUS_TITLE)) > $null',
+      '$t.Item(1).AppendChild($x.CreateTextNode($env:NIMBUS_BODY)) > $null',
+      '[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier("io.github.smtthese.nimbus").Show([Windows.UI.Notifications.ToastNotification]::new($x))',
+    ].join('; ');
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { env: { ...process.env, NIMBUS_TITLE: String(title || ''), NIMBUS_BODY: String(body || '') }, windowsHide: true }, () => {});
+  }
 });
 routines.on('run', ({ routine, run }: { routine: { name: string }; run: { status: string; reason?: string } }) => log(`routine "${routine.name}": ${run.status}${run.reason ? ` (${run.reason})` : ''}`));
 
@@ -65,7 +84,7 @@ async function shutdown(reason: string): Promise<void> {
   log(`stopping: ${reason}`);
   routines.stop();
   initiative.stop();
-  orchestrator.agBot.stopAll();
+  await orchestrator.agBot.stopAll();
   await orchestrator.agBot.flush().catch(() => {});
   await gateway.stop().catch(() => {});
   await store.saveNow().catch(() => {});

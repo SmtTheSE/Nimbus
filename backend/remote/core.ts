@@ -6,7 +6,13 @@ import os from 'node:os';
 import { REMOTE_HELP, findBot, type ProgressItem, type RemoteAction } from '../../shared/remote.ts';
 import { parseFaces, type MascotFace } from '../../shared/mascot-svg.ts';
 import { MAX_PHONE_TASKS, parseTaskRequest, taskLines } from '../../shared/remote-tasks.ts';
-import { describeSchedule, type Schedule } from '../../shared/schedule.ts';
+import { PAGE_DEFAULT_MINUTES, parsePageWatchRequest } from '../../shared/page-watch.ts';
+import { parseOnceTaskRequest, parseReminderRequest, whenWords } from '../../shared/reminders.ts';
+import { alarmKindOf } from '../../shared/alarm.ts';
+import { quickAnswer } from '../../shared/quick-answers.ts';
+import { ListStore } from '../lists.ts';
+import { listText, parseRepeatReminderRequest, parseRoutineCommand, pickRoutines, repeatWords } from '../../shared/routine-words.ts';
+import { describeSchedule, isReminder, type Schedule } from '../../shared/schedule.ts';
 import { MAX_FILES_PER_REPLY, pathsInReply, phoneReplyText, reportIdsInReply, safeFileName, whyNotSendable, type FileFacts } from '../../shared/remote-files.ts';
 
 /**
@@ -30,6 +36,8 @@ export interface RemoteThread {
 }
 
 export interface RemoteDeps {
+  /** The user's lists ("add milk to my shopping list"); answered with no model. Defaults to lists.json in the data folder. */
+  lists?: { fromWords(text: string): string | null };
   store: {
     dataDir: string;
     getState(): { projects: RemoteBot[]; threads: RemoteThread[]; activeProjectId?: string | null };
@@ -40,7 +48,7 @@ export interface RemoteDeps {
       ok: boolean;
       threadId?: string;
       error?: string;
-      assistantMsg?: { content?: string } | null;
+      assistantMsg?: { content?: string; orchestration?: unknown } | null;
       pending?: boolean;
     }>;
     cancelActiveRun(threadId?: string): { stopped: boolean; message?: string };
@@ -57,9 +65,11 @@ export interface RemoteDeps {
   /** Nimbus routines: a phone task is a routine whose results come back to the phone. */
   routines?: EventEmitter & {
     list(): RemoteRoutine[];
-    create(input: { name: string; prompt: string; projectId: string; schedule: Schedule; enabled: boolean }): RemoteRoutine;
+    create(input: { name: string; prompt: string; projectId: string; schedule: Schedule; enabled: boolean; threadId?: string | null }): RemoteRoutine;
     update(id: string, patch: { enabled: boolean }): RemoteRoutine | null;
     runNow(id: string, source?: 'routine' | 'test'): Promise<unknown>;
+    /** Whether the approval gate is on: page watches only run while it is. */
+    approvalGateOn?: () => boolean | Promise<boolean>;
   };
   /** A JPEG of the screen right now, or null when this computer won't allow it (macOS: Screen Recording). */
   screenshot?: () => Promise<Buffer | null>;
@@ -71,11 +81,13 @@ export interface RemoteDeps {
 export interface RemoteRoutine {
   id: string;
   name: string;
+  prompt: string;
   projectId: string;
   schedule: Schedule;
   enabled: boolean;
   pausedReason?: string | null;
   threadId?: string | null;
+  lastRunAt?: string | null;
 }
 
 /** A routine run as the scheduler reports it ('run' event). */
@@ -126,6 +138,8 @@ export interface RemotePush {
   files?: OutFile[];
   /** Send the whole reply (a task result), not a short preview. */
   full?: boolean;
+  /** An alarm, timer or wake-up: Telegram repeats it until you answer; the Wi-Fi page rings. */
+  alarm?: boolean;
 }
 
 const AUDIT_FILE = 'remote-audit.jsonl';
@@ -144,6 +158,9 @@ export interface RemoteProgress {
 }
 
 export class RemoteCore extends EventEmitter {
+  /** The last alarm that went off, for the Wi-Fi page to ring (it asks every few seconds). */
+  lastAlarm: { id: string; text: string; at: number } | null = null;
+
   private recent = new Map<string, number>();
   private deps: RemoteDeps;
   constructor(deps: RemoteDeps) {
@@ -295,7 +312,7 @@ export class RemoteCore extends EventEmitter {
       case 'screen':
         return this.screen();
       case 'task':
-        return this.makeTask(action.text, session) || { text: 'That does not read as a repeating task. Start with when, then what:\nevery morning at 8, brief me on my calendar and mail\nevery weekday at 9am, summarise unread mail\nevery 2 hours, check flight prices to Tokyo\n(at most every 15 minutes)' };
+        return (await this.makeTask(action.text, session)) || { text: 'That does not read as a repeating task. Start with when, then what:\nevery morning at 8, brief me on my calendar and mail\nevery weekday at 9am, summarise unread mail\nevery 2 hours, check flight prices to Tokyo\n(at most every 15 minutes)' };
       case 'tasks':
         return { text: taskLines(this.tasks()) };
       case 'cancel':
@@ -304,7 +321,11 @@ export class RemoteCore extends EventEmitter {
       case 'send':
         // "every morning at 8, ..." is a task, not a one-off job
         if (!action.files?.length) {
-          const made = this.makeTask(action.text, session);
+          const quick = quickAnswer(action.text);
+          // The phone shows plain text, so no bold marks
+          if (quick) return { text: quick.replace(/\*\*/g, '') };
+          const listed = (this.deps.lists ?? (this.deps.lists = new ListStore(this.deps.store.dataDir))).fromWords(action.text);
+          const made = listed !== null ? { text: listed } : (await this.makeTask(action.text, session)) ?? this.taskWords(action.text);
           if (made) return made;
         }
         if (this.running(session)) return { text: 'Still working on the last message. Send /stop to stop it, or wait for the reply.' };
@@ -401,22 +422,59 @@ export class RemoteCore extends EventEmitter {
   }
 
   /** A routine from the phone's words, run by the bot the phone is talking to. Null when they are not a task. */
-  private makeTask(text: string, session: RemoteSession): RemoteAnswer | null {
-    const req = parseTaskRequest(text);
+  private async makeTask(text: string, session: RemoteSession): Promise<RemoteAnswer | null> {
+    const now = new Date();
+    const repeat = parseRepeatReminderRequest(text);
+    const req = repeat ?? parseTaskRequest(text) ?? parsePageWatchRequest(text) ?? parseReminderRequest(text, now) ?? parseOnceTaskRequest(text, now);
     if (!req) return null;
+    const page = 'url' in req ? req : null;
     const routines = this.deps.routines;
     if (!routines) return { text: 'Tasks are not available in this version of Nimbus.' };
     const bot = this.currentBot(session);
     if (!bot) return { text: 'No bots yet. Add one in Nimbus.' };
     const mine = this.tasks();
     if (mine.filter((t) => t.enabled).length >= MAX_PHONE_TASKS) return { text: `You already have ${MAX_PHONE_TASKS} tasks on. Stop one first: /tasks, then /cancel 1` };
-    const r = routines.create({ name: req.name, prompt: req.prompt, projectId: bot.id, schedule: req.schedule, enabled: true });
+    if (page && routines.approvalGateOn && !(await routines.approvalGateOn())) {
+      return { text: 'Page watches only run while the approval gate is on, so nothing is bought, sent or booked without your OK. Turn it on in Nimbus (Settings, Approval gate), then send this again.' };
+    }
+    const once = 'remind' in req ? req : null;
+    const schedule: Schedule = 'url' in req ? { kind: 'page', url: req.url, when: req.when, everyMinutes: PAGE_DEFAULT_MINUTES } : 'remind' in req ? { kind: 'once', at: req.at, remind: req.remind } : req.schedule;
+    // A reminder goes off in this phone chat; everything else runs in a thread of its own
+    const r = routines.create({ name: req.name, prompt: req.prompt, projectId: bot.id, schedule, enabled: true, threadId: once?.remind || repeat ? this.thread(session)?.id ?? null : null });
     const ids = [...mine.map((t) => t.id), r.id];
     this.saveTaskIds(ids);
     return {
-      text: `Task ${ids.length}: ${req.name}\n${describeWhen(req.schedule)}, by ${bot.name}. Each result comes here while this computer is on.`,
-      hint: `/run ${ids.length} tries it now, /cancel ${ids.length} stops it.`,
+      text: repeat
+        ? `Reminder set: ${repeat.prompt}\n${cap(repeatWords(repeat.schedule))}, while this computer is on. No tokens spent.`
+        : page
+        ? `Task ${ids.length}: ${req.name}\nNimbus reads the page every hour (no tokens) and ${bot.name} messages you here only when it happens, while this computer is on.`
+        : once?.remind
+          ? `Reminder set: ${once.prompt}\n${cap(whenWords(once.at, now))}. It comes here then, while this computer is on.`
+          : once
+            ? `Task ${ids.length}: ${req.name}\nOnce, ${whenWords(once.at, now)}, by ${bot.name}. The result comes here.`
+            : `Task ${ids.length}: ${req.name}\n${describeWhen(schedule)}, by ${bot.name}. Each result comes here while this computer is on.`,
+      hint: once?.remind || repeat ? `/cancel ${ids.length} cancels it.` : `/run ${ids.length} tries it now, /cancel ${ids.length} stops it.`,
     };
+  }
+
+  /** "what are my reminders?" and "stop reminding me to drink water", over the phone's own tasks. */
+  private taskWords(text: string): RemoteAnswer | null {
+    const cmd = parseRoutineCommand(text);
+    if (!cmd || !this.deps.routines) return null;
+    const list = this.tasks().filter((t) => t.enabled);
+    const shown = cmd.reminders ? list.filter((t) => isReminder(t.schedule)) : list;
+    if (cmd.kind === 'list') return { text: listText(shown, cmd.reminders).replace(/Say "cancel (?:reminder|routine) 1" \(or what it's about\) to stop one\.$/, 'Say "stop reminding me to ..." or send /tasks and /cancel N.') };
+    const hits = pickRoutines(shown, cmd.words);
+    if (hits.length !== 1) return hits.length ? { text: `More than one matches "${cmd.words}". Send /tasks, then /cancel N.` } : null;
+    const all = this.tasks();
+    return this.cancelTask(all, all.indexOf(hits[0]));
+  }
+
+  private cancelTask(list: ReturnType<RemoteCore['tasks']>, i: number): RemoteAnswer {
+    const t = list[i];
+    this.deps.routines!.update(t.id, { enabled: false });
+    this.saveTaskIds(list.filter((x) => x.id !== t.id).map((x) => x.id));
+    return { text: `Stopped: ${t.name}. It stays in Nimbus under Routines, switched off, if you want it back.` };
   }
 
   private async taskAction(kind: 'cancel' | 'run', n: number): Promise<RemoteAnswer> {
@@ -424,11 +482,7 @@ export class RemoteCore extends EventEmitter {
     const t = list[n - 1];
     if (!t) return { text: list.length ? `There is no task ${n}. ${list.length === 1 ? 'You have 1 task.' : `You have ${list.length} tasks.`} Send /tasks to see them.` : taskLines([]) };
     const routines = this.deps.routines!;
-    if (kind === 'cancel') {
-      routines.update(t.id, { enabled: false });
-      this.saveTaskIds(list.filter((x) => x.id !== t.id).map((x) => x.id));
-      return { text: `Stopped: ${t.name}. It stays in Nimbus under Routines, switched off, if you want it back.` };
-    }
+    if (kind === 'cancel') return this.cancelTask(list, n - 1);
     // The result arrives through the run event, like a scheduled run
     void routines.runNow(t.id, 'test').catch(() => {});
     return { text: `Running now: ${t.name}. The result comes here.` };
@@ -436,6 +490,17 @@ export class RemoteCore extends EventEmitter {
 
   /** A phone task ran: its result goes to the phone in full; a quiet run (nothing new) sends nothing. */
   private taskRan({ routine, run }: RoutineRunEvent) {
+    // A reminder reaches the phone wherever it was set, under the bot's name, as it was said
+    if (isReminder(routine.schedule)) {
+      if (run.status !== 'succeeded') return;
+      const said = this.deps.store.getState().threads.find((t) => t.id === run.threadId)?.messages.filter((m) => m.role === 'assistant').at(-1)?.content;
+      const bot = this.bots().find((b) => b.id === routine.projectId)?.name || 'Nimbus';
+      if (!said) return;
+      const alarm = alarmKindOf(routine.name) !== null;
+      if (alarm) this.lastAlarm = { id: `${routine.id}:${Date.now()}`, text: said, at: Date.now() };
+      this.emit('push', { threadId: run.threadId || '', botName: bot, text: said, askApproval: false, full: true, ...(alarm ? { alarm: true } : {}) } satisfies RemotePush);
+      return;
+    }
     if (!this.taskIds().includes(routine.id)) return;
     const threadId = run.threadId || routine.threadId || '';
     const name = `Task: ${routine.name}`;
@@ -491,13 +556,20 @@ export class RemoteCore extends EventEmitter {
       .runPrompt({ prompt: attached.length ? `[Attached files: ${attached.join(', ')}]\n${text}` : text, projectId: bot.id, threadId: session.threadId, source: 'remote' })
       .then((r): RemoteAnswer => {
         if (r.threadId) session.threadId = r.threadId;
-        if (!r.pending) this.jobDone(threadId); // pending: Antigravity keeps working; its reply lands later
+        const waiting = r.ok && (Boolean((r.assistantMsg?.orchestration as { antigravity?: { approval?: unknown } | null } | null | undefined)?.antigravity?.approval) || this.heldStep(session.threadId) !== null);
+        // Keep the computer awake while the bot works on in the background or waits for your OK (capped, see
+        // AWAKE_CAP_MS); the hold ends when the reply lands, or with the next message you send
+        if (!r.pending && !waiting) this.jobDone(threadId);
         if (!r.ok) return { text: `${bot.name} couldn't do that: ${r.error || 'unknown error'}`, failed: true };
-        if (r.pending) return { text: `${bot.name} is on it. The reply comes here when it lands.`, later: true };
         const reply = r.assistantMsg?.content || '';
+        if (r.pending) {
+          const sofar = this.outgoing(reply).text.trim();
+          if (reply) this.seen(session.threadId, reply);
+          return { text: sofar ? `${sofar}\n\nStill working. The rest comes here when it lands.` : `${bot.name} is on it. The reply comes here when it lands.`, later: true };
+        }
         this.seen(session.threadId, reply);
         const out = this.outgoing(reply);
-        return { text: out.text || 'Done.', askApproval: this.heldStep(session.threadId) !== null, files: out.files };
+        return { text: out.text || 'Done.', askApproval: waiting, files: out.files };
       })
       .catch((err: Error): RemoteAnswer => {
         this.jobDone(threadId);
@@ -541,6 +613,8 @@ function describeWhen(s: Schedule): string {
   const d = describeSchedule(s);
   return d.replace(/^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\b/, 'Every $1').replace(/^Daily/, 'Every day').replace(/^Weekdays/, 'Every weekday').replace(/^Every (\d+)h$/, 'Every $1 hours').replace(/^Every (\d+)m$/, 'Every $1 minutes').replace(/^Every 1 hours$/, 'Every hour');
 }
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function hashOf(v: unknown): string {
   return crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
