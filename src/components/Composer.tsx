@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, Clock, CornerDownRight, Paperclip, Pencil, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, Clock, CornerDownRight, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton } from './DictateButton';
 import { appendTranscript } from '../../shared/prompt-voice.ts';
-import type { BotSkill, FileAttachment, ModelOption } from '../types';
+import type { BotSkill, FileAttachment, ModelOption, TeachSessionStatus } from '../types';
 import type { QueuedMessage } from '../lib/turnControls';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
 
@@ -35,6 +35,12 @@ interface Props {
   models: Pick<ModelOption, 'id' | 'label'>[];
   onModelChange: (model: string) => void;
   modelBusy: boolean;
+  onTeachTask?: () => void;
+  teachStatus?: TeachSessionStatus | null;
+  onTeachPauseToggle?: () => void;
+  onTeachStop?: () => void;
+  onTeachCancel?: () => void;
+  skillsVersion?: number;
 }
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-input';
@@ -90,6 +96,167 @@ function ModelPicker({ model, models, onModelChange, running, modelBusy }: Pick<
   </div>;
 }
 
+function ComposerPlusMenu({
+  onAttachClick,
+  onTeachTask,
+  teachingActive,
+  disabled,
+}: {
+  onAttachClick: () => void;
+  onTeachTask?: () => void;
+  teachingActive: boolean;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const menuId = useId();
+
+  const items = [
+    {
+      id: 'attach',
+      label: 'Attach files',
+      Icon: Paperclip,
+      action: onAttachClick,
+      highlight: false,
+    },
+    ...(onTeachTask
+      ? [
+          {
+            id: 'teach',
+            label: teachingActive ? 'Stop teaching' : 'Teach a task',
+            Icon: teachingActive ? Square : MonitorPlay,
+            action: onTeachTask,
+            highlight: teachingActive,
+          },
+        ]
+      : []),
+  ];
+
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', outside);
+    return () => document.removeEventListener('mousedown', outside);
+  }, [open]);
+
+  useEffect(() => {
+    if (open) itemRefs.current[activeIndex]?.focus();
+  }, [open, activeIndex]);
+
+  const close = () => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
+
+  const choose = (index: number) => {
+    const item = items[index];
+    setOpen(false);
+    item?.action();
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      className="relative"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+      }}
+    >
+      <button
+        ref={buttonRef}
+        type="button"
+        disabled={disabled}
+        aria-label="Add files or teach a task"
+        title="Attach files or teach a task"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => {
+          if (open) {
+            close();
+          } else {
+            setActiveIndex(0);
+            setOpen(true);
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            setActiveIndex(0);
+            setOpen(true);
+          }
+        }}
+        className={`${iconButton} text-fg-muted hover:text-fg ${open ? 'bg-hover text-fg' : ''} cursor-pointer`}
+      >
+        <Plus aria-hidden className={`h-[var(--d-icon)] w-[var(--d-icon)] transition-transform ${open ? 'rotate-45' : ''}`} />
+      </button>
+
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label="Composer actions"
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              close();
+            } else if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              choose(activeIndex);
+            } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+              event.preventDefault();
+              setActiveIndex((i) =>
+                event.key === 'Home'
+                  ? 0
+                  : event.key === 'End'
+                    ? items.length - 1
+                    : (i + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length,
+              );
+            }
+          }}
+          className="nimbus-rollout absolute bottom-full left-0 z-50 mb-2 w-52 max-w-[calc(100vw-3rem)] rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg"
+        >
+          {items.map((item, i) => {
+            const Icon = item.Icon;
+            return (
+              <button
+                key={item.id}
+                ref={(el) => {
+                  itemRefs.current[i] = el;
+                }}
+                type="button"
+                role="menuitem"
+                tabIndex={i === activeIndex ? 0 : -1}
+                onFocus={() => setActiveIndex(i)}
+                onMouseMove={() => setActiveIndex(i)}
+                onClick={() => choose(i)}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-medium outline-none transition cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+                  i === activeIndex ? 'bg-accent-tint' : 'hover:bg-hover'
+                } ${item.highlight ? 'text-danger-text' : 'text-fg'}`}
+              >
+                <Icon aria-hidden className={`h-4 w-4 shrink-0 ${item.highlight ? 'fill-current text-danger-text' : 'text-fg-muted'}`} />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatTeachElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 export function Composer({
   inputRef,
   value,
@@ -117,6 +284,12 @@ export function Composer({
   models,
   onModelChange,
   modelBusy,
+  onTeachTask,
+  teachStatus,
+  onTeachPauseToggle,
+  onTeachStop,
+  onTeachCancel,
+  skillsVersion = 0,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const queueEditRef = useRef<HTMLInputElement>(null);
@@ -129,7 +302,7 @@ export function Composer({
 
   useEffect(() => {
     window.nimbus?.listSkills?.().then((list) => Array.isArray(list) && setSkills(list)).catch(() => {});
-  }, []);
+  }, [skillsVersion]);
 
   useEffect(() => {
     if (/^\/[a-z0-9_-]*$/i.test(value)) {
@@ -317,6 +490,62 @@ export function Composer({
 
   return (
     <div className="mx-auto w-full max-w-[640px] space-y-1.5">
+      {(teachStatus?.state === 'recording' || teachStatus?.state === 'paused') && (
+        <div
+          role="status"
+          aria-label="Teaching task recording status"
+          className="flex min-h-9 w-full items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-xs text-fg shadow-xs"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                teachStatus.state === 'paused' ? 'bg-warning' : 'bg-danger animate-pulse'
+              }`}
+              aria-hidden
+            />
+            <span className="truncate font-medium">
+              {teachStatus.state === 'paused' ? 'Paused teaching' : teachStatus.title || 'Teaching a task'}
+            </span>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-fg-muted">
+              {formatTeachElapsed(teachStatus.elapsedMs)} · {teachStatus.eventCount} step{teachStatus.eventCount === 1 ? '' : 's'}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onTeachPauseToggle && (
+              <button
+                type="button"
+                onClick={onTeachPauseToggle}
+                className="inline-flex h-6 items-center gap-1 rounded-full border border-hairline bg-raised px-2.5 text-[11px] font-medium text-fg hover:bg-hover cursor-pointer"
+              >
+                {teachStatus.state === 'paused' ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                <span>{teachStatus.state === 'paused' ? 'Resume' : 'Pause'}</span>
+              </button>
+            )}
+            {onTeachStop && (
+              <button
+                type="button"
+                onClick={onTeachStop}
+                className="inline-flex h-6 items-center gap-1 rounded-full bg-danger px-2.5 text-[11px] font-semibold text-on-accent hover:opacity-90 cursor-pointer"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>Stop &amp; review</span>
+              </button>
+            )}
+            {onTeachCancel && (
+              <button
+                type="button"
+                onClick={onTeachCancel}
+                aria-label="Cancel teaching"
+                title="Cancel teaching"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Up next queue chips — full width, 32px tall, with Steer now + inline edit + remove */}
       {queue.length > 0 && (
         <div role="region" aria-label="Queued messages" className="w-full space-y-1">
@@ -486,7 +715,11 @@ export function Composer({
           />
           <div className="nimbus-composer-toolbar">
             <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
-              <button type="button" onClick={() => fileRef.current?.click()} aria-label="Attach file" title="Attach files" className={`${iconButton} text-fg-muted hover:text-fg`}><Plus aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)]" /></button>
+              <ComposerPlusMenu
+                onAttachClick={() => fileRef.current?.click()}
+                onTeachTask={onTeachTask}
+                teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
+              />
               <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
             </div>
             <div className="nimbus-composer-right relative flex shrink-0 items-center gap-1.5">

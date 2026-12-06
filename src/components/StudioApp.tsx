@@ -61,6 +61,7 @@ import {
   CornerDownLeft,
   CornerDownRight,
   GitBranch,
+  Sparkles,
 } from 'lucide-react';
 import {
   classifySteerLocal,
@@ -79,6 +80,7 @@ import {
 import type {
   AgentProfile,
   AntigravityStatus,
+  BotSkill,
   CliAgentInfo,
   FileAttachment,
   GatewayInfo,
@@ -91,8 +93,11 @@ import type {
   NimbusState,
   PendingApproval,
   PermissionsStatus,
-  Thread,
   Project,
+  TeachPermissionsStatus,
+  TeachSessionStatus,
+  TeachSkillDraft,
+  Thread,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
@@ -102,6 +107,8 @@ import { HandoffChip } from './HandoffChip';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { AddMcpModal, NewProjectModal } from './Modals';
+import { TeachTaskModal, type TeachModalMode } from './TeachTaskModal';
+import { startTeachMicCapture, type TeachMicController } from '../lib/teachMic';
 import { ReportViewer } from './ReportViewer';
 import { PhoneMascotSync } from './PhoneMascotSync';
 import { nextStepsOf } from '../../shared/next-steps.ts';
@@ -356,6 +363,18 @@ export const StudioApp: React.FC = () => {
   const [mascotPopoverBotId, setMascotPopoverBotId] = useState<string | null>(null);
   const mascotPopoverRef = useRef<HTMLDivElement>(null);
   const [addMcpOpen, setAddMcpOpen] = useState(false);
+  const [teachModalOpen, setTeachModalOpen] = useState(false);
+  const [teachModalMode, setTeachModalMode] = useState<TeachModalMode>('start');
+  const [teachStatus, setTeachStatus] = useState<TeachSessionStatus | null>(null);
+  const [teachPerms, setTeachPerms] = useState<TeachPermissionsStatus | null>(null);
+  const [teachDraft, setTeachDraft] = useState<TeachSkillDraft | null>(null);
+  const [teachEditingSkillName, setTeachEditingSkillName] = useState<string | null>(null);
+  const [teachBusy, setTeachBusy] = useState(false);
+  const [teachError, setTeachError] = useState<string | null>(null);
+  const [skillsVersion, setSkillsVersion] = useState(0);
+  const teachMicRef = useRef<TeachMicController | null>(null);
+  const teachPausedRef = useRef(false);
+  const teachStartMsRef = useRef(0);
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -397,6 +416,184 @@ export const StudioApp: React.FC = () => {
     });
   const showToast = (msg: string) => {
     pushToast({ text: msg });
+  };
+
+  useEffect(() => {
+    teachPausedRef.current = teachStatus?.state === 'paused';
+    if (teachStatus?.state === 'recording') {
+      teachStartMsRef.current = Date.now() - (teachStatus.elapsedMs || 0);
+      const id = window.setInterval(() => {
+        setTeachStatus((cur) =>
+          cur && cur.state === 'recording'
+            ? { ...cur, elapsedMs: Math.max(0, Date.now() - teachStartMsRef.current) }
+            : cur,
+        );
+      }, 1000);
+      return () => window.clearInterval(id);
+    }
+  }, [teachStatus?.state]);
+
+  const flushTeachMic = async () => {
+    const mic = teachMicRef.current;
+    teachMicRef.current = null;
+    if (!mic || !window.nimbus?.teachAttachAudio) return undefined;
+    try {
+      const segments = mic.stopAndFlush();
+      if (segments.length) {
+        const res = await window.nimbus.teachAttachAudio({ segments });
+        return res?.transcript;
+      }
+    } catch {
+      /* optional narration failure should never block saving */
+    }
+    return undefined;
+  };
+
+  useEffect(() => {
+    if (!window.nimbus) return;
+    void window.nimbus.getTeachStatus?.().then((st) => st && setTeachStatus(st)).catch(() => {});
+    const offStatus = window.nimbus.onTeachStatus?.((st) => {
+      setTeachStatus(st);
+      if (st.state === 'idle') {
+        teachMicRef.current?.cancel();
+        teachMicRef.current = null;
+      }
+    });
+    const offStopReq = window.nimbus.onTeachStopRequested?.(() => {
+      void (async () => {
+        setTeachModalMode('analyzing');
+        setTeachModalOpen(true);
+        const transcript = await flushTeachMic();
+        const res = await window.nimbus?.teachStop?.({ transcript });
+        if (res?.ok && res.draft) {
+          setTeachDraft(res.draft);
+          setTeachEditingSkillName(null);
+          setTeachError(null);
+          setTeachModalMode('review');
+          setTeachModalOpen(true);
+        } else if (res && !res.ok) {
+          setTeachModalOpen(false);
+          showToast(res.error || 'Could not draft skill.');
+        }
+      })();
+    });
+    const offDraftReady = window.nimbus.onTeachDraftReady?.((res) => {
+      if (res?.ok && res.draft) {
+        setTeachDraft(res.draft);
+        setTeachEditingSkillName(null);
+        setTeachError(null);
+        setTeachModalMode('review');
+        setTeachModalOpen(true);
+      } else if (res && !res.ok) {
+        setTeachModalOpen(false);
+        showToast(res.error || 'Could not draft skill.');
+      }
+    });
+    return () => {
+      offStatus?.();
+      offStopReq?.();
+      offDraftReady?.();
+    };
+  }, []);
+
+  const refreshTeachPermissions = async () => {
+    if (!window.nimbus?.getTeachPermissions) return;
+    const p = await window.nimbus.getTeachPermissions().catch(() => null);
+    if (p) setTeachPerms(p);
+  };
+
+  const handleStopTeach = async () => {
+    if (!window.nimbus?.teachStop) return;
+    setTeachBusy(true);
+    setTeachError(null);
+    setTeachModalMode('analyzing');
+    setTeachModalOpen(true);
+    try {
+      const transcript = await flushTeachMic();
+      const res = await window.nimbus.teachStop({ transcript });
+      if (res?.ok && res.draft) {
+        setTeachDraft(res.draft);
+        setTeachEditingSkillName(null);
+        setTeachModalMode('review');
+      } else {
+        setTeachModalOpen(false);
+        showToast(res?.error || 'No actions were captured.');
+      }
+    } finally {
+      setTeachBusy(false);
+    }
+  };
+
+  const openTeachStartOrStop = () => {
+    if (teachStatus?.state === 'recording' || teachStatus?.state === 'paused') {
+      void handleStopTeach();
+      return;
+    }
+    setTeachEditingSkillName(null);
+    setTeachDraft(null);
+    setTeachError(null);
+    setTeachModalMode('start');
+    setTeachModalOpen(true);
+    void refreshTeachPermissions();
+  };
+
+  const openEditExistingSkill = async (skill: BotSkill) => {
+    const bare = skill.name.replace(/^nimbus-/, '');
+    const meta = skill.meta;
+    const draft: TeachSkillDraft = meta
+      ? {
+          name: bare.replace(/-/g, ' '),
+          slug: bare,
+          useWhen: meta.useWhen || skill.description,
+          parameters: meta.parameters || [],
+          steps: meta.steps || [],
+          successCheck: meta.successCheck || 'Verify the final result matches the goal.',
+          stopRules: meta.stopRules || ['Ask before sending, deleting, paying, or publishing.'],
+          deleteRawOnSave: false,
+        }
+      : {
+          name: bare.replace(/-/g, ' '),
+          slug: bare,
+          useWhen: skill.description,
+          parameters: [],
+          steps: [
+            {
+              id: 'step_1',
+              intent: skill.body,
+              action: 'other',
+              expectedState: 'Skill finishes cleanly',
+            },
+          ],
+          successCheck: 'Verify the final result matches the goal.',
+          stopRules: ['Ask before sending, deleting, paying, or publishing.'],
+          deleteRawOnSave: false,
+        };
+    setTeachEditingSkillName(skill.name);
+    setTeachDraft(draft);
+    setTeachError(null);
+    setTeachModalMode('review');
+    setTeachModalOpen(true);
+  };
+
+  const handleProposeSkillFix = async (skillName: string) => {
+    if (!activeThread?.id || !window.nimbus?.proposeSkillFix) return;
+    setTeachBusy(true);
+    setTeachError(null);
+    setTeachModalMode('analyzing');
+    setTeachModalOpen(true);
+    try {
+      const res = await window.nimbus.proposeSkillFix({ skillName, threadId: activeThread.id });
+      if (res?.ok && res.draft) {
+        setTeachEditingSkillName(skillName);
+        setTeachDraft(res.draft);
+        setTeachModalMode('review');
+      } else {
+        setTeachModalOpen(false);
+        showToast(res?.error || 'Could not draft a skill update.');
+      }
+    } finally {
+      setTeachBusy(false);
+    }
   };
 
   const showActionError = (msg: string) => {
@@ -2129,6 +2326,27 @@ export const StudioApp: React.FC = () => {
                           </span>
                         )}
                       </div>}
+                      {/* Offer to update a taught skill after a failed replay or user fix */}
+                      {isLatestFinished && idx === messages.length - 1 && !modelBusy && (() => {
+                        const fixSkill =
+                          (msg.orchestration?.skillReplay?.offerFix && msg.orchestration.skillReplay.skillName) ||
+                          msg.orchestration?.skillFixCandidate?.skillName ||
+                          null;
+                        if (!fixSkill) return null;
+                        const bare = fixSkill.replace(/^nimbus-/, '');
+                        return (
+                          <div className="mt-2.5 flex flex-wrap gap-2 animate-nimbus-msg-in">
+                            <button
+                              type="button"
+                              onClick={() => void handleProposeSkillFix(fixSkill)}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-3 py-1.5 text-xs font-medium text-fg transition hover:bg-hover cursor-pointer"
+                            >
+                              <Sparkles className="h-3.5 w-3.5 text-accent-text" aria-hidden />
+                              <span>Update /{bare} with this fix?</span>
+                            </button>
+                          </div>
+                        );
+                      })()}
                       {/* What the bot offers to do next: only under the latest answer, gone once you reply */}
                       {isLatestFinished && idx === messages.length - 1 && !modelBusy && (() => {
                         const next = nextStepsOf(msg.orchestration);
@@ -2465,6 +2683,16 @@ export const StudioApp: React.FC = () => {
                 } catch { showToast('Could not change the model. Try again.'); }
                 finally { setModelBusy(false); }
               }}
+              onTeachTask={openTeachStartOrStop}
+              teachStatus={teachStatus}
+              onTeachPauseToggle={() => void window.nimbus?.teachPauseToggle?.()}
+              onTeachStop={() => void handleStopTeach()}
+              onTeachCancel={() => {
+                teachMicRef.current?.cancel();
+                teachMicRef.current = null;
+                void window.nimbus?.teachCancel?.();
+              }}
+              skillsVersion={skillsVersion}
             />
           </div>
         </div>
@@ -2531,6 +2759,9 @@ export const StudioApp: React.FC = () => {
           onOpenConnectorsDirectory={() => openSettings('mcp')}
           onOpenSettings={(tab) => openSettings(tab)}
           panelTarget={panelTarget}
+          onTeachTask={openTeachStartOrStop}
+          onEditSkill={(skill) => void openEditExistingSkill(skill)}
+          skillsVersion={skillsVersion}
         />
         </div>
       )}
@@ -2824,6 +3055,96 @@ export const StudioApp: React.FC = () => {
         onAdd={async (cfg) => {
           await window.nimbus?.addMcpServer(cfg);
           showToast(`Connected "${cfg.name}"`);
+        }}
+      />
+      <TeachTaskModal
+        open={teachModalOpen}
+        mode={teachModalMode}
+        draft={teachDraft}
+        editingSkillName={teachEditingSkillName}
+        permissions={teachPerms}
+        busy={teachBusy}
+        error={teachError}
+        onClose={() => {
+          if (teachModalMode === 'review' && teachDraft?.sessionId) {
+            void window.nimbus?.teachCancel?.();
+          }
+          setTeachModalOpen(false);
+        }}
+        onRefreshPermissions={refreshTeachPermissions}
+        onOpenPrivacy={async (pane) => {
+          await window.nimbus?.openPrivacyPane(pane);
+        }}
+        onStartRecording={async ({ title, micEnabled, lowFpsEnabled }) => {
+          if (!window.nimbus?.startTeach) return;
+          setTeachBusy(true);
+          setTeachError(null);
+          try {
+            if (micEnabled) {
+              const mic = await startTeachMicCapture(() => teachPausedRef.current);
+              if (mic) {
+                teachMicRef.current = mic;
+              } else {
+                showToast('Microphone unavailable; recording screen steps without voice.');
+              }
+            }
+            const res = await window.nimbus.startTeach({ title, micEnabled: Boolean(teachMicRef.current), lowFpsEnabled });
+            if (res?.ok && res.status) {
+              setTeachStatus(res.status);
+              setTeachModalOpen(false);
+            } else {
+              teachMicRef.current?.cancel();
+              teachMicRef.current = null;
+              setTeachError(res?.error || 'Could not start recording.');
+            }
+          } finally {
+            setTeachBusy(false);
+          }
+        }}
+        onDraftChange={(next) => setTeachDraft(next)}
+        onSave={async (draft, { deleteRaw, runAfter }) => {
+          if (!window.nimbus?.saveTaughtSkill) return;
+          setTeachBusy(true);
+          setTeachError(null);
+          try {
+            const res = await window.nimbus.saveTaughtSkill({
+              draft,
+              deleteRaw,
+              note: teachEditingSkillName ? (draft.note || 'Updated skill') : 'Taught via recording',
+            });
+            if (res?.ok && res.skill) {
+              const bare = res.skill.name.replace(/^nimbus-/, '');
+              setSkillsVersion((v) => v + 1);
+              setTeachModalOpen(false);
+              setTeachDraft(null);
+              setTeachEditingSkillName(null);
+              showToast(`Saved /${bare}`);
+              if (runAfter) {
+                void sendPrompt(`/${bare}`, { preserveDraft: true });
+              }
+            } else {
+              setTeachError(res?.error || 'Could not save skill.');
+            }
+          } finally {
+            setTeachBusy(false);
+          }
+        }}
+        onRollbackVersion={async (skillName, versionId) => {
+          if (!window.nimbus?.rollbackSkill) return;
+          setTeachBusy(true);
+          setTeachError(null);
+          try {
+            const restored = await window.nimbus.rollbackSkill(skillName, versionId);
+            setSkillsVersion((v) => v + 1);
+            showToast(`Restored /${restored.name.replace(/^nimbus-/, '')}`);
+            const detailed = await window.nimbus.listSkillsDetailed?.();
+            const found = detailed?.find((s) => s.name === restored.name) || restored;
+            await openEditExistingSkill(found);
+          } catch (err) {
+            setTeachError((err as Error).message || 'Could not restore version.');
+          } finally {
+            setTeachBusy(false);
+          }
         }}
       />
       <InstallWizardModal

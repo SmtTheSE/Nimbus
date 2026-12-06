@@ -665,6 +665,8 @@ export function classifyAgyFast(tool, args = {}, ctx = {}) {
 }
 
 const OS_TOOLS = {
+  os_ax_find: (a) => [{ key: 'computer.see', target: a?.app || 'accessibility tree' }],
+  os_ax_action: (a) => [{ key: 'computer.control', target: `${a?.action || 'press'} ${a?.label || a?.query || a?.role || 'element'}`.trim() }],
   os_screenshot: () => [{ key: 'computer.see', target: 'screenshot' }],
   os_clipboard_read: () => [{ key: 'computer.see', target: 'clipboard' }],
   os_browser_active_tab: () => [{ key: 'computer.see', target: 'active browser tab' }],

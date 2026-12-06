@@ -21,6 +21,7 @@ import { InspectorMcpView } from './InspectorMcpView';
 import type {
   AgentProfile,
   AntigravityStatus,
+  BotSkill,
   CliAgentInfo,
   GatewayInfo,
   MascotState,
@@ -103,6 +104,9 @@ interface Props {
   panelTarget?: 'skills' | 'routines' | null;
   /** Optional callback to open a specific Settings section. */
   onOpenSettings?: (section?: SettingsSectionId) => void;
+  onTeachTask?: () => void;
+  onEditSkill?: (skill: BotSkill) => void;
+  skillsVersion?: number;
 }
 
 export const RightInspector: React.FC<Props> = ({
@@ -139,6 +143,9 @@ export const RightInspector: React.FC<Props> = ({
   onOpenConnectorsDirectory,
   panelTarget,
   onOpenSettings,
+  onTeachTask,
+  onEditSkill,
+  skillsVersion = 0,
 }) => {
   const isMac = (platform || window.nimbus?.platform || '') === 'darwin';
   const projectLook = useMascotLook(project?.id);
@@ -490,7 +497,13 @@ export const RightInspector: React.FC<Props> = ({
                   </button>
                   {openBotRow === 'skills' && (
                     <div className="pb-3.5 pt-1">
-                      <SkillsPanel activeThreadId={activeThreadId} projectId={project?.id} />
+                      <SkillsPanel
+                        activeThreadId={activeThreadId}
+                        projectId={project?.id}
+                        onTeachTask={onTeachTask}
+                        onEditSkill={onEditSkill}
+                        skillsVersion={skillsVersion}
+                      />
                     </div>
                   )}
                 </div>

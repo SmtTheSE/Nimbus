@@ -57,6 +57,8 @@ export function describeToolStep(toolName: string, args?: Record<string, unknown
     os_browser_active_tab: ['Checking your open page', 'Checked your open page'], os_reveal_file: ['Showing your file', 'Showed your file'],
     os_run_automation_script: ['Working on your computer', 'Finished this step'], os_ui_type: ['Entering your text', 'Entered your text'],
     os_pointer: ['Using your mouse', 'Finished this step'],
+    os_ax_find: ['Checking the screen elements', 'Checked the screen elements'],
+    os_ax_action: ['Interacting with the app', 'Finished this step'],
   };
   if (known[lower]) return known[lower][running ? 0 : 1];
   if (/gmail|email|(?:^|_)mail(?:_|$)/.test(lower)) return phrase('Working on your email', 'Finished the email step');

@@ -3,7 +3,27 @@ import type { Schedule } from '../shared/schedule.ts';
 import type { Roadmap } from '../shared/tasks.ts';
 import type { PlanUsage } from '../shared/plan-usage.ts';
 import type { FileAttachment } from '../shared/drop-files.ts';
+import type {
+  SkillRunLogEntry,
+  SkillVersionEntry,
+  TeachPermissionsStatus,
+  TeachSessionStatus,
+  TeachSkillDraft,
+  TeachSkillMeta,
+  TranscriptSegment,
+} from '../shared/teach-types.ts';
 export type { FileAttachment } from '../shared/drop-files.ts';
+export type {
+  SkillRunLogEntry,
+  SkillVersionEntry,
+  TeachPermissionsStatus,
+  TeachSessionStatus,
+  TeachSkillDraft,
+  TeachSkillMeta,
+  TeachSkillStep,
+  TeachParameter,
+  TranscriptSegment,
+} from '../shared/teach-types.ts';
 export type SafetyMode = 'smart' | 'auto' | 'strict';
 export type ProviderId =
   | 'cli-agy'
@@ -112,6 +132,18 @@ export interface OrchestrationTrace {
     durationMs: number;
   };
   antigravity?: AntigravityTurnInfo;
+  skillReplay?: {
+    skillName: string;
+    matchedBy: 'slash' | 'auto';
+    parameters: Record<string, string>;
+    status?: 'running' | 'succeeded' | 'failed' | 'stopped';
+    failedStep?: string;
+    offerFix?: boolean;
+  };
+  skillFixCandidate?: {
+    skillName: string;
+    reason: string;
+  };
 }
 
 export interface AntigravityTurnInfo {
@@ -554,6 +586,10 @@ export interface BotSkill {
   body: string;
   path: string;
   updatedAt: string;
+  meta?: TeachSkillMeta | null;
+  versionCount?: number;
+  recentRuns?: SkillRunLogEntry[];
+  failureCount?: number;
 }
 
 export interface GatewayInfo {
@@ -656,10 +692,24 @@ export interface NimbusBridge {
   setApprovalGate: (enabled: boolean) => Promise<ApprovalGateStatus>;
   setBackgroundRunner: (enabled: boolean) => Promise<BackgroundRunnerStatus>;
   listSkills: () => Promise<BotSkill[]>;
+  listSkillsDetailed?: () => Promise<BotSkill[]>;
+  listSkillVersions?: (name: string) => Promise<SkillVersionEntry[]>;
+  rollbackSkill?: (name: string, versionId: string) => Promise<BotSkill>;
+  listSkillRuns?: (name: string) => Promise<SkillRunLogEntry[]>;
+  proposeSkillFix?: (payload: { skillName: string; threadId: string }) => Promise<{ ok: boolean; draft?: TeachSkillDraft; error?: string }>;
   saveSkill: (skill: Pick<BotSkill, 'name' | 'description' | 'body'>) => Promise<BotSkill>;
   removeSkill: (name: string) => Promise<boolean>;
   captureSkill: (threadId: string, hint?: string) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
   promoteSkill: (payload: { name: string; title?: string; projectId?: string; schedule: Schedule }) => Promise<Routine>;
+  getTeachPermissions?: () => Promise<TeachPermissionsStatus>;
+  getTeachStatus?: () => Promise<TeachSessionStatus>;
+  startTeach?: (opts?: { title?: string; micEnabled?: boolean; lowFpsEnabled?: boolean }) => Promise<{ ok: boolean; status?: TeachSessionStatus; error?: string }>;
+  teachPauseToggle?: () => Promise<TeachSessionStatus>;
+  teachAttachAudio?: (payload: { segments: Array<{ tStart: number; tEnd: number; audioBase64: string; mimeType?: string }> }) => Promise<{ ok: boolean; transcript: TranscriptSegment[] }>;
+  teachStop?: (opts?: { transcript?: TranscriptSegment[]; fromHud?: boolean }) => Promise<{ ok: boolean; draft?: TeachSkillDraft; sessionId?: string; error?: string }>;
+  teachCancel?: () => Promise<TeachSessionStatus>;
+  saveTaughtSkill?: (payload: { draft: TeachSkillDraft; deleteRaw?: boolean; note?: string }) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
+  getTeachFrame?: (payload: { sessionId?: string; skillName?: string; filename: string }) => Promise<string | null>;
   getRecorderStatus?: () => Promise<{ active: boolean; title: string; startedAt: string | null; stepCount: number }>;
   startRecording?: (title?: string) => Promise<{ active: boolean; title: string; startedAt: string | null; stepCount: number }>;
   stopRecording?: (opts?: { title?: string; description?: string; save?: boolean }) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
@@ -696,8 +746,8 @@ export interface NimbusBridge {
   installNativeApp: () => Promise<InstallStatus & { ok: boolean }>;
   getPermissionsStatus: () => Promise<PermissionsStatus>;
   getGatewayToken: () => Promise<{ token: string; tokenFile: string }>;
-  openPrivacyPane: (pane: 'accessibility' | 'screen') => Promise<boolean>;
-  resetPrivacyPermission?: (pane: 'accessibility' | 'screen') => Promise<boolean>;
+  openPrivacyPane: (pane: 'accessibility' | 'screen' | 'input' | 'microphone') => Promise<boolean>;
+  resetPrivacyPermission?: (pane: 'accessibility' | 'screen' | 'input' | 'microphone') => Promise<boolean>;
   relaunchApp?: () => Promise<boolean>;
   updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string }) => Promise<HotkeyStatus>;
   setLaunchAtLogin: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;
@@ -754,6 +804,9 @@ export interface NimbusBridge {
   onAntigravityUsage: (cb: (u: { threadKey: string; tokens: AntigravityTurnInfo['tokens']; totals: AntigravityBotStatus['usageToday'] }) => void) => () => void;
   onApprovalRequest: (cb: (req: PendingApproval) => void) => () => void;
   onMascotCommandToggle: (cb: (payload: { open?: boolean }) => void) => () => void;
+  onTeachStatus?: (cb: (status: TeachSessionStatus) => void) => () => void;
+  onTeachStopRequested?: (cb: (payload: { sessionId: string | null }) => void) => () => void;
+  onTeachDraftReady?: (cb: (payload: { ok: boolean; draft?: TeachSkillDraft; sessionId?: string; error?: string }) => void) => () => void;
 }
 
 declare global {

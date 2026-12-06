@@ -67,6 +67,7 @@ const ACTION_WORDS: Record<string, string> = {
   scroll: 'scrolling',
   move: 'moving the pointer',
   ui_type: 'typing',
+  ax_action: 'clicking',
   window_manage: 'arranging windows',
 };
 

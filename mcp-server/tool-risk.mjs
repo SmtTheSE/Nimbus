@@ -10,6 +10,7 @@ export const SAFE_TOOLS = new Set([
   'os_clipboard_read',
   'os_search_files',
   'os_browser_active_tab',
+  'os_ax_find',
   'os_fs_list',
   'os_fs_read',
   'os_fs_search',
@@ -32,6 +33,7 @@ export const GUARDED_TOOLS = new Set([
   'os_run_automation_script',
   'os_ui_type',
   'os_pointer',
+  'os_ax_action',
   'os_shell_exec',
 ]);
 

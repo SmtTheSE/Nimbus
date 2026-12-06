@@ -72,6 +72,11 @@ import { readRoadmapFile, writeRoadmapFile } from '../mcp-server/roadmap-file.mj
 import { readAutonomous, writeAutonomous } from '../mcp-server/autonomous.mjs';
 import { readOrders, readUses, writeOrders } from '../backend/standing-store.ts';
 import { STANDING_KINDS, setOrder, type StandingKind } from '../shared/standing.ts';
+import { checkMacTeachPermissions } from '../mcp-server/mac-ax.mjs';
+import { TeachSessionManager } from '../backend/teach-recorder.ts';
+import { createTeachOverlay, TEACH_HUD_TITLE, type TeachOverlayController } from './teach-overlay.ts';
+import type { TeachSkillDraft, TranscriptSegment } from '../shared/teach-types.ts';
+import crypto from 'node:crypto';
 
 type WindowMode = 'studio' | 'mascot';
 type SafetyMode = 'smart' | 'auto' | 'strict';
@@ -150,6 +155,9 @@ let mascotWindow: BrowserWindow | null = null;
 let mascotPageIgnores = true;
 let tray: Tray | null = null;
 let isQuitting = false;
+let teachOverlay: TeachOverlayController | null = null;
+let teachStopInFlight: Promise<{ ok: boolean; draft?: TeachSkillDraft; sessionId?: string; error?: string }> | null = null;
+let teachStopRequestedResolve: (() => void) | null = null;
 let hotkeyStatus: HotkeyStatus = {
   globalShortcut: { accelerator: 'CommandOrControl+I', registered: false },
   studioShortcut: { accelerator: 'CommandOrControl+Shift+I', registered: false },
@@ -300,6 +308,7 @@ function registerGlobalShortcuts(): HotkeyStatus {
           globalShortcut: { accelerator: 'Alt+Space', registered: true },
           studioShortcut: { accelerator: studioAccel, registered: studioReg },
         };
+        teachOverlay?.reregisterHotkeys();
         return hotkeyStatus;
       }
     } catch {
@@ -311,6 +320,7 @@ function registerGlobalShortcuts(): HotkeyStatus {
     globalShortcut: { accelerator: mascotAccel, registered: mascotReg },
     studioShortcut: { accelerator: studioAccel, registered: studioReg },
   };
+  teachOverlay?.reregisterHotkeys();
   return hotkeyStatus;
 }
 
@@ -389,6 +399,137 @@ routines.on('updated', (list: Array<{ history?: Array<{ status: string }> }>) =>
   }
 });
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists });
+const teachRecorder = new TeachSessionManager({
+  dataDir: store.dataDir,
+  skills: orchestrator.agBot.skills,
+  captureFrame: async (outPath: string) => {
+    try {
+      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      const scale = Math.min(1, 1440 / Math.max(display.size.width, display.size.height));
+      const size = { width: Math.round(display.size.width * scale), height: Math.round(display.size.height * scale) };
+      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+      const source = sources.find((s) => s.display_id === String(display.id)) || sources[0];
+      if (!source || source.thumbnail.isEmpty()) return false;
+      const bytes = outPath.toLowerCase().endsWith('.png') ? source.thumbnail.toPNG() : source.thumbnail.toJPEG(78);
+      await fs.promises.writeFile(outPath, bytes);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  getBrowserUrl: async (appName: string) => {
+    if (process.platform !== 'darwin') return null;
+    try {
+      const script =
+        appName === 'Safari'
+          ? 'tell application "Safari" to if (count of windows) > 0 then get URL of current tab of front window'
+          : `tell application "${appName.replace(/"/g, '\\"')}" to if (count of windows) > 0 then get URL of active tab of front window`;
+      const { stdout } = await execFileAsync('osascript', ['-e', script], { timeout: 1500 });
+      const url = stdout.trim();
+      return /^https?:\/\//i.test(url) ? url : null;
+    } catch {
+      return null;
+    }
+  },
+  frontApp: async () => {
+    if (process.platform !== 'darwin') return '';
+    try {
+      const { stdout } = await execFileAsync(
+        'osascript',
+        ['-e', 'tell application "System Events" to get name of first application process whose frontmost is true'],
+        { timeout: 1500 },
+      );
+      return stdout.trim();
+    } catch {
+      return '';
+    }
+  },
+  draftWithLlm: async (prompt: string) => {
+    const res = await orchestrator.agBot.runTurn({
+      threadKey: `teach-draft:${Date.now()}`,
+      prompt,
+      botName: 'Nimbus',
+      routing: 'fast',
+      turnTimeoutMs: 45_000,
+    });
+    return res.text;
+  },
+});
+
+async function performTeachStop(transcript?: TranscriptSegment[]) {
+  if (teachStopInFlight) return teachStopInFlight;
+  teachStopRequestedResolve?.();
+  teachStopRequestedResolve = null;
+  teachStopInFlight = teachRecorder.stopAndDraft({ transcript }).finally(() => {
+    teachStopInFlight = null;
+  });
+  return teachStopInFlight;
+}
+
+async function requestTeachStopFromHud(): Promise<void> {
+  if (teachStopInFlight) return;
+  const st = teachRecorder.status();
+  if (st.state !== 'recording' && st.state !== 'paused') return;
+  if (studioWindow && !studioWindow.isDestroyed()) {
+    broadcast('nimbus:teach:stopRequested', { sessionId: st.sessionId });
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        teachStopRequestedResolve = null;
+        resolve();
+      }, st.micEnabled ? 12000 : 1500);
+      teachStopRequestedResolve = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+  }
+  const res = await performTeachStop();
+  const studio = createStudioWindow();
+  if (studio.isMinimized()) studio.restore();
+  studio.show();
+  studio.focus();
+  broadcast('nimbus:teach:draftReady', res);
+}
+
+async function transcribeTeachAudioBuffer(bytes: Buffer, rawMime: string): Promise<string> {
+  if (!bytes.length || bytes.length > MAX_PROMPT_AUDIO_BYTES) return '';
+  if (phoneRemote.voice.hasKey()) {
+    try {
+      return (await phoneRemote.voice.transcribeAudio(bytes, rawMime || 'audio/wav')).trim();
+    } catch {
+      /* fall through to local recognition */
+    }
+  }
+  if (process.platform === 'darwin') {
+    // Check if local whisper CLI is installed first
+    try {
+      const { stdout: whichOut } = await execFileAsync('which', ['whisper'], { timeout: 2000 });
+      const whisperBin = whichOut.trim();
+      if (whisperBin) {
+        const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'nimbus-whisper-'));
+        try {
+          const wavPath = path.join(tmpDir, 'clip.wav');
+          await fs.promises.writeFile(wavPath, bytes, { mode: 0o600 });
+          await execFileAsync(whisperBin, [wavPath, '--model', 'tiny', '--output_format', 'txt', '--output_dir', tmpDir], {
+            timeout: 25_000,
+          });
+          const txt = await fs.promises.readFile(path.join(tmpDir, 'clip.txt'), 'utf8').catch(() => '');
+          if (txt.trim()) return txt.trim();
+        } finally {
+          await fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+        }
+      }
+    } catch {
+      /* whisper CLI not available */
+    }
+  }
+  if (rawMime === 'audio/wav') {
+    const local = await transcribeWavLocally(bytes);
+    if (local.ok) return local.text.trim();
+  }
+  return '';
+}
+
 const phoneRemote = new PhoneRemote({
   store,
   orchestrator,
@@ -1012,8 +1153,120 @@ function registerIpc(): void {
   );
 
   ipcMain.handle('nimbus:skills:list', () => orchestrator.agBot.skills.list());
+  ipcMain.handle('nimbus:skills:listDetailed', () => orchestrator.agBot.skills.listDetailed());
+  ipcMain.handle('nimbus:skills:versions', (_e: IpcMainInvokeEvent, name: string) => orchestrator.agBot.skills.listVersions(name));
+  ipcMain.handle('nimbus:skills:rollback', (_e: IpcMainInvokeEvent, { name, versionId }: { name: string; versionId: string }) =>
+    orchestrator.agBot.skills.rollback(name, versionId),
+  );
+  ipcMain.handle('nimbus:skills:runs', (_e: IpcMainInvokeEvent, name: string) => orchestrator.agBot.skills.listRuns(name));
+  ipcMain.handle('nimbus:skills:proposeFix', async (_e: IpcMainInvokeEvent, { skillName, threadId }: { skillName: string; threadId: string }) => {
+    try {
+      const thread = store.getState().threads.find((t: { id: string }) => t.id === threadId);
+      const runs = await orchestrator.agBot.skills.listRuns(skillName, 10);
+      const recentFailure = runs.find((r) => r.status === 'failed' || r.status === 'stopped') || null;
+      const msgs = (thread?.messages || []).map((m: any) => ({
+        role: m.role,
+        content: m.content || '',
+        steps: Array.isArray(m.orchestration?.steps) ? m.orchestration.steps : [],
+      }));
+      return await teachRecorder.proposeFixFromThread({ skillName, recentFailure, messages: msgs });
+    } catch (err) {
+      return { ok: false, error: (err as Error).message || 'Could not propose a skill fix.' };
+    }
+  });
   ipcMain.handle('nimbus:skills:save', (_e: IpcMainInvokeEvent, skill: any) => orchestrator.agBot.skills.save(skill));
   ipcMain.handle('nimbus:skills:remove', (_e: IpcMainInvokeEvent, name: string) => orchestrator.agBot.skills.remove(name));
+
+  // Teach a Task (record once -> segment -> review -> intent replay)
+  ipcMain.handle('nimbus:teach:permissions', async () => {
+    if (process.platform === 'darwin') {
+      const helper = await checkMacTeachPermissions(getDataDir());
+      let micStatus = 'unknown';
+      try {
+        micStatus = systemPreferences.getMediaAccessStatus('microphone');
+      } catch {
+        micStatus = 'unknown';
+      }
+      return {
+        platform: 'darwin',
+        screenRecording: helper.screenRecording,
+        accessibility: helper.accessibility,
+        inputMonitoring: helper.inputMonitoring,
+        microphone: micStatus === 'granted',
+        microphoneStatus: micStatus,
+        ready: Boolean(helper.screenRecording && helper.accessibility && helper.inputMonitoring),
+      };
+    }
+    return {
+      platform: process.platform,
+      screenRecording: true,
+      accessibility: true,
+      inputMonitoring: true,
+      microphone: true,
+      microphoneStatus: 'granted',
+      ready: true,
+    };
+  });
+  ipcMain.handle('nimbus:teach:status', () => teachRecorder.status());
+  ipcMain.handle('nimbus:teach:start', async (_e: IpcMainInvokeEvent, opts: { title?: string; micEnabled?: boolean; lowFpsEnabled?: boolean } = {}) => {
+    try {
+      const hotkeys = teachOverlay?.getHotkeys() || { stopHotkey: formatAccelLabel('CommandOrControl+Alt+S'), pauseHotkey: formatAccelLabel('CommandOrControl+Alt+P') };
+      const status = await teachRecorder.start({
+        title: opts?.title,
+        micEnabled: opts?.micEnabled,
+        lowFpsEnabled: opts?.lowFpsEnabled,
+        ignorePid: process.pid,
+        ignoreWindowTitle: TEACH_HUD_TITLE,
+        stopHotkey: hotkeys.stopHotkey,
+        pauseHotkey: hotkeys.pauseHotkey,
+      });
+      return { ok: true, status };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message || 'Could not start teaching.' };
+    }
+  });
+  ipcMain.handle('nimbus:teach:pauseToggle', () => teachRecorder.togglePause());
+  ipcMain.handle(
+    'nimbus:teach:attachAudio',
+    async (_e: IpcMainInvokeEvent, payload: { segments?: Array<{ tStart: number; tEnd: number; audioBase64: string; mimeType?: string }> }) => {
+      const rawSegs = Array.isArray(payload?.segments) ? payload.segments : [];
+      const transcript: TranscriptSegment[] = [];
+      for (const seg of rawSegs) {
+        if (typeof seg?.audioBase64 !== 'string' || !seg.audioBase64.trim()) continue;
+        const bytes = Buffer.from(seg.audioBase64, 'base64');
+        const mime = typeof seg.mimeType === 'string' ? seg.mimeType.split(';')[0].trim() : 'audio/wav';
+        const text = await transcribeTeachAudioBuffer(bytes, mime);
+        if (text) {
+          transcript.push({ tStart: Number(seg.tStart) || 0, tEnd: Number(seg.tEnd) || 0, text });
+        }
+      }
+      if (transcript.length) {
+        await teachRecorder.attachTranscript(transcript);
+      }
+      return { ok: true, transcript };
+    },
+  );
+  ipcMain.handle('nimbus:teach:stop', async (_e: IpcMainInvokeEvent, opts: { transcript?: TranscriptSegment[]; fromHud?: boolean } = {}) => {
+    if (opts?.fromHud) {
+      void requestTeachStopFromHud();
+      return { ok: true };
+    }
+    return performTeachStop(opts?.transcript);
+  });
+  ipcMain.handle('nimbus:teach:cancel', () => teachRecorder.cancel());
+  ipcMain.handle('nimbus:teach:save', (_e: IpcMainInvokeEvent, { draft, deleteRaw, note }: { draft: TeachSkillDraft; deleteRaw?: boolean; note?: string }) =>
+    teachRecorder.saveDraft(draft, { deleteRaw, note }),
+  );
+  ipcMain.handle('nimbus:teach:frame', async (_e: IpcMainInvokeEvent, { sessionId, skillName, filename }: { sessionId?: string; skillName?: string; filename: string }) => {
+    if (sessionId) {
+      const dataUrl = await teachRecorder.getSessionFrameDataUrl(sessionId, filename);
+      if (dataUrl) return dataUrl;
+    }
+    if (skillName) {
+      return orchestrator.agBot.skills.getKeyframeDataUrl(skillName, filename);
+    }
+    return null;
+  });
   ipcMain.handle('nimbus:skills:capture', async (_e: IpcMainInvokeEvent, { threadId, hint }: { threadId: string; hint?: string }) => {
     try {
       const thread = store.getState().threads.find((t: { id: string }) => t.id === threadId);
@@ -1162,6 +1415,14 @@ function registerIpc(): void {
       } catch {
         // Expected when Screen Recording is not yet granted; calling it registers Nimbus in TCC.
       }
+    } else if (pane === 'input') {
+      await checkMacTeachPermissions(getDataDir(), { requestInput: true }).catch(() => {});
+    } else if (pane === 'microphone') {
+      try {
+        await systemPreferences.askForMediaAccess('microphone');
+      } catch {
+        // ignore
+      }
     } else {
       try {
         systemPreferences.isTrustedAccessibilityClient(true);
@@ -1172,7 +1433,11 @@ function registerIpc(): void {
     const url =
       pane === 'screen'
         ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
-        : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
+        : pane === 'input'
+          ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent'
+          : pane === 'microphone'
+            ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'
+            : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
     await shell.openExternal(url);
     return true;
   };
@@ -1185,7 +1450,14 @@ function registerIpc(): void {
   // resets ONLY Nimbus's own bundle ID entry via Apple's `tccutil` CLI, then re-triggers the native prompt.
   ipcMain.handle('nimbus:permissions:reset', async (_e: IpcMainInvokeEvent, pane: string) => {
     if (process.platform !== 'darwin') return false;
-    const service = pane === 'screen' ? 'ScreenCapture' : 'Accessibility';
+    const service =
+      pane === 'screen'
+        ? 'ScreenCapture'
+        : pane === 'input'
+          ? 'ListenEvent'
+          : pane === 'microphone'
+            ? 'Microphone'
+            : 'Accessibility';
     for (const bundleId of ['io.github.smtthese.nimbus', 'com.nimbus.orchestrator']) {
       await execFileAsync('tccutil', ['reset', service, bundleId], { timeout: 5000 }).catch(() => {});
     }
@@ -1847,6 +2119,19 @@ app.whenReady().then(async () => {
     },
     formatAccel: formatAccelLabel,
   });
+
+  // Floating "Teach a Task" recording HUD
+  teachOverlay = createTeachOverlay({
+    preloadPath: PRELOAD_PATH,
+    onPauseToggle: () => { void teachRecorder.togglePause(); },
+    onStop: () => { void requestTeachStopFromHud(); },
+    onCancel: () => { void teachRecorder.cancel(); },
+    formatAccel: formatAccelLabel,
+  });
+  teachRecorder.on('status', (st) => {
+    teachOverlay?.update(st);
+    broadcast('nimbus:teach:status', st);
+  });
 });
 
 app.on('activate', () => {
@@ -1914,6 +2199,7 @@ function saveAndStop(): Promise<void> {
   shutdown ??= (async () => {
     isQuitting = true;
     const { failed } = await runShutdown([
+      { name: 'teach', run: () => { teachOverlay?.destroy(); return teachRecorder.cancel(); } },
       { name: 'overlay', run: () => stopDrivingOverlay?.() },
       { name: 'shortcuts', run: () => globalShortcut.unregisterAll() },
       { name: 'routines', run: () => routines.stop() },
