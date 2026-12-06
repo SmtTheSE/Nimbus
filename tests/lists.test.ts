@@ -83,7 +83,8 @@ test('lists are saved, survive a restart and a broken file, and the bot\'s tool 
     assert.equal(b.fromTool({ action: 'fly', list: 'shopping' }).ok, false);
     fs.writeFileSync(path.join(dir, 'lists.json'), '{ broken');
     assert.match(new ListStore(dir).fromWords("what's on my shopping list") ?? '', /^Shopping list \(/, 'a broken file falls back to the last good copy');
-    assert.equal((fs.statSync(path.join(dir, 'lists.json.bak')).mode & 0o777).toString(8), '600');
+    // Windows has no Unix file modes; the file is in the user's own profile folder there
+    if (process.platform !== 'win32') assert.equal((fs.statSync(path.join(dir, 'lists.json.bak')).mode & 0o777).toString(8), '600');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
