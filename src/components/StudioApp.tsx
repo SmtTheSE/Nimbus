@@ -38,6 +38,7 @@ import {
   type ThreadRunState,
 } from '../lib/threadSessions';
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Plus,
   LayoutGrid,
@@ -404,6 +405,7 @@ export const StudioApp: React.FC = () => {
   const [botsInitialTab, setBotsInitialTab] = useState<BotsTab>('library');
   const [mascotPopoverBotId, setMascotPopoverBotId] = useState<string | null>(null);
   const mascotPopoverRef = useRef<HTMLDivElement>(null);
+  const mascotPortalRef = useRef<HTMLDivElement>(null);
   const [addMcpOpen, setAddMcpOpen] = useState(false);
   const [teachModalOpen, setTeachModalOpen] = useState(false);
   const [teachModalMode, setTeachModalMode] = useState<TeachModalMode>('start');
@@ -752,7 +754,9 @@ export const StudioApp: React.FC = () => {
   useEffect(() => {
     if (!mascotPopoverBotId) return;
     const onDown = (e: MouseEvent) => {
-      if (mascotPopoverRef.current && !mascotPopoverRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (mascotPortalRef.current?.contains(target)) return;
+      if (mascotPopoverRef.current && !mascotPopoverRef.current.contains(target)) {
         setMascotPopoverBotId(null);
       }
     };
@@ -2048,7 +2052,7 @@ export const StudioApp: React.FC = () => {
                   )}
                 </button>
 
-                {active && railExpanded && (
+                {active && (
                   <button
                     type="button"
                     aria-label={`Customize ${displayNameOf(bot)} mascot`}
@@ -2059,7 +2063,7 @@ export const StudioApp: React.FC = () => {
                       e.stopPropagation();
                       setMascotPopoverBotId((cur) => (cur === bot.id ? null : bot.id));
                     }}
-                    className={`absolute right-1 top-1/2 -translate-y-1/2 z-20 flex h-5 w-5 items-center justify-center rounded-full border-[0.8px] shadow-sm transition-[opacity,background-color,color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                    className={`absolute ${railExpanded ? 'left-[24px] top-0.5' : 'right-0 top-0'} z-20 flex h-4 w-4 items-center justify-center rounded-full border-[0.8px] shadow-sm transition-[opacity,background-color,color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                       popoverOpen
                         ? 'opacity-100 border-accent bg-accent text-on-accent'
                         : 'opacity-0 group-hover/bot:opacity-100 group-focus-within/bot:opacity-100 border-hairline bg-surface text-fg hover:border-accent hover:bg-accent hover:text-on-accent focus-visible:border-accent focus-visible:bg-accent focus-visible:text-on-accent'
@@ -2069,16 +2073,27 @@ export const StudioApp: React.FC = () => {
                   </button>
                 )}
 
-                {popoverOpen && (
-                  <div className="nimbus-rollout absolute left-full top-0 ml-3 z-50">
-                    <MascotCustomizer
-                      botId={bot.id}
-                      bots={state.projects.map((p) => ({ id: p.id, name: p.name }))}
-                      showBotPicker={false}
-                      onClose={() => setMascotPopoverBotId(null)}
-                    />
-                  </div>
-                )}
+                {popoverOpen && (() => {
+                  const slot = botSlotRefs.current.get(bot.id);
+                  const r = slot?.getBoundingClientRect();
+                  const left = r ? r.right + 12 : 80;
+                  const top = r ? Math.max(8, Math.min(r.top, window.innerHeight - 560)) : 80;
+                  return createPortal(
+                    <div
+                      ref={mascotPortalRef}
+                      className="nimbus-rollout fixed z-[200]"
+                      style={{ left, top }}
+                    >
+                      <MascotCustomizer
+                        botId={bot.id}
+                        bots={state.projects.map((p) => ({ id: p.id, name: p.name }))}
+                        showBotPicker={false}
+                        onClose={() => setMascotPopoverBotId(null)}
+                      />
+                    </div>,
+                    document.body,
+                  );
+                })()}
               </div>
             );
           };
