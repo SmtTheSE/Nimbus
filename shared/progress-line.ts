@@ -9,7 +9,7 @@
  *
  * Pure and deterministic: see tests/progress-line.test.ts.
  */
-import { describeToolStep } from './humanize-tool.ts';
+import { describeToolStep, plainProgressLabel } from './humanize-tool.ts';
 
 export interface ProgressStep {
   status: string;
@@ -85,11 +85,16 @@ export function openingLine(prompt: string, max = 52): string {
 
 /** The live line for a working bot. `prompt` is the request this turn answers. */
 export function liveProgressLine(input: { checklist?: readonly ProgressChecklistItem[]; steps?: readonly ProgressStep[]; prompt?: string }): string {
+  // The bot's own milestone, unless it reads like code ("os write config"): then the step it is on says it better
   const active = input.checklist?.find((i) => i.status === 'in_progress');
-  if (active?.content) return active.content;
+  const milestone = active?.content ? plainProgressLabel(active.content, true) : '';
+  if (milestone && milestone !== 'Working on it') return milestone;
   const steps = input.steps || [];
   const running = [...steps].reverse().find((s) => s.status === 'running');
-  if (running) return running.label || describeToolStep(running.toolName || '', running.args, true);
+  if (running) {
+    const label = running.label ? plainProgressLabel(running.label, true) : '';
+    return label && label !== 'Working on it' ? label : describeToolStep(running.toolName || '', running.args, true);
+  }
   const done = [...steps].reverse().find((s) => s.status === 'done' && s.toolName);
   if (done) return describeToolStep(done.toolName || '', done.args, false);
   return openingLine(input.prompt || '');

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { describeToolStep, unwrapToolCall, plainProgressLabel } from '../shared/humanize-tool.ts';
 
 test('wrapped calls name the file (never its folder) without changing the arguments', () => {
-  const args = { ToolName: 'os_fs_read', Arguments: { filePath: 'C:\\private\\payroll.json' } };
+  const args = { ToolName: 'os_fs_read', Arguments: { filePath: 'C:\\private\\payroll.xlsx' } };
   const before = structuredClone(args);
-  assert.equal(describeToolStep('call_mcp_tool', args, true), 'Reading payroll.json');
-  assert.equal(describeToolStep('call_mcp_tool', args), 'Read payroll.json');
+  assert.equal(describeToolStep('call_mcp_tool', args, true), 'Reading payroll.xlsx');
+  assert.equal(describeToolStep('call_mcp_tool', args), 'Read payroll.xlsx');
   assert.deepEqual(unwrapToolCall('call_mcp_tool', args), { effectiveTool: 'os_fs_read', effectiveArgs: args.Arguments });
   assert.deepEqual(args, before);
 });

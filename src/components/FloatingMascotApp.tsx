@@ -30,7 +30,7 @@ import { DictateButton } from './DictateButton';
 import { appendTranscript } from '../../shared/prompt-voice.ts';
 import { matchSlashSuggestions, type SlashSuggestion } from '../../shared/skill-slash.ts';
 import { LiveThinkingStatus, OrchestrationCard, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
-import { isBareCloudAck } from '../../shared/humanize-tool';
+import { describeToolStep, isBareCloudAck } from '../../shared/humanize-tool';
 import { liveProgressLine } from '../../shared/progress-line';
 import { useFollowSavedTheme } from '../theme';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
@@ -1398,11 +1398,14 @@ export const FloatingMascotApp: React.FC = () => {
                 <div key={apr.id} className="rounded-2xl border border-warning/60 bg-warning-tint p-3 space-y-2">
                   <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warning-text">
                     <Shield className="w-3.5 h-3.5 text-warning-text" />
-                    Approve <code className="font-mono text-fg">{apr.toolName}</code>?
+                    {describeToolStep(apr.toolName, apr.args, true)}. Allow it?
                   </div>
-                  <pre className="rounded-xl border border-hairline bg-canvas px-2.5 py-1.5 text-[10.5px] font-mono text-fg max-h-16 overflow-auto">
-                    {JSON.stringify(apr.args)}
-                  </pre>
+                  <details className="text-[10.5px] text-fg-muted">
+                    <summary className="cursor-pointer select-none">Details</summary>
+                    <pre className="mt-1 rounded-xl border border-hairline bg-canvas px-2.5 py-1.5 font-mono text-fg max-h-16 overflow-auto">
+                      {JSON.stringify(apr.args)}
+                    </pre>
+                  </details>
                   <div className="flex gap-1.5">
                     <button
                       type="button"

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openingLine, liveProgressLine } from '../shared/progress-line.ts';
-import { describeToolStep } from '../shared/humanize-tool.ts';
+import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
 
 test('the opening line follows what the user asked', () => {
   assert.equal(openingLine('find cheap flights to Bangkok next week'), 'Finding cheap flights to Bangkok next week');
@@ -24,13 +24,13 @@ test('the live line: milestone, then running step, then the step just finished, 
   assert.equal(liveProgressLine({ prompt }), 'Fixing the failing tests');
   const steps = [{ status: 'done', toolName: 'run_command', args: { CommandLine: 'npm test' } }];
   assert.equal(liveProgressLine({ prompt, steps }), 'Ran the tests');
-  const running = [...steps, { status: 'running', toolName: 'view_file', args: { AbsolutePath: '/repo/src/recorder.ts' } }];
-  assert.equal(liveProgressLine({ prompt, steps: running }), 'Reading recorder.ts');
+  const running = [...steps, { status: 'running', toolName: 'view_file', args: { AbsolutePath: '/Users/me/Documents/invoice-march.pdf' } }];
+  assert.equal(liveProgressLine({ prompt, steps: running }), 'Reading invoice-march.pdf');
   assert.equal(liveProgressLine({ prompt, steps: running, checklist: [{ status: 'in_progress', content: 'Fixing the date test' }] }), 'Fixing the date test');
 });
 
 test('steps say what they act on, and never a secret, a folder path or a command line', () => {
-  assert.equal(describeToolStep('view_file', { AbsolutePath: '/Users/me/notes/plan.md' }, true), 'Reading plan.md');
+  assert.equal(describeToolStep('view_file', { AbsolutePath: '/Users/me/notes/plan.docx' }, true), 'Reading plan.docx');
   assert.equal(describeToolStep('view_file', { AbsolutePath: '/Users/me/.ssh/id_rsa' }, true), 'Reading your file');
   assert.equal(describeToolStep('os_fs_read', { path: '/app/.env.local' }, true), 'Reading your file');
   assert.equal(describeToolStep('search_web', { query: 'x'.repeat(60) }, true), `Searching the web for ${'x'.repeat(39)}…`);
@@ -44,4 +44,24 @@ test('steps say what they act on, and never a secret, a folder path or a command
   assert.equal(describeToolStep('call_mcp_tool', { ToolName: 'batch_search', Arguments: { queries: [{ pattern: 'quickAnswer' }] } }, false), 'Searched the code for quickAnswer');
   assert.equal(describeToolStep('call_mcp_tool', { ToolName: 'run_checks', Arguments: { commands: [{ command: 'npm test' }] } }, true), 'Running the tests');
   assert.equal(describeToolStep('os_fs_search', { query: '/private/payroll' }, true), 'Looking for your files', 'a path is not a search term');
+});
+
+test('no tech words reach the progress line: identifiers, server prefixes, code files and commands become plain words', () => {
+  const prompt = 'send the March invoice to Mai';
+  const steps = [{ status: 'running', toolName: 'run_command', args: { CommandLine: 'gmail mutate send --to mai@example.com --subject "Invoice"' } }];
+  assert.equal(liveProgressLine({ prompt, steps, checklist: [{ status: 'in_progress', content: 'os write invoice draft' }] }), 'Sending your email');
+  assert.equal(liveProgressLine({ prompt, steps, checklist: [{ status: 'in_progress', content: 'Run gmail mutate send-draft' }] }), 'Sending your email');
+  assert.equal(liveProgressLine({ prompt, steps: [{ status: 'running', label: 'os_fs_write', toolName: 'nimbus-os-control/os_fs_write', args: { path: '/Users/me/Documents/quote.pdf' } }] }), 'Writing quote.pdf');
+  assert.equal(liveProgressLine({ prompt, checklist: [{ status: 'in_progress', content: 'Comparing venues under $8k' }] }), 'Comparing venues under $8k');
+  assert.equal(describeToolStep('nimbus-os-control__os_memory_read', {}, true), 'Checking your preferences');
+  assert.equal(describeToolStep('agy-fast_fast/batch_search', {}, true), 'Searching the code');
+  assert.equal(describeToolStep('mcp_nimbus-os-control_os_fs_list', {}, false), 'Checked your folder');
+  assert.equal(describeToolStep('view_file', { AbsolutePath: '/repo/src/recorder.ts' }, true), 'Reading your file');
+  assert.equal(describeToolStep('write_file', { path: '/repo/config.json' }, false), 'Saved your file');
+  for (const line of ['os write', 'fs write config', 'Calling os_fs_write', 'Run npm test', 'Edit bot.ts', 'Check the MCP server']) {
+    assert.equal(plainProgressLabel(line), 'Working on it', line);
+  }
+  for (const line of ['Drafting the reply to Mai', 'Checking flights for Friday', 'Booking a table for 4']) {
+    assert.equal(plainProgressLabel(line), line);
+  }
 });

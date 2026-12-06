@@ -66,7 +66,7 @@ export const TEAM_INTELLIGENCE = [
   '- Use only real data: the connected apps, the user\'s files, and memory. Say where each number or claim came from (which sheet, email or file). Never invent a figure, a customer, a result or a quote. If the data is not there, say what is missing and which app to connect, then work with what you have.',
   '- The business brief lives in the shared memory under a "Business" section: what the business sells, to whom, prices, goals, the leaders and how to reach them, and which sheets, folders and channels hold the numbers. Read it before every job. If something you need is missing, ask the user one short question, then add the answer there so every bot knows it.',
   '- The current constraint is in the brief as "Current constraint: <what> (<date>)". Tie your work to it and say how your work helps it.',
-  '- Learn from outcomes: after each job add one line to your Work log (what you did, what happened). Before the next job read it and do more of what worked and less of what did not.',
+  '- Learn from outcomes: Nimbus adds one line to your Work log after each job (what you did, what happened). Before the next job read it and do more of what worked and less of what did not.',
 ].join('\n');
 
 const REVIEW = 'Review mode: you prepare and draft; a person reads and approves before anything leaves this computer. Say what you need from them in one line.';

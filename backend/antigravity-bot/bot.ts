@@ -1,4 +1,5 @@
 import { MEMORY_LIMITS, checkMemoryText, hashText, readMemoryFile, writeMemoryFile } from '../../mcp-server/memory-file.mjs';
+import { appendWorkLog, workLogLine } from '../../shared/work-log.ts';
 import { readDurable, sweepTemps, writeDurable } from '../durable-file.ts';
 import { standingNote, standingOwner, usedToday } from '../../shared/standing.ts';
 import { readOrders, readUses } from '../standing-store.ts';
@@ -31,7 +32,7 @@ import type {
   TranscriptToolCall,
   TranscriptToolResult,
 } from './ls-client.ts';
-import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage } from './persona.ts';
+import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage, SPEED_RULES } from './persona.ts';
 import { buildPrep, formatPrepReminder } from './prep.ts';
 import { BotLogger } from './logger.ts';
 import { SkillStore, buildSkillCaptureMessage, extractSkillFromReply } from './skills.ts';
@@ -135,6 +136,8 @@ export interface UsageDay extends TokenCounts {
 /** One thread's persistent Antigravity conversation (persisted in antigravity-bot.json). */
 export interface BotSession {
   conversationId: string;
+  /** SPEED_RULES version this conversation has been given (fresh conversations get them in the persona). */
+  speedRules?: number;
   model: string;
   botName: string;
   createdAt: string;
@@ -381,6 +384,15 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
 
 /** The bot's standing permissions, as a short note after the prep reminder ('' when it has none). */
 /** A conversation opened under the other mode hears the current one on each new turn (one short line). */
+/** Version of SPEED_RULES; a conversation that started before them gets them once in its next turn. */
+export const SPEED_RULES_VERSION = 1;
+
+function speedPrep(continuing: boolean, held: BotSession | null): string {
+  if (!continuing || !held || (held.speedRules || 0) >= SPEED_RULES_VERSION) return '';
+  held.speedRules = SPEED_RULES_VERSION;
+  return `\nNew working rules (keep them from now on):\n${SPEED_RULES.join('\n')}\n- Nimbus writes your Work log line itself after each job; only touch memory when the user gives a lasting preference or correction.`;
+}
+
 function modePrep(dataDir: string, continuing: boolean): string {
   if (!continuing) return '';
   return isAutonomous(dataDir)
@@ -833,7 +845,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
               pendingQuestion: Boolean(held?.pendingQuestion),
             }),
             { continuing },
-          ) + standingPrep(this.dataDir, botName) + modePrep(this.dataDir, continuing),
+          ) + standingPrep(this.dataDir, botName) + modePrep(this.dataDir, continuing) + speedPrep(continuing, held),
         };
       };
 
@@ -901,8 +913,10 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           integrations,
           memoryFile: this.memoryFile(botName),
           memory: loaded.memory,
+          memoryHash: hashText(await fs.readFile(this.memoryFile(botName), 'utf8').catch(() => '')),
           aboutMeFile: this.aboutMeFile,
           aboutMe,
+          aboutMeHash: hashText(await fs.readFile(this.aboutMeFile, 'utf8').catch(() => '')),
           handoffTargets,
           handoffRoles,
           autonomous: isAutonomous(this.dataDir),
@@ -930,6 +944,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           escalations: decision?.escalated ? (previous?.escalations || 0) + 1 : 0,
           scope,
           aboutMeHash: hashOf(aboutMe),
+          speedRules: SPEED_RULES_VERSION,
           ...(rollover && previous?.checklist?.length ? { checklist: previous.checklist } : {}),
         };
         if (rollover) this.log.info('conversation handed over: it grew too large', { threadKey, from: previous?.conversationId, contextTokens: previous?.contextTokens });
@@ -1059,12 +1074,31 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       }
       if (!spoken && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
       if (!spoken) throw new BotError('no_reply', FRIENDLY.no_reply);
+      if (!result.error) void this._logWork(botName, prompt, spoken);
       return { ...base, text: spoken, next };
     } catch (err) {
       if (!(err instanceof BotError)) this.log.error('turn failed', { threadKey, error: (err as Error).message });
       throw err;
     } finally {
       this._active.delete(threadKey);
+    }
+  }
+
+  /** One dated Work log line in the bot's memory for a finished job (shared/work-log.ts). Never throws. */
+  async _logWork(botName: string, prompt: string, reply: string): Promise<void> {
+    const line = workLogLine(new Date(), prompt, reply);
+    if (!line) return;
+    const file = this.memoryFile(botName);
+    try {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const current = await readMemoryFile(file);
+        const next = appendWorkLog(current.text, line, MEMORY_LIMITS.bot);
+        if (next === current.text) return;
+        const res = await writeMemoryFile(file, next, { expectedHash: current.hash, limit: MEMORY_LIMITS.bot });
+        if (res.ok) return;
+      }
+    } catch (err) {
+      this.log.warn('work log not written', { error: (err as Error).message });
     }
   }
 

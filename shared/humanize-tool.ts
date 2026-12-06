@@ -4,15 +4,40 @@ export function unwrapToolCall(toolName: string, args?: Record<string, unknown>)
   const a = args && typeof args === 'object' ? args : {};
   if (raw === 'call_mcp_tool' && typeof a.ToolName === 'string' && a.ToolName.trim()) {
     const inner = a.Arguments && typeof a.Arguments === 'object' ? a.Arguments as Record<string, unknown> : {};
-    return { effectiveTool: a.ToolName.trim(), effectiveArgs: inner };
+    return { effectiveTool: bareToolName(a.ToolName.trim()), effectiveArgs: inner };
   }
-  return { effectiveTool: raw, effectiveArgs: a };
+  return { effectiveTool: bareToolName(raw), effectiveArgs: a };
 }
+
+/**
+ * The tool's own name without the server it came through: "nimbus-os-control/os_fs_write",
+ * "nimbus-os-control__os_fs_write", "mcp_nimbus-os-control_os_fs_write" and "agy-fast_fast/batch_search"
+ * all describe the same step as "os_fs_write" / "batch_search".
+ */
+export function bareToolName(name: string): string {
+  const n = String(name || '').trim();
+  const slash = n.lastIndexOf('/');
+  if (slash >= 0) return n.slice(slash + 1);
+  const hub = n.lastIndexOf('__');
+  if (hub >= 0) return n.slice(hub + 2);
+  const os = /(?:^|_)(os_[a-z_]+)$/.exec(n);
+  if (os && n.startsWith('mcp_')) return os[1];
+  return n;
+}
+
+/**
+ * Words a non-technical person should never see in a progress line: identifiers (os_fs_write, fs write),
+ * paths, file types, commands and engine names. "Sending the invoice" passes; "os write config.json" does not.
+ */
+const TECH_WORDS = new RegExp([
+  '[`{}<>\\\\/|=]', '\\b\\w+_\\w+\\b', '\\b\\w+\\.(?:tsx?|jsx?|mjs|cjs|py|json|md|ya?ml|sh|exe|db|log)\\b',
+  '\\bos(?:[ _-]+\\w+|$)', '\\b(?:fs|mcp|api|cli|stdout|stderr|stdin|exec|shell|bash|zsh|sudo|argv|args|json|regex|grep|sed|awk|ripgrep|rg|cwd|env|pid|uuid|http|url|endpoint|repo|git|npm|npx|pnpm|node|tsc|typecheck|lint|subagent|orchestrat\\w*|synthesiz\\w*|llm|tokens?|gemini|gpt|claude|flash|model|antigravity|agy|acp|tool ?call|call_mcp_tool|run_command|mutate|readonly|send-draft|create-draft)\\b',
+].join('|'), 'i');
 
 /** Model-written milestones must not expose internal identifiers or paths. */
 export function plainProgressLabel(value: string, running = true): string {
   const text = value.replace(/\s+/g, ' ').trim();
-  if (!text || text.length > 70 || /[`{}<>\\/]|\b\w+_\w+\b|\b(?:API|MCP|tokens?|repo|endpoint|LLM|git|npm|pnpm|tsc|typecheck|subagent|orchestrat\w*|synthesiz\w*|gemini|gpt|claude|flash|model)\b|\b\w+\.(?:tsx?|jsx?|py|json|md|exe)\b/i.test(text)) {
+  if (!text || text.length > 70 || TECH_WORDS.test(text)) {
     return running ? 'Working on it' : 'Finished this step';
   }
   return text;
@@ -29,10 +54,13 @@ function snippet(value: unknown, max = 40): string {
 }
 
 /** The last part of a path ("recorder.ts"), or '' for a secret or a bare folder separator. */
+/** Code and config files are named in words ("your file"), not by their technical names. Documents keep theirs. */
+const CODE_FILE = /^\.|\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|bash|zsh|ps1|json|jsonl|ya?ml|toml|ini|conf|cfg|env|lock|log|db|sqlite|sql|plist|xml|gradle|mdx?|d\.ts)$/i;
+
 function fileName(value: unknown): string {
   const raw = String(value ?? '').trim().replace(/^file:\/\//, '').replace(/[\\/]+$/, '');
   const base = raw.split(/[\\/]/).pop() || '';
-  if (!base || base === '~' || SECRET_NAME.test(base)) return '';
+  if (!base || base === '~' || SECRET_NAME.test(base) || CODE_FILE.test(base)) return '';
   return snippet(base, 36);
 }
 

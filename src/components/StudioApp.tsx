@@ -119,6 +119,7 @@ import { PhoneMascotSync } from './PhoneMascotSync';
 import { nextStepsOf } from '../../shared/next-steps.ts';
 import { previewTypeOf } from '../../shared/paste.ts';
 import { liveProgressLine } from '../../shared/progress-line.ts';
+import { describeToolStep } from '../../shared/humanize-tool.ts';
 import { ImagePreview } from './ImagePreview';
 import { whyNotPasteable } from '../../shared/paste.ts';
 import { SourceList } from './SourceList';
@@ -2365,7 +2366,7 @@ export const StudioApp: React.FC = () => {
               >
                 <div className="text-[13px] text-warning-text flex items-center gap-2 truncate">
                   <Shield className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">Allow {apr.toolName.replace(/^os_/, '').replace(/_/g, ' ')}?</span>
+                  <span className="truncate">{describeToolStep(apr.toolName, apr.args, true)}. Allow it?</span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
