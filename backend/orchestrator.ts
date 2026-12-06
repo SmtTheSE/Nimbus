@@ -35,7 +35,7 @@ import { parseSlashSkill } from '../shared/skill-slash.ts';
 import { buildSkillReplayPrompt, extractPromptParams, matchSkillForPrompt } from '../shared/skill-match.ts';
 import { parseFanoutCommand, runFanout } from './fanout.ts';
 import { WorkflowRecorder } from './workflow-recorder.ts';
-import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
+import { pickCloudLine, CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
 import { plainReply } from '../shared/plain-reply.ts';
 import { findDisallowedJargon, buildJargonRewritePrompt } from '../shared/jargon.ts';
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
@@ -637,7 +637,6 @@ export class NimbusOrchestrator extends EventEmitter {
     }
     const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
     const startedAt = Date.now();
-    const ack = pickHumanAck(startedAt);
 
     const visible = source !== 'collect';
     const userMsg = rewriteOnly || !visible
@@ -735,15 +734,11 @@ export class NimbusOrchestrator extends EventEmitter {
     if (leadRun) {
       this.leadThreads.add(thread.id);
       this.leadGoals.set(thread.id, prompt);
-      const ackMsg = this.store.appendMessage(thread.id, {
-        role: 'assistant',
-        content: `${ack} I'll break this down and work through it in the background.`,
-        proactive: true,
-      });
-      this.emit('orchestrator:event', { type: 'lead_ack', threadId: thread.id, assistantMsg: ackMsg, trace });
-      this.setMascotState({ mood: 'orchestrating', statusText: 'Working in the background', activeTool: null });
+      // No canned "I'll work on it" reply: the chat shows the live progress line until the real answer lands.
+      this.emit('orchestrator:event', { type: 'lead_ack', threadId: thread.id, trace });
+      this.setMascotState({ mood: 'orchestrating', statusText: openingLine(prompt), activeTool: null });
       void execute().finally(() => this._releaseLead(thread.id));
-      return { ok: true, pending: true, threadId: thread.id, userMsg, assistantMsg: ackMsg, trace };
+      return { ok: true, pending: true, threadId: thread.id, userMsg, assistantMsg: null, trace };
     }
 
     return execute();

@@ -316,6 +316,8 @@ export const StudioApp: React.FC = () => {
   const [draftsByKey, setDraftsByKey] = useState<Record<string, ThreadDraft>>({});
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [runsByThread, setRunsByThread] = useState<Record<string, ThreadRunState>>({});
+  /** Lead jobs running in the background, tracked apart so the chat stays free but the banner can say what they are doing. */
+  const [backgroundRuns, setBackgroundRuns] = useState<Record<string, ThreadRunState>>({});
   const inFlightThreadsRef = useRef<Set<string>>(new Set());
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [petIndex, setPetIndex] = useState(0);
@@ -809,11 +811,22 @@ export const StudioApp: React.FC = () => {
           backgroundThreadsRef.current.add(id);
           inFlightThreadsRef.current.delete(id);
           setRunsByThread((cur) => finishThreadRun(cur, id));
+          setBackgroundRuns((cur) => applyOrchestratorEventToRuns(cur, { ...ev, type: 'run_start' }));
           return;
         }
-        if (ev.type === 'lead_done') { if (ev.threadId) backgroundThreadsRef.current.delete(ev.threadId); return; }
-        // Events from a background lead run don't make its chat look busy again.
-        if (ev.threadId && backgroundThreadsRef.current.has(ev.threadId) && ev.type !== 'run_complete' && ev.type !== 'run_error') return;
+        if (ev.type === 'lead_done') {
+          if (ev.threadId) {
+            const id = ev.threadId;
+            backgroundThreadsRef.current.delete(id);
+            setBackgroundRuns((cur) => { const next = { ...cur }; delete next[id]; return next; });
+          }
+          return;
+        }
+        // Events from a background lead run don't make its chat look busy again; they feed the banner's live line.
+        if (ev.threadId && backgroundThreadsRef.current.has(ev.threadId) && ev.type !== 'run_complete' && ev.type !== 'run_error') {
+          setBackgroundRuns((cur) => applyOrchestratorEventToRuns(cur, ev));
+          return;
+        }
         setRunsByThread((cur) => applyOrchestratorEventToRuns(cur, ev));
       }),
     ];
@@ -3003,7 +3016,13 @@ export const StudioApp: React.FC = () => {
             )}
             {activeThread?.id && backgroundThreads.has(activeThread.id) && (
               <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-2 text-[11px] leading-snug text-fg-muted">
-                <span>Working in the background. You can keep talking, or stop this job.</span>
+                <span className="min-w-0 truncate">
+                  {(() => {
+                    const run = backgroundRuns[activeThread.id];
+                    const prompt = [...(activeThread.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
+                    return `${liveProgressLine({ checklist: run?.trace?.checklist, steps: run?.trace?.steps, prompt })}…`;
+                  })()}
+                </span>
                 <button
                   type="button"
                   className="rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover cursor-pointer"
