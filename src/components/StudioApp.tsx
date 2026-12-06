@@ -118,6 +118,7 @@ import { ReportViewer } from './ReportViewer';
 import { PhoneMascotSync } from './PhoneMascotSync';
 import { nextStepsOf } from '../../shared/next-steps.ts';
 import { previewTypeOf } from '../../shared/paste.ts';
+import { liveProgressLine } from '../../shared/progress-line.ts';
 import { ImagePreview } from './ImagePreview';
 import { whyNotPasteable } from '../../shared/paste.ts';
 import { SourceList } from './SourceList';
@@ -2815,11 +2816,11 @@ export const StudioApp: React.FC = () => {
                     : 'Adding your note…'
                   : awaitingRedirect
                   ? 'Switching…'
-                  : isSearching
-                    ? 'Looking it up…'
-                    : liveWorking
-                      ? 'Working on it…'
-                      : 'Thinking…';
+                  : liveProgressLine({
+                      checklist: liveTrace?.checklist,
+                      steps: liveTrace?.steps,
+                      prompt: optimisticUserText || [...turnMsgs].reverse().find((m) => m.role === 'user')?.content || [...(activeThread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '',
+                    });
                 return (
                   <div className="nimbus-density-transition flex flex-col items-start gap-2 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'var(--d-intra-turn-gap, 12px)' : 'calc(var(--d-intra-turn-gap, 12px) * .75)' }}>
                     {!alreadyRenderedInList && !awaitingRedirect && (liveStreamText || visibleLiveSteers.length > 0) && (

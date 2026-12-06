@@ -2,6 +2,10 @@ import React, { useEffect, useState } from 'react';
 import type { MascotMood, OrchestrationTrace } from '../types';
 import type { MascotLook } from '../mascot/looks';
 import { describeToolStep, isBareCloudAck } from '../../shared/humanize-tool';
+import { liveProgressLine } from '../../shared/progress-line';
+
+/** Placeholder words the backend sends when it has nothing specific: the live line replaces them. */
+const GENERIC_STATUS = /^(thinking|working|working on it|working on the next step|looking into it|on it|busy)[.…]*$/i;
 
 /** Converts raw tool names (+ optional args) into warm, human phrases. */
 export function humanizeToolAction(toolName: string, running = false, args?: Record<string, unknown>): string {
@@ -37,7 +41,9 @@ export const LiveThinkingStatus: React.FC<{
   look?: MascotLook;
   accent?: string;
   visible?: boolean;
-}> = ({ trace, statusText, startedAt, visible = true }) => {
+  /** The request this run answers: the line follows it before the first step. */
+  prompt?: string;
+}> = ({ trace, statusText, startedAt, visible = true, prompt = '' }) => {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [mounted, setMounted] = useState(visible);
   const [shown, setShown] = useState(visible);
@@ -72,19 +78,15 @@ export const LiveThinkingStatus: React.FC<{
   const cleanStatus = statusText && !isBareCloudAck(statusText) ? statusText : '';
 
   // GrokBot / Lauren Tan style: acknowledge immediately with action-oriented phrasing (never bare "Yippee")
-  let label = 'Looking into it';
-  if (activeChecklist) {
-    label = activeChecklist.content;
-  } else if (runningStep) {
-    label = runningStep.label || humanizeToolAction(runningStep.toolName, true, runningStep.args);
-  } else if (cleanStatus) {
-    label = cleanStatus;
-  } else if (elapsedSec >= 25) {
-    label = 'Still working on this…';
-  } else if (elapsedSec >= 10) {
-    label = 'Working through the details';
-  } else if (elapsedSec >= 3) {
-    label = 'Planning the steps';
+  // What it is really doing: milestone, running step, a real status (approval, question), the step just
+  // finished, then the request itself. Generic words are only the last resort, with no request to go on.
+  const realStatus = cleanStatus && !GENERIC_STATUS.test(cleanStatus) ? cleanStatus : '';
+  let label: string;
+  if (activeChecklist || runningStep || !realStatus) {
+    label = liveProgressLine({ checklist: trace?.checklist, steps: trace?.steps, prompt });
+    if (label === 'Getting started' && !trace?.steps?.length) label = elapsedSec >= 25 ? 'Still working on this…' : elapsedSec >= 10 ? 'Working through the details' : elapsedSec >= 3 ? 'Planning the steps' : 'Looking into it';
+  } else {
+    label = realStatus;
   }
 
   const stepBadge =

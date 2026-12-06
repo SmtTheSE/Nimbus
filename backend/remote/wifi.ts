@@ -178,6 +178,7 @@ export class WifiRemote {
       bot,
       running: this.core.running(session),
       progress: this.core.progressFor(thread?.id),
+      now: this.core.nowFor(thread?.id),
       tasks: this.core.tasks().map((t) => ({ name: t.name, when: describeSchedule(t.schedule), on: t.enabled && !t.pausedReason })),
       ask: held ? `${bot?.name || 'The bot'} wants your OK:\n${held}` : tool ? `${tool.agentName || 'A bot'} wants to use ${tool.toolName}.` : null,
       // An alarm that went off in the last 2 minutes: the page rings it once

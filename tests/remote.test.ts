@@ -740,3 +740,18 @@ test('tasks on Telegram and the Wi-Fi page', async () => {
     await wifi.setOn(false);
   }
 });
+
+test('the phone sees what the job is doing right now, from the request and then each real step', () => {
+  const a = app();
+  a.threads.push({ id: 'tn', projectId: 'p2', messages: [] });
+  a.orchestrator.activeRuns.set('tn', {});
+  a.orchestrator.emit('orchestrator:event', { type: 'run_start', threadId: 'tn', trace: { steps: [] }, userMsg: { content: 'find cheap flights to Bangkok' } });
+  assert.equal(a.core.nowFor('tn'), 'Finding cheap flights to Bangkok');
+  const step = { status: 'running', toolName: 'search_web', args: { query: 'Yangon Bangkok flights' } };
+  a.orchestrator.emit('orchestrator:event', { type: 'step_start', threadId: 'tn', trace: { steps: [step] }, step });
+  assert.equal(a.core.nowFor('tn'), 'Searching the web for Yangon Bangkok flights');
+  a.orchestrator.emit('orchestrator:event', { type: 'step_complete', threadId: 'tn', trace: { steps: [{ ...step, status: 'done' }] }, step });
+  assert.equal(a.core.nowFor('tn'), 'Searched the web for Yangon Bangkok flights');
+  a.orchestrator.emit('orchestrator:event', { type: 'run_complete', threadId: 'tn' });
+  assert.equal(a.core.nowFor('tn'), '');
+});

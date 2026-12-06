@@ -39,6 +39,7 @@ import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PR
 import { plainReply } from '../shared/plain-reply.ts';
 import { findDisallowedJargon, buildJargonRewritePrompt } from '../shared/jargon.ts';
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
+import { openingLine } from '../shared/progress-line.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
 import { classifySteer, buildSteerPrompt } from '../shared/classify-steer.ts';
@@ -675,7 +676,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this.emit('orchestrator:event', { type: 'run_start', threadId: thread.id, trace, userMsg });
     this.setMascotState({
       mood: 'thinking',
-      statusText: 'Looking into it',
+      statusText: openingLine(prompt),
       activeAgent: AGENT_ROSTER[0],
       activeTool: null,
     });

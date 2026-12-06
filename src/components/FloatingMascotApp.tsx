@@ -31,6 +31,7 @@ import { appendTranscript } from '../../shared/prompt-voice.ts';
 import { matchSlashSuggestions, type SlashSuggestion } from '../../shared/skill-slash.ts';
 import { LiveThinkingStatus, OrchestrationCard, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
 import { isBareCloudAck } from '../../shared/humanize-tool';
+import { liveProgressLine } from '../../shared/progress-line';
 import { useFollowSavedTheme } from '../theme';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { usePinnedBotIds } from '../layoutPrefs';
@@ -1072,12 +1073,12 @@ export const FloatingMascotApp: React.FC = () => {
   const checklistItems = liveTrace?.checklist || [];
   const activeChecklistItem = checklistItems.find((i) => i.status === 'in_progress');
   const runningStep = [...(liveTrace?.steps || [])].reverse().find((s) => s.status === 'running');
-  const currentStepLabel = activeChecklistItem
-    ? activeChecklistItem.content
-    : runningStep
-      ? runningStep.label || humanizeToolAction(runningStep.toolName, true, runningStep.args)
-      : mascotState.statusText && !isBareCloudAck(mascotState.statusText)
-        ? mascotState.statusText
+  const currentStepLabel = activeChecklistItem || runningStep
+    ? liveProgressLine({ checklist: checklistItems, steps: liveTrace?.steps, prompt: lastPrompt })
+    : mascotState.statusText && !isBareCloudAck(mascotState.statusText) && !/^(thinking|working( on (it|the next step))?)[.…]*$/i.test(mascotState.statusText)
+      ? mascotState.statusText
+      : isWorkingMood
+        ? liveProgressLine({ checklist: checklistItems, steps: liveTrace?.steps, prompt: lastPrompt })
         : '';
   const determinateRatio =
     checklistItems.length > 0
@@ -1444,6 +1445,7 @@ export const FloatingMascotApp: React.FC = () => {
                         <>
                           <LiveThinkingStatus
                             trace={liveTrace}
+                            prompt={lastPrompt}
                             statusText={mascotState.statusText}
                             mood={mascotState.mood}
                             startedAt={runStartedAt}

@@ -10,6 +10,7 @@ import { PAGE_DEFAULT_MINUTES, parsePageWatchRequest } from '../../shared/page-w
 import { parseOnceTaskRequest, parseReminderRequest, whenWords } from '../../shared/reminders.ts';
 import { alarmKindOf } from '../../shared/alarm.ts';
 import { quickAnswer } from '../../shared/quick-answers.ts';
+import { liveProgressLine, type ProgressStep } from '../../shared/progress-line.ts';
 import { ListStore } from '../lists.ts';
 import { listText, parseRepeatReminderRequest, parseRoutineCommand, pickRoutines, repeatWords } from '../../shared/routine-words.ts';
 import { describeSchedule, isReminder, type Schedule } from '../../shared/schedule.ts';
@@ -171,6 +172,18 @@ export class RemoteCore extends EventEmitter {
       this.jobDone(ev.threadId); // a reply that finished in the background has landed
       this.push(ev.threadId, ev.assistantMsg.content, Boolean(ev.assistantMsg.orchestration?.antigravity?.approval) || this.heldStep(ev.threadId) !== null);
     });
+    // The live line ("Reading recorder.ts", "Searching the web for …"), the same one Studio shows
+    deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; trace?: { checklist?: ProgressItem[]; steps?: ProgressStep[] }; userMsg?: { content?: string } | null }) => {
+      if (!ev.threadId) return;
+      if (ev.type === 'run_complete' || ev.type === 'run_error') {
+        this.nowLines.delete(ev.threadId);
+        this.prompts.delete(ev.threadId);
+        return;
+      }
+      if (ev.type === 'run_start' && ev.userMsg?.content) this.prompts.set(ev.threadId, ev.userMsg.content);
+      if (!['run_start', 'step_start', 'step_complete', 'checklist'].includes(ev.type)) return;
+      this.nowLines.set(ev.threadId, liveProgressLine({ checklist: ev.trace?.checklist, steps: ev.trace?.steps, prompt: this.prompts.get(ev.threadId) || '' }));
+    });
     deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; trace?: { checklist?: ProgressItem[] } }) => {
       if (!ev.threadId) return;
       if (ev.type === 'run_complete' || ev.type === 'run_error') this.progress.delete(ev.threadId);
@@ -189,6 +202,13 @@ export class RemoteCore extends EventEmitter {
 
   /** Each running job's latest checklist, by chat. */
   private progress = new Map<string, ProgressItem[]>();
+  private nowLines = new Map<string, string>();
+  private prompts = new Map<string, string>();
+
+  /** What the job running in this chat is doing right now, in one short line ('' when none is running). */
+  nowFor(threadId: string | undefined): string {
+    return (threadId && this.deps.orchestrator.activeRuns?.has(threadId) && this.nowLines.get(threadId)) || '';
+  }
 
   /** The live checklist of the job running in this chat (empty when it has none or is done). */
   progressFor(threadId: string | undefined): ProgressItem[] {
