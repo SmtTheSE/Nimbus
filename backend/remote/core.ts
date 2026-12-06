@@ -6,6 +6,7 @@ import os from 'node:os';
 import { REMOTE_HELP, findBot, type ProgressItem, type RemoteAction } from '../../shared/remote.ts';
 import { parseFaces, type MascotFace } from '../../shared/mascot-svg.ts';
 import { MAX_PHONE_TASKS, parseTaskRequest, taskLines } from '../../shared/remote-tasks.ts';
+import { PAGE_DEFAULT_MINUTES, parsePageWatchRequest } from '../../shared/page-watch.ts';
 import { describeSchedule, type Schedule } from '../../shared/schedule.ts';
 import { MAX_FILES_PER_REPLY, pathsInReply, phoneReplyText, reportIdsInReply, safeFileName, whyNotSendable, type FileFacts } from '../../shared/remote-files.ts';
 
@@ -60,6 +61,8 @@ export interface RemoteDeps {
     create(input: { name: string; prompt: string; projectId: string; schedule: Schedule; enabled: boolean }): RemoteRoutine;
     update(id: string, patch: { enabled: boolean }): RemoteRoutine | null;
     runNow(id: string, source?: 'routine' | 'test'): Promise<unknown>;
+    /** Whether the approval gate is on: page watches only run while it is. */
+    approvalGateOn?: () => boolean | Promise<boolean>;
   };
   /** A JPEG of the screen right now, or null when this computer won't allow it (macOS: Screen Recording). */
   screenshot?: () => Promise<Buffer | null>;
@@ -295,7 +298,7 @@ export class RemoteCore extends EventEmitter {
       case 'screen':
         return this.screen();
       case 'task':
-        return this.makeTask(action.text, session) || { text: 'That does not read as a repeating task. Start with when, then what:\nevery morning at 8, brief me on my calendar and mail\nevery weekday at 9am, summarise unread mail\nevery 2 hours, check flight prices to Tokyo\n(at most every 15 minutes)' };
+        return (await this.makeTask(action.text, session)) || { text: 'That does not read as a repeating task. Start with when, then what:\nevery morning at 8, brief me on my calendar and mail\nevery weekday at 9am, summarise unread mail\nevery 2 hours, check flight prices to Tokyo\n(at most every 15 minutes)' };
       case 'tasks':
         return { text: taskLines(this.tasks()) };
       case 'cancel':
@@ -304,7 +307,7 @@ export class RemoteCore extends EventEmitter {
       case 'send':
         // "every morning at 8, ..." is a task, not a one-off job
         if (!action.files?.length) {
-          const made = this.makeTask(action.text, session);
+          const made = await this.makeTask(action.text, session);
           if (made) return made;
         }
         if (this.running(session)) return { text: 'Still working on the last message. Send /stop to stop it, or wait for the reply.' };
@@ -401,20 +404,27 @@ export class RemoteCore extends EventEmitter {
   }
 
   /** A routine from the phone's words, run by the bot the phone is talking to. Null when they are not a task. */
-  private makeTask(text: string, session: RemoteSession): RemoteAnswer | null {
-    const req = parseTaskRequest(text);
+  private async makeTask(text: string, session: RemoteSession): Promise<RemoteAnswer | null> {
+    const req = parseTaskRequest(text) ?? parsePageWatchRequest(text);
     if (!req) return null;
+    const page = 'url' in req ? req : null;
     const routines = this.deps.routines;
     if (!routines) return { text: 'Tasks are not available in this version of Nimbus.' };
     const bot = this.currentBot(session);
     if (!bot) return { text: 'No bots yet. Add one in Nimbus.' };
     const mine = this.tasks();
     if (mine.filter((t) => t.enabled).length >= MAX_PHONE_TASKS) return { text: `You already have ${MAX_PHONE_TASKS} tasks on. Stop one first: /tasks, then /cancel 1` };
-    const r = routines.create({ name: req.name, prompt: req.prompt, projectId: bot.id, schedule: req.schedule, enabled: true });
+    if (page && routines.approvalGateOn && !(await routines.approvalGateOn())) {
+      return { text: 'Page watches only run while the approval gate is on, so nothing is bought, sent or booked without your OK. Turn it on in Nimbus (Settings, Approval gate), then send this again.' };
+    }
+    const schedule: Schedule = 'url' in req ? { kind: 'page', url: req.url, when: req.when, everyMinutes: PAGE_DEFAULT_MINUTES } : req.schedule;
+    const r = routines.create({ name: req.name, prompt: req.prompt, projectId: bot.id, schedule, enabled: true });
     const ids = [...mine.map((t) => t.id), r.id];
     this.saveTaskIds(ids);
     return {
-      text: `Task ${ids.length}: ${req.name}\n${describeWhen(req.schedule)}, by ${bot.name}. Each result comes here while this computer is on.`,
+      text: page
+        ? `Task ${ids.length}: ${req.name}\nNimbus reads the page every hour (no tokens) and ${bot.name} messages you here only when it happens, while this computer is on.`
+        : `Task ${ids.length}: ${req.name}\n${describeWhen(schedule)}, by ${bot.name}. Each result comes here while this computer is on.`,
       hint: `/run ${ids.length} tries it now, /cancel ${ids.length} stops it.`,
     };
   }

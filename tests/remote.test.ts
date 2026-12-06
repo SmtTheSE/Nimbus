@@ -618,6 +618,16 @@ test('tasks: the phone makes, lists, runs and stops them, and every result comes
   assert.match((await a.core.handle({ kind: 'cancel', n: 5 }, s, 'test')).text, /There is no task 5\. You have 1 task\./);
 });
 
+test('tasks: "tell me when <url> drops below $X" from the phone is a page watch, checked without tokens', async () => {
+  const a = app();
+  const s = { botId: 'p2' };
+  const made = await a.core.handle({ kind: 'send', text: 'tell me when https://shop.example.com/kettle drops below $500' }, s, 'test');
+  assert.equal(made.started, undefined, 'a watch is made, not run as a one-off job');
+  assert.match(made.text, /^Task 1: Watch shop\.example\.com: price drops below 500\nNimbus reads the page every hour \(no tokens\) and Research messages you here only when it happens/);
+  assert.equal(a.runs.length, 0);
+  assert.deepEqual(a.routineList[0].schedule, { kind: 'page', url: 'https://shop.example.com/kettle', when: { kind: 'below', amount: 500 }, everyMinutes: 60 });
+});
+
 test('tasks on Telegram and the Wi-Fi page', async () => {
   const a = app();
   const tg = fakeTelegram();

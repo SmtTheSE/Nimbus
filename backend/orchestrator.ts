@@ -323,6 +323,8 @@ export class NimbusOrchestrator extends EventEmitter {
   mascotState: MascotState;
   agBot: AntigravityBot;
   handoffs: Handoffs;
+  /** Set by the app: answers "tell me when <url> changes" by making a page watch, or null when it isn't one. */
+  pageWatchFromChat: ((input: { prompt: string; projectId: string }) => Promise<string | null>) | null = null;
   reports: ReportStore;
   recorder: WorkflowRecorder;
   /** Threads with a lead run still in flight (first turn, workers, or collect). */
@@ -629,6 +631,17 @@ export class NimbusOrchestrator extends EventEmitter {
       this._finishRun(thread.id, trace);
       const assistantMsg = thread.messages[thread.messages.length - 1] ?? null;
       this.setMascotState({ mood: 'success', statusText: handedOff.status === 'refused' ? 'Not handed off' : 'Handed off', activeTool: null });
+      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
+      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
+    }
+
+    // "tell me when <url> drops below $500": Nimbus sets up the watch itself; no model turn is needed
+    const watched = !rewriteOnly && USER_SOURCES.has(source) && userMsg && this.pageWatchFromChat ? await this.pageWatchFromChat({ prompt, projectId: project.id }).catch(() => null) : null;
+    if (watched) {
+      trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
+      this._finishRun(thread.id, trace);
+      const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: watched });
+      this.setMascotState({ mood: 'success', statusText: 'Watching the page', activeTool: null });
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     }

@@ -5,6 +5,9 @@ import { isClockDue, MANUAL } from '../shared/schedule.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import { FolderMissingError, lookAtFolder } from './folder-watch.ts';
 import type { MailHeader, MailSource } from './mail-source.ts';
+import { fetchPage } from './page-source.ts';
+import type { PageFetcher } from './page-source.ts';
+import { checkPage, describeCondition, PAGE_DEFAULT_MINUTES, pageContext, parsePageWatchRequest } from '../shared/page-watch.ts';
 
 export type { Routine, RoutineRun, RoutineRunSource } from './store.ts';
 
@@ -58,7 +61,12 @@ export interface RoutineSchedulerOptions {
   mail?: MailSource;
   /** Whether the approval gate (Antigravity hook) is installed. Mail routines only run while it is. */
   approvalGateOn?: () => boolean | Promise<boolean>;
+  /** Reads a page for page-watch routines (tests pass a stand-in). Defaults to a plain, public-only fetch. */
+  pages?: PageFetcher;
 }
+
+/** A page watch pauses itself after this many failed reads in a row, with the last reason. */
+const MAX_PAGE_FAILURES = 6;
 
 const MAX_BACKOFF_MS = 6 * 3600_000;
 const MAX_AUTH_FAILURES = 3;
@@ -196,10 +204,12 @@ export class RoutineScheduler extends EventEmitter {
   mail: MailSource | null;
   approvalGateOn: () => boolean | Promise<boolean>;
   _checkingMail: Set<string>;
+  pages: PageFetcher;
+  _checkingPage: Set<string>;
   _timer: ReturnType<typeof setInterval> | null;
   _runningIds: Set<string>;
 
-  constructor(store: RoutineStore, orchestrator: RoutineOrchestrator, { now = () => Date.now(), tickMs = 30000, settleMs = 5000, mail, approvalGateOn = () => false }: RoutineSchedulerOptions = {}) {
+  constructor(store: RoutineStore, orchestrator: RoutineOrchestrator, { now = () => Date.now(), tickMs = 30000, settleMs = 5000, mail, approvalGateOn = () => false, pages = (url) => fetchPage(url) }: RoutineSchedulerOptions = {}) {
     super();
     this.store = store;
     this.orchestrator = orchestrator;
@@ -209,6 +219,8 @@ export class RoutineScheduler extends EventEmitter {
     this.mail = mail ?? null;
     this.approvalGateOn = approvalGateOn;
     this._checkingMail = new Set<string>();
+    this.pages = pages;
+    this._checkingPage = new Set<string>();
     this._timer = null;
     this._runningIds = new Set<string>();
   }
@@ -271,6 +283,10 @@ export class RoutineScheduler extends EventEmitter {
       r.enabledAt = new Date(this.now()).toISOString();
       r.folderSeen = undefined;
       r.mailWatch = undefined;
+      // A new page or condition starts over; resuming the same watch keeps what the page last looked
+      // like, so a drop that happened while it was paused is still reported
+      if (patch.schedule) r.pageWatch = undefined;
+      else if (r.pageWatch) Object.assign(r.pageWatch, { failures: 0, nextCheckAt: 0, lastError: null });
     }
     this._changed();
     return r;
@@ -296,6 +312,8 @@ export class RoutineScheduler extends EventEmitter {
     this._changed();
     try {
       const threadId = this._threadFor(routine);
+      // Run by hand, a page watch still says which page and what it waits for
+      if (!context && routine.schedule.kind === 'page') context = `This is a check by hand of ${routine.schedule.url} (waiting until: ${describeCondition(routine.schedule.when)}). Read the page and tell me where it stands now.`;
       const prompt = context ? `${routine.prompt}\n\n${context}` : routine.prompt;
       const res = await this.orchestrator.runPrompt({ prompt, projectId: routine.projectId, threadId, source: source === 'test' ? 'routine-test' : 'routine' });
       const agy = res?.trace?.antigravity || null;
@@ -360,6 +378,16 @@ export class RoutineScheduler extends EventEmitter {
         this.checkMail(r.id).catch((err) => console.warn('[routine] mail check error:', err?.message || err));
         continue;
       }
+      if (r.schedule.kind === 'page') {
+        if (this._checkingPage.has(r.id) || (r.pageWatch && now < r.pageWatch.nextCheckAt)) continue;
+        if (away) {
+          r.pausedReason = away;
+          this._changed();
+          continue;
+        }
+        this.checkPageWatch(r.id).catch((err) => console.warn('[routine] page check error:', err?.message || err));
+        continue;
+      }
       const trigger = this._trigger(r, now);
       if (!trigger) continue;
       if (away) {
@@ -378,6 +406,7 @@ export class RoutineScheduler extends EventEmitter {
       case 'manual':
       case 'mail':
       case 'webhook':
+      case 'page':
         return null;
       case 'every':
         return isClockDue(s, Date.parse(r.lastRunAt ?? '') || 0, now) ? { context: '' } : null;
@@ -446,6 +475,70 @@ export class RoutineScheduler extends EventEmitter {
       if (fresh.length) await this.runNow(id, 'schedule', mailContext(query, fresh));
     } finally {
       this._checkingMail.delete(id);
+    }
+  }
+
+  /**
+   * "tell me when <url> drops below $500": makes a page-watch routine for the bot the user is talking
+   * to, and answers in words, with no model turn. Null when the words are not a page watch.
+   */
+  async watchFromWords(text: string, projectId: string): Promise<string | null> {
+    const req = parsePageWatchRequest(text);
+    if (!req) return null;
+    if (!(await this.approvalGateOn())) {
+      return 'I can watch that page, but page watches only run while the approval gate is on, so nothing is bought, sent or booked without your OK. Turn it on in Settings, then ask me again.';
+    }
+    const twin = this.list().find((r) => r.projectId === projectId && r.enabled && !r.pausedReason && r.schedule.kind === 'page' && r.schedule.url === req.url && JSON.stringify(r.schedule.when) === JSON.stringify(req.when));
+    if (twin) return `I'm already watching that: "${twin.name}". It's in Routines if you want to change or stop it.`;
+    const r = this.create({ name: req.name, prompt: req.prompt, projectId, schedule: { kind: 'page', url: req.url, when: req.when, everyMinutes: PAGE_DEFAULT_MINUTES }, enabled: true });
+    const host = new URL(req.url).hostname.replace(/^www\./, '');
+    return [
+      `Watching ${host}: I'll tell you when ${describeCondition(req.when)}.`,
+      `Nimbus reads the page itself every hour, so checking costs no tokens; I only step in when it happens${req.when.kind === 'changes' ? '' : ' (the first read just records where it stands now)'}.`,
+      `It's "${r.name}" in Routines, where you can change how often it looks or stop it.`,
+    ].join('\n');
+  }
+
+  /**
+   * One read of a watched page, then a run if the condition just turned true. No model and no plan
+   * tokens are spent on reads; the bot is only woken for the change. The snapshot and the next check
+   * time are saved before the run starts, so a crash or restart never tells you twice.
+   */
+  async checkPageWatch(id: string): Promise<void> {
+    const r = this.get(id);
+    if (!r || r.schedule.kind !== 'page' || this._checkingPage.has(id)) return;
+    const { url, when, everyMinutes } = r.schedule;
+    const pause = (reason: string) => {
+      r.pausedReason = reason;
+      this._changed();
+    };
+    this._checkingPage.add(id);
+    try {
+      if (!(await this.approvalGateOn())) {
+        return pause('Page watches only run while the approval gate is on, so nothing is bought, sent or booked without your OK. Turn it on, then switch the routine on again.');
+      }
+      const startedMs = this.now();
+      const w = (r.pageWatch ??= { snapshot: null, failures: 0, nextCheckAt: 0, lastCheckAt: null, lastError: null });
+      const res = await this.pages(url);
+      w.lastCheckAt = new Date(startedMs).toISOString();
+      if (!res.ok) {
+        w.failures += 1;
+        w.lastError = res.error;
+        w.nextCheckAt = startedMs + Math.min(everyMinutes * 60_000 * 2 ** w.failures, MAX_BACKOFF_MS);
+        if (res.permanent) return pause(`Paused: ${res.error} Check the address, then switch the routine on again.`);
+        if (w.failures >= MAX_PAGE_FAILURES) return pause(`Paused: the page could not be read ${MAX_PAGE_FAILURES} times in a row (${res.error}). Switch the routine on again to retry.`);
+        this._changed();
+        return;
+      }
+      const check = checkPage(when, w.snapshot, res.html);
+      w.snapshot = check.snapshot;
+      w.failures = 0;
+      w.lastError = null;
+      w.nextCheckAt = startedMs + everyMinutes * 60_000;
+      this._changed();
+      if (check.fire) await this.runNow(id, 'schedule', pageContext(url, when, check.snapshot, check.added, check.removed));
+    } finally {
+      this._checkingPage.delete(id);
     }
   }
 

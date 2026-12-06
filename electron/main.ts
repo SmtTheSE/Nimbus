@@ -360,6 +360,7 @@ const routines = new RoutineScheduler(store, orchestrator, {
   mail: defaultMailSource(ask),
   approvalGateOn: async () => (await approvalHookStatus()).installed,
 });
+orchestrator.pageWatchFromChat = ({ prompt, projectId }) => routines.watchFromWords(prompt, projectId);
 const initiative = new Initiative({
   store,
   ask,

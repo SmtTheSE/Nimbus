@@ -1,7 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import { EVERY_DAY, MANUAL, WEEKDAYS, parseClock, type Schedule, type Weekday } from '../../shared/schedule.ts';
+import { readAmount, watchableUrl, type PageCondition } from '../../shared/page-watch.ts';
 
-type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'folder' | 'webhook';
+type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'folder' | 'webhook' | 'page';
+type PageWhen = PageCondition['kind'];
+
+const PAGE_WHEN: { value: PageWhen; label: string }[] = [
+  { value: 'changes', label: 'Anything changes' },
+  { value: 'below', label: 'Price drops below' },
+  { value: 'above', label: 'Price goes above' },
+  { value: 'appears', label: 'This text appears' },
+  { value: 'disappears', label: 'This text disappears' },
+];
+
+const PAGE_EVERY = [15, 30, 60, 180, 360, 1440];
+const everyLabel = (m: number) => (m < 60 ? `${m} min` : m === 1440 ? 'day' : `${m / 60} h`);
 
 const MODES: { value: Mode; label: string; title: string }[] = [
   { value: 'daily', label: 'Daily', title: 'Daily at a set time' },
@@ -9,6 +22,7 @@ const MODES: { value: Mode; label: string; title: string }[] = [
   { value: 'weekly', label: 'A day', title: 'Once a week on a chosen day' },
   { value: 'folder', label: 'Folder', title: 'When a file lands in a folder' },
   { value: 'webhook', label: 'Webhook', title: 'When a webhook fires (GitHub, Linear, custom JSON)' },
+  { value: 'page', label: 'Page', title: 'When a web page changes, a price drops, or a text appears (Nimbus reads it, no tokens)' },
   { value: 'every15', label: '15m', title: 'Every 15 minutes' },
   { value: 'every30', label: '30m', title: 'Every 30 minutes' },
   { value: 'every60', label: '1h', title: 'Every hour' },
@@ -33,6 +47,10 @@ interface Draft {
   extensions: string;
   webhookEvent: string;
   webhookSecret: string;
+  pageUrl: string;
+  pageWhen: PageWhen;
+  pageValue: string;
+  pageEvery: number;
 }
 
 /** The schedule a draft describes, or null while it is incomplete (no time, no folder). */
@@ -64,6 +82,21 @@ function toSchedule(d: Draft): Schedule | null {
       if (secret && secret.length < 8) return null;
       return secret ? { kind: 'webhook', event, secret } : { kind: 'webhook', event };
     }
+    case 'page': {
+      const url = watchableUrl(d.pageUrl.trim());
+      if (!url) return null;
+      const value = d.pageValue.replace(/\s+/g, ' ').trim();
+      let when: PageCondition;
+      if (d.pageWhen === 'below' || d.pageWhen === 'above') {
+        const amount = readAmount(value.replace(/[^\d.,\s]/g, '').trim());
+        if (!amount || amount <= 0) return null;
+        when = { kind: d.pageWhen, amount };
+      } else if (d.pageWhen === 'appears' || d.pageWhen === 'disappears') {
+        if (value.length < 2 || value.length > 80) return null;
+        when = { kind: d.pageWhen, text: value };
+      } else when = { kind: 'changes' };
+      return { kind: 'page', url, when, everyMinutes: d.pageEvery };
+    }
   }
 }
 
@@ -72,7 +105,7 @@ const inputCls =
 
 /** Picks when a routine runs. Reports null while the choice is incomplete. */
 export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMode?: Mode; onChange: (s: Schedule | null) => void }) {
-  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', webhookEvent: '', webhookSecret: '' });
+  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', webhookEvent: '', webhookSecret: '', pageUrl: '', pageWhen: 'changes', pageValue: '', pageEvery: 60 });
   useEffect(() => onChange(toSchedule(d)), [d, onChange]);
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }));
   const timed = d.mode === 'daily' || d.mode === 'weekdays' || d.mode === 'weekly';
@@ -83,7 +116,7 @@ export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMod
       <div
         role="radiogroup"
         aria-label="Routine schedule"
-        className="grid grid-cols-3 gap-0.5 rounded-2xl border border-hairline bg-raised p-1"
+        className="grid grid-cols-5 gap-0.5 rounded-2xl border border-hairline bg-raised p-1"
       >
         {MODES.map((m) => {
           const selected = d.mode === m.value;
@@ -194,6 +227,58 @@ export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMod
           </div>
           {d.webhookSecret.trim().length > 0 && d.webhookSecret.trim().length < 8 && (
             <div className="pl-1 text-[10.5px] text-warning-text">Secret must be at least 8 characters (or leave blank).</div>
+          )}
+        </div>
+      )}
+
+      {/* Page watch: the address, what to watch for, how often Nimbus reads it */}
+      {d.mode === 'page' && (
+        <div className="space-y-1.5">
+          <input
+            type="url"
+            aria-label="Page address"
+            value={d.pageUrl}
+            onChange={(e) => set({ pageUrl: e.target.value })}
+            placeholder="https://shop.example.com/item"
+            className={`${inputCls} w-full font-mono text-[11px]`}
+          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              aria-label="Watch for"
+              value={d.pageWhen}
+              onChange={(e) => set({ pageWhen: e.target.value as PageWhen })}
+              className={`${inputCls} cursor-pointer`}
+            >
+              {PAGE_WHEN.map((w) => (
+                <option key={w.value} value={w.value}>{w.label}</option>
+              ))}
+            </select>
+            {d.pageWhen !== 'changes' && (
+              <input
+                aria-label={d.pageWhen === 'below' || d.pageWhen === 'above' ? 'Price' : 'Text to look for'}
+                value={d.pageValue}
+                onChange={(e) => set({ pageValue: e.target.value })}
+                placeholder={d.pageWhen === 'below' || d.pageWhen === 'above' ? '500' : 'in stock'}
+                inputMode={d.pageWhen === 'below' || d.pageWhen === 'above' ? 'decimal' : 'text'}
+                className={`${inputCls} w-28`}
+              />
+            )}
+            <span className="text-[11px] font-medium text-fg-muted pl-1">every</span>
+            <select
+              aria-label="Check every"
+              value={d.pageEvery}
+              onChange={(e) => set({ pageEvery: Number(e.target.value) })}
+              className={`${inputCls} cursor-pointer`}
+            >
+              {PAGE_EVERY.map((m) => (
+                <option key={m} value={m}>{everyLabel(m)}</option>
+              ))}
+            </select>
+          </div>
+          {d.pageUrl.trim() && !watchableUrl(d.pageUrl.trim()) ? (
+            <div className="pl-1 text-[10.5px] text-warning-text">Only public web pages (https://...) can be watched, not this computer or your network.</div>
+          ) : (
+            <div className="pl-1 text-[10.5px] text-fg-faint">Nimbus reads the page itself, with no tokens spent, and wakes the bot only when this happens.</div>
           )}
         </div>
       )}

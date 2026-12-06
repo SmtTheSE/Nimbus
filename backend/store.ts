@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import type { PageSnapshot } from '../shared/page-watch.ts';
 import { readDurable, sweepTemps, writeDurable, type DurableSource } from './durable-file.ts';
 import path from 'node:path';
 import os from 'node:os';
@@ -190,6 +191,8 @@ export interface Routine {
   folderSeen?: string[];
   /** Mail routines: what the checks have seen and when the next one is due. */
   mailWatch?: MailWatch;
+  /** Page routines: what the page looked like at the last check, and when the next one is due. */
+  pageWatch?: PageWatch;
   skill?: string;
   threadId?: string | null;
   pausedReason?: string | null;
@@ -198,6 +201,16 @@ export interface Routine {
   runCount: number;
   history?: RoutineRun[];
   createdAt: string;
+}
+
+export interface PageWatch {
+  /** The last check's lines, price and whether the condition held (null before the first check). */
+  snapshot: PageSnapshot | null;
+  failures: number;
+  /** Epoch ms; later after failures (backoff). */
+  nextCheckAt: number;
+  lastCheckAt: string | null;
+  lastError: string | null;
 }
 
 export interface MailWatch {

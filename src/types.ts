@@ -509,6 +509,13 @@ export interface Routine {
   /** Set when the routine paused itself (user away, repeated failures). */
   pausedReason?: string | null;
   history?: RoutineRun[];
+  /** Page-watch routines: what Nimbus last read from the page. */
+  pageWatch?: {
+    snapshot: { amount: number | null; holds: boolean } | null;
+    failures: number;
+    lastCheckAt: string | null;
+    lastError: string | null;
+  };
 }
 
 export type RoutineRunStatus = 'running' | 'succeeded' | 'quiet' | 'needs_approval' | 'failed';

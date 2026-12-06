@@ -117,6 +117,31 @@ export function RoutineCard({ routine: r, onRun, onTest, onToggle, onRemove }: P
           </button>
         </div>
       )}
+      {r.schedule.kind === 'page' && (
+        <div className="flex items-center gap-1.5 truncate text-[10.5px] text-fg-muted">
+          <a
+            href={r.schedule.url}
+            onClick={(e) => {
+              e.preventDefault();
+              if (r.schedule.kind === 'page') void window.nimbus?.openExternal(r.schedule.url);
+            }}
+            className="truncate font-mono underline decoration-hairline hover:text-fg"
+            title={r.schedule.url}
+          >
+            {r.schedule.url.replace(/^https?:\/\//, '')}
+          </a>
+          {r.pageWatch?.lastCheckAt ? (
+            <span className="shrink-0 text-fg-faint">
+              {r.pageWatch.snapshot?.amount != null && `· price ${r.pageWatch.snapshot.amount.toLocaleString()} `}· read {when(r.pageWatch.lastCheckAt)}
+            </span>
+          ) : (
+            <span className="shrink-0 text-fg-faint">· not read yet</span>
+          )}
+        </div>
+      )}
+      {r.schedule.kind === 'page' && r.pageWatch?.lastError && !r.pausedReason && (
+        <div className="text-[10.5px] text-warning-text">Last read failed ({r.pageWatch.failures} in a row): {r.pageWatch.lastError} Trying again later.</div>
+      )}
       {r.pausedReason && (
         <div className="flex items-start justify-between gap-2 rounded-lg bg-warning-tint px-2 py-1.5 text-[10.5px] leading-snug text-warning-text">
           <span>{r.pausedReason}</span>

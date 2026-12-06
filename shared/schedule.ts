@@ -21,15 +21,20 @@ export type Schedule =
   /** Runs when new mail matches `query` (Gmail search syntax: from:, subject:, label:), checked every `everyMinutes`. */
   | { kind: 'mail'; query: string; everyMinutes: number }
   /** Runs when an external webhook (GitHub, Linear, custom JSON) hits `/api/webhooks/<routineId>`. */
-  | { kind: 'webhook'; event: string; secret?: string };
+  | { kind: 'webhook'; event: string; secret?: string }
+  /** Runs when a web page changes, or a price on it crosses a line, or a text appears or goes (shared/page-watch.ts). */
+  | { kind: 'page'; url: string; when: PageCondition; everyMinutes: number };
 
 export type ScheduleKind = Schedule['kind'];
+export type { PageCondition };
 
 export const EVERY_DAY: readonly Weekday[] = Object.freeze([0, 1, 2, 3, 4, 5, 6]);
 export const WEEKDAYS: readonly Weekday[] = Object.freeze([1, 2, 3, 4, 5]);
 export const MANUAL: Schedule = Object.freeze({ kind: 'manual' });
 export const MAIL_DEFAULT_MINUTES = 15;
 export const MAIL_MIN_MINUTES = 5;
+
+import { PAGE_DEFAULT_MINUTES, PAGE_MIN_MINUTES, describeCondition, watchableUrl, type PageCondition } from './page-watch.ts';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
@@ -80,6 +85,25 @@ export function parseSchedule(raw: unknown): Schedule {
       const everyMinutes = r.everyMinutes === undefined ? MAIL_DEFAULT_MINUTES : Number(r.everyMinutes);
       if (!Number.isInteger(everyMinutes) || everyMinutes < MAIL_MIN_MINUTES) throw new ScheduleError(`Mail is checked at most every ${MAIL_MIN_MINUTES} minutes.`);
       return { kind: 'mail', query, everyMinutes };
+    }
+    case 'page': {
+      const url = watchableUrl(String(r.url ?? ''));
+      if (!url) throw new ScheduleError('Give the address of a public web page, starting with https://');
+      const w = (r.when && typeof r.when === 'object' ? r.when : { kind: 'changes' }) as Record<string, unknown>;
+      let when: PageCondition;
+      if (w.kind === 'changes') when = { kind: 'changes' };
+      else if (w.kind === 'below' || w.kind === 'above') {
+        const amount = Number(w.amount);
+        if (!Number.isFinite(amount) || amount <= 0) throw new ScheduleError('The price must be a number above 0.');
+        when = { kind: w.kind, amount };
+      } else if (w.kind === 'appears' || w.kind === 'disappears') {
+        const text = String(w.text ?? '').replace(/\s+/g, ' ').trim();
+        if (text.length < 2 || text.length > 80) throw new ScheduleError('The text to look for must be 2 to 80 characters.');
+        when = { kind: w.kind, text };
+      } else throw new ScheduleError('Pick what to watch for: any change, a price, or a text.');
+      const everyMinutes = r.everyMinutes === undefined ? PAGE_DEFAULT_MINUTES : Number(r.everyMinutes);
+      if (!Number.isInteger(everyMinutes) || everyMinutes < PAGE_MIN_MINUTES) throw new ScheduleError(`A page is checked at most every ${PAGE_MIN_MINUTES} minutes.`);
+      return { kind: 'page', url, when, everyMinutes };
     }
     case 'webhook': {
       const event = String(r.event ?? '').trim();
@@ -136,6 +160,7 @@ export function isClockDue(s: Schedule, sinceMs: number, nowMs: number): boolean
     case 'folder':
     case 'mail':
     case 'webhook':
+    case 'page':
       return false;
   }
 }
@@ -155,6 +180,17 @@ export function describeSchedule(s: Schedule): string {
       return `When mail matches ${s.query} (checked every ${s.everyMinutes}m)`;
     case 'webhook':
       return s.event ? `When webhook fires (${s.event})` : 'When webhook fires';
+    case 'page': {
+      const host = (() => {
+        try {
+          return new URL(s.url).hostname.replace(/^www\d?\./, '');
+        } catch {
+          return s.url;
+        }
+      })();
+      const every = s.everyMinutes % 60 === 0 ? `${s.everyMinutes / 60}h` : `${s.everyMinutes}m`;
+      return `When ${host} ${describeCondition(s.when)} (checked every ${every})`;
+    }
     case 'folder':
       return `When ${s.extensions.length ? s.extensions.map((e) => `.${e}`).join('/') : 'a file'} lands in ${s.dir}`;
   }
