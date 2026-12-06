@@ -14,6 +14,8 @@ import { McpHub } from '../backend/mcp-hub.ts';
 import { NimbusOrchestrator } from '../backend/orchestrator.ts';
 
 const tmpDataDir = path.join(os.tmpdir(), `nimbus-test-${Date.now()}`);
+// The hub reads permissions and Autonomous mode from NIMBUS_DATA_DIR: keep it off the person's real settings
+process.env.NIMBUS_DATA_DIR = tmpDataDir;
 
 async function main(): Promise<void> {
   console.log('1. Booting NimbusStore & McpHub...');

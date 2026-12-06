@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronRight, Clock, Cloud, CornerDownRight, Folder, Paperclip, Pencil, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronRight, Clock, Cloud, CornerDownRight, Folder, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton } from './DictateButton';
 import { appendTranscript } from '../../shared/prompt-voice.ts';
-import type { BotSkill, FileAttachment, ModelOption } from '../types';
+import type { BotSkill, FileAttachment, ModelOption, TeachSessionStatus } from '../types';
 import type { QueuedMessage } from '../lib/turnControls';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
 import { ComposerSnowCap } from './SeasonalEffects';
@@ -41,6 +41,12 @@ interface Props {
   onAttachFolder?: () => void;
   seasonalEffects?: boolean;
   sendShakeCount?: number;
+  onTeachTask?: () => void;
+  teachStatus?: TeachSessionStatus | null;
+  onTeachPauseToggle?: () => void;
+  onTeachStop?: () => void;
+  onTeachCancel?: () => void;
+  skillsVersion?: number;
 }
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-input';
@@ -55,6 +61,8 @@ interface AttachMenuProps {
   onAddFolder: () => void;
   onFromGoogleDrive: () => void;
   onUseSkill: () => void;
+  onTeachTask?: () => void;
+  teachingActive?: boolean;
 }
 
 function AttachMenu({
@@ -64,6 +72,8 @@ function AttachMenu({
   onAddFolder,
   onFromGoogleDrive,
   onUseSkill,
+  onTeachTask,
+  teachingActive = false,
 }: AttachMenuProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -88,9 +98,12 @@ function AttachMenu({
     if (driveConnected) {
       list.push({ id: 'drive', label: 'From Google Drive', icon: Cloud, action: onFromGoogleDrive });
     }
+    if (onTeachTask) {
+      list.push({ id: 'teach', label: teachingActive ? 'Stop teaching' : 'Teach a task', icon: teachingActive ? Square : MonitorPlay, action: onTeachTask });
+    }
     list.push({ id: 'skill', label: 'Use a skill', icon: Sparkles, chevron: true, action: onUseSkill });
     return list;
-  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill]);
+  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill, onTeachTask, teachingActive]);
 
   useEffect(() => {
     if (!open) return;
@@ -265,6 +278,11 @@ function ModelPicker({ model, models, onModelChange, running, modelBusy }: Pick<
   </div>;
 }
 
+function formatTeachElapsed(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
 export function Composer({
   inputRef,
   value,
@@ -297,6 +315,12 @@ export function Composer({
   onAttachFolder,
   seasonalEffects = false,
   sendShakeCount = 0,
+  onTeachTask,
+  teachStatus,
+  onTeachPauseToggle,
+  onTeachStop,
+  onTeachCancel,
+  skillsVersion = 0,
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
@@ -313,7 +337,7 @@ export function Composer({
 
   useEffect(() => {
     window.nimbus?.listSkills?.().then((list) => Array.isArray(list) && setSkills(list)).catch(() => {});
-  }, []);
+  }, [skillsVersion]);
 
   useEffect(() => {
     if (prevVoicePhaseRef.current !== 'idle' && voicePhase === 'idle') {
@@ -508,6 +532,62 @@ export function Composer({
 
   return (
     <div className="mx-auto w-full max-w-[640px] space-y-1.5">
+      {(teachStatus?.state === 'recording' || teachStatus?.state === 'paused') && (
+        <div
+          role="status"
+          aria-label="Teaching task recording status"
+          className="flex min-h-9 w-full items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1.5 text-xs text-fg shadow-xs"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                teachStatus.state === 'paused' ? 'bg-warning' : 'bg-danger animate-pulse'
+              }`}
+              aria-hidden
+            />
+            <span className="truncate font-medium">
+              {teachStatus.state === 'paused' ? 'Paused teaching' : teachStatus.title || 'Teaching a task'}
+            </span>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-fg-muted">
+              {formatTeachElapsed(teachStatus.elapsedMs)} · {teachStatus.eventCount} step{teachStatus.eventCount === 1 ? '' : 's'}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onTeachPauseToggle && (
+              <button
+                type="button"
+                onClick={onTeachPauseToggle}
+                className="inline-flex h-6 items-center gap-1 rounded-full border border-hairline bg-raised px-2.5 text-[11px] font-medium text-fg hover:bg-hover cursor-pointer"
+              >
+                {teachStatus.state === 'paused' ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                <span>{teachStatus.state === 'paused' ? 'Resume' : 'Pause'}</span>
+              </button>
+            )}
+            {onTeachStop && (
+              <button
+                type="button"
+                onClick={onTeachStop}
+                className="inline-flex h-6 items-center gap-1 rounded-full bg-danger px-2.5 text-[11px] font-semibold text-on-accent hover:opacity-90 cursor-pointer"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" />
+                <span>Stop &amp; review</span>
+              </button>
+            )}
+            {onTeachCancel && (
+              <button
+                type="button"
+                onClick={onTeachCancel}
+                aria-label="Cancel teaching"
+                title="Cancel teaching"
+                className="flex h-6 w-6 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Up next queue chips — full width, 32px tall, with Steer now + inline edit + remove */}
       {queue.length > 0 && (
         <div role="region" aria-label="Queued messages" className="w-full space-y-1">
@@ -746,6 +826,8 @@ export function Composer({
                     onChange('Find and open a file from my Google Drive: ');
                     requestAnimationFrame(() => inputRef.current?.focus());
                   }}
+                  onTeachTask={onTeachTask}
+                  teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
                   onUseSkill={() => {
                     setSlashDismissed(false);
                     onChange('/');

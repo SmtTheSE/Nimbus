@@ -239,7 +239,7 @@ function AutonomousCard() {
           />
           <span>
             Let bots work while I am away
-            <span className="block text-[10.5px] text-fg-faint">Off by default. When on, the permission guard is bypassed; secrets stay locked. Every unasked action is logged.</span>
+            <span className="block text-[10.5px] text-fg-faint">When on, bots act without asking; secrets stay locked. Every unasked action is logged. Also in Settings › Permissions.</span>
           </span>
         </label>
       )}

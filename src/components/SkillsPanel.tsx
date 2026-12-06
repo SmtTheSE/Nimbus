@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Trash2, Repeat, Sparkles, Circle, Square } from 'lucide-react';
+import { Trash2, Repeat, Sparkles, Circle, Square, MonitorPlay, Pencil, AlertTriangle } from 'lucide-react';
 import type { BotSkill } from '../types';
 import type { Schedule } from '../../shared/schedule.ts';
 import { SchedulePicker } from './SchedulePicker';
@@ -8,13 +8,16 @@ interface Props {
   /** Thread the bot just did the work in: the one whose corrections become the skill. */
   activeThreadId?: string;
   projectId?: string;
+  onTeachTask?: () => void;
+  onEditSkill?: (skill: BotSkill) => void;
+  skillsVersion?: number;
 }
 
 /**
  * Trust ladder: do a task with the bot, correct it, save it as a skill, then make it a routine.
  * Skills live in Antigravity's skills folder, so every Antigravity conversation can use them.
  */
-export function SkillsPanel({ activeThreadId, projectId }: Props) {
+export function SkillsPanel({ activeThreadId, projectId, onTeachTask, onEditSkill, skillsVersion = 0 }: Props) {
   const [skills, setSkills] = useState<BotSkill[]>([]);
   const [loading, setLoading] = useState(true);
   const [hint, setHint] = useState('');
@@ -28,7 +31,7 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
   const refresh = useCallback(async () => {
     try {
       const [list, status] = await Promise.all([
-        window.nimbus?.listSkills(),
+        window.nimbus?.listSkillsDetailed ? window.nimbus.listSkillsDetailed() : window.nimbus?.listSkills(),
         window.nimbus?.getRecorderStatus?.().catch(() => null),
       ]);
       setSkills(list || []);
@@ -39,7 +42,7 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
   }, []);
   useEffect(() => {
     refresh();
-  }, [refresh]);
+  }, [refresh, skillsVersion]);
 
   useEffect(() => {
     if (!rec.active) return;
@@ -133,8 +136,34 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
         {skills.map((s) => (
           <div key={s.name} className="space-y-1 rounded-xl border border-hairline bg-raised p-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="truncate font-mono text-xs font-semibold text-fg">/{s.name.replace(/^nimbus-/, '')}</span>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <span className="truncate font-mono text-xs font-semibold text-fg">/{s.name.replace(/^nimbus-/, '')}</span>
+                {typeof s.versionCount === 'number' && s.versionCount > 0 && (
+                  <span className="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-[9.5px] font-medium text-fg-muted">
+                    v{s.versionCount}
+                  </span>
+                )}
+                {typeof s.failureCount === 'number' && s.failureCount > 0 && (
+                  <span
+                    title={`${s.failureCount} run${s.failureCount === 1 ? '' : 's'} had issues`}
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-warning-tint px-1.5 py-0.5 text-[9.5px] font-medium text-warning-text"
+                  >
+                    <AlertTriangle className="h-2.5 w-2.5" />
+                    {s.failureCount}
+                  </span>
+                )}
+              </div>
               <div className="flex shrink-0 items-center gap-1">
+                {onEditSkill && (
+                  <button
+                    type="button"
+                    onClick={() => onEditSkill(s)}
+                    title="Review, edit, or restore version"
+                    className="rounded-full p-1 text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint transition cursor-pointer"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPromoting(promoting === s.name ? null : s.name)}
@@ -253,6 +282,17 @@ export function SkillsPanel({ activeThreadId, projectId }: Props) {
             </button>
           )}
         </div>
+        {onTeachTask && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onTeachTask}
+            className="flex w-full items-center justify-center gap-1.5 rounded-full border border-hairline bg-raised py-1 text-[11px] font-medium text-fg hover:bg-hover disabled:opacity-40 cursor-pointer"
+          >
+            <MonitorPlay className="h-3 w-3 text-accent-text" />
+            Teach a task by showing me
+          </button>
+        )}
         {message && <p className={`text-[11px] ${message.ok ? 'text-success-text' : 'text-danger-text'}`}>{message.text}</p>}
       </div>
     </div>

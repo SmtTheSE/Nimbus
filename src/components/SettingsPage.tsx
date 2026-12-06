@@ -30,6 +30,7 @@ import type { Schedule } from '../../shared/schedule.ts';
 import { useTheme } from '../theme';
 import { useDensity, useTitleBarMode } from '../layoutPrefs';
 import { PermissionsPanel } from './PermissionsPanel';
+import { AutonomyToggle } from './AutonomyToggle';
 import { ApprovalGateToggle } from './ApprovalGateToggle';
 import { RoutinesPane } from './settings/RoutinesPane';
 import { AppearancePane } from './settings/AppearancePane';
@@ -446,6 +447,7 @@ export const SettingsPage: React.FC<Props> = ({
 
             {section === 'permissions' && (
               <div className="space-y-4">
+                <AutonomyToggle />
                 <section className="space-y-2">
                   <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">OS Control Guard</div>
                   <div className="grid grid-cols-3 gap-2">

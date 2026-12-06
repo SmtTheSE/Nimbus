@@ -6,8 +6,12 @@
  * in as text, loses what the bot really did (tool calls, files it read, its plan) and pays for the
  * whole setup again. Antigravity's own model picker does not do that: it sends the model with the
  * message, `cascadeConfig.plannerConfig.requestedModel`, and the conversation goes on. The choice
- * lasts for that one message, so Nimbus sends it with every message. Long conversations are kept in
- * size by Antigravity's own checkpointing, not by starting over.
+ * lasts for that one message, so Nimbus sends it with every message.
+ *
+ * The one exception is size. Antigravity does not trim these conversations: one Nimbus thread grew
+ * from 45k to 470k tokens over 101 model calls, and every call re-reads all of it. So once a
+ * conversation passes the cap, the next turn starts a fresh one with a short handover. Never while an
+ * approval or a question is held: those must be answered where they were asked.
  *
  * Pure and deterministic: see tests/model-switch.test.ts.
  */
@@ -48,14 +52,34 @@ export function followUpBody(
 
 export type ConversationPlan =
   | { kind: 'continue'; modelChanged: boolean }
-  | { kind: 'fresh'; why: 'first-turn' | 'model-not-settable' };
+  | { kind: 'fresh'; why: 'first-turn' | 'model-not-settable' | 'context-full' };
+
+/** Past this many tokens a conversation is handed over to a fresh one at the next turn. */
+export const DEFAULT_MAX_CONTEXT_TOKENS = 160_000;
+
+/** A sane cap from settings: 60k to 900k, anything else means the default. */
+export function maxContextTokens(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 60_000 && n <= 900_000 ? Math.round(n) : DEFAULT_MAX_CONTEXT_TOKENS;
+}
 
 /**
  * Keep the chat's conversation when there is one. Only when the turn needs a different model and this
  * Antigravity cannot be told the model per message (an older version) does a new conversation start.
  */
-export function planConversation(input: { conversationId?: string | null; currentModel?: string | null; model: string; canSetModel: boolean }): ConversationPlan {
+export function planConversation(input: {
+  conversationId?: string | null;
+  currentModel?: string | null;
+  model: string;
+  canSetModel: boolean;
+  /** The conversation's size at its latest model call. */
+  contextTokens?: number;
+  maxContext?: number;
+  /** An approval or a question is waiting in this conversation. */
+  holding?: boolean;
+}): ConversationPlan {
   if (!input.conversationId) return { kind: 'fresh', why: 'first-turn' };
+  if (!input.holding && (input.contextTokens || 0) >= (input.maxContext ?? DEFAULT_MAX_CONTEXT_TOKENS)) return { kind: 'fresh', why: 'context-full' };
   const modelChanged = (input.currentModel || '') !== input.model;
   if (modelChanged && !input.canSetModel) return { kind: 'fresh', why: 'model-not-settable' };
   return { kind: 'continue', modelChanged };

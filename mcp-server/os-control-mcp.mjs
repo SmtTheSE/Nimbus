@@ -20,6 +20,7 @@ import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
 import { MEMORY_LIMITS, memoryKind, readMemoryFile, writeMemoryFile } from './memory-file.mjs';
 import { ROADMAP_LIMIT, readRoadmapFile, writeRoadmapFile, stringifyRoadmap } from './roadmap-file.mjs';
 import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW } from './computer-use.mjs';
+import { findAxElements, performAxAction } from './mac-ax.mjs';
 
 const execFileAsync = promisify(execFile);
 const IS_MAC = process.platform === 'darwin';
@@ -129,7 +130,7 @@ async function controlGuard(name, args, actions) {
     return { content: [{ type: 'text', text: `Not done: ${reason}` }], isError: true };
   }
   try {
-    markDriving(DATA_DIR, { action: name === 'os_pointer' ? String(args?.action || 'pointer') : name.replace('os_', ''), app });
+    markDriving(DATA_DIR, { action: name === 'os_pointer' ? String(args?.action || 'pointer') : name === 'os_ax_action' ? 'ax_action' : name.replace('os_', ''), app });
   } catch {
     /* the overlay is a courtesy; never block the action on it */
   }
@@ -1341,6 +1342,76 @@ server.tool(
       }
       if (/not allowed|assistive|accessibility|1002|-25211/i.test(msg)) {
         return errText(new Error('macOS blocked the click: give Nimbus Accessibility access in System Settings > Privacy & Security > Accessibility.'));
+      }
+      return errText(e);
+    }
+  }
+);
+
+// os_ax_find (safe): inspect macOS Accessibility UI elements or current window state
+server.tool(
+  'os_ax_find',
+  'Inspect macOS Accessibility UI elements by label, role, or query, or inspect current window state (app, title, URL, visible buttons/fields) to verify a step. Use BEFORE os_screenshot or os_pointer.',
+  {
+    app: z.string().optional().describe('Target application name (defaults to frontmost app)'),
+    query: z.string().optional().describe('Search text across label, title, description, identifier, and role'),
+    label: z.string().optional().describe('Exact or partial Accessibility label/title'),
+    role: z.string().optional().describe('Accessibility role (e.g. AXButton, AXTextField, AXMenuItem)'),
+    identifier: z.string().optional().describe('Accessibility identifier'),
+    maxResults: z.number().min(1).max(50).default(10),
+    inspectState: z.boolean().default(false).describe('True to return overall window state (app, title, URL, visible controls)'),
+  },
+  async (args) => {
+    try {
+      if (!IS_MAC) {
+        return okText({ status: 'unsupported', note: 'Use os_screenshot and os_pointer on this OS.' });
+      }
+      const res = await findAxElements(DATA_DIR, args || {});
+      if (!res?.ok) return errText(new Error(res?.error || 'Could not inspect Accessibility elements.'));
+      return okText(res);
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// os_ax_action (guarded): act on UI elements by Accessibility label before pixel coordinates
+server.tool(
+  'os_ax_action',
+  'Click (press), focus, select, or set value on a macOS UI element by Accessibility label or role. Falls back cleanly to a guarded pointer click at the element center if AXPress is unsupported. Refused on password managers, secure fields, or while user has taken over.',
+  {
+    action: z.enum(['press', 'focus', 'set_value', 'select']).default('press'),
+    app: z.string().optional().describe('Target application name (defaults to frontmost app)'),
+    label: z.string().optional().describe('Accessibility label or title of the target element'),
+    role: z.string().optional().describe('Accessibility role (e.g. AXButton, AXTextField)'),
+    query: z.string().optional().describe('Flexible text search across element attributes'),
+    identifier: z.string().optional().describe('Accessibility identifier'),
+    index: z.number().min(0).max(20).default(0).describe('Match index when multiple elements match'),
+    value: z.string().optional().describe('String value when action is "set_value"'),
+  },
+  async (args) => {
+    try {
+      if (!IS_MAC) {
+        return okText({ status: 'unsupported', note: 'Use os_screenshot and os_pointer on this OS.' });
+      }
+      const res = await performAxAction(DATA_DIR, args || {});
+      if (!res?.ok) return errText(new Error(res?.error || 'Accessibility action failed.'));
+      if (res.method === 'needs_click_fallback' && res.fallbackCenter) {
+        await execFileAsync(
+          'osascript',
+          ['-l', 'JavaScript', '-e', macPointerScript({ action: 'click', x: res.fallbackCenter.x, y: res.fallbackCenter.y, space: 'points' })],
+          { timeout: 10000 },
+        );
+        return okText({ ...res, method: 'ax_bounds_click' });
+      }
+      return okText(res);
+    } catch (e) {
+      const msg = String(e?.message || e);
+      const sensitive = msg.indexOf(SENSITIVE_WINDOW);
+      if (sensitive >= 0) {
+        const app = msg.slice(sensitive + SENSITIVE_WINDOW.length).split(/[\r\n"]/)[0].trim();
+        audit(DATA_DIR, { source: 'mcp-server', tool: 'os_ax_action', decision: 'deny', code: 'computer-use', key: 'computer.control', target: app });
+        return { content: [{ type: 'text', text: `Not done: ${controlRefusal(DATA_DIR, app) || `${app} holds passwords, so Nimbus never clicks in it.`}` }], isError: true };
       }
       return errText(e);
     }

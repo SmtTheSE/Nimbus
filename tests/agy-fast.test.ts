@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { ensureAgyFast, agyFastMcpConfig, agyFastHooks, newerVersion, AGY_FAST_VERSION, agyFastBundleDir } from '../backend/agy-fast.ts';
 import { classifyToolCall } from '../mcp-server/permissions.mjs';
 
@@ -21,6 +22,19 @@ test('the bundle is the published agy-fast, with its licence', async () => {
   assert.equal(plugin.name, 'agy-fast');
   assert.equal(plugin.version, AGY_FAST_VERSION);
   assert.match(await fs.readFile(path.join(agyFastBundleDir(), 'LICENSE'), 'utf8'), /MIT/);
+});
+
+test('every bundled file is in git, not just on this machine (dist/ is ignored elsewhere)', (t) => {
+  let tracked: string;
+  try {
+    tracked = execFileSync('git', ['ls-files', 'vendor/agy-fast'], { cwd: path.dirname(path.dirname(agyFastBundleDir())), encoding: 'utf8' });
+  } catch {
+    t.skip('not a git checkout');
+    return;
+  }
+  for (const f of ['plugin.json', 'LICENSE', 'assets/logo.svg', 'rules/AGENTS.md', 'dist/mcp-server.mjs', 'dist/session-start.mjs']) {
+    assert.ok(tracked.split('\n').includes(`vendor/agy-fast/${f}`), `${f} is committed`);
+  }
 });
 
 test('run by Nimbus itself, tools loaded lazily, no updater', () => {

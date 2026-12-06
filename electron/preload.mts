@@ -58,10 +58,28 @@ contextBridge.exposeInMainWorld('nimbus', {
   setApprovalGate: (enabled: boolean) => ipcRenderer.invoke('nimbus:approvalGate:set', enabled),
   setBackgroundRunner: (enabled: boolean) => ipcRenderer.invoke('nimbus:runner:set', enabled),
   listSkills: () => ipcRenderer.invoke('nimbus:skills:list'),
+  listSkillsDetailed: () => ipcRenderer.invoke('nimbus:skills:listDetailed'),
+  listSkillVersions: (name: string) => ipcRenderer.invoke('nimbus:skills:versions', name),
+  rollbackSkill: (name: string, versionId: string) => ipcRenderer.invoke('nimbus:skills:rollback', { name, versionId }),
+  listSkillRuns: (name: string) => ipcRenderer.invoke('nimbus:skills:runs', name),
+  proposeSkillFix: (payload: { skillName: string; threadId: string }) => ipcRenderer.invoke('nimbus:skills:proposeFix', payload),
   saveSkill: (skill: Payload) => ipcRenderer.invoke('nimbus:skills:save', skill),
   removeSkill: (name: string) => ipcRenderer.invoke('nimbus:skills:remove', name),
   captureSkill: (threadId: string, hint?: string) => ipcRenderer.invoke('nimbus:skills:capture', { threadId, hint }),
   promoteSkill: (payload: Payload) => ipcRenderer.invoke('nimbus:skills:promote', payload),
+  getTeachPermissions: () => ipcRenderer.invoke('nimbus:teach:permissions'),
+  getTeachStatus: () => ipcRenderer.invoke('nimbus:teach:status'),
+  startTeach: (opts?: { title?: string; micEnabled?: boolean; lowFpsEnabled?: boolean }) =>
+    ipcRenderer.invoke('nimbus:teach:start', opts ?? {}),
+  teachPauseToggle: () => ipcRenderer.invoke('nimbus:teach:pauseToggle'),
+  teachAttachAudio: (payload: { segments: Array<{ tStart: number; tEnd: number; audioBase64: string; mimeType?: string }> }) =>
+    ipcRenderer.invoke('nimbus:teach:attachAudio', payload),
+  teachStop: (opts?: { transcript?: unknown; fromHud?: boolean }) => ipcRenderer.invoke('nimbus:teach:stop', opts ?? {}),
+  teachCancel: () => ipcRenderer.invoke('nimbus:teach:cancel'),
+  saveTaughtSkill: (payload: { draft: unknown; deleteRaw?: boolean; note?: string }) =>
+    ipcRenderer.invoke('nimbus:teach:save', payload),
+  getTeachFrame: (payload: { sessionId?: string; skillName?: string; filename: string }) =>
+    ipcRenderer.invoke('nimbus:teach:frame', payload),
   getRecorderStatus: () => ipcRenderer.invoke('nimbus:recorder:status'),
   startRecording: (title?: string) => ipcRenderer.invoke('nimbus:recorder:start', title),
   stopRecording: (opts?: { title?: string; description?: string; save?: boolean }) => ipcRenderer.invoke('nimbus:recorder:stop', opts ?? {}),
@@ -81,7 +99,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   getStanding: () => ipcRenderer.invoke('nimbus:standing:get'),
   setStanding: (bot: string, kind: string, perDay: number) => ipcRenderer.invoke('nimbus:standing:set', bot, kind, perDay),
   getAutonomous: () => ipcRenderer.invoke('nimbus:autonomous:get'),
-  setAutonomous: (enabled: boolean) => ipcRenderer.invoke('nimbus:autonomous:set', enabled),
+  setAutonomous: (enabled: boolean, opts?: { keepRunning?: boolean }) => ipcRenderer.invoke('nimbus:autonomous:set', enabled, opts),
   // Memory: omit projectId for the shared "about me" memory
   getMemory: (projectId?: string) => ipcRenderer.invoke('nimbus:memory:get', projectId ?? null),
   setMemory: (text: string, expectedHash: string, projectId?: string) => ipcRenderer.invoke('nimbus:memory:set', { projectId: projectId ?? null, text, expectedHash }),
@@ -166,4 +184,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   onAntigravityUsage: (cb: (payload: Payload) => void) => subscribe('nimbus:antigravity:usage', cb),
   onApprovalRequest: (cb: (payload: Payload) => void) => subscribe('nimbus:approval:request', cb),
   onMascotCommandToggle: (cb: (payload: Payload) => void) => subscribe('nimbus:mascot:toggleHud', cb),
+  onTeachStatus: (cb: (payload: Payload) => void) => subscribe('nimbus:teach:status', cb),
+  onTeachStopRequested: (cb: (payload: Payload) => void) => subscribe('nimbus:teach:stopRequested', cb),
+  onTeachDraftReady: (cb: (payload: Payload) => void) => subscribe('nimbus:teach:draftReady', cb),
 });

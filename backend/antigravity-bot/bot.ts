@@ -2,7 +2,7 @@ import { MEMORY_LIMITS, checkMemoryText, hashText, readMemoryFile, writeMemoryFi
 import { readDurable, sweepTemps, writeDurable } from '../durable-file.ts';
 import { standingNote, standingOwner, usedToday } from '../../shared/standing.ts';
 import { readOrders, readUses } from '../standing-store.ts';
-import { planConversation } from './model-switch.ts';
+import { planConversation, maxContextTokens } from './model-switch.ts';
 import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
 import { readBack, planReadBacks, execRunner, antigravityBinDir, type ReadBackDeps } from './read-back.ts';
 import { EventEmitter } from 'node:events';
@@ -54,6 +54,10 @@ export type { Approval, ApprovalDecision, ApprovalRules, AskedQuestion, PendingQ
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const today = (): string => new Date().toISOString().slice(0, 10);
 const zeroTokens = (): TokenCounts => ({ input: 0, output: 0, cacheRead: 0 });
+
+/** Opens the earlier-conversation block when a thread moves to a fresh conversation because the old one grew too large. */
+export const ROLLOVER_NOTE =
+  'This thread continues from an earlier conversation that grew too long to keep re-reading. Anything you changed then is already on disk: read the files you need again rather than assuming. The recent messages were:';
 const slug = (name: unknown): string => String(name || 'bot').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'bot';
 
 export interface BotTimings {
@@ -110,6 +114,8 @@ export interface BotSettings {
   /** Pin every turn to this Antigravity model id (routing off). */
   antigravityBotModel?: string | null;
   antigravityTurnTimeoutMs?: number | null;
+  /** Past this many tokens a conversation hands over to a fresh one at the next turn (default 160k). */
+  antigravityMaxContextTokens?: number | null;
   /** 'engine' (default): bots run on Nimbus's own Antigravity engine, no app needed. 'app': only through the Antigravity app. */
   antigravityEngine?: 'engine' | 'app' | null;
   model?: string | null;
@@ -133,6 +139,8 @@ export interface BotSession {
   /** Last transcript step already shown to the user; the inbox delivers anything newer. */
   deliveredStep: number;
   tokens: TokenCounts;
+  /** Size of the conversation at its latest model call; past the cap the next turn starts fresh. */
+  contextTokens?: number;
   pendingApproval?: Approval | null;
   /** The text the user wrote in "Edit draft": the next held action is checked against it. */
   expectedDraft?: string | null;
@@ -288,6 +296,8 @@ interface FollowResult {
   replyStep: number;
   maxStep: number;
   tokens: TokenCounts;
+  /** Conversation size at the latest model call this turn (0 when none ran). */
+  contextTokens: number;
   model: string | null;
   error: TranscriptError | null;
   pendingQuestion: PendingQuestion | null;
@@ -364,6 +374,14 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
 };
 
 /** The bot's standing permissions, as a short note after the prep reminder ('' when it has none). */
+/** A conversation opened under the other mode hears the current one on each new turn (one short line). */
+function modePrep(dataDir: string, continuing: boolean): string {
+  if (!continuing) return '';
+  return isAutonomous(dataDir)
+    ? '\nMode: Autonomous. Finish without stopping to ask; only spending money waits for the user.'
+    : '\nMode: guarded. Outward steps wait for the user\'s OK.';
+}
+
 function standingPrep(dataDir: string, botName: string): string {
   const orders = readOrders(dataDir);
   const owner = standingOwner(orders, botName);
@@ -809,7 +827,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
               pendingQuestion: Boolean(held?.pendingQuestion),
             }),
             { continuing },
-          ) + standingPrep(this.dataDir, botName),
+          ) + standingPrep(this.dataDir, botName) + modePrep(this.dataDir, continuing),
         };
       };
 
@@ -819,7 +837,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         currentModel: session?.model,
         model: modelTier,
         canSetModel: Boolean(session?.conversationId) && session?.model !== modelTier ? await client.canSetModel(modelTier) : true,
+        contextTokens: session?.contextTokens,
+        maxContext: maxContextTokens(settings.antigravityMaxContextTokens),
+        holding: Boolean(session?.pendingApproval || session?.pendingQuestion),
       });
+      const rollover = plan.kind === 'fresh' && plan.why === 'context-full';
       if (session?.conversationId && plan.kind === 'continue') {
         if (JSON.stringify(session.scope || null) !== JSON.stringify(scope)) {
           session.scope = scope;
@@ -863,7 +885,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       }
 
       if (!conversationId) {
-        const loaded = await prepFor(false, null);
+        // A handed-over thread keeps its job list; the new conversation reads the work from disk
+        const loaded = await prepFor(false, rollover ? previous : null);
         const aboutMe = loaded.aboutMe;
         const preamble = buildPersonaPreamble({
           botName,
@@ -876,6 +899,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           aboutMe,
           handoffTargets,
           handoffRoles,
+          autonomous: isAutonomous(this.dataDir),
         });
         // Create empty, record it, then send the opening message: the very first command is already gated
         const created = await client.createConversation({
@@ -900,11 +924,14 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           escalations: decision?.escalated ? (previous?.escalations || 0) + 1 : 0,
           scope,
           aboutMeHash: hashOf(aboutMe),
+          ...(rollover && previous?.checklist?.length ? { checklist: previous.checklist } : {}),
         };
+        if (rollover) this.log.info('conversation handed over: it grew too large', { threadKey, from: previous?.conversationId, contextTokens: previous?.contextTokens });
         this.state.sessions[threadKey] = session;
         // Persist before the first message: the approval hook identifies bot conversations from this file
         await this.flush();
-        await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext, prompt, prep: loaded.prep }), { model: modelTier });
+        const handover = rollover ? `${ROLLOVER_NOTE}\n${historyContext}`.trim() : historyContext;
+        await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext: handover, prompt, prep: loaded.prep }), { model: modelTier });
       }
       // Both are set on every path that reaches here (reused session or a fresh one)
       const sess: BotSession = session as BotSession;
@@ -955,6 +982,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       // Everything up to here has been shown to the user; the inbox delivers anything newer
       sess.deliveredStep = result.pending ? Math.max(afterStep, result.replyStep) : result.maxStep;
       this._recordUsage(threadKey, tokens);
+      if (result.contextTokens) sess.contextTokens = result.contextTokens;
       this.log.info('turn finished', {
         threadKey,
         conversationId,
@@ -1333,6 +1361,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       replyStep: t.replyStep,
       maxStep: t.maxStep,
       tokens: t.tokens,
+      contextTokens: t.contextTokens,
       model: t.model,
       error: t.error,
       pendingQuestion: t.pendingQuestion,
@@ -1446,6 +1475,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         sess.inboxMtime = mtime;
         sess.deliveredStep = t.maxStep;
         this._recordUsage(threadKey, t.tokens);
+        if (t.contextTokens) sess.contextTokens = t.contextTokens;
         const checklist = foldChecklist(t.plannerTexts, sess.checklist || []);
         sess.checklist = checklist;
         let text = '';

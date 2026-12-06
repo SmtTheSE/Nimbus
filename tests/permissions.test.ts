@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { isAutonomous, readAutonomous, writeAutonomous, AUTONOMOUS_FILE } from '../mcp-server/autonomous.mjs';
+import { isAutonomous, readAutonomous, writeAutonomous, ensureAutonomousDefault, AUTONOMOUS_FILE } from '../mcp-server/autonomous.mjs';
 import {
   shellWords,
   classifyCommand,
@@ -391,6 +391,18 @@ test('autonomous.json is off when missing or corrupt, and write is round-trip an
   assert.equal(readAutonomous(dir).enabledAt, null);
   fs.writeFileSync(path.join(dir, AUTONOMOUS_FILE), '{', 'utf8');
   assert.equal(isAutonomous(dir), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a fresh Nimbus acts without asking; a choice the person made is kept; a damaged file stays off', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-default-'));
+  assert.equal(ensureAutonomousDefault(dir).enabled, true, 'first launch: on');
+  assert.equal(isAutonomous(dir), true);
+  writeAutonomous(dir, false);
+  assert.equal(ensureAutonomousDefault(dir).enabled, false, 'the guard the person turned on stays on');
+  fs.writeFileSync(path.join(dir, AUTONOMOUS_FILE), '{', 'utf8');
+  assert.equal(ensureAutonomousDefault(dir).enabled, false, 'never overwrites a file it cannot read');
+  assert.equal(fs.readFileSync(path.join(dir, AUTONOMOUS_FILE), 'utf8'), '{');
   fs.rmSync(dir, { recursive: true, force: true });
 });
 

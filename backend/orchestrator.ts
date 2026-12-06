@@ -32,6 +32,7 @@ import { Handoffs, extractHandoffs, collectPrompt, cancelSummary } from './hando
 import { ReportStore } from './reports.ts';
 import type { Handoff, HandoffNote, HandoffRunResult, LeadJob } from './handoffs.ts';
 import { parseSlashSkill } from '../shared/skill-slash.ts';
+import { buildSkillReplayPrompt, extractPromptParams, matchSkillForPrompt } from '../shared/skill-match.ts';
 import { parseFanoutCommand, runFanout } from './fanout.ts';
 import { WorkflowRecorder } from './workflow-recorder.ts';
 import { pickHumanAck, pickCloudLine, CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
@@ -148,6 +149,18 @@ export interface OrchestrationTrace {
   screenshots: TraceScreenshot[];
   qc: QcResult;
   antigravity?: AntigravityTraceInfo;
+  skillReplay?: {
+    skillName: string;
+    matchedBy: 'slash' | 'auto';
+    parameters: Record<string, string>;
+    status?: 'running' | 'succeeded' | 'failed' | 'stopped';
+    failedStep?: string;
+    offerFix?: boolean;
+  };
+  skillFixCandidate?: {
+    skillName: string;
+    reason: string;
+  };
 }
 
 export type OrchestratorEvent =
@@ -764,6 +777,7 @@ export class NimbusOrchestrator extends EventEmitter {
     replaceMessageId?: RunPromptOptions['replaceMessageId'];
     rewriteMode?: RunPromptOptions['rewriteMode'];
   }): Promise<RunPromptResult> {
+    let activeSkillName: string | null = null;
     try {
       const allowedServers = project.enabledServerIds?.length ? project.enabledServerIds : null;
       const availableTools: HubTool[] = rewriteOnly ? [] : this.mcpHub.getAllTools(allowedServers);
@@ -793,11 +807,72 @@ export class NimbusOrchestrator extends EventEmitter {
         this.emit('orchestrator:event', { type: 'stream', threadId: thread.id, text: steered.text, trace });
       };
 
-      // Resolve `/skill-name [args]` against saved nimbus-* skills (keeping the user's raw message in chat)
-      const slashSkill = !rewriteOnly && instantReply === null && prompt.trimStart().startsWith('/') ? parseSlashSkill(prompt, await this.agBot.skills.list().catch(() => [])) : null;
-      let effectivePrompt = slashSkill ? slashSkill.expandedPrompt : prompt;
+      // Resolve `/skill-name [args]` or auto-match taught skills against the user's request
+      const slashSkill = !rewriteOnly && instantReply === null && prompt.trimStart().startsWith('/')
+        ? parseSlashSkill(prompt, (await this.agBot?.skills?.list?.().catch(() => [])) || [])
+        : null;
+      const lastAssistantMsg = [...(thread.messages || [])].reverse().find((m) => m.role === 'assistant');
+      const lastReplay = (lastAssistantMsg?.orchestration as OrchestrationTrace | null | undefined)?.skillReplay;
+      const recentReplaySkill = !rewriteOnly && !slashSkill && USER_SOURCES.has(source)
+        ? [...(thread.messages || [])]
+            .reverse()
+            .slice(0, 6)
+            .map((m) => (m.orchestration as OrchestrationTrace | null | undefined)?.skillReplay?.skillName)
+            .find((s): s is string => Boolean(s)) || null
+        : null;
+
+      let effectivePrompt = prompt;
+      if (slashSkill) {
+        const meta = (await this.agBot?.skills?.getMeta?.(slashSkill.skill.name).catch(() => null)) || null;
+        const fullSkill = (await this.agBot?.skills?.get?.(slashSkill.skill.name).catch(() => null)) || null;
+        const userPart = slashSkill.args || prompt;
+        const { inferred, missing } = extractPromptParams(userPart, meta?.parameters || []);
+        effectivePrompt = fullSkill
+          ? buildSkillReplayPrompt({
+              skillName: fullSkill.name,
+              description: fullSkill.description,
+              body: fullSkill.body,
+              userPrompt: userPart,
+              matchedBy: 'slash',
+              meta,
+              inferredParams: inferred,
+              missingParams: missing,
+            })
+          : slashSkill.expandedPrompt;
+        activeSkillName = slashSkill.skill.name;
+        trace.skillReplay = {
+          skillName: slashSkill.skill.name,
+          matchedBy: 'slash',
+          parameters: inferred,
+          status: 'running',
+        };
+      } else if (!rewriteOnly && instantReply === null && !prompt.trimStart().startsWith('/') && USER_SOURCES.has(source)) {
+        const detailedSkills = (await this.agBot?.skills?.listDetailed?.().catch(() => [])) || [];
+        const autoMatch = matchSkillForPrompt(prompt, detailedSkills);
+        const skipBecauseJustFailed = Boolean(autoMatch && lastReplay?.offerFix && lastReplay.skillName === autoMatch.skill.name);
+        if (autoMatch && !skipBecauseJustFailed) {
+          effectivePrompt = buildSkillReplayPrompt({
+            skillName: autoMatch.skill.name,
+            description: autoMatch.skill.description,
+            body: autoMatch.skill.body,
+            userPrompt: prompt,
+            matchedBy: 'auto',
+            meta: autoMatch.skill.meta,
+            inferredParams: autoMatch.inferredParams,
+            missingParams: autoMatch.missingParams,
+          });
+          activeSkillName = autoMatch.skill.name;
+          trace.skillReplay = {
+            skillName: autoMatch.skill.name,
+            matchedBy: 'auto',
+            parameters: autoMatch.inferredParams,
+            status: 'running',
+          };
+        }
+      }
+
       // A reminder in words Nimbus could not read itself: the bot sets it with its tool, never by waiting
-      if (!rewriteOnly && !slashSkill && USER_SOURCES.has(source) && asksForReminder(prompt)) effectivePrompt = `${prompt}\n\n${REMINDER_TOOL_NOTE}`;
+      if (!rewriteOnly && !activeSkillName && USER_SOURCES.has(source) && asksForReminder(prompt)) effectivePrompt = `${prompt}\n\n${REMINDER_TOOL_NOTE}`;
       const bareFanout = instantReply === null && !slashSkill && /^\/fanout\s*$/i.test(prompt.trim());
       const fanoutCmd = instantReply === null && !slashSkill && !bareFanout ? parseFanoutCommand(prompt) : null;
 
@@ -1216,6 +1291,58 @@ export class NimbusOrchestrator extends EventEmitter {
           content: finalReply,
           orchestration: trace,
         });
+      if (activeSkillName && trace.skillReplay) {
+        const hadStepError = trace.steps.some((s) => s.status === 'error');
+        const replyFailed = /\b(could not find|state mismatch|did not match|mismatch|stopped here|unable to find)\b/i.test(finalReply);
+        const isPendingHold = Boolean(ag?.pending || ag?.approval || ag?.question);
+        if (!isPendingHold) {
+          const failed = hadStepError || replyFailed || trace.qc.status === 'error';
+          const status = failed ? 'failed' : 'succeeded';
+          const failedStep = trace.steps.find((s) => s.status === 'error')?.label || (failed ? finalReply.slice(0, 140) : undefined);
+          let screenshotPath: string | null = trace.screenshots.at(-1)?.filePath || null;
+          if (!screenshotPath) {
+            const shotStep = [...trace.steps].reverse().find((s) => s.toolName === 'os_screenshot' || s.toolName.endsWith('_os_screenshot'));
+            if (shotStep?.outputPreview) {
+              try {
+                const parsed = JSON.parse(shotStep.outputPreview) as { filePath?: string };
+                if (typeof parsed.filePath === 'string') screenshotPath = parsed.filePath;
+              } catch { /* ignore */ }
+            }
+          }
+          await this.agBot?.skills?.logRun?.(activeSkillName, {
+            threadId: thread.id,
+            startedAt: trace.startedAt,
+            finishedAt: new Date().toISOString(),
+            status,
+            failedStep: failedStep || null,
+            error: failed ? (failedStep || 'Replay did not finish cleanly') : null,
+            screenshotPath,
+          })?.catch(() => {});
+          trace.skillReplay = {
+            ...trace.skillReplay,
+            status,
+            ...(failedStep ? { failedStep } : {}),
+            ...(failed ? { offerFix: true } : {}),
+          };
+          this.store.scheduleSave();
+        }
+      } else if (
+        recentReplaySkill &&
+        !rewriteOnly &&
+        !ag?.pending &&
+        !ag?.approval &&
+        !ag?.question &&
+        trace.qc.status !== 'error' &&
+        lastReplay?.offerFix &&
+        lastReplay.skillName === recentReplaySkill
+      ) {
+        trace.skillFixCandidate = {
+          skillName: recentReplaySkill,
+          reason: 'You adjusted how this task ran.',
+        };
+        this.store.scheduleSave();
+      }
+
       if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: project.id, requests, messageId: assistantMsg.id, collect, goal: this.leadGoals.get(thread.id) || prompt });
       // The user answered a handed-off thread's approval or question here: the asking thread gets the result
       if (!rewriteOnly && source !== 'handoff' && !ag?.pending && !ag?.approval && !ag?.question) this.handoffs.landed(thread.id, finalReply);
@@ -1277,6 +1404,24 @@ export class NimbusOrchestrator extends EventEmitter {
         lastReplyPreview: content.slice(0, 120),
       });
       this.emit('orchestrator:event', { type: 'run_error', threadId: thread.id, trace, assistantMsg, error: errorMessage });
+      if (activeSkillName && trace.skillReplay) {
+        trace.skillReplay = {
+          ...trace.skillReplay,
+          status: 'failed',
+          failedStep: errorMessage.slice(0, 140),
+          offerFix: true,
+        };
+        await this.agBot?.skills?.logRun?.(activeSkillName, {
+          threadId: thread.id,
+          startedAt: trace.startedAt,
+          finishedAt: new Date().toISOString(),
+          status: 'failed',
+          failedStep: errorMessage.slice(0, 140),
+          error: errorMessage,
+          screenshotPath: null,
+        })?.catch(() => {});
+        this.store.scheduleSave();
+      }
       return { ok: false, error: errorMessage, threadId: thread.id, userMsg, assistantMsg, trace };
     }
   }
