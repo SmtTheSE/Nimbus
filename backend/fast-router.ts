@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { looksLikeAppName } from '../shared/app-name.ts';
 import path from 'node:path';
 import { plainFailureMessage } from '../shared/voice.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
@@ -254,7 +255,8 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
     return cloud('agree', `Opened ${urlMatch[1]}.`);
   }
   const openMatch = raw.match(/^(?:open|launch|focus|switch to)\s+(.+)/i);
-  if (openMatch) {
+  // "open a pull request from my branch" is a job for the bot, not an app to launch
+  if (openMatch && (QUICK_SITES[openMatch[1].trim().toLowerCase()] || /^[a-z0-9-]+\.(com|org|io|dev|ai|app|net|co)(\/.*)?$/i.test(openMatch[1].trim()) || looksLikeAppName(openMatch[1]))) {
     const target = openMatch[1].trim();
     const siteKey = target.toLowerCase();
     if (QUICK_SITES[siteKey]) {
@@ -272,7 +274,7 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
 
   // 17. Quit / Close app
   const quitMatch = raw.match(/^(?:quit|close|kill)\s+(.+)/i);
-  if (quitMatch) {
+  if (quitMatch && looksLikeAppName(quitMatch[1])) {
     const appName = quitMatch[1].trim();
     const res = await execTool('nimbus-os-control', 'os_quit_app', { appName });
     if (res.denied) return cloud('oops', res.text);

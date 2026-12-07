@@ -62,3 +62,11 @@ test('window results stay short without changing execution, and files hide unreq
   assert.equal(await tryFastLocalCommand({ ...files.options, prompt: 'find budget' }), 'Found 1 files: budget.pdf.');
   assert.deepEqual(files.calls, [{ server: 'nimbus-os-control', tool: 'os_search_files', args: { query: 'budget', limit: 15 } }]);
 });
+
+test('"open a pull request" and "close issue 9" go to the bot instead of launching or quitting an app', async () => {
+  const { calls, options } = setup({ text: '', parsed: { ok: true } });
+  for (const prompt of ['Open a pull request from smt-implementation', 'close issue 9', 'open the March invoice']) {
+    assert.equal(await tryFastLocalCommand({ ...options, prompt }), null, prompt);
+  }
+  assert.deepEqual(calls, []);
+});
