@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronRight, Clock, Cloud, CornerDownRight, Folder, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Camera, ChevronDown, ChevronRight, Cloud, Clock, CornerDownRight, Folder, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton } from './DictateButton';
 import { appendTranscript } from '../../shared/prompt-voice.ts';
-import type { BotSkill, FileAttachment, ModelOption, TeachSessionStatus } from '../types';
+import type { BotSkill, FileAttachment, TeachSessionStatus } from '../types';
 import type { QueuedMessage } from '../lib/turnControls';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
 import { ComposerSnowCap } from './SeasonalEffects';
@@ -32,9 +32,6 @@ interface Props {
   pausedQueuePrompt?: boolean;
   onSendQueuedNow?: () => void;
   onClearQueue?: () => void;
-  model: string;
-  models: Pick<ModelOption, 'id' | 'label'>[];
-  onModelChange: (model: string) => void;
   modelBusy: boolean;
   driveConnected?: boolean;
   onTakeScreenshot?: () => void;
@@ -228,56 +225,6 @@ function AttachMenu({
   );
 }
 
-function ModelPicker({ model, models, onModelChange, running, modelBusy }: Pick<Props, 'model' | 'models' | 'onModelChange' | 'running' | 'modelBusy'>) {
-  const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const menuId = useId();
-  const options = models.some((option) => option.id === model) ? models : [{ id: model, label: model || 'Default model' }, ...models];
-  const selectedIndex = Math.max(0, options.findIndex((option) => option.id === model));
-  const disabled = running || modelBusy;
-
-  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: MouseEvent) => { if (!wrapRef.current?.contains(event.target as Node)) setOpen(false); };
-    document.addEventListener('mousedown', outside);
-    return () => document.removeEventListener('mousedown', outside);
-  }, [open]);
-  useEffect(() => { if (open) itemRefs.current[activeIndex]?.focus(); }, [open, activeIndex]);
-
-  const close = () => { setOpen(false); buttonRef.current?.focus(); };
-  const openMenu = () => { if (!disabled) { setActiveIndex(selectedIndex); setOpen(true); } };
-  const choose = (id: string) => { if (!disabled) { close(); if (id !== model) onModelChange(id); } };
-  const hints: Record<string, string> = { auto: 'Picks the model for each task', fast: 'Quickest replies', max: 'Strongest reasoning' };
-
-  return <div ref={wrapRef} className="relative min-w-0 max-w-56" onBlur={(event) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
-  }}>
-    <button ref={buttonRef} type="button" aria-label="Model or tier" title="Choose the model or routing tier" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={disabled} onClick={() => open ? close() : openMenu()} onKeyDown={(event) => {
-      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); openMenu(); }
-    }} className={`inline-flex h-8 max-w-full items-center gap-2 rounded-full border border-hairline bg-raised px-3 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50 ${focus}`}>
-      <span className="truncate">{options[selectedIndex]?.label}</span><ChevronDown aria-hidden className={`h-3 w-3 shrink-0 ${open ? 'rotate-180' : ''}`} />
-    </button>
-    {open && <div id={menuId} role="menu" aria-label="Model or tier" onMouseLeave={() => setActiveIndex(selectedIndex)} onKeyDown={(event) => {
-      if (event.nativeEvent.isComposing) return;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(options[activeIndex]?.id ?? model); }
-      else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-        event.preventDefault();
-        setActiveIndex((i) => event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : (i + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length);
-      }
-    }} className="nimbus-rollout absolute bottom-full left-0 z-50 mb-2 max-h-[min(50vh,24rem)] w-64 max-w-[calc(100vw-3rem)] overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
-      {options.map((option, i) => <button key={option.id} ref={(element) => { itemRefs.current[i] = element; }} type="button" role="menuitemradio" aria-checked={option.id === model} tabIndex={i === activeIndex ? 0 : -1} onFocus={() => setActiveIndex(i)} onMouseMove={() => setActiveIndex(i)} onClick={() => choose(option.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${i === activeIndex ? 'bg-accent-tint' : ''}`}>
-        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{hints[option.id] ? option.id[0].toUpperCase() + option.id.slice(1) : option.label}</span><span className="block truncate text-xs text-fg-muted">{hints[option.id] || `Use ${option.label}`}</span></span>
-        {option.id === model && <Check aria-hidden className="h-4 w-4 shrink-0 text-accent-text" />}
-      </button>)}
-    </div>}
-  </div>;
-}
-
 function formatTeachElapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -306,9 +253,6 @@ export function Composer({
   pausedQueuePrompt = false,
   onSendQueuedNow,
   onClearQueue,
-  model,
-  models,
-  onModelChange,
   modelBusy,
   driveConnected = false,
   onTakeScreenshot,
@@ -834,7 +778,6 @@ export function Composer({
                     requestAnimationFrame(() => inputRef.current?.focus());
                   }}
                 />
-                <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
               </div>
             )}
             <div className={`nimbus-composer-right relative flex items-center gap-1.5 ${isVoiceActive ? 'w-full' : 'shrink-0'}`}>
