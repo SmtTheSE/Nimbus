@@ -7,11 +7,11 @@ on:
     branches: [main]
 
 jobs:
+  # Windows only. macOS gets the same checks in the Release workflow's Mac build for every version
+  # (GitHub's Mac machines are scarce, so a Mac job here mostly sat queued and was cancelled), and every
+  # change is tested on a Mac before it is pushed.
   verify:
-    strategy:
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
