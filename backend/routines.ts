@@ -124,6 +124,26 @@ export interface WebhookTriggerInput {
   headers?: Record<string, string | string[] | undefined>;
   event?: string;
   source?: string;
+  /** The caller already proved itself with the gateway's own token, so the routine key is not needed. */
+  trusted?: boolean;
+}
+
+/** A fresh key for one webhook routine: it can trigger that routine and nothing else. */
+export function newWebhookKey(): string {
+  return `whk_${crypto.randomBytes(24).toString('hex')}`;
+}
+
+/** Every webhook routine carries its own key; keep the one it had when its schedule is edited. */
+export function withWebhookKey(schedule: Schedule, previous?: Schedule | null): Schedule {
+  if (schedule.kind !== 'webhook' || schedule.secret) return schedule;
+  const kept = previous?.kind === 'webhook' ? previous.secret : undefined;
+  return { ...schedule, secret: kept || newWebhookKey() };
+}
+
+/** Whether a request carries this key as `Authorization: Bearer <key>`. */
+export function bearerMatches(secret: string, headers?: Record<string, string | string[] | undefined>): boolean {
+  const bearer = /^Bearer\s+(\S+)\s*$/i.exec(headerValue(headers, 'authorization'))?.[1];
+  return Boolean(bearer) && safeEqual(bearer as string, secret);
 }
 
 export type WebhookTriggerResult =
@@ -148,7 +168,7 @@ function safeEqual(a: string, b: string): boolean {
   return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
 }
 
-/** Verifies HMAC-SHA256 (`X-Hub-Signature-256`, `X-Nimbus-Signature`, `Linear-Signature`) or `X-Webhook-Secret`. */
+/** Verifies HMAC-SHA256 (`X-Hub-Signature-256`, `X-Nimbus-Signature`, `Linear-Signature`), `X-Webhook-Secret`, or `Authorization: Bearer <key>`. */
 export function verifyWebhookSignature(
   secret: string,
   rawBody: string,
@@ -161,6 +181,7 @@ export function verifyWebhookSignature(
   if (linearSig && safeEqual(linearSig.toLowerCase(), hex)) return true;
   const shared = headerValue(headers, 'x-webhook-secret');
   if (shared && safeEqual(shared, secret)) return true;
+  if (bearerMatches(secret, headers)) return true;
   return false;
 }
 
@@ -234,6 +255,15 @@ export class RoutineScheduler extends EventEmitter {
 
   start(): void {
     if (this._timer) return;
+    // Webhook routines made before keys existed get one now
+    let keyed = false;
+    for (const r of this.list()) {
+      if (r.schedule?.kind === 'webhook' && !r.schedule.secret) {
+        r.schedule = withWebhookKey(r.schedule);
+        keyed = true;
+      }
+    }
+    if (keyed) this._changed();
     this._recoverInterrupted();
     this._timer = setInterval(() => this._tick(), this.tickMs);
     this._timer.unref?.();
@@ -262,7 +292,7 @@ export class RoutineScheduler extends EventEmitter {
       name: (name || 'Untitled Routine').trim(),
       prompt: (prompt || '').trim(),
       projectId: projectId || state.activeProjectId,
-      schedule,
+      schedule: withWebhookKey(schedule),
       enabled: Boolean(enabled),
       enabledAt: enabled ? new Date(this.now()).toISOString() : null,
       skill: skill || '',
@@ -283,7 +313,9 @@ export class RoutineScheduler extends EventEmitter {
     const r = this.get(id);
     if (!r) return null;
     const allowed: Array<keyof RoutinePatch> = ['name', 'prompt', 'projectId', 'schedule', 'enabled', 'pausedReason', 'skill'];
+    const previousSchedule = r.schedule;
     for (const k of allowed) if (k in patch) (r as unknown as Record<string, unknown>)[k] = patch[k];
+    if (patch.schedule) r.schedule = withWebhookKey(r.schedule, previousSchedule);
     // Switching it on (or resuming it) or changing when it runs starts the schedule from now
     if (patch.enabled === true || patch.schedule) {
       r.pausedReason = null;
@@ -661,7 +693,7 @@ export class RoutineScheduler extends EventEmitter {
     if (!r.enabled) return { ok: false, status: 409, error: `Routine "${r.name}" is switched off.` };
     if (r.pausedReason) return { ok: false, status: 409, error: r.pausedReason };
 
-    if (r.schedule.secret && !verifyWebhookSignature(r.schedule.secret, input.rawBody, input.headers)) {
+    if (r.schedule.secret && !input.trusted && !verifyWebhookSignature(r.schedule.secret, input.rawBody, input.headers)) {
       return { ok: false, status: 401, error: 'Invalid webhook signature or secret.' };
     }
 

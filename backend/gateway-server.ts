@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import type { EventEmitter } from 'node:events';
 import type { McpApprovalRequest, McpHub, McpHubSnapshot } from './mcp-hub.ts';
-import type { RoutineScheduler } from './routines.ts';
+import { bearerMatches, type RoutineScheduler } from './routines.ts';
 import { getDataDir } from './store.ts';
 import type { NimbusStore } from './store.ts';
 
@@ -279,6 +279,21 @@ export class NimbusGatewayServer {
     return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
   }
 
+  /** Whether this is a POST to a webhook routine that carries that routine's own key as its bearer. */
+  _webhookKeyFits(req: http.IncomingMessage, pathname: string): boolean {
+    if (req.method !== 'POST') return false;
+    const m = pathname.match(/^\/api\/webhooks\/([^/]+)$/);
+    if (!m) return false;
+    let id = '';
+    try {
+      id = decodeURIComponent(m[1]);
+    } catch {
+      return false;
+    }
+    const r = this.routines.get(id);
+    return Boolean(r && r.schedule.kind === 'webhook' && r.schedule.secret && bearerMatches(r.schedule.secret, req.headers));
+  }
+
   /** Host, Origin, token and Content-Type checks; returns a refusal [status, message] or null to go on. */
   _guard(req: http.IncomingMessage, pathname: string): [number, string] | null {
     const host = String(req.headers.host || '').toLowerCase();
@@ -292,7 +307,8 @@ export class NimbusGatewayServer {
 
     if (req.method === 'GET' && pathname === '/api/health') return null;
 
-    if (!this._hasValidToken(req)) return [401, 'Missing or invalid gateway token'];
+    // A webhook routine's own key opens that routine's webhook and nothing else
+    if (!this._hasValidToken(req) && !this._webhookKeyFits(req, pathname)) return [401, 'Missing or invalid gateway token'];
 
     if (STATE_CHANGING_METHODS.has(req.method || '') && this._hasBody(req) && !this._isJson(req)) {
       return [415, 'Content-Type must be application/json'];
@@ -447,6 +463,7 @@ export class NimbusGatewayServer {
           rawBody: raw,
           payload: body,
           headers: req.headers,
+          trusted: this._hasValidToken(req),
         });
         if (!out.ok) return this._sendJson(res, out.status, { ok: false, error: out.error });
         if (out.skipped) return this._sendJson(res, 202, { ok: true, skipped: true, reason: out.reason });

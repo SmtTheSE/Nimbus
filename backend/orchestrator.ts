@@ -1529,7 +1529,7 @@ export class NimbusOrchestrator extends EventEmitter {
     if (this._runsMap().size === 0) {
       this.setMascotState({ mood: 'success', statusText: 'Done', lastReplyPreview: preview.slice(0, 140) });
     }
-    if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180) }); // approvals notify on their own
+    if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180), done: true }); // approvals notify on their own
   }
 
   /** Stores the report blocks in a reply and puts "Open report" links in their place. Never breaks a reply. */
