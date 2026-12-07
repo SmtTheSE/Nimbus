@@ -31,7 +31,7 @@ import type {
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { useMascotLook } from '../mascot/looks';
-import { RoutineCard } from './RoutineCard';
+import { RoutineRow, RoutineDetailDialog } from './RoutineCard';
 import { SchedulePicker } from './SchedulePicker';
 import type { Schedule } from '../../shared/schedule.ts';
 import { SkillsPanel } from './SkillsPanel';
@@ -183,6 +183,7 @@ export const RightInspector: React.FC<Props> = ({
     panelTarget === 'skills' || panelTarget === 'routines' ? panelTarget : null
   );
   const [showNewRoutine, setShowNewRoutine] = useState(false);
+  const [openRoutineId, setOpenRoutineId] = useState<string | null>(null);
   const [skillCount, setSkillCount] = useState<number | null>(null);
   const [handoffEnabled, setHandoffEnabled] = useState<boolean | null>(null);
   const [safetySummary, setSafetySummary] = useState<string>('Permissions');
@@ -561,16 +562,9 @@ export const RightInspector: React.FC<Props> = ({
                     <div className="pb-3.5 pt-1.5 space-y-3">
                       <BackgroundRunnerToggle />
                       {routines.length > 0 ? (
-                        <div className="space-y-2">
+                        <div className="-mx-1 space-y-0.5">
                           {routines.map((r) => (
-                            <RoutineCard
-                              key={r.id}
-                              routine={r}
-                              onRun={onRunRoutine}
-                              onTest={(id) => window.nimbus?.testRoutine(id)}
-                              onToggle={(id, enabled) => onToggleRoutine(id, enabled)}
-                              onRemove={onRemoveRoutine}
-                            />
+                            <RoutineRow key={r.id} routine={r} onOpen={setOpenRoutineId} onToggle={(id, enabled) => onToggleRoutine(id, enabled)} />
                           ))}
                         </div>
                       ) : (
@@ -1044,6 +1038,18 @@ export const RightInspector: React.FC<Props> = ({
           )}
         </div>
       </aside>
+      <RoutineDetailDialog
+        routine={routines.find((r) => r.id === openRoutineId) || null}
+        baseUrl={gateway?.baseUrl}
+        onClose={() => setOpenRoutineId(null)}
+        onRun={onRunRoutine}
+        onTest={(id) => window.nimbus?.testRoutine(id)}
+        onToggle={(id, enabled) => onToggleRoutine(id, enabled)}
+        onRemove={onRemoveRoutine}
+        onUpdate={async (id, patch) => {
+          await window.nimbus?.updateRoutine(id, patch);
+        }}
+      />
     </>
   );
 };

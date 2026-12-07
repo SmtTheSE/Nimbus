@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { describeSchedule, isClockDue, parseSchedule, ScheduleError } from '../shared/schedule.ts';
-import { RoutineScheduler, verifyWebhookSignature, webhookContext } from '../backend/routines.ts';
+import { RoutineScheduler, verifyWebhookSignature, webhookContext, withWebhookKey } from '../backend/routines.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 
 test('webhook schedule parses, validates secret length, and describes cleanly', () => {
@@ -149,6 +149,47 @@ test('triggerWebhook enforces secret, approval gate, event filter, and runs via 
       body: '{}',
     });
     assert.equal(badUrlRes.status, 400);
+  } finally {
+    await gw.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('each webhook routine has its own key, kept across edits, that opens only that routine', async () => {
+  const fresh = withWebhookKey({ kind: 'webhook', event: '' });
+  assert.equal(fresh.kind === 'webhook' && /^whk_[0-9a-f]{48}$/.test(fresh.secret || ''), true);
+  const kept = withWebhookKey({ kind: 'webhook', event: 'push' }, fresh);
+  assert.equal(kept.kind === 'webhook' && kept.secret, fresh.kind === 'webhook' && fresh.secret, 'editing the schedule keeps the key');
+  assert.deepEqual(withWebhookKey({ kind: 'manual' }), { kind: 'manual' });
+  assert.equal(verifyWebhookSignature('whk_abcdef123456', '{}', { authorization: 'Bearer whk_abcdef123456' }), true);
+  assert.equal(verifyWebhookSignature('whk_abcdef123456', '{}', { authorization: 'Bearer whk_wrong' }), false);
+
+  const state: any = { activeProjectId: 'p1', lastUserActivityAt: new Date().toISOString(), routines: [], threads: [], projects: [], settings: {} };
+  const store: any = { getState: () => state, scheduleSave: () => {}, createThread: (projectId: string, title: string) => { const t = { id: `t_${state.threads.length + 1}`, projectId, title }; state.threads.push(t); return t; } };
+  const runs: string[] = [];
+  const orch: any = Object.assign(new EventEmitter(), {
+    runPrompt: async ({ prompt, threadId }: any) => { runs.push(prompt); return { ok: true, threadId, assistantMsg: { content: 'ok' }, trace: {} }; },
+    getMascotState: () => ({}), agBot: { skills: { list: async () => [] } },
+  });
+  const scheduler = new RoutineScheduler(store, orch, { approvalGateOn: () => true });
+  const a = scheduler.create({ name: 'A', prompt: 'Do A', projectId: 'p1', schedule: { kind: 'webhook', event: '' }, enabled: true });
+  const b = scheduler.create({ name: 'B', prompt: 'Do B', projectId: 'p1', schedule: { kind: 'webhook', event: '' }, enabled: true });
+  const keyA = a.schedule.kind === 'webhook' ? a.schedule.secret : '';
+  assert.ok(keyA, 'a new webhook routine gets a key');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-whk-'));
+  const mcpHub: any = Object.assign(new EventEmitter(), { bridgeTools: () => [] });
+  const gw = new NimbusGatewayServer({ store, mcpHub, orchestrator: orch, routines: scheduler, preferredPort: 0, dataDir: tmpDir });
+  const info = await gw.start();
+  const post = (id: string, key: string) => fetch(`${info.baseUrl}/api/webhooks/${id}`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: '{"hello":1}' });
+  try {
+    assert.equal((await post(a.id, keyA as string)).status, 200, "the routine's own key runs it");
+    assert.equal(runs.length, 1);
+    assert.equal((await post(b.id, keyA as string)).status, 401, "one routine's key does not open another");
+    assert.equal((await post(a.id, 'whk_wrong')).status, 401);
+    const other = await fetch(`${info.baseUrl}/api/routines`, { headers: { Authorization: `Bearer ${keyA}` } });
+    assert.equal(other.status, 401, 'a routine key is not a gateway token');
+    assert.equal(runs.length, 1);
   } finally {
     await gw.stop();
     fs.rmSync(tmpDir, { recursive: true, force: true });
