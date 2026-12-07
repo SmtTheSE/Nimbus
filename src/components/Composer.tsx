@@ -20,6 +20,10 @@ interface Props {
   running: boolean;
   /** Show a Stop control even when the composer is free (background lead run). */
   canStop?: boolean;
+  /** Optional tooltip describing what the background run is doing. */
+  backgroundStatusText?: string;
+  /** Stop handler for the background working chip. */
+  onStopBackground?: () => void;
   dragging: boolean;
   onSend: () => void;
   onSteer?: () => void;
@@ -235,8 +239,19 @@ function ModelPicker({ model, models, onModelChange, running, modelBusy }: Pick<
   const buttonRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const menuId = useId();
-  const options = models.some((option) => option.id === model) ? models : [{ id: model, label: model || 'Default model' }, ...models];
-  const selectedIndex = Math.max(0, options.findIndex((option) => option.id === model));
+
+  // Only show plain speed tiers in the main chat UI (never raw engine or model names)
+  const tierLabels: Record<string, string> = { auto: 'Auto', fast: 'Fast', max: 'Max' };
+  const tierHints: Record<string, string> = {
+    auto: 'Picks the best pace for each task',
+    fast: 'Quickest replies',
+    max: 'Deepest thinking',
+  };
+  const tierOptions = models
+    .filter((o) => o.id in tierLabels)
+    .map((o) => ({ id: o.id, label: tierLabels[o.id] }));
+  const hasTierOptions = tierOptions.length > 0;
+  const selectedIndex = Math.max(0, tierOptions.findIndex((option) => option.id === model));
   const disabled = running || modelBusy;
 
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
@@ -248,30 +263,31 @@ function ModelPicker({ model, models, onModelChange, running, modelBusy }: Pick<
   }, [open]);
   useEffect(() => { if (open) itemRefs.current[activeIndex]?.focus(); }, [open, activeIndex]);
 
+  if (!hasTierOptions) return null;
+
   const close = () => { setOpen(false); buttonRef.current?.focus(); };
   const openMenu = () => { if (!disabled) { setActiveIndex(selectedIndex); setOpen(true); } };
   const choose = (id: string) => { if (!disabled) { close(); if (id !== model) onModelChange(id); } };
-  const hints: Record<string, string> = { auto: 'Picks the model for each task', fast: 'Quickest replies', max: 'Strongest reasoning' };
 
-  return <div ref={wrapRef} className="relative min-w-0 max-w-56" onBlur={(event) => {
+  return <div ref={wrapRef} className="relative min-w-0 max-w-44" onBlur={(event) => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
   }}>
-    <button ref={buttonRef} type="button" aria-label="Model or tier" title="Choose the model or routing tier" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={disabled} onClick={() => open ? close() : openMenu()} onKeyDown={(event) => {
+    <button ref={buttonRef} type="button" aria-label="Reply speed" title="Choose reply speed" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={disabled} onClick={() => open ? close() : openMenu()} onKeyDown={(event) => {
       if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); openMenu(); }
-    }} className={`inline-flex h-8 max-w-full items-center gap-2 rounded-full border border-hairline bg-raised px-3 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50 ${focus}`}>
-      <span className="truncate">{options[selectedIndex]?.label}</span><ChevronDown aria-hidden className={`h-3 w-3 shrink-0 ${open ? 'rotate-180' : ''}`} />
+    }} className={`inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-hairline bg-raised px-3 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50 cursor-pointer ${focus}`}>
+      <span className="truncate">{tierOptions[selectedIndex]?.label || 'Auto'}</span><ChevronDown aria-hidden className={`h-3 w-3 shrink-0 ${open ? 'rotate-180' : ''}`} />
     </button>
-    {open && <div id={menuId} role="menu" aria-label="Model or tier" onMouseLeave={() => setActiveIndex(selectedIndex)} onKeyDown={(event) => {
+    {open && <div id={menuId} role="menu" aria-label="Reply speed" onMouseLeave={() => setActiveIndex(selectedIndex)} onKeyDown={(event) => {
       if (event.nativeEvent.isComposing) return;
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(options[activeIndex]?.id ?? model); }
+      else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(tierOptions[activeIndex]?.id ?? model); }
       else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
         event.preventDefault();
-        setActiveIndex((i) => event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1 : (i + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length);
+        setActiveIndex((i) => event.key === 'Home' ? 0 : event.key === 'End' ? tierOptions.length - 1 : (i + (event.key === 'ArrowDown' ? 1 : -1) + tierOptions.length) % tierOptions.length);
       }
-    }} className="nimbus-rollout absolute bottom-full left-0 z-50 mb-2 max-h-[min(50vh,24rem)] w-64 max-w-[calc(100vw-3rem)] overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
-      {options.map((option, i) => <button key={option.id} ref={(element) => { itemRefs.current[i] = element; }} type="button" role="menuitemradio" aria-checked={option.id === model} tabIndex={i === activeIndex ? 0 : -1} onFocus={() => setActiveIndex(i)} onMouseMove={() => setActiveIndex(i)} onClick={() => choose(option.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${i === activeIndex ? 'bg-accent-tint' : ''}`}>
-        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{hints[option.id] ? option.id[0].toUpperCase() + option.id.slice(1) : option.label}</span><span className="block truncate text-xs text-fg-muted">{hints[option.id] || `Use ${option.label}`}</span></span>
+    }} className="nimbus-rollout absolute bottom-full left-0 z-50 mb-2 max-h-[min(50vh,24rem)] w-60 max-w-[calc(100vw-3rem)] overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
+      {tierOptions.map((option, i) => <button key={option.id} ref={(element) => { itemRefs.current[i] = element; }} type="button" role="menuitemradio" aria-checked={option.id === model} tabIndex={i === activeIndex ? 0 : -1} onFocus={() => setActiveIndex(i)} onMouseMove={() => setActiveIndex(i)} onClick={() => choose(option.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${i === activeIndex ? 'bg-accent-tint' : ''}`}>
+        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{option.label}</span><span className="block truncate text-xs text-fg-muted">{tierHints[option.id]}</span></span>
         {option.id === model && <Check aria-hidden className="h-4 w-4 shrink-0 text-accent-text" />}
       </button>)}
     </div>}
@@ -294,6 +310,8 @@ export function Composer({
   onRemoveFile,
   running,
   canStop,
+  backgroundStatusText,
+  onStopBackground,
   dragging,
   onSend,
   onSteer,
@@ -670,7 +688,7 @@ export function Composer({
         }}
         className={`nimbus-composer-form nimbus-density-transition relative w-full rounded-[22px] border bg-raised transition-[border-color,box-shadow] ${
           isVoiceActive
-            ? 'nimbus-composer-recording border-danger/45 ring-2 ring-danger-tint'
+            ? 'flex flex-col justify-center border-accent ring-2 ring-accent-tint'
             : dragging
               ? 'border-accent ring-2 ring-accent-tint focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint'
               : 'border-hairline focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint'
@@ -835,6 +853,25 @@ export function Composer({
                   }}
                 />
                 <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
+                {!running && canStop && (
+                  <div
+                    role="status"
+                    data-working-chip="true"
+                    title={backgroundStatusText || 'Working in the background'}
+                    className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-hairline bg-surface pl-2.5 pr-1 text-xs text-fg-muted"
+                  >
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden />
+                    <span className="truncate font-medium text-fg">Working…</span>
+                    <button
+                      type="button"
+                      onClick={onStopBackground || onStop}
+                      aria-label="Stop background work"
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
+                    >
+                      Stop
+                    </button>
+                  </div>
+                )}
               </div>
             )}
             <div className={`nimbus-composer-right relative flex items-center gap-1.5 ${isVoiceActive ? 'w-full' : 'shrink-0'}`}>
@@ -880,17 +917,6 @@ export function Composer({
                   <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
                 </button>
               ))}
-              {!isVoiceActive && !running && canStop && (
-                <button
-                  type="button"
-                  onClick={onStop}
-                  aria-label="Stop background work"
-                  title="Stop background work"
-                  className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full border border-hairline bg-raised text-fg nimbus-density-transition transition hover:bg-hover active:scale-95 cursor-pointer ${focus}`}
-                >
-                  <Square aria-hidden className="h-3 w-3 fill-current" />
-                </button>
-              )}
             </div>
           </div>
         </div>

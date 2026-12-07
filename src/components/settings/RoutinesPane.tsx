@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, FlaskConical, FolderOpen, MoreHorizontal, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
+import { FlaskConical, FolderOpen, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import type { BackgroundRunnerStatus, Routine } from '../../types';
 import { CloudMascotAvatar } from '../CloudMascotAvatar';
 import { EVERY_DAY, WEEKDAYS, describeSchedule, parseClock, parseSchedule, type Schedule } from '../../../shared/schedule.ts';
-import { PaneHeader, SelectMenu, SettingRow, Switch, controlClass, groupClass, inputClass } from './ui';
+import { DetailRow, PaneHeader, SelectMenu, SettingRow, Switch, controlClass, groupClass, inputClass } from './ui';
 
 type Mode = 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'folder' | 'manual' | 'existing';
 const MODES: { value: Mode; label: string }[] = [
@@ -62,35 +62,6 @@ function BackgroundRunnerSetting() {
   </div>;
 }
 
-function RoutineMenu({ routine, disabled, onAction }: { routine: Routine; disabled: boolean; onAction: (action: 'run' | 'test' | 'edit' | 'delete') => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) setOpen(false); };
-    document.addEventListener('pointerdown', close);
-    ref.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
-    return () => document.removeEventListener('pointerdown', close);
-  }, [open]);
-  const close = () => { setOpen(false); ref.current?.querySelector('button')?.focus(); };
-  return <div ref={ref} className="relative" onKeyDown={(event) => {
-    if (event.key === 'Escape' && open) { event.preventDefault(); event.stopPropagation(); close(); }
-    if (open && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-      event.preventDefault();
-      const items = [...ref.current!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
-      const current = items.indexOf(document.activeElement as HTMLButtonElement);
-      const index = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
-      items[index]?.focus();
-    }
-  }}>
-    <button type="button" disabled={disabled} aria-label={`Options for ${routine.name}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-8 w-8 items-center justify-center rounded-full text-fg-muted hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-40"><MoreHorizontal aria-hidden size={18} /></button>
-    {open && <div role="menu" aria-label={`Actions for ${routine.name}`} className="absolute right-0 top-full z-20 mt-1 min-w-36 rounded-xl border border-hairline bg-surface p-1">
-      {([{ action: 'run', label: 'Run now', Icon: Play }, { action: 'test', label: 'Test', Icon: FlaskConical }, { action: 'edit', label: 'Edit', Icon: Pencil }, { action: 'delete', label: 'Delete', Icon: Trash2 }] as const).map(({ action, label, Icon }) =>
-        <button key={action} type="button" role="menuitem" onClick={() => { close(); onAction(action); }} className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${action === 'delete' ? 'text-danger-text' : 'text-fg'}`}><Icon aria-hidden size={14} />{label}</button>)}
-    </div>}
-  </div>;
-}
-
 export interface RoutinesPaneProps {
   routines: Routine[];
   name: string;
@@ -117,6 +88,7 @@ export function RoutinesPane(props: RoutinesPaneProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState<Routine | null>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (expanded) nameInput.current?.focus(); }, [expanded, editing]);
@@ -198,20 +170,34 @@ export function RoutinesPane(props: RoutinesPaneProps) {
       </div>}
       <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => { setExpanded(false); setEditing(null); setError(''); }} className={`${controlClass} text-fg-muted`}>Cancel</button><span title={reason || undefined} tabIndex={reason ? 0 : undefined}><button type="submit" disabled={busy || !!reason} className={`${controlClass} bg-accent text-on-accent hover:bg-accent/90`}>{busy ? 'Saving…' : 'Save'}</button></span></div>
     </form>}
-    {routines.length > 0 ? <div className={groupClass}>{routines.map((routine) => <SettingRow key={routine.id} label={routine.name} title={routine.prompt}
-      hint={<span className="flex flex-wrap items-center gap-1">{scheduleLabel(routine.schedule)} · {lastRun(routine)}{routine.lastStatus === 'failed' ? <X aria-label="Last run failed" size={12} className="text-danger-text" /> : routine.lastStatus === 'succeeded' || routine.lastStatus === 'quiet' ? <Check aria-label="Last run succeeded" size={12} className="text-success-text" /> : null}{routine.pausedReason && <span className="text-warning-text" title={routine.pausedReason}> · Paused</span>}</span>}>
-      <Switch label={`Enable ${routine.name}`} checked={routine.enabled && !routine.pausedReason} disabled={busy || routine.schedule.kind === 'manual'} onChange={(enabled) => void perform(() => props.onToggleRoutine(routine.id, enabled))} />
-      <RoutineMenu routine={routine} disabled={busy} onAction={(action) => {
-        if (action === 'edit') start(routine);
-        else if (action === 'delete') { setDeleting(routine); setExpanded(false); }
-        else void perform(() => {
-          if (action === 'run') return props.onRunRoutine(routine.id);
-          const test = props.onTestRoutine || window.nimbus?.testRoutine;
-          if (!test) throw new Error('Routine testing is unavailable. Reopen Nimbus and try again.');
-          return test(routine.id);
-        });
-      }} />
-    </SettingRow>)}</div> : !expanded && <div className="flex flex-col items-center gap-3 py-10 text-center">
+    {routines.length > 0 ? <div className={groupClass}>{routines.map((routine) => {
+      const failed = routine.lastStatus === 'failed';
+      const status = routine.pausedReason ? `Paused · ${scheduleLabel(routine.schedule)}` : `${scheduleLabel(routine.schedule)} · ${failed ? 'Last run failed' : lastRun(routine)}`;
+      const act = (action: 'run' | 'test') => void perform(() => {
+        if (action === 'run') return props.onRunRoutine(routine.id);
+        const test = props.onTestRoutine || window.nimbus?.testRoutine;
+        if (!test) throw new Error('Routine testing is unavailable. Reopen Nimbus and try again.');
+        return test(routine.id);
+      });
+      return <DetailRow key={routine.id} label={routine.name} status={status} statusTone={routine.pausedReason ? 'warning' : failed ? 'danger' : 'muted'}
+        open={openId === routine.id} onToggle={() => setOpenId(openId === routine.id ? null : routine.id)}
+        trailing={<Switch label={`Turn on ${routine.name}`} checked={routine.enabled && !routine.pausedReason} disabled={busy || routine.schedule.kind === 'manual'} onChange={(enabled) => void perform(() => props.onToggleRoutine(routine.id, enabled))} />}>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
+          <dt className="text-fg-muted">Does</dt><dd className="whitespace-pre-wrap break-words text-fg">{routine.prompt || '—'}</dd>
+          <dt className="text-fg-muted">When</dt><dd className="text-fg">{scheduleLabel(routine.schedule)}</dd>
+          <dt className="text-fg-muted">Last run</dt><dd className={failed ? 'text-danger-text' : 'text-fg'}>{failed ? `Failed · ${lastRun(routine)}` : lastRun(routine)}</dd>
+          {routine.pausedReason && <><dt className="text-fg-muted">Paused</dt><dd className="text-warning-text">{routine.pausedReason}</dd></>}
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          {([{ id: 'run', label: 'Run now', Icon: Play }, { id: 'test', label: 'Test', Icon: FlaskConical }, { id: 'edit', label: 'Edit', Icon: Pencil }, { id: 'delete', label: 'Delete', Icon: Trash2 }] as const).map(({ id, label, Icon }) =>
+            <button key={id} type="button" disabled={busy} onClick={() => {
+              if (id === 'edit') start(routine);
+              else if (id === 'delete') { setDeleting(routine); setExpanded(false); }
+              else act(id);
+            }} className={`${controlClass} inline-flex items-center gap-1.5 border border-hairline ${id === 'delete' ? 'text-danger-text' : 'text-fg'} hover:bg-hover`}><Icon aria-hidden size={13} />{label}</button>)}
+        </div>
+      </DetailRow>;
+    })}</div> : !expanded && <div className="flex flex-col items-center gap-3 py-10 text-center">
       <CloudMascotAvatar mood="idle" size={48} /><div><h3 className="text-sm font-medium text-fg">No routines yet</h3><p className="mt-1 text-xs text-fg-muted">Have Nimbus check, sweep or summarize on a schedule.</p></div>{newButton}
     </div>}
   </div>;

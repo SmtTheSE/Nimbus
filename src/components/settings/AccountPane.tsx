@@ -363,9 +363,9 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
         </SettingRow>
 
         {PROVIDER_OPTIONS.length > 1 && (
-          <SettingRow label="Engine">
+          <SettingRow label="Runs on">
             <SelectMenu
-              label="Engine"
+              label="Runs on"
               value={provider}
               options={PROVIDER_OPTIONS}
               onChange={(next) => {
@@ -379,10 +379,10 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
         )}
 
         {['xai', 'anthropic', 'openai'].includes(provider) && (
-          <SettingRow label={`${provider.toUpperCase()} API key`}>
+          <SettingRow label={`${PROVIDER_OPTIONS.find((o) => o.value === provider)?.label || provider} key`}>
             <input
               type="password"
-              aria-label={`${provider} API key`}
+              aria-label={`${PROVIDER_OPTIONS.find((o) => o.value === provider)?.label || provider} key`}
               value={apiKeys[provider] || ''}
               onChange={(e) => onApiKeyChange(provider, e.target.value)}
               onBlur={() => void saveImmediately({ apiKeys })}
@@ -393,9 +393,9 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
         )}
 
         {provider === 'ollama' && (
-          <SettingRow label="Ollama URL">
+          <SettingRow label="Ollama address">
             <input
-              aria-label="Ollama base URL"
+              aria-label="Ollama address"
               value={ollamaBaseUrl}
               onChange={(e) => onOllamaBaseUrlChange(e.target.value)}
               onBlur={() => void saveImmediately({ ollamaBaseUrl })}
@@ -407,16 +407,16 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
 
         {/* Silent background execution & OS notifications */}
         <SettingRow
-          label="Silent Antigravity mode"
+          label="Run Antigravity quietly"
           hint={
             antigravity?.externalStopHooks && antigravity.externalStopHooks.length > 0
-              ? `Runs headlessly and archives bot chats with notifications off. Note: ${antigravity.externalStopHooks.join(', ')} also has a Stop hook in hooks.json — mute it there if it chimes.`
-              : 'Runs Antigravity headlessly and keeps its notifications off so everything flows silently through Nimbus.'
+              ? `Keeps Antigravity's window and sounds out of the way. ${antigravity.externalStopHooks.join(', ')} may still play a sound when a reply finishes; turn that off in its own settings.`
+              : 'Keeps Antigravity\'s window and notifications out of the way; everything shows up in Nimbus.'
           }
         >
           <Switch
             checked={silentAntigravity}
-            label="Silent Antigravity mode"
+            label="Run Antigravity quietly"
             onChange={(next) => {
               onSilentAntigravityChange(next);
               void saveImmediately({ silentAntigravity: next });
@@ -425,12 +425,12 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
         </SettingRow>
 
         <SettingRow
-          label="OS notification banners"
-          hint="Off by default — results stay quietly inside Nimbus without popping system alerts."
+          label="Desktop notifications"
+          hint="Off by default. Results stay inside Nimbus."
         >
           <Switch
             checked={desktopNotifications}
-            label="OS notification banners"
+            label="Desktop notifications"
             onChange={(next) => {
               onDesktopNotificationsChange(next);
               void saveImmediately({ desktopNotifications: next });
@@ -456,9 +456,9 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
 
           {advancedOpen && (
             <div className="divide-y divide-hairline border-t border-hairline">
-              <SettingRow label="LS address">
+              <SettingRow label="Antigravity address">
                 <input
-                  aria-label="LS address"
+                  aria-label="Antigravity address"
                   value={lsAddress}
                   onChange={(e) => onLsAddressChange(e.target.value)}
                   onBlur={() => void saveImmediately({ antigravityLsAddress: lsAddress.trim() })}
@@ -466,10 +466,10 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
                   className={compactMonoInputClass}
                 />
               </SettingRow>
-              <SettingRow label="CSRF token">
+              <SettingRow label="Antigravity access code">
                 <input
                   type="password"
-                  aria-label="CSRF token"
+                  aria-label="Antigravity access code"
                   value={csrfToken}
                   onChange={(e) => onCsrfTokenChange(e.target.value)}
                   onBlur={() => void saveImmediately({ antigravityCsrfToken: csrfToken.trim() })}

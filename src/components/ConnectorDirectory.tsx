@@ -1,3 +1,4 @@
+import { Skeleton } from './Skeleton';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
@@ -55,7 +56,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /** Format display names so raw slug ids ("i-have-adhd", "nimbus-hub") are always title-cased. */
 export function formatDisplayName(rawName: string): string {
-  const trimmed = (rawName || '').trim();
+  const trimmed = (rawName || '').replace(/\bMCP\b/gi, 'apps').trim();
   if (!trimmed) return 'Connector';
   const lower = trimmed.toLowerCase();
   if (lower === 'nimbus-os-control') return 'Nimbus OS Control';
@@ -139,7 +140,7 @@ function buildFallbackCatalog(
           : 'off';
     const desc = srv.builtin
       ? 'Control apps, files, clipboard, and desktop actions'
-      : srv.description || `${srv.toolCount} tools · ${srv.transport.toUpperCase()} MCP server`;
+      : srv.description || `${srv.toolCount} app actions`;
     entries.push({
       id,
       name: formatDisplayName(srv.name),
@@ -181,7 +182,7 @@ function buildFallbackCatalog(
       : opt.needsSignIn
         ? 'needs-sign-in'
         : 'available';
-    const desc = [opt.category, opt.transport ? `${opt.transport.toUpperCase()} connector` : '']
+    const desc = [opt.category?.replace(/\bMCP\b/gi, 'apps')]
       .filter(Boolean)
       .join(' · ') || 'Antigravity connector';
     entries.push({
@@ -216,7 +217,7 @@ export interface ConnectorDirectoryProps {
 }
 
 /**
- * Polished Connector Directory for Settings → Tools & MCP (Round 20):
+ * Polished Connector Directory for Settings → Connected apps (Round 20):
  * - Sticky 40px rounded-xl search bar with subtle bottom fade (`/` focuses, Esc clears).
  * - Calm 52px two-column rows with uniform 36px rounded-[10px] logos, 6px status dots, hover "Add" pill, and hover-revealed ⋯ menus.
  * - Normal-case section headers (no chevrons), hairline divider under Connected, and "Import" link beside Connected.
@@ -240,6 +241,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
   const hasCatalogApi = typeof bridge?.getConnectorCatalog === 'function';
 
   const [catalog, setCatalog] = useState<CatalogEntry[] | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(hasCatalogApi);
   const [query, setQuery] = useState('');
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [openPopover, setOpenPopover] = useState<{ id: string; mode: 'menu' | 'details' } | null>(null);
@@ -255,6 +257,8 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
       if (Array.isArray(items)) setCatalog(items);
     } catch {
       // Fall back to existing lists if the catalog call fails.
+    } finally {
+      setCatalogLoading(false);
     }
   }, [bridge]);
 
@@ -463,7 +467,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
     const isDetailsMode = isOpen && openPopover?.mode === 'details';
     const alignRight = index % 2 === 1;
 
-    const subtitle = offForBot ? 'Off for this bot' : entry.description;
+    const subtitle = offForBot ? 'Off for this bot' : entry.description.replace(/\bMCP\b/gi, 'apps');
 
     // 6px status dot shown before the name on Connected rows (P2)
     const statusDotClass =
@@ -723,7 +727,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                   </div>
                 </div>
                 <p className="text-xs leading-relaxed text-fg-muted">
-                  {entry.details || entry.description}
+                  {(entry.details || entry.description).replace(/\bMCP\b/gi, 'apps')}
                 </p>
                 {entry.homepage && (
                   <button
@@ -747,6 +751,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
 
   return (
     <div ref={rootRef} className="space-y-4" data-catalog-source={catalog !== null ? 'api' : 'fallback'}>
+      {catalogLoading && catalog === null && fallbackEntries.length === 0 && <Skeleton avatar lines={4} label="Loading connected apps" />}
       {/* Sticky 40px rounded-xl search bar with subtle bottom fade (P3) */}
       <div className="sticky top-0 z-20 -mx-2 bg-surface px-2 pt-0.5 pb-2">
         <div className="relative flex items-center">
@@ -799,7 +804,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
         )
       ) : (
         <div className="space-y-7">
-          {/* Connected section + Import link + Add MCP server row + hairline divider */}
+          {/* Connected section + Import link + Add connected app row + hairline divider */}
           <section className="space-y-3 border-b border-hairline pb-7" aria-label="Connected connectors">
             <div className="flex items-center justify-between gap-2">
               <div className="text-[13px] font-semibold text-fg-muted">Connected</div>
@@ -815,7 +820,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
             <div className="grid grid-cols-1 gap-x-6 gap-y-2 min-[640px]:grid-cols-2">
               {connectedEntries.map((entry, idx) => renderRow(entry, idx))}
 
-              {/* P2: Whole "Add MCP server" row is a single button, no ⋯ */}
+              {/* P2: Whole "Add connected app" row is a single button, no ⋯ */}
               <button
                 type="button"
                 onClick={() => {
@@ -828,7 +833,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                   <Plus className="h-4 w-4 stroke-[1.75]" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium leading-snug text-fg">Add MCP server</div>
+                  <div className="truncate text-sm font-medium leading-snug text-fg">Add connected app</div>
                   <div className="truncate text-xs leading-snug text-fg-muted">
                     Connect any server by URL or command
                   </div>

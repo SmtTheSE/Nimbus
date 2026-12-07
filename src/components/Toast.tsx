@@ -22,6 +22,8 @@ type Listener = (items: ToastItem[]) => void;
 
 const listeners = new Set<Listener>();
 const timers = new Map<string, number>();
+const remaining = new Map<string, number>();
+const deadlines = new Map<string, number>();
 let toasts: ToastItem[] = [];
 let seq = 0;
 
@@ -41,12 +43,15 @@ function clearTimer(id: string) {
 function scheduleDismiss(id: string, durationMs: number) {
   if (durationMs <= 0) return;
   clearTimer(id);
+  remaining.set(id, durationMs);
+  deadlines.set(id, Date.now() + durationMs);
   const t = window.setTimeout(() => dismissToast(id), durationMs);
   timers.set(id, t);
 }
 
 export function dismissToast(id: string): void {
   clearTimer(id);
+  remaining.delete(id); deadlines.delete(id);
   const target = toasts.find((item) => item.id === id);
   if (!target || target.closing) return;
   toasts = toasts.map((item) => (item.id === id ? { ...item, closing: true } : item));
@@ -63,9 +68,10 @@ export function dismissToast(id: string): void {
  */
 export function showToast(input: ToastInput): string {
   const id = `toast_${Date.now()}_${++seq}`;
-  const durationMs = input.durationMs ?? (input.action ? 5500 : 3500);
+  const durationMs = 4000;
   const next: ToastItem = { ...input, id, durationMs };
-  toasts = [...toasts.slice(-4), next];
+  for (const item of toasts.slice(0, -1)) { clearTimer(item.id); remaining.delete(item.id); deadlines.delete(item.id); }
+  toasts = [...toasts.slice(-1), next];
   emit();
   scheduleDismiss(id, durationMs);
   return id;
@@ -107,9 +113,9 @@ export const ToastStack: React.FC = () => {
           <div
             key={item.id}
             role="status"
-            onMouseEnter={() => clearTimer(item.id)}
-            onMouseLeave={() => scheduleDismiss(item.id, item.durationMs ?? 3500)}
-            className={`pointer-events-auto inline-flex max-w-[min(92vw,460px)] items-center gap-2.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs text-fg shadow-lg transition-all ${
+            onMouseEnter={() => { remaining.set(item.id, Math.max(1, (deadlines.get(item.id) ?? Date.now()) - Date.now())); clearTimer(item.id); }}
+            onMouseLeave={() => { if (!item.closing) scheduleDismiss(item.id, remaining.get(item.id) ?? 4000); }}
+            className={`pointer-events-auto inline-flex max-w-[min(92vw,460px)] items-center gap-2.5 rounded-full border border-hairline bg-surface px-4 py-2 text-xs text-fg shadow-lg transition-all motion-reduce:transition-none motion-reduce:animate-none ${
               item.closing ? 'animate-nimbus-hud-out' : 'animate-nimbus-hud-in'
             }`}
           >

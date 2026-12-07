@@ -1,3 +1,4 @@
+import { Skeleton } from './Skeleton';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
@@ -51,9 +52,9 @@ interface UnifiedRow {
 const SEARCH_THRESHOLD = 8;
 
 const TIER_INFO: Record<'auto' | 'fast' | 'max', { label: string; caption: string }> = {
-  auto: { label: 'Auto', caption: 'Picks the best model automatically.' },
+  auto: { label: 'Auto', caption: 'Chooses how much time to spend.' },
   fast: { label: 'Fast', caption: 'Quick everyday replies.' },
-  max: { label: 'Max', caption: 'Deep reasoning and code.' },
+  max: { label: 'Max', caption: 'More time for harder tasks.' },
 };
 
 const norm = (s: string) =>
@@ -170,7 +171,7 @@ export const InspectorMcpView: React.FC<Props> = ({
     [project.disabledIntegrationIds, onUpdateProject]
   );
 
-  // Deduplicate and unify MCP servers, bot integrations, and Antigravity MCP options into one calm list.
+  // Deduplicate and unify Connected apps, bot integrations, and Antigravity MCP options into one calm list.
   const rows = useMemo<UnifiedRow[]>(() => {
     const integrations = antigravity?.integrations || [];
     const mcpOptions = antigravity?.mcpOptions || [];
@@ -196,7 +197,7 @@ export const InspectorMcpView: React.FC<Props> = ({
       return Boolean(n && seenKeys.has(`name:${n}`));
     };
 
-    // 1. Local / built-in MCP servers (always surfaced first; built-in OS Control at top)
+    // 1. Local / built-in Connected apps (always surfaced first; built-in OS Control at top)
     const sortedServers = [...mcp.servers].sort(
       (a, b) => Number(Boolean(b.builtin)) - Number(Boolean(a.builtin))
     );
@@ -219,10 +220,10 @@ export const InspectorMcpView: React.FC<Props> = ({
         : srv.status === 'error'
           ? 'Connection issue'
           : srv.builtin
-            ? `Built-in · ${srv.toolCount} tools`
+            ? `Built-in · ${srv.toolCount} actions`
             : cleanSubtitle([
-                srv.enabled ? `${srv.toolCount} tools` : 'Paused',
-                srv.transport?.toUpperCase(),
+                srv.enabled ? `${srv.toolCount} actions` : 'Paused',
+
               ]);
 
       out.push({
@@ -628,6 +629,7 @@ export const InspectorMcpView: React.FC<Props> = ({
 
   return (
     <div ref={rootRef} className="space-y-4">
+      {mcp.servers.some(server => server.status === 'connecting') && <Skeleton avatar lines={2} label="Connecting apps" />}
       {/* 1. Speed tier segmented control + actions menu */}
       <section className="space-y-1.5" aria-label="Speed tier">
         <div className="flex items-center justify-between gap-2">
@@ -843,7 +845,7 @@ export const InspectorMcpView: React.FC<Props> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-fg-muted">
                 <Terminal className="h-3.5 w-3.5" />
-                <span>Tool console</span>
+                <span>Try an app action</span>
                 <span className="rounded-full bg-raised px-2 py-0.5 font-mono text-[10px] text-fg-muted">
                   {allTools.length}
                 </span>
@@ -851,9 +853,9 @@ export const InspectorMcpView: React.FC<Props> = ({
             </div>
 
             <SelectMenu
-              label="Choose an MCP tool"
+              label="Choose an app action"
               value={selectedTool?.fullName || ''}
-              placeholder="Choose an MCP tool…"
+              placeholder="Choose an app action…"
               searchable
               searchPlaceholder="Search tools…"
               align="start"

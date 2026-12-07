@@ -3,7 +3,7 @@ import type { AutonomousState, HandoffSettings, LeadJob, Offer } from '../types'
 import { roadmapProgress, statusLabel, type Roadmap, type TaskStatus } from '../../shared/tasks.ts';
 import { WorkspaceCard } from './WorkspaceCard';
 import { UpdateCard } from './UpdateCard';
-import { Segmented } from './settings/ui';
+import { DetailRow, Segmented, Switch } from './settings/ui';
 
 // First-pass UI for Phase 4 (shared memory, hand-offs) and the Phase 3 Initiative offers. TK to restyle.
 
@@ -12,6 +12,14 @@ const TITLE = 'text-[10.5px] font-semibold uppercase tracking-wider text-fg-fain
 const BUTTON = 'rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover disabled:opacity-40 cursor-pointer';
 const PRIMARY = 'rounded-full bg-accent px-3 py-1 text-[11px] font-medium text-on-accent transition hover:opacity-90 disabled:opacity-40 cursor-pointer';
 const LIMITS = { about: 4000, bot: 6000 };
+const GROUP = 'divide-y divide-hairline overflow-hidden rounded-2xl border border-hairline bg-surface';
+
+/** First line of saved text, trimmed for a one-line status. */
+function preview(text: string, empty: string): string {
+  const line = text.trim().split(/\r?\n/)[0] || '';
+  if (!line) return empty;
+  return line.length > 32 ? `${line.slice(0, 32).replace(/\s+\S*$/, '')}…` : line;
+}
 
 /** Edits one memory file: the shared "about me" one (no projectId) or one bot's own. */
 function MemoryEditor({ projectId, label, hint, limit }: { projectId?: string; label: string; hint: string; limit: number }) {
@@ -22,6 +30,7 @@ function MemoryEditor({ projectId, label, hint, limit }: { projectId?: string; l
   const [text, setText] = useState('');
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState('');
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -64,10 +73,10 @@ function MemoryEditor({ projectId, label, hint, limit }: { projectId?: string; l
   };
 
   return (
+    <DetailRow label={label} status={newer !== null ? 'Changed by a bot' : preview(saved, 'Empty')} statusTone={newer !== null ? 'warning' : 'muted'} open={open} onToggle={() => setOpen(!open)}>
     <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-xs font-medium text-fg">
-        {label}
-        <span className="block text-[10.5px] font-normal text-fg-faint">{hint}</span>
+      <label htmlFor={id} className="block text-[10.5px] font-normal text-fg-faint">
+        {hint}
       </label>
       <textarea
         id={id}
@@ -93,12 +102,14 @@ function MemoryEditor({ projectId, label, hint, limit }: { projectId?: string; l
         </button>
       </div>
     </div>
+    </DetailRow>
   );
 }
 
 function HandoffSettingsRow() {
   const [settings, setSettings] = useState<HandoffSettings | null>(null);
   const [error, setError] = useState('');
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     window.nimbus?.getHandoffSettings().then(setSettings).catch(() => setSettings(null));
   }, []);
@@ -112,17 +123,18 @@ function HandoffSettingsRow() {
     }
   };
   return (
-    <div className="space-y-1.5">
-      <label className="flex items-start gap-2 text-[11px] leading-snug text-fg-muted">
-        <input type="checkbox" checked={settings.enabled} onChange={(e) => update({ enabled: e.target.checked })} className="mt-0.5 cursor-pointer accent-accent" />
-        <span>
-          Bots can hand work to each other
-          <span className="block text-[10.5px] text-fg-faint">Type @Bot Name to hand a message over. The reply comes back to the same thread.</span>
-        </span>
-      </label>
-      {settings.enabled && (
+    <DetailRow
+      label="Hand-offs"
+      status={settings.enabled ? `On · up to ${settings.maxDepth + 1} bots` : 'Off'}
+      statusTone={settings.enabled ? 'accent' : 'muted'}
+      open={open}
+      onToggle={() => setOpen(!open)}
+      trailing={<Switch label="Bots hand work to each other" checked={settings.enabled} onChange={(enabled) => void update({ enabled })} />}
+    >
+      <p className="text-[10.5px] leading-snug text-fg-faint">Type @Bot Name to hand a message over. The reply comes back to the same thread.</p>
+      {settings.enabled ? (
         <>
-          <div className="flex items-center justify-between gap-2 pl-5 text-[11px] text-fg-muted">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-fg-muted">
             <span>Most bots one job can pass through</span>
             <Segmented
               label="Most bots one job can pass through"
@@ -132,7 +144,7 @@ function HandoffSettingsRow() {
               onChange={(v) => update({ maxDepth: Number(v) })}
             />
           </div>
-          <div className="flex items-center justify-between gap-2 pl-5 text-[11px] text-fg-muted">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-fg-muted">
             <span>Most bots at once from one reply</span>
             <Segmented
               label="Most bots at once from one reply"
@@ -143,9 +155,11 @@ function HandoffSettingsRow() {
             />
           </div>
         </>
+      ) : (
+        <p className="text-[10.5px] text-fg-faint">Turn it on to set limits.</p>
       )}
       {error && <p className="text-[10.5px] text-danger-text">{error}</p>}
-    </div>
+    </DetailRow>
   );
 }
 
@@ -256,6 +270,7 @@ function RoadmapCard({ projectId }: { projectId: string }) {
   const [jobs, setJobs] = useState<LeadJob[]>([]);
   const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState('');
+  const [open, setOpen] = useState(false);
   const load = () => {
     window.nimbus
       ?.getRoadmap(projectId)
@@ -296,9 +311,14 @@ function RoadmapCard({ projectId }: { projectId: string }) {
   };
   const progress = roadmap ? roadmapProgress(roadmap) : null;
   const openTasks = roadmap?.tasks.filter((t) => t.status !== 'done' && t.status !== 'canceled') ?? [];
+  const roadmapStatus = jobs.length
+    ? `${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'} going`
+    : progress && progress.total
+      ? `${progress.done} of ${progress.total} done`
+      : preview(roadmap?.goal ?? '', 'No goal yet');
   return (
-    <div className={CARD}>
-      <div className={TITLE}>Goal and roadmap</div>
+    <div className={GROUP}>
+    <DetailRow label="Goal and roadmap" status={roadmapStatus} open={open} onToggle={() => setOpen(!open)}>
       <div className="space-y-1.5">
         <label htmlFor={id} className="block text-xs font-medium text-fg">
           Goal
@@ -361,6 +381,7 @@ function RoadmapCard({ projectId }: { projectId: string }) {
           ))}
         </ul>
       )}
+    </DetailRow>
     </div>
   );
 }
@@ -373,13 +394,11 @@ export function TeamworkPanel({ projectId, botName }: { projectId?: string; botN
       <AutonomousCard />
       {projectId && <RoadmapCard projectId={projectId} />}
       {projectId && <OfferList projectId={projectId} />}
-      <div className={CARD}>
-        <div className={TITLE}>Memory</div>
+      <div className={GROUP}>
         <MemoryEditor label="About me" hint="Every bot reads this. Name, time zone, tone, people you work with." limit={LIMITS.about} />
-        {projectId && <MemoryEditor key={projectId} projectId={projectId} label={`${botName} only`} hint="Rules for this bot's job." limit={LIMITS.bot} />}
+        {projectId && <MemoryEditor key={projectId} projectId={projectId} label={`Notes for ${botName}`} hint="Rules for this bot's job." limit={LIMITS.bot} />}
       </div>
-      <div className={CARD}>
-        <div className={TITLE}>Teamwork</div>
+      <div className={GROUP}>
         <HandoffSettingsRow />
       </div>
       <WorkspaceCard projectId={projectId} />

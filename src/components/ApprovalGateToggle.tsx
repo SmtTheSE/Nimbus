@@ -53,7 +53,7 @@ export function ApprovalGateToggle() {
         <span>
           <span className="font-semibold">Ask before sending, sharing or publishing</span>
           <span className="block text-[10.5px] text-fg-muted">
-            Applies your device permissions to every tool the bot uses in Antigravity, and holds calendar invites, Drive sharing, git push, publishing and bulk deletes for your OK. Only the bot's conversations; your own Antigravity work is unaffected.
+            Applies your computer permissions to everything the bot does in Antigravity, and holds calendar invites, Drive sharing, git push, publishing and bulk deletes for your OK. Only the bot's conversations; your own Antigravity work is unaffected.
           </span>
           {!status.installed && <span className="block text-[10.5px] font-medium text-warning-text">Off: the bot can do these on its own.</span>}
           {status.error && <span className="block text-[10.5px] text-danger-text">{status.error}</span>}
@@ -63,7 +63,7 @@ export function ApprovalGateToggle() {
       {/* One-click Developer / Git full access toggle */}
       <div className="flex items-center justify-between gap-2 pl-5 pt-1 border-t border-hairline">
         <span className="text-[10.5px] text-fg-muted">
-          Always allow <code className="font-mono text-fg">git push</code> &amp; GitHub CLI without prompting
+          Let the bot push code to GitHub without asking
         </span>
         <button
           type="button"
@@ -75,7 +75,7 @@ export function ApprovalGateToggle() {
               : 'border border-hairline bg-raised text-fg hover:bg-hover'
           }`}
         >
-          {gitPushAllowed ? 'Allowed ✓' : 'Allow git push'}
+          {gitPushAllowed ? 'Allowed ✓' : 'Allow'}
         </button>
       </div>
       {allowed.length > 0 && (

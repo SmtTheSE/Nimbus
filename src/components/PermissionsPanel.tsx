@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { DevicePermissionAuditEntry, DevicePermissionMode, DevicePermissions } from '../types';
+import { DetailRow } from './settings/ui';
 
 const MODES: { id: DevicePermissionMode; label: string }[] = [
   { id: 'always', label: 'Always' },
@@ -40,6 +41,7 @@ export function PermissionsPanel() {
   const [gateOn, setGateOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
+  const [openCat, setOpenCat] = useState<string | null>(null);
 
   const refresh = async () => {
     const [p, g] = await Promise.all([window.nimbus?.getDevicePermissions(), window.nimbus?.getApprovalGate().catch(() => null)]);
@@ -93,11 +95,11 @@ export function PermissionsPanel() {
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
-            Device Permissions
+            On this computer
           </div>
           <div className="text-xs font-semibold text-fg">What the bot may do on this computer</div>
           <p className="text-[11px] leading-snug text-fg-muted">
-            Always runs without asking, Ask waits for your OK in the chat, Never blocks it and tells the bot why.
+            Always: no asking. Ask: waits for your OK. Never: blocked.
           </p>
         </div>
         <button
@@ -110,7 +112,7 @@ export function PermissionsPanel() {
               : 'bg-accent text-on-accent hover:opacity-90'
           }`}
         >
-          {busy === 'full-desktop' ? 'Saving…' : fullDesktopActive ? 'Full Desktop On' : 'Full Desktop Access'}
+          {busy === 'full-desktop' ? 'Saving…' : fullDesktopActive ? 'Full access on' : 'Allow full access'}
         </button>
       </div>
 
@@ -121,14 +123,24 @@ export function PermissionsPanel() {
       )}
       {gateOn === false && (
         <div className="rounded-xl border border-warning/40 bg-warning-tint px-3 py-2 text-[11px] text-warning-text">
-          Turn on <span className="font-semibold">Ask before sending, sharing or publishing</span> below so these settings also apply to the bot's own Antigravity tools. Nimbus's OS tools follow Never either way.
+          Turn on <span className="font-semibold">Ask before sending, sharing or publishing</span> below so these settings also cover what the bot does inside Antigravity. Never always applies.
         </div>
       )}
 
-      <div className="space-y-2.5">
-        {perms.categories.map((c) => (
-          <div key={c.id} className="rounded-2xl border border-hairline bg-raised p-3 space-y-2">
-            <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">{c.label}</div>
+      <div className="divide-y divide-hairline overflow-hidden rounded-2xl border border-hairline bg-raised">
+        {perms.categories.map((c) => {
+          const modes = c.actions.map((a) => perms.modes[`${c.id}.${a.id}`]);
+          const same = modes.every((m) => m === modes[0]);
+          const summary = same ? MODES.find((m) => m.id === modes[0])?.label || 'Ask' : 'Mixed';
+          return (
+            <DetailRow
+              key={c.id}
+              label={c.label}
+              status={summary}
+              statusTone={same && modes[0] === 'never' ? 'danger' : same && modes[0] === 'always' ? 'accent' : 'muted'}
+              open={openCat === c.id}
+              onToggle={() => setOpenCat(openCat === c.id ? null : c.id)}
+            >
             <div className="divide-y divide-hairline">
               {c.actions.map((a) => {
                 const key = `${c.id}.${a.id}`;
@@ -173,8 +185,9 @@ export function PermissionsPanel() {
               })}
             </div>
             {c.note && <div className="text-[10.5px] leading-snug text-fg-muted">{c.note}</div>}
-          </div>
-        ))}
+            </DetailRow>
+          );
+        })}
       </div>
 
       <p className="text-[10.5px] leading-snug text-fg-muted">

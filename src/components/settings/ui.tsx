@@ -1,6 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Info, Search, type LucideIcon } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Info, Search, type LucideIcon } from 'lucide-react';
 
 export const controlClass =
   'rounded-full px-3 py-1.5 text-xs font-medium transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40';
@@ -612,5 +612,71 @@ export function SelectMenu<T extends string = string>({
       </button>
       {menuNode}
     </>
+  );
+}
+
+/**
+ * One-line row with a plain status on the right ("Asks first ›"). Click (or Enter/Space) opens the
+ * details underneath. `trailing` sits outside the toggle button (e.g. a Switch), so it never opens the row.
+ */
+export function DetailRow({
+  label,
+  status,
+  statusTone = 'muted',
+  open,
+  onToggle,
+  trailing,
+  leading,
+  title,
+  children,
+}: {
+  label: React.ReactNode;
+  status?: React.ReactNode;
+  statusTone?: 'muted' | 'accent' | 'warning' | 'danger';
+  open: boolean;
+  onToggle: () => void;
+  trailing?: React.ReactNode;
+  leading?: React.ReactNode;
+  title?: string;
+  children?: React.ReactNode;
+}) {
+  const panelId = React.useId();
+  const tone =
+    statusTone === 'accent'
+      ? 'text-accent-text'
+      : statusTone === 'warning'
+        ? 'text-warning-text'
+        : statusTone === 'danger'
+          ? 'text-danger-text'
+          : 'text-fg-muted';
+  return (
+    <div>
+      <div className="flex items-center gap-2 pr-[var(--d-pad-x)]">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={onToggle}
+          title={title}
+          className="flex min-h-[calc(var(--d-row-h)+14px)] min-w-0 flex-1 items-center gap-3 py-[var(--d-pad-y)] pl-[var(--d-pad-x)] text-left transition-colors hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer nimbus-density-transition"
+        >
+          {leading}
+          <span className="min-w-[40%] flex-1 truncate text-[var(--d-ui-text)] font-medium text-fg">{label}</span>
+          {status != null && status !== '' && (
+            <span className={`min-w-0 max-w-[55%] shrink truncate text-right text-xs ${tone}`}>{status}</span>
+          )}
+          <ChevronRight
+            aria-hidden
+            className={`h-3.5 w-3.5 shrink-0 text-fg-faint transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
+          />
+        </button>
+        {trailing && <div className="flex shrink-0 items-center gap-2">{trailing}</div>}
+      </div>
+      {open && (
+        <div id={panelId} className="space-y-3 border-t border-hairline bg-subtle/40 px-[var(--d-pad-x)] py-3">
+          {children}
+        </div>
+      )}
+    </div>
   );
 }

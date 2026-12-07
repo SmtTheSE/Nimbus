@@ -17,6 +17,7 @@ import {
   Plus,
   ArrowRight,
 } from 'lucide-react';
+import { Skeleton } from './Skeleton';
 import { InspectorMcpView } from './InspectorMcpView';
 import type {
   AgentProfile,
@@ -195,13 +196,14 @@ export const RightInspector: React.FC<Props> = ({
 
   useEffect(() => {
     if (activeTab !== 'agents') return;
+    setSkillCount(window.nimbus?.listSkills ? null : 0);
     let live = true;
     window.nimbus
       ?.listSkills?.()
       .then((list) => {
         if (live) setSkillCount(Array.isArray(list) ? list.length : 0);
       })
-      .catch(() => {});
+      .catch(() => { if (live) setSkillCount(0); });
     window.nimbus
       ?.getHandoffSettings?.()
       .then((s) => {
@@ -333,7 +335,7 @@ export const RightInspector: React.FC<Props> = ({
     setOpenFilesRow((prev) => (prev === id ? null : id));
   };
 
-  const skillsSummary = skillCount && skillCount > 0 ? String(skillCount) : 'None';
+  const skillsSummary = skillCount === null ? 'Loading…' : skillCount > 0 ? String(skillCount) : 'None';
   const teamworkSummary = handoffEnabled === null ? 'Team' : handoffEnabled ? 'On' : 'Off';
   const routinesSummary = String(routines.length);
   const gatewaySummary = gateway?.baseUrl ? 'On' : 'Off';
@@ -487,7 +489,7 @@ export const RightInspector: React.FC<Props> = ({
                       <span className="text-[13px] font-medium text-fg truncate">Skills</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11.5px] text-fg-muted">{skillsSummary}</span>
+                      <div className="min-w-20 text-[11.5px] text-fg-muted">{skillCount === null ? <Skeleton lines={1} label="Loading bot skills" /> : skillsSummary}</div>
                       <ChevronRight
                         className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
                           openBotRow === 'skills' ? 'rotate-90' : ''
@@ -774,7 +776,7 @@ export const RightInspector: React.FC<Props> = ({
               {/* Folder browser */}
               <div className="space-y-3">
                 <div className="text-[11.5px] text-fg-muted">
-                  Browse &amp; edit anywhere on disk — no locked workspace path.
+                  Browse and edit your files.
                 </div>
                 <div className="flex gap-1.5">
                   <input
@@ -842,14 +844,7 @@ export const RightInspector: React.FC<Props> = ({
                     />
                   </div>
                 ) : fsLoading ? (
-                  <div className="space-y-1.5 pt-1" aria-busy="true" aria-label="Loading folder">
-                    {[0, 1, 2, 3].map((i) => (
-                      <div key={i} className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-2">
-                        <div className="h-3 w-3/5 rounded-full nimbus-skeleton" />
-                        <div className="h-2.5 w-8 rounded-full nimbus-skeleton" />
-                      </div>
-                    ))}
-                  </div>
+                  <Skeleton lines={4} label="Loading files" />
                 ) : dirItems.length === 0 ? (
                   <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-hairline bg-surface px-4 py-5 text-center">
                     <span className="flex h-9 w-9 items-center justify-center rounded-full bg-subtle text-fg-muted">

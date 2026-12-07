@@ -533,16 +533,6 @@ body.mode-studio {
   animation: nimbus-snow-drop 400ms ease-in forwards;
 }
 
-/* Calm voice-recording composer border (non-flashing; transition disabled under reduced motion) */
-.nimbus-composer-recording {
-  transition: border-color 180ms ease;
-}
-
-.nimbus-composer-recording,
-.nimbus-composer-recording:focus-within {
-  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
-}
-
 /* Redirect steer header above a replaced reply (Round 31) */
 .nimbus-steer-redirect {
   display: flex;
@@ -1323,8 +1313,7 @@ dialog.nimbus-dialog::backdrop {
   .nimbus-reply-action-btn,
   .nimbus-theme-thumb,
   .nimbus-segmented-pill,
-  .nimbus-rail-transition,
-  .nimbus-composer-recording {
+  .nimbus-rail-transition {
     transition: none;
   }
   .nimbus-cloud-lift,

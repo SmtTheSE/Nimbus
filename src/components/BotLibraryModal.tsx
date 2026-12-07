@@ -1,3 +1,4 @@
+import { Skeleton } from './Skeleton';
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AddBotFromLink } from './AddBotFromLink';
 import type { BotCard } from '../../shared/bot-card.ts';
@@ -322,6 +323,7 @@ export function BotLibraryModal({
           </div>
         </div>
 
+        {adding && <Skeleton avatar lines={2} label="Adding bot" />}
         {/* Tabs */}
         {hasTabs && (
           <div

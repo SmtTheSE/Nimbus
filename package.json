@@ -40,9 +40,10 @@
     "approval-gate": "npm run build:node --silent && node dist-node/scripts/approval-gate.js",
     "build:node": "tsc -p tsconfig.node.json && node scripts/copy-node-assets.mjs",
     "postinstall": "node scripts/dev-app-name.mjs && npm run build:node || node -e \"\"",
-    "dist": "npm run build:node && npm run build:web && electron-builder --publish never && node scripts/check-packaged-app.mjs",
-    "dist:mac": "npm run build:node && npm run build:web && electron-builder --mac --publish never && node scripts/check-packaged-app.mjs",
-    "dist:win": "npm run build:node && npm run build:web && electron-builder --win --publish never && node scripts/check-packaged-app.mjs"
+    "fetch:whisper": "node backend/whisper/fetch-binaries.mjs",
+    "dist": "npm run fetch:whisper && npm run build:node && npm run build:web && electron-builder --publish never && node scripts/check-packaged-app.mjs",
+    "dist:mac": "npm run fetch:whisper && npm run build:node && npm run build:web && electron-builder --mac --publish never && node scripts/check-packaged-app.mjs",
+    "dist:win": "npm run fetch:whisper && npm run build:node && npm run build:web && electron-builder --win --publish never && node scripts/check-packaged-app.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",

@@ -75,8 +75,25 @@ export function DictateButton({
     onPhaseChange?.(phase);
   }, [phase, onPhaseChange]);
   const [elapsedMs, setElapsedMs] = useState(0);
-  const [bars, setBars] = useState<number[]>(() => Array.from({ length: barCount }, () => 0.16));
+  const [bars, setBars] = useState<number[]>(() => Array.from({ length: barCount }, () => 0.14));
+  const [waveWidth, setWaveWidth] = useState(320);
+  const waveHostRef = useRef<HTMLDivElement | null>(null);
   const [hint, setHint] = useState('');
+
+  useEffect(() => {
+    if (!fullWidth || phase !== 'recording') return;
+    const host = waveHostRef.current;
+    if (!host) return;
+    const measure = () => {
+      const w = Math.round(host.clientWidth);
+      if (w > 0) setWaveWidth(w);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(host);
+    return () => ro.disconnect();
+  }, [fullWidth, phase]);
 
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -277,33 +294,57 @@ export function DictateButton({
   };
 
   if (phase === 'recording' && fullWidth) {
+    // 2px wide bars with 2px gaps (4px pitch), filling the full width from left edge to timer
+    const slotCount = Math.max(16, Math.floor((waveWidth + 2) / 4));
+    const displayAmps: number[] = [];
+    const srcLen = bars.length;
+    for (let i = 0; i < slotCount; i += 1) {
+      const pos = srcLen > 1 ? (i / Math.max(1, slotCount - 1)) * (srcLen - 1) : 0;
+      const lo = Math.floor(pos);
+      const hi = Math.min(srcLen - 1, lo + 1);
+      const frac = pos - lo;
+      const raw = (bars[lo] ?? 0.14) * (1 - frac) + (bars[hi] ?? 0.14) * frac;
+      // normalizeMicLevels floors silence at 0.14; map [0.16..1] -> [0..1]
+      const amp = Math.max(0, Math.min(1, (raw - 0.16) / 0.84));
+      displayAmps.push(amp);
+    }
+
     return (
       <div
         role="status"
         aria-label="Recording voice prompt"
-        className="flex min-h-[44px] w-full items-center gap-3 py-1 text-fg"
+        data-voice-recording-bar="true"
+        className="flex h-[var(--d-row-h)] w-full items-center gap-3 text-fg"
       >
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-danger animate-pulse motion-reduce:animate-none" aria-hidden />
-          <span className="font-mono text-xs font-medium tabular-nums text-fg">
-            {formatVoiceDuration(elapsedMs)}
+        <div
+          ref={waveHostRef}
+          data-voice-waveform="true"
+          className="relative flex h-6 min-w-0 flex-1 items-center"
+          aria-hidden
+        >
+          {/* Thin flat centre line visible during silence; bars grow symmetrically up & down from it */}
+          <span className="pointer-events-none absolute inset-x-0 top-1/2 h-[1px] -translate-y-1/2 rounded-full bg-fg-muted/35" />
+          <span className="relative flex h-full w-full items-center justify-start gap-[2px] overflow-hidden">
+            {displayAmps.map((amp, i) => {
+              const isSilent = amp < 0.025;
+              const px = isSilent ? 1 : Math.max(3, Math.round(2 + amp * 22));
+              return (
+                <span
+                  key={i}
+                  style={{
+                    height: `${px}px`,
+                    opacity: isSilent ? 0.35 : 0.78,
+                  }}
+                  className="w-[2px] shrink-0 rounded-full bg-fg-muted transition-[height,opacity] duration-75 motion-reduce:transition-none"
+                />
+              );
+            })}
           </span>
         </div>
 
-        <div className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1">
-          <span className="flex h-6 w-full items-center justify-center gap-[3px]" aria-hidden>
-            {bars.map((h, i) => (
-              <span
-                key={i}
-                style={{ height: `${Math.max(3, Math.round(h * 22))}px` }}
-                className="flex-1 max-w-[3px] rounded-full bg-accent/85 transition-[height] duration-75 motion-reduce:transition-none"
-              />
-            ))}
-          </span>
-          <span className="text-[11px] leading-none text-fg-muted">
-            Listening… Esc to cancel
-          </span>
-        </div>
+        <span className="shrink-0 font-mono text-xs font-medium tabular-nums text-fg-muted">
+          {formatVoiceDuration(elapsedMs)}
+        </span>
 
         <div className="flex shrink-0 items-center gap-1.5">
           <button
@@ -311,7 +352,7 @@ export function DictateButton({
             onClick={cancelRecording}
             aria-label="Cancel recording"
             title="Cancel (Esc)"
-            className="flex h-8 w-8 items-center justify-center rounded-full border border-hairline bg-surface text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="flex h-[var(--d-row-h)] w-[var(--d-row-h)] items-center justify-center rounded-full border border-hairline bg-surface text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <X className="h-4 w-4" />
           </button>
@@ -320,7 +361,7 @@ export function DictateButton({
             onClick={() => void finishRecording()}
             aria-label="Done recording"
             title="Done (Enter)"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-fg text-surface hover:opacity-90 active:scale-95 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="flex h-[var(--d-row-h)] w-[var(--d-row-h)] items-center justify-center rounded-full bg-fg text-surface hover:opacity-90 active:scale-95 transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <Check className="h-4 w-4 stroke-[2.25]" />
           </button>

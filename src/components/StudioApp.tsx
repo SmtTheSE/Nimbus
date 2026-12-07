@@ -14,6 +14,7 @@ import {
   saveDrawerTab,
   saveDrawerWidth,
   saveLastThreadForBot,
+  savePinnedBotIds,
   saveRailExpanded,
   useDensity,
   usePinnedBotIds,
@@ -67,6 +68,7 @@ import {
   CornerDownLeft,
   CornerDownRight,
   GitBranch,
+  GripVertical,
   Sparkles,
 } from 'lucide-react';
 import {
@@ -190,14 +192,99 @@ function extractFileCardsFromText(text: string): FileAttachment[] {
   return list.slice(0, 3);
 }
 
-function botJobLine(bot: Project): string {
-  const desc = bot.description?.trim();
-  if (desc) return desc;
-  if (bot.templateId) {
-    const tpl = botTemplate(bot.templateId);
-    if (tpl?.tagline) return tpl.tagline.trim();
+const PLAIN_TEMPLATE_JOBS: Record<string, string> = {
+  nimbus: 'Works with your apps and docs',
+  personal: 'Works with your apps and docs',
+  assistant: 'Works with your apps and docs',
+  desktop: 'Works with your apps and docs',
+  inbox: 'Reads, sorts and drafts your email',
+  email: 'Reads, sorts and drafts your email',
+  research: 'Finds answers and summarizes sources',
+  meetings: 'Prepares briefs and meeting notes',
+  docs: 'Turns notes into clean documents',
+  files: 'Keeps your files tidy and easy to find',
+  'chief-of-staff': 'Keeps your team and priorities on track',
+  deal: 'Moves your deals and follow-ups forward',
+  sales: 'Moves your deals and follow-ups forward',
+  code: 'Writes, reviews and explains code',
+};
+
+function sanitizePlainWords(raw: string): string {
+  return raw
+    .replace(/\bMCP(?:\s+(?:servers?|tools?|integrations?))?\b/gi, 'apps')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function trimAtWordBoundary(text: string, maxChars = 40): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars);
+  const lastSpace = slice.lastIndexOf(' ');
+  const cut = lastSpace >= Math.floor(maxChars * 0.55) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[,;:.\-–—\s]+$/, '')}…`;
+}
+
+/** Short plain-word job line (capped at ~40 chars, never mentions "MCP"). */
+function plainJob(bot: Project): string {
+  const tplKey = bot.templateId?.trim().toLowerCase() || '';
+  if (tplKey && PLAIN_TEMPLATE_JOBS[tplKey]) return PLAIN_TEMPLATE_JOBS[tplKey];
+
+  const rawDesc = bot.description?.trim() || (bot.templateId ? botTemplate(bot.templateId)?.tagline?.trim() || '' : '');
+  const lower = rawDesc.toLowerCase();
+  if (/autonomous personal desktop assistant|personal desktop assistant/.test(lower)) {
+    return 'Works with your apps and docs';
   }
-  return '';
+  const clean = sanitizePlainWords(rawDesc);
+  if (!clean) {
+    const nameKey = bot.name?.trim().toLowerCase() || '';
+    if (PLAIN_TEMPLATE_JOBS[nameKey]) return PLAIN_TEMPLATE_JOBS[nameKey];
+    return '';
+  }
+  return trimAtWordBoundary(clean, 40);
+}
+
+function botJobLine(bot: Project): string {
+  return plainJob(bot);
+}
+
+function stripReplyPreviewMarkdown(text: string): string {
+  return sanitizePlainWords(
+    text
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/^#{1,6}\s+/gm, '')
+      .replace(/(\*\*|__)(.*?)\1/g, '$2')
+      .replace(/(\*|_)(.*?)\1/g, '$2')
+      .replace(/\*\*|__|~~/g, '')
+      .replace(/^\s*[-*+]\s+/gm, '')
+      .replace(/^\s*\d+\.\s+/gm, ''),
+  );
+}
+
+function latestBotReplyInfo(botId: string, threads: Thread[]): { msgId: string; preview: string } | null {
+  let latestTs = -1;
+  let latestMsgId = '';
+  let latestText = '';
+  for (const t of threads) {
+    if (t.projectId !== botId || !t.messages?.length) continue;
+    for (let i = t.messages.length - 1; i >= 0; i -= 1) {
+      const m = t.messages[i];
+      if (m.role !== 'assistant' || !m.content?.trim()) continue;
+      const ts = m.createdAt ? Date.parse(m.createdAt) : 0;
+      const cmp = Number.isFinite(ts) ? ts : 0;
+      if (cmp >= latestTs) {
+        latestTs = cmp;
+        latestMsgId = m.id;
+        latestText = m.content;
+      }
+      break;
+    }
+  }
+  if (!latestMsgId) return null;
+  return { msgId: latestMsgId, preview: stripReplyPreviewMarkdown(latestText) };
 }
 
 function formatRunningElapsed(startedAt?: number, now = Date.now()): string {
@@ -380,6 +467,13 @@ export const StudioApp: React.FC = () => {
   const botContextMenuRef = useRef<HTMLDivElement>(null);
   const [botRunStartedAt, setBotRunStartedAt] = useState<Record<string, number>>({});
   const [runNowTick, setRunNowTick] = useState(() => Date.now());
+  const [unreadBotIds, setUnreadBotIds] = useState<Set<string>>(() => new Set());
+  const prevWorkingBotsRef = useRef<Set<string>>(new Set());
+  const lastAssistantMsgByBotRef = useRef<Record<string, string>>({});
+  const unreadHydratedRef = useRef(false);
+  const [draggingPinnedId, setDraggingPinnedId] = useState<string | null>(null);
+  const [dragOverPinnedId, setDragOverPinnedId] = useState<string | null>(null);
+  const [openMsgMenuId, setOpenMsgMenuId] = useState<string | null>(null);
   const [pendingThreadIds, setPendingThreadIds] = useState<Set<string>>(new Set());
   const [pendingRoutineIds, setPendingRoutineIds] = useState<Set<string>>(new Set());
   const [pendingServerIds, setPendingServerIds] = useState<Set<string>>(new Set());
@@ -749,11 +843,72 @@ export const StudioApp: React.FC = () => {
       if (Object.keys(prev).length !== Object.keys(next).length) changed = true;
       return changed ? next : prev;
     });
+
+    // Track unread dot when a non-active bot finishes a run or receives a new assistant reply
+    const activeId = state.activeProjectId;
+    const newlyUnread: string[] = [];
+    for (const bot of state.projects) {
+      const wasWorking = prevWorkingBotsRef.current.has(bot.id);
+      const isWorkingNow = workingBotIds.has(bot.id);
+      const latestInfo = latestBotReplyInfo(bot.id, state.threads);
+      const prevMsgId = lastAssistantMsgByBotRef.current[bot.id];
+      const nextMsgId = latestInfo?.msgId || '';
+      if (unreadHydratedRef.current && bot.id !== activeId) {
+        if ((wasWorking && !isWorkingNow) || (nextMsgId && prevMsgId && nextMsgId !== prevMsgId)) {
+          newlyUnread.push(bot.id);
+        }
+      }
+      if (nextMsgId) lastAssistantMsgByBotRef.current[bot.id] = nextMsgId;
+    }
+    prevWorkingBotsRef.current = workingBotIds;
+    unreadHydratedRef.current = true;
+    if (newlyUnread.length > 0) {
+      setUnreadBotIds((cur) => {
+        const next = new Set(cur);
+        for (const id of newlyUnread) next.add(id);
+        return next;
+      });
+    }
+
     if (workingBotIds.size === 0) return;
     setRunNowTick(Date.now());
     const id = window.setInterval(() => setRunNowTick(Date.now()), 15_000);
     return () => window.clearInterval(id);
   }, [state, runningThreads]);
+
+  // Clear unread dot when opening a bot
+  useEffect(() => {
+    const activeId = state?.activeProjectId;
+    if (!activeId) return;
+    setUnreadBotIds((cur) => {
+      if (!cur.has(activeId)) return cur;
+      const next = new Set(cur);
+      next.delete(activeId);
+      return next;
+    });
+  }, [state?.activeProjectId]);
+
+  // Close message "⋯" action menu on outside click or Escape
+  useEffect(() => {
+    if (!openMsgMenuId) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest(`[data-msg-menu-wrap="${CSS.escape(openMsgMenuId)}"]`)) return;
+      setOpenMsgMenuId(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setOpenMsgMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [openMsgMenuId]);
 
   useEffect(() => {
     if (!mascotPopoverBotId) return;
@@ -1387,7 +1542,7 @@ export const StudioApp: React.FC = () => {
           result.reason === 'finishing'
             ? 'Reply is finishing — queued instead.'
             : result.reason === 'unsupported'
-              ? 'Steering is not supported for this model.'
+              ? 'Redirecting mid-reply isn’t supported right now.'
               : 'No active reply to steer.';
         showToast(msg);
         return;
@@ -1628,9 +1783,9 @@ export const StudioApp: React.FC = () => {
     const res = await window.nimbus.importMcpConfig(source);
     if (res.ok) {
       setMcp(res.snapshot);
-      showToast(`Imported ${res.importedCount} MCP server(s)`);
+      showToast(`Imported ${res.importedCount} connected app(s)`);
     } else {
-      showToast(res.error || `No ${source} MCP config found`);
+      showToast(res.error || `No ${source === 'claude' ? 'Claude' : 'Antigravity'} app config found`);
     }
   };
 
@@ -1989,23 +2144,50 @@ export const StudioApp: React.FC = () => {
           const visibleRecentBots = collapseRecent ? recentBotsAll.slice(0, RECENT_LIMIT) : recentBotsAll;
           const hiddenRecentCount = recentBotsAll.length - visibleRecentBots.length;
 
-          const renderBotRow = (bot: Project, botIdx: number) => {
+          const reorderPinnedIds = (fromId: string, toId: string) => {
+            if (!fromId || !toId || fromId === toId) return;
+            const list = [...pinnedIds];
+            const fromIdx = list.indexOf(fromId);
+            const toIdx = list.indexOf(toId);
+            if (fromIdx < 0 || toIdx < 0) return;
+            const [moved] = list.splice(fromIdx, 1);
+            list.splice(toIdx, 0, moved);
+            savePinnedBotIds(list);
+          };
+
+          const movePinnedByDelta = (botId: string, delta: -1 | 1) => {
+            const list = [...pinnedIds];
+            const idx = list.indexOf(botId);
+            const targetIdx = idx + delta;
+            if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return;
+            const [moved] = list.splice(idx, 1);
+            list.splice(targetIdx, 0, moved);
+            savePinnedBotIds(list);
+            requestAnimationFrame(() => {
+              botSlotRefs.current.get(botId)?.querySelector<HTMLButtonElement>('button[data-bot-row-btn]')?.focus();
+            });
+          };
+
+          const renderBotRow = (bot: Project, botIdx: number, isPinnedRow = false) => {
             const active = bot.id === activeBot.id;
             const st = botStatus(bot.id, state.threads, runningThreads);
             const isBotRunning = st.status === 'working';
+            const hasUnread = unreadBotIds.has(bot.id) && !isBotRunning && !active;
             const popoverOpen = mascotPopoverBotId === bot.id;
             const job = botJobLine(bot);
-            const liveLine = isBotRunning ? botLiveLine(st.threadId) : '';
+            const latestReply = latestBotReplyInfo(bot.id, state.threads)?.preview || '';
+            const runningElapsed = formatRunningElapsed(botRunStartedAt[bot.id], runNowTick);
             const subLine = isBotRunning
-              ? [liveLine, formatRunningElapsed(botRunStartedAt[bot.id], runNowTick)].filter(Boolean).join(' · ')
-              : job;
+              ? runningElapsed
+              : latestReply || job;
             const tooltip = [
               displayNameOf(bot),
-              isBotRunning ? subLine : job,
+              isBotRunning ? subLine : latestReply || job,
               !isBotRunning && st.status === 'waiting' ? st.label : '',
             ]
               .filter(Boolean)
               .join(' · ');
+            const isDragTarget = isPinnedRow && dragOverPinnedId === bot.id && draggingPinnedId && draggingPinnedId !== bot.id;
 
             return (
               <div
@@ -2015,16 +2197,61 @@ export const StudioApp: React.FC = () => {
                   else botSlotRefs.current.delete(bot.id);
                   if (popoverOpen) (mascotPopoverRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
                 }}
-                className={`group/bot relative flex items-center ${railExpanded ? 'w-full' : 'justify-center'}`}
+                draggable={isPinnedRow && !q}
+                onDragStart={isPinnedRow && !q ? (e) => {
+                  setDraggingPinnedId(bot.id);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', bot.id);
+                } : undefined}
+                onDragOver={isPinnedRow && !q ? (e) => {
+                  if (!draggingPinnedId || draggingPinnedId === bot.id) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverPinnedId !== bot.id) setDragOverPinnedId(bot.id);
+                } : undefined}
+                onDragLeave={isPinnedRow && !q ? () => {
+                  if (dragOverPinnedId === bot.id) setDragOverPinnedId(null);
+                } : undefined}
+                onDrop={isPinnedRow && !q ? (e) => {
+                  e.preventDefault();
+                  const fromId = draggingPinnedId || e.dataTransfer.getData('text/plain');
+                  reorderPinnedIds(fromId, bot.id);
+                  setDraggingPinnedId(null);
+                  setDragOverPinnedId(null);
+                } : undefined}
+                onDragEnd={isPinnedRow ? () => {
+                  setDraggingPinnedId(null);
+                  setDragOverPinnedId(null);
+                } : undefined}
+                data-pinned-bot={isPinnedRow ? bot.id : undefined}
+                className={`group/bot relative flex items-center ${railExpanded ? 'w-full' : 'justify-center'} ${
+                  isDragTarget ? 'border-t-2 border-accent' : ''
+                } ${draggingPinnedId === bot.id ? 'opacity-50' : ''}`}
               >
                 <button
                   type="button"
+                  data-bot-row-btn={bot.id}
                   onClick={() => {
+                    setUnreadBotIds((cur) => {
+                      if (!cur.has(bot.id)) return cur;
+                      const next = new Set(cur);
+                      next.delete(bot.id);
+                      return next;
+                    });
                     const lastThreadId = loadLastThreadsByBot()[bot.id];
                     const nextThreadId = st.status === 'waiting' && st.threadId ? st.threadId : lastThreadId;
                     window.nimbus?.setActive(bot.id, nextThreadId);
                     openHistory();
                   }}
+                  onKeyDown={isPinnedRow && !q ? (e) => {
+                    if (e.altKey && e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      movePinnedByDelta(bot.id, -1);
+                    } else if (e.altKey && e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      movePinnedByDelta(bot.id, 1);
+                    }
+                  } : undefined}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     const menuW = 140;
@@ -2033,8 +2260,8 @@ export const StudioApp: React.FC = () => {
                     const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
                     setBotContextMenu({ botId: bot.id, x: Math.max(8, x), y: Math.max(8, y) });
                   }}
-                  title={tooltip}
-                  aria-label={`${displayNameOf(bot)}${subLine ? `, ${subLine}` : ''}`}
+                  title={isPinnedRow && !q ? `${tooltip} · Drag or Alt+↑/↓ to reorder` : tooltip}
+                  aria-label={`${displayNameOf(bot)}${subLine ? `, ${subLine}` : ''}${hasUnread ? ', unread reply' : ''}`}
                   aria-current={active ? 'true' : undefined}
                   className={`relative flex transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                     railExpanded
@@ -2047,7 +2274,7 @@ export const StudioApp: React.FC = () => {
                   }`}
                 >
                   <span
-                    className={`nimbus-bot-rail-avatar nimbus-mascot-idle shrink-0 ${active ? 'nimbus-mascot-idle--lively' : ''}`}
+                    className={`nimbus-bot-rail-avatar nimbus-mascot-idle relative shrink-0 ${active ? 'nimbus-mascot-idle--lively' : ''}`}
                     style={{ '--mascot-delay': `${botIdx * 0.7}s` } as React.CSSProperties}
                   >
                     <BotAvatar
@@ -2058,11 +2285,27 @@ export const StudioApp: React.FC = () => {
                       size={32}
                       ring={false}
                     />
+                    {!railExpanded && hasUnread && (
+                      <span
+                        data-unread-dot="true"
+                        aria-label="Unread reply"
+                        className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-rail"
+                      />
+                    )}
                   </span>
                   {railExpanded && (
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-[13px] font-medium leading-tight text-fg">
-                        {displayNameOf(bot)}
+                      <span className="flex items-center gap-1.5">
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-tight text-fg">
+                          {displayNameOf(bot)}
+                        </span>
+                        {hasUnread && (
+                          <span
+                            data-unread-dot="true"
+                            aria-label="Unread reply"
+                            className="h-2 w-2 shrink-0 rounded-full bg-accent"
+                          />
+                        )}
                       </span>
                       {subLine && (
                         <span
@@ -2076,6 +2319,17 @@ export const StudioApp: React.FC = () => {
                     </span>
                   )}
                 </button>
+
+                {isPinnedRow && railExpanded && !q && (
+                  <span
+                    aria-hidden
+                    data-pin-grip="true"
+                    title="Drag to reorder"
+                    className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-fg-faint opacity-0 transition-opacity duration-150 group-hover/bot:opacity-100 group-focus-within/bot:opacity-100"
+                  >
+                    <GripVertical className="h-3.5 w-3.5" />
+                  </span>
+                )}
 
                 {active && (
                   <button
@@ -2139,7 +2393,7 @@ export const StudioApp: React.FC = () => {
                       Pinned
                     </div>
                   )}
-                  {pinnedBots.map((bot, idx) => renderBotRow(bot, idx))}
+                  {pinnedBots.map((bot, idx) => renderBotRow(bot, idx, true))}
                 </div>
               )}
 
@@ -2524,7 +2778,7 @@ export const StudioApp: React.FC = () => {
                         role="toolbar"
                         aria-label="Message actions"
                         className={`nimbus-user-actions mt-1 ${
-                          isLatestUser
+                          isLatestUser || openMsgMenuId === msg.id
                             ? 'opacity-100'
                             : 'opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus-within:opacity-100'
                         }`}
@@ -2550,42 +2804,68 @@ export const StudioApp: React.FC = () => {
                             <Copy className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
                           )}
                         </button>
-                        <button
-                          type="button"
-                          disabled={userActionsDisabled}
-                          onClick={() => {
-                            if (userActionsDisabled || isThreadRunning(activeThread?.id)) return;
-                            setPromptInput(displayContent);
-                            composerRef.current?.focus();
-                          }}
-                          title="Edit"
-                          aria-label="Edit"
-                          className="nimbus-reply-action-btn"
-                        >
-                          <Pencil className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={userActionsDisabled}
-                          onClick={() => {
-                            if (userActionsDisabled || isThreadRunning(activeThread?.id)) return;
-                            void sendPrompt(displayContent, { preserveDraft: true });
-                          }}
-                          title="Resend"
-                          aria-label="Resend"
-                          className="nimbus-reply-action-btn"
-                        >
-                          <RotateCw className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleBranch(msg.id)}
-                          title="Branch"
-                          aria-label="Branch from this message"
-                          className="nimbus-reply-action-btn"
-                        >
-                          <GitBranch className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
-                        </button>
+                        <div className="relative" data-msg-menu-wrap={msg.id}>
+                          <button
+                            type="button"
+                            aria-label="More message actions"
+                            title="More actions"
+                            aria-haspopup="menu"
+                            aria-expanded={openMsgMenuId === msg.id}
+                            onClick={() => setOpenMsgMenuId((cur) => (cur === msg.id ? null : msg.id))}
+                            className="nimbus-reply-action-btn"
+                          >
+                            <MoreHorizontal className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+                          </button>
+                          {openMsgMenuId === msg.id && (
+                            <div
+                              role="menu"
+                              aria-label="More message actions"
+                              className="nimbus-rollout absolute right-0 top-full z-40 mt-1.5 min-w-[144px] rounded-xl border border-hairline bg-surface p-1 text-fg shadow-lg"
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={userActionsDisabled}
+                                onClick={() => {
+                                  setOpenMsgMenuId(null);
+                                  if (userActionsDisabled || isThreadRunning(activeThread?.id)) return;
+                                  setPromptInput(displayContent);
+                                  composerRef.current?.focus();
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg hover:bg-hover disabled:opacity-45 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              >
+                                <Pencil className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" aria-hidden />
+                                <span>Edit</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={userActionsDisabled}
+                                onClick={() => {
+                                  setOpenMsgMenuId(null);
+                                  if (userActionsDisabled || isThreadRunning(activeThread?.id)) return;
+                                  void sendPrompt(displayContent, { preserveDraft: true });
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg hover:bg-hover disabled:opacity-45 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              >
+                                <RotateCw className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" aria-hidden />
+                                <span>Resend</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMsgMenuId(null);
+                                  void handleBranch(msg.id);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              >
+                                <GitBranch className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" aria-hidden />
+                                <span>Branch</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -2642,7 +2922,7 @@ export const StudioApp: React.FC = () => {
                         role="toolbar"
                         aria-label="Reply actions"
                         className={`nimbus-reply-actions ${
-                          isLatestFinished
+                          isLatestFinished || openMsgMenuId === msg.id
                             ? 'opacity-100'
                             : 'opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus-within:opacity-100'
                         }`}
@@ -2673,38 +2953,68 @@ export const StudioApp: React.FC = () => {
                         >
                           <RotateCcw className="h-4 w-4 stroke-[1.75]" aria-hidden />
                         </button>
-                        <button
-                          type="button"
-                          disabled={rewriteDisabled}
-                          onClick={() => rewriteReply(msg.id, 'shorter')}
-                          title="Shorter"
-                          aria-label="Make this reply shorter"
-                          className="nimbus-reply-action-btn"
-                        >
-                          <Minimize2 className="h-4 w-4 stroke-[1.75]" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={rewriteDisabled}
-                          onClick={() => rewriteReply(msg.id, 'detail')}
-                          title="More detail"
-                          aria-label="Explain this reply in more detail"
-                          className="nimbus-reply-action-btn"
-                        >
-                          <Maximize2 className="h-4 w-4 stroke-[1.75]" aria-hidden />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleBranch(msg.id)}
-                          title="Branch"
-                          aria-label="Branch from this message"
-                          className="nimbus-reply-action-btn"
-                        >
-                          <GitBranch className="h-4 w-4 stroke-[1.75]" aria-hidden />
-                        </button>
+                        <div className="relative" data-msg-menu-wrap={msg.id}>
+                          <button
+                            type="button"
+                            aria-label="More reply actions"
+                            title="More actions"
+                            aria-haspopup="menu"
+                            aria-expanded={openMsgMenuId === msg.id}
+                            onClick={() => setOpenMsgMenuId((cur) => (cur === msg.id ? null : msg.id))}
+                            className="nimbus-reply-action-btn"
+                          >
+                            <MoreHorizontal className="h-4 w-4 stroke-[1.75]" aria-hidden />
+                          </button>
+                          {openMsgMenuId === msg.id && (
+                            <div
+                              role="menu"
+                              aria-label="More reply actions"
+                              className="nimbus-rollout absolute left-0 top-full z-40 mt-1.5 min-w-[144px] rounded-xl border border-hairline bg-surface p-1 text-fg shadow-lg"
+                            >
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={rewriteDisabled}
+                                onClick={() => {
+                                  setOpenMsgMenuId(null);
+                                  rewriteReply(msg.id, 'shorter');
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg hover:bg-hover disabled:opacity-45 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              >
+                                <Minimize2 className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" aria-hidden />
+                                <span>Shorter</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={rewriteDisabled}
+                                onClick={() => {
+                                  setOpenMsgMenuId(null);
+                                  rewriteReply(msg.id, 'detail');
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg hover:bg-hover disabled:opacity-45 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              >
+                                <Maximize2 className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" aria-hidden />
+                                <span>Longer</span>
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setOpenMsgMenuId(null);
+                                  void handleBranch(msg.id);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                              >
+                                <GitBranch className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" aria-hidden />
+                                <span>Branch</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
                         {msg.previousContent !== undefined && activeThread?.id && (
                           <span className="ml-1.5 inline-flex items-center gap-1 text-[12px] text-fg-muted select-none">
-                            <span>{msg.rewriteMode === 'detail' ? 'More detail' : 'Shortened'}</span>
+                            <span>{msg.rewriteMode === 'detail' ? 'Longer' : 'Shortened'}</span>
                             <span aria-hidden>·</span>
                             <button
                               type="button"
@@ -3032,24 +3342,6 @@ export const StudioApp: React.FC = () => {
                 </div>
               </div>
             )}
-            {activeThread?.id && backgroundThreads.has(activeThread.id) && (
-              <div className="mb-2 flex items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-2 text-[11px] leading-snug text-fg-muted">
-                <span className="min-w-0 truncate">
-                  {(() => {
-                    const run = backgroundRuns[activeThread.id];
-                    const prompt = [...(activeThread.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
-                    return `${liveProgressLine({ checklist: run?.trace?.checklist, steps: run?.trace?.steps, prompt })}…`;
-                  })()}
-                </span>
-                <button
-                  type="button"
-                  className="rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover cursor-pointer"
-                  onClick={() => { window.nimbus?.cancelRun().then((res) => { if (res?.message) showToast(res.message); }).catch(() => showToast('Could not stop the reply. Try again.')); }}
-                >
-                  Stop
-                </button>
-              </div>
-            )}
             <div
               onMouseDownCapture={(e) => {
                 if (historyOpen && composerRef.current && (e.target === composerRef.current || composerRef.current.contains(e.target as Node))) {
@@ -3070,6 +3362,17 @@ export const StudioApp: React.FC = () => {
               onTakeScreenshot={handleTakeScreenshot}
               running={isRunning}
               canStop={Boolean(activeThread?.id && backgroundThreads.has(activeThread.id))}
+              backgroundStatusText={(() => {
+                if (!activeThread?.id || !backgroundThreads.has(activeThread.id)) return undefined;
+                const run = backgroundRuns[activeThread.id];
+                const prompt = [...(activeThread.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
+                return `${liveProgressLine({ checklist: run?.trace?.checklist, steps: run?.trace?.steps, prompt })}…`;
+              })()}
+              onStopBackground={() => {
+                window.nimbus?.cancelRun()
+                  .then((res) => { if (res?.message) showToast(res.message); })
+                  .catch(() => showToast('Could not stop the reply. Try again.'));
+              }}
               dragging={isDraggingFile}
               onSend={() => {
                 setSendShakeCount((c) => c + 1);
@@ -3092,7 +3395,7 @@ export const StudioApp: React.FC = () => {
               onClearQueue={handleClearQueue}
               model={state.settings.model}
               models={state.settings.provider === 'antigravity-pro' ? [
-                { id: 'auto', label: 'Auto · task routing' },
+                { id: 'auto', label: 'Auto' },
                 { id: 'fast', label: 'Fast' },
                 { id: 'max', label: 'Max' },
               ] : modelCatalog[state.settings.provider] || []}
@@ -3103,7 +3406,7 @@ export const StudioApp: React.FC = () => {
                 try {
                   const settings = await window.nimbus.updateSettings({ model });
                   setState((current) => current ? { ...current, settings } : current);
-                } catch { showToast('Could not change the model. Try again.'); }
+                } catch { showToast('Could not change the reply speed. Try again.'); }
                 finally { setModelBusy(false); }
               }}
               onTeachTask={openTeachStartOrStop}
