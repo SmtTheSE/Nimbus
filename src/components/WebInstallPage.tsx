@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Check, Copy, Download, Lock, Mic, Plus, RotateCcw, Search, X } from 'lucide-react';
+import { ArrowRight, ArrowUp, ChevronDown, ArrowUpRight, LayoutGrid, MessageSquare, PanelLeft, Settings, Check, Copy, Download, Lock, Mic, Plus, RotateCcw, Search, X } from 'lucide-react';
 import type { MascotMood } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
@@ -63,7 +63,7 @@ const BOTS: Bot[] = [
       { from: 'you', text: 'nice. can you send Alex the updated pricing PDF?' },
       { from: 'bot', text: "Exported q4-pricing.xlsx to a one-page PDF and wrote the email. It goes outside your team, so it's waiting on you." },
     ],
-    approval: { title: 'Email to alex@acme.com', detail: 'Updated Q4 pricing · q4-pricing.pdf attached', action: 'Send it' },
+    approval: { title: 'Email to alex@acme.com', detail: 'Updated Q4 pricing · q4-pricing.pdf attached', action: 'Approve' },
     working: 'Sending the email to Alex',
   },
   {
@@ -539,7 +539,7 @@ const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isM
 export const WebInstallPage: React.FC = () => {
   const [os, setOs] = useState<OsTarget>(detectInitialOs);
   const [botIdx, setBotIdx] = useState(0);
-  const [approved, setApproved] = useState<null | 'sent' | 'review'>(null);
+  const [approved, setApproved] = useState<null | 'sent' | 'review' | 'denied'>(null);
   const [copied, setCopied] = useState(false);
   const [teamTick, setTeamTick] = useState(0);
   const [castMoved, setCastMoved] = useState(false);
@@ -674,53 +674,41 @@ export const WebInstallPage: React.FC = () => {
           {/* APP MOCKUP */}
           <div className="mt-16 overflow-hidden rounded-[28px] border border-black/[0.08] bg-white shadow-[0_30px_80px_rgba(15,23,42,0.08)]">
             <div className="grid min-h-[560px] grid-cols-1 md:grid-cols-[290px_1fr]">
-              <aside className="hidden border-r border-black/[0.06] p-4 md:block">
-                <div className="flex items-center justify-between">
-                  <div className="flex gap-2 pl-1">
-                    <span className="h-3 w-3 rounded-full bg-[#ff5f57]" />
-                    <span className="h-3 w-3 rounded-full bg-[#febc2e]" />
-                    <span className="h-3 w-3 rounded-full bg-[#28c840]" />
-                  </div>
-                  <div className="flex gap-1.5">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] text-zinc-500">
-                      <Search className="h-4 w-4" />
-                    </span>
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] text-zinc-500">
-                      <Plus className="h-4 w-4" />
-                    </span>
-                  </div>
-                </div>
-                <div className="mt-5 grid grid-cols-3 gap-1">
-                  {BOTS.slice(0, 3).map((b, i) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => selectBot(i)}
-                      className={`flex cursor-pointer flex-col items-center gap-1.5 rounded-2xl px-1 pb-2 pt-3 text-[12px] transition ${botIdx === i ? 'bg-zinc-100' : 'hover:bg-zinc-50'}`}
-                    >
-                      <BotFace bot={b} size={58} />
-                      <span className="text-zinc-700">{b.name}</span>
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-3 space-y-0.5">
-                  {BOTS.slice(3).map((b, j) => {
-                    const i = j + 3;
-                    return (
+              <aside className="hidden flex-col border-r border-black/[0.06] bg-zinc-50/70 md:flex">
+                <div className="px-3 pb-1 pt-4 text-[12.5px] text-zinc-500">Pinned</div>
+                <div className="space-y-0.5 px-2">
+                  {BOTS.map((b, i) => {
+                    const row = (
                       <button
                         key={b.id}
                         type="button"
                         onClick={() => selectBot(i)}
-                        className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-2 py-2 text-left transition ${botIdx === i ? 'bg-zinc-100' : 'hover:bg-zinc-50'}`}
+                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition ${botIdx === i ? 'bg-zinc-200/70' : 'hover:bg-zinc-100'}`}
                       >
-                        <BotFace bot={b} size={40} />
+                        <BotFace bot={b} size={32} />
                         <span className="min-w-0">
                           <span className="block text-[14px] font-medium">{b.name}</span>
                           <span className="block truncate text-[12.5px] text-zinc-500">{b.preview}</span>
                         </span>
                       </button>
                     );
+                    return i === 2 ? (
+                      <React.Fragment key={b.id}>
+                        <div className="-mx-2 px-3 pb-1 pt-3 text-[12.5px] text-zinc-500">Recent</div>
+                        {row}
+                      </React.Fragment>
+                    ) : (
+                      row
+                    );
                   })}
+                </div>
+                <div className="mt-auto space-y-0.5 border-t border-black/[0.06] px-2 py-2 text-[13.5px] text-zinc-600">
+                  <div className="flex items-center gap-2 rounded-lg px-2 py-1.5">
+                    <Plus className="h-4 w-4" /> New bot
+                  </div>
+                  <div className="flex items-center gap-2 rounded-lg px-2 py-1.5">
+                    <Settings className="h-4 w-4" /> Settings
+                  </div>
                 </div>
               </aside>
 
@@ -733,18 +721,26 @@ export const WebInstallPage: React.FC = () => {
                       </button>
                     ))}
                   </div>
-                  <span className="hidden md:block" />
-                  <span className="hidden items-center gap-1.5 rounded-full border border-black/[0.08] py-1 pl-1.5 pr-3 text-[13.5px] font-medium shadow-sm sm:inline-flex">
+                  <span className="hidden items-center gap-2 md:flex">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500">
+                      <PanelLeft className="h-4 w-4" />
+                    </span>
+                    <span className="flex h-8 w-8 items-center justify-center text-zinc-500">
+                      <MessageSquare className="h-4 w-4" />
+                    </span>
+                    <span className="mx-1 h-5 w-px bg-black/[0.08]" />
                     <BotFace bot={bot} size={22} />
-                    {bot.name}
+                    <span className="text-[16px] font-semibold">{bot.name}</span>
                   </span>
-                  <span className="rounded-full border border-black/[0.08] px-3 py-1 text-[13px] font-medium">Share</span>
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full border border-black/[0.08] text-zinc-500">
+                    <LayoutGrid className="h-4 w-4" />
+                  </span>
                 </div>
                 <div className="mt-3 text-center text-[12.5px] text-zinc-400">{bot.time}</div>
                 <div key={bot.id} className="flex-1 space-y-4 px-4 py-4 sm:px-5">
                   {bot.thread.map((m, i) => (
                     <div key={i} className={`flex animate-nimbus-msg-in ${m.from === 'you' ? 'justify-end' : 'justify-start'}`} style={{ animationDelay: `${i * 120}ms` }}>
-                      <div className={`max-w-[560px] rounded-2xl px-4 py-2.5 text-[14.5px] leading-[1.5] ${m.from === 'you' ? 'bg-[#0a0a0a] text-white' : 'bg-zinc-100 text-[#0a0a0a]'}`}>
+                      <div className={`max-w-[560px] rounded-2xl px-4 py-2.5 text-[14.5px] leading-[1.5] ${m.from === 'you' ? 'bg-zinc-100 text-[#0a0a0a]' : 'px-0 text-[#0a0a0a]'}`}>
                         {m.text}
                       </div>
                     </div>
@@ -757,7 +753,7 @@ export const WebInstallPage: React.FC = () => {
                       {approved ? (
                         <div className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-emerald-700">
                           <Check className="h-4 w-4" />
-                          {approved === 'sent' ? 'Sent. I will tell you when Alex replies.' : 'Opened the draft for you to edit.'}
+                          {approved === 'sent' ? 'Sent. I will tell you when Alex replies.' : approved === 'denied' ? 'Okay, nothing was sent.' : 'Opened the draft for you to edit.'}
                         </div>
                       ) : (
                         <div className="mt-3 flex gap-2">
@@ -766,6 +762,9 @@ export const WebInstallPage: React.FC = () => {
                           </button>
                           <button type="button" onClick={() => setApproved('review')} className="cursor-pointer rounded-full border border-black/[0.1] px-3.5 py-1.5 text-[13px] font-medium">
                             Edit draft
+                          </button>
+                          <button type="button" onClick={() => setApproved('denied')} className="cursor-pointer rounded-full px-2.5 py-1.5 text-[13px] font-medium text-zinc-500 hover:text-[#0a0a0a]">
+                            Deny
                           </button>
                         </div>
                       )}
@@ -777,13 +776,12 @@ export const WebInstallPage: React.FC = () => {
                   </div>
                 </div>
                 <div className="px-4 pb-4 sm:px-5">
-                  <div className="flex items-center gap-3 rounded-full border border-black/[0.08] px-3 py-2">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full border border-black/[0.08] text-zinc-400">
-                      <Plus className="h-4 w-4" />
-                    </span>
-                    <span className="flex-1 text-[14px] text-zinc-400">Message {bot.name}</span>
-                    <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0a0a0a] text-white">
-                      <Mic className="h-3.5 w-3.5" />
+                  <div className="mx-auto flex max-w-[640px] items-center gap-3 rounded-full border border-black/[0.08] bg-white px-4 py-2 shadow-[0_6px_20px_rgba(15,23,42,0.06)]">
+                    <Plus className="h-4 w-4 text-zinc-500" />
+                    <span className="flex-1 text-[14px] text-zinc-400">Send a message</span>
+                    <Mic className="h-4 w-4 text-zinc-500" />
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#7fb2f5] text-white">
+                      <ArrowUp className="h-4 w-4" />
                     </span>
                   </div>
                 </div>
@@ -923,13 +921,18 @@ export const WebInstallPage: React.FC = () => {
                   </div>
                 </div>
               </Panel>
-              <Panel className="mt-2 space-y-2.5 p-4 text-[13.5px]">
-                {['Northwind Studio', 'Helios Freight', 'Marlow & Co', 'Atlas Robotics'].map((n, i) => (
-                  <div key={n} className="flex items-center gap-2.5">
-                    <span className={`flex h-4 w-4 items-center justify-center rounded-full ${i === 0 ? 'bg-emerald-500 text-white' : 'border border-zinc-300'}`}>
-                      {i === 0 && <Check className="h-3 w-3" />}
-                    </span>
-                    {n}
+              <Panel className="mt-2 divide-y divide-black/[0.06] px-4 text-[13.5px]">
+                {['Match invoices to receipts', 'Draft reminders for all three', 'Add due dates to your calendar'].map((n, i) => (
+                  <div key={n} className="flex items-center gap-2 py-2.5">
+                    <span className="flex-1">{n}</span>
+                    {i === 0 ? (
+                      <span className="text-[12.5px] text-zinc-500">On it</span>
+                    ) : (
+                      <>
+                        <span className="rounded-full border border-black/[0.1] px-2.5 py-0.5 text-[12.5px]">Yes</span>
+                        <span className="px-1 text-[12.5px] text-zinc-500">Not now</span>
+                      </>
+                    )}
                   </div>
                 ))}
               </Panel>
@@ -1088,17 +1091,6 @@ export const WebInstallPage: React.FC = () => {
                 <span className="rounded-full bg-white px-2.5 py-0.5 font-medium text-zinc-500 shadow-sm">{shortcut} from any app</span>
               </div>
               <div className="relative mt-6 flex flex-1 flex-col items-center">
-                <div className="w-full rounded-2xl rounded-bl-md border border-black/[0.06] bg-white p-3.5 text-[13px] leading-snug shadow-[0_14px_36px_rgba(30,41,99,0.12)]">
-                  <div className="flex items-center gap-2 font-medium">
-                    <BotFace bot={BOTS[0]} size={22} /> Inbox Bot
-                  </div>
-                  <p className="mt-2 text-zinc-700">Drafted a reply to Northwind: &ldquo;Thanks, the renewal works for us at the same seat count.&rdquo;</p>
-                  <div className="mt-2.5 flex gap-1.5">
-                    <span className="rounded-full bg-[#0a0a0a] px-3 py-1 text-[12px] text-white">Send</span>
-                    <span className="rounded-full border border-zinc-200 px-3 py-1 text-[12px]">Edit</span>
-                  </div>
-                </div>
-                <div className="mt-2 self-end rounded-2xl rounded-br-md bg-[#0a0a0a] px-3 py-2 text-[13px] text-white">send it, then do the other two</div>
                 <DraggableMascot
                   mode="free"
                   boundsRef={floatingCardRef}
@@ -1108,7 +1100,7 @@ export const WebInstallPage: React.FC = () => {
                     setCardDragging(false);
                     setCardDragged(true);
                   }}
-                  className="mt-auto flex flex-col items-center pt-4"
+                  className="mt-auto flex flex-col items-center"
                 >
                   <div className="landing-drift" style={{ animationPlayState: cardDragging ? 'paused' : 'running' }}>
                     <CloudMascotAvatar mood={cardDragging ? 'success' : 'speaking'} size={150} interactive hovered={cardDragging} />
@@ -1117,6 +1109,16 @@ export const WebInstallPage: React.FC = () => {
                     {cardDragging ? 'Smooth flight!' : cardDragged ? 'Double-click to reset' : 'Drag me around'}
                   </span>
                 </DraggableMascot>
+                <div className="mt-4 flex w-full items-center gap-2 rounded-full border border-black/[0.06] bg-white p-1.5 shadow-[0_14px_36px_rgba(30,41,99,0.12)]">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 py-1 pl-1.5 pr-2 text-[12.5px] font-medium">
+                    <BotFace bot={BOTS[0]} size={18} /> Inbox Bot <ChevronDown className="h-3 w-3 text-zinc-400" />
+                  </span>
+                  <span className="flex-1 truncate text-[13px] text-zinc-400">Ask Nimbus anything...</span>
+                  <Mic className="h-3.5 w-3.5 text-zinc-500" />
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-500 text-white">
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -1126,12 +1128,12 @@ export const WebInstallPage: React.FC = () => {
         <section id="security" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
           <SectionHead eyebrow="Privacy and control" title="Your computer, your rules." body="Nimbus runs on your machine. You decide what each bot may touch; the rest stays out of reach." />
           <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-3">
-            <Card title="Local by design" body="Bots work locally through your signed-in Antigravity app. There is no Nimbus server for your files to pass through.">
+            <Card title="Local by design" body="Bots work locally through your signed-in Antigravity app. Your files never pass through a Nimbus server. Only report sharing and the phone remote, if you turn them on, go through one.">
               <Panel>
                 <RowList label="This computer" rows={[['Inbox Bot', 'working'], ['Files Bot', 'idle'], ['Docs Bot', 'working']]} />
               </Panel>
               <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[12px] text-zinc-500">
-                <Lock className="h-3 w-3" /> Local only · open source
+                <Lock className="h-3 w-3" /> Runs locally · open source
               </div>
             </Card>
             <Card title="Secrets are off limits" body="Passwords, keys, keychains, browser profiles and .env files are always off limits, whatever a bot is asked.">
@@ -1139,13 +1141,13 @@ export const WebInstallPage: React.FC = () => {
                 <RowList label="Always blocked" mono rows={[['~/.ssh', 'locked'], ['Keychain', 'locked'], ['Browser profiles', 'locked'], ['.env files', 'locked']]} />
               </Panel>
             </Card>
-            <Card title="You approve what matters" body="Set files, shell, mail, messages and screen control to Always, Ask or Never. Every decision is logged.">
+            <Card title="You approve what matters" body="Set files, shell, mail, messages and screen control to Always, Ask or Never. Bots can never change these settings themselves.">
               <Panel className="text-[13px]">
                 <div className="px-3.5 pt-3 text-[11.5px] text-zinc-400">Permissions</div>
                 {[
                   ['Mail · send', 'Ask'],
                   ['Files · change', 'Always'],
-                  ['Shell', 'Ask'],
+                  ['Screen control', 'Ask'],
                   ['Messages · send', 'Never'],
                 ].map(([n, s]) => (
                   <div key={n} className="flex items-center justify-between border-b border-black/[0.05] px-3.5 py-2.5 last:border-0">
@@ -1161,7 +1163,7 @@ export const WebInstallPage: React.FC = () => {
                   <span className="inline-flex items-center gap-1 rounded-md bg-[#0a0a0a] px-2 py-0.5 text-white">
                     <Check className="h-3 w-3" /> Approve
                   </span>
-                  <span className="rounded-md border border-zinc-200 px-2 py-0.5 text-zinc-500">Not now</span>
+                  <span className="rounded-md border border-zinc-200 px-2 py-0.5 text-zinc-500">Deny</span>
                 </div>
               </div>
             </Card>
@@ -1223,7 +1225,7 @@ export const WebInstallPage: React.FC = () => {
             ))}
           </div>
           <p className="mt-5 text-[13px] leading-relaxed text-zinc-500">
-            These buttons always install the latest release. Not yet notarized: on macOS, right-click Nimbus and choose Open the first time; on Windows, choose More info, then Run anyway. Checksums are on
+            These buttons always install the latest release. Not yet notarized: on macOS, if it is blocked, open System Settings → Privacy & Security and click Open Anyway (older macOS: right-click Nimbus and choose Open); on Windows, choose More info, then Run anyway. Checksums are on
             the{' '}
             <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
               release page
