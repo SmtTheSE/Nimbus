@@ -47,6 +47,8 @@ import { clampCloudWindowPos, cursorOverCloud, effectiveIgnore } from '../shared
 import { antigravityAsk } from '../backend/ask.ts';
 import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
 import { defaultMailSource } from '../backend/mail-source.ts';
+import { BOT_TEAMS } from '../shared/bot-teams.ts';
+import { introMessages, firstNameOf } from '../shared/intro.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { PhoneRemote } from '../backend/remote/index.ts';
@@ -406,6 +408,13 @@ const initiative = new Initiative({
   store,
   ask,
   startRun: ({ prompt, projectId, threadId }) => orchestrator.runPrompt({ prompt, projectId, threadId, source: 'studio' }),
+  // Apps to check for updates: every connected one (Gmail and Calendar are always checked)
+  connectedApps: () => mcpHub.getSnapshot().servers.filter((x) => x.status === 'connected' && !/^nimbus-/.test(x.id)).map((x) => x.name || x.id),
+  // The team lead checks for updates between daily scans, so one bot does it, not all of them
+  watcher: () => {
+    const leads = new Set(BOT_TEAMS.map((t) => t.lead));
+    return store.getState().projects.find((p) => !p.initiativeMuted && p.templateId && leads.has(p.templateId))?.id ?? null;
+  },
 });
 let runnerLock: Awaited<ReturnType<typeof takeOverLock>> | null = null;
 // Keep the Mac awake while a routine runs, so a scheduled job is not cut off halfway
@@ -1599,8 +1608,19 @@ function registerIpc(): void {
     return store.getState();
   });
 
-  ipcMain.handle('nimbus:project:create', (_e: IpcMainInvokeEvent, payload: any) => {
+  // A new bot says hello in its first chat and asks for a name (shared/intro.ts); the answer is read in the orchestrator
+  const postIntro = async (projectId: string, threadId: string | undefined) => {
+    const project = store.getState().projects.find((p) => p.id === projectId);
+    if (!project || !threadId) return;
+    const userName = firstNameOf(await orchestrator.agBot.readAboutMe().catch(() => ''));
+    const [hello, ask] = introMessages({ userName, botName: project.name, job: project.description });
+    store.appendMessage(threadId, { role: 'assistant', content: hello });
+    store.appendMessage(threadId, { role: 'assistant', content: ask, orchestration: { intro: 'name' } });
+  };
+
+  ipcMain.handle('nimbus:project:create', async (_e: IpcMainInvokeEvent, payload: any) => {
     const res = store.createProject(payload);
+    await postIntro(res.project.id, res.thread.id).catch(() => {});
     broadcast('nimbus:state:updated', store.getState());
     return res;
   });
@@ -1608,6 +1628,7 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:library:add', async (_e: IpcMainInvokeEvent, { templateId }: { templateId: string }) => {
     const integrations = await discoverAntigravityCustomizations().catch(() => []);
     const added = addBotFromTemplate(templateId, { store, routines, integrations });
+    await postIntro(added.project.id, added.thread?.id).catch(() => {});
     broadcast('nimbus:state:updated', store.getState());
     return { project: added.project, thread: added.thread, routines: added.routines, firstRun: added.template.firstRun };
   });

@@ -183,7 +183,9 @@ Moments understood: in N minutes, hours, days or weeks (also "an hour", "half an
 
 Anything that doesn't read clearly as one of these, like "what is love" or a phone number such as 555-1234, goes to the bot as usual. Write "what is 10/4" to have a date-like sum worked out.
 
-**Initiative.** Once a day each bot that isn't muted gets one read-only turn on the fast model: look at recent mail, the next 7 days of calendar and recent files for due dates, unanswered threads, renewals and meeting prep, and reply in a fixed JSON form. Each finding becomes an offer ("Want me to…?"). Nothing runs until you accept one; accepting starts a normal run in a new thread for that bot.
+**Meeting a new bot.** A new bot opens its first chat with a hello (using your first name from About me), says what it can do, and asks whether you want to give it a name. Answering with a name renames it at once; "keep it" keeps the name; anything else goes to the bot as a normal message.
+
+**Initiative.** Once a day each bot that isn't muted gets one read-only turn on the fast model: look at recent mail, the next 7 days of calendar, recent files and every connected app (GitHub mentions, issues and reviews; overdue Jira or Linear items; chat mentions; failed payments) for things that need you, and reply in a fixed JSON form. Between daily scans, the team lead (or the first bot) checks the connected apps for anything new every few hours, from 08:00 to 21:00. Each finding becomes an offer ("Want me to…?"), posted in that bot's Updates chat with Yes, do it and Not now buttons. Nothing runs until you say yes; yes runs the job in that same chat.
 
 | Setting (`settings.initiative`) | Default | |
 | --- | --- | --- |
@@ -191,6 +193,7 @@ Anything that doesn't read clearly as one of these, like "what is love" or a pho
 | `at` | `"09:00"` | Local time; after sleep the scan runs once on wake |
 | `maxPerBotPerDay` | `3` | New offers per bot per day (1–20) |
 | `dismissCooldownDays` | `30` | A dismissed offer doesn't come back for this long (1–365) |
+| `everyHours` | `3` | Update checks between daily scans (0–12; 0 means daily only) |
 
 Each finding has a stable `key` (for example `renewal:example-com`), so the same thing is never offered twice while it is open or accepted. A reply that isn't valid JSON in that form makes no offers; the reason is kept in `state.initiative.lastResults`. To leave a bot out, set `initiativeMuted: true` on it. A scan with nothing new shows nothing.
 

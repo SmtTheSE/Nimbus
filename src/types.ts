@@ -346,6 +346,7 @@ export interface Offer {
   createdAt: string;
   status: 'open' | 'accepted' | 'dismissed';
   decidedAt: string | null;
+  threadId?: string | null;
 }
 
 export interface Thread {
@@ -607,6 +608,8 @@ export interface NimbusState {
   mcpServers: McpServerStatus[];
   projects: Project[];
   threads: Thread[];
+  /** "Want me to…?" offers from Initiative (backend/initiative.ts). */
+  offers?: Offer[];
   routines?: Routine[];
   activeProjectId: string;
   activeThreadId: string;

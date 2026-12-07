@@ -1,4 +1,5 @@
 import { ApprovalCard } from './ApprovalCard';
+import { OfferChoices } from './OfferChoices';
 import { ThemePicker } from './ThemePicker';
 import { ThreadHistory } from './ThreadHistory';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
@@ -2726,6 +2727,11 @@ export const StudioApp: React.FC = () => {
                             </button>
                           </div>
                         );
+                      })()}
+                      {/* Offers a bot posted on its own (connected-app updates): Yes / Not now for each */}
+                      {(() => {
+                        const ids = (msg.orchestration as { offers?: unknown } | undefined)?.offers;
+                        return Array.isArray(ids) && ids.length ? <OfferChoices ids={ids.map(String)} offers={state?.offers ?? []} /> : null;
                       })()}
                       {/* What the bot offers to do next: only under the latest answer, gone once you reply */}
                       {isLatestFinished && idx === messages.length - 1 && !modelBusy && (() => {

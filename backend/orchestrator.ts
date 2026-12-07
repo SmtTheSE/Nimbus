@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { nameFromReply, namingReply } from '../shared/intro.ts';
 import crypto from 'node:crypto';
 import { callLLMWithTools } from './llm-providers.ts';
 import type { LlmMessage } from './llm-providers.ts';
@@ -688,6 +689,17 @@ export class NimbusOrchestrator extends EventEmitter {
       this._finishRun(thread.id, trace);
       const assistantMsg = thread.messages[thread.messages.length - 1] ?? null;
       this.setMascotState({ mood: 'success', statusText: handedOff.status === 'refused' ? 'Not handed off' : 'Handed off', activeTool: null });
+      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
+      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
+    }
+
+    // A new bot asked "Want to give me a name?": a name, "keep it" or "yes" is answered here, no model turn
+    const naming = !rewriteOnly && USER_SOURCES.has(source) && userMsg ? this._namingAnswer(thread, project, prompt, userMsg.id) : null;
+    if (naming) {
+      trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
+      this._finishRun(thread.id, trace);
+      const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: naming.text, ...(naming.askAgain ? { orchestration: { intro: 'name' } } : {}) });
+      this.setMascotState({ mood: 'success', statusText: 'Named', activeTool: null });
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     }
@@ -1509,6 +1521,18 @@ export class NimbusOrchestrator extends EventEmitter {
       console.warn('[reports] could not store a report:', (err as Error).message);
       return text;
     }
+  }
+
+  /** The user's answer to a new bot's "Want to give me a name?", or null when this message is about something else. */
+  private _namingAnswer(thread: Thread, project: Project, prompt: string, userMsgId: string): { text: string; askAgain: boolean } | null {
+    const msgs = thread.messages || [];
+    const at = msgs.findIndex((m) => m.id === userMsgId);
+    const asked = at > 0 ? msgs[at - 1] : null;
+    if (asked?.role !== 'assistant' || (asked.orchestration as { intro?: unknown } | undefined)?.intro !== 'name') return null;
+    const answer = nameFromReply(prompt);
+    if (!answer) return null;
+    if (answer.kind === 'name') this.store.updateProject(project.id, { name: answer.name });
+    return { text: namingReply(answer, project.name), askAgain: answer.kind === 'ask' };
   }
 
   /**
