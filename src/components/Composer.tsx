@@ -161,9 +161,9 @@ function AttachMenu({
             openMenu(items.length - 1);
           }
         }}
-        className={`${iconButton} cursor-pointer text-fg-muted hover:text-fg ${open ? 'bg-hover text-fg' : ''}`}
+        className={`${iconButton} nimbus-pill-btn cursor-pointer text-fg-muted hover:text-fg ${open ? 'is-open text-fg' : ''}`}
       >
-        <Plus aria-hidden className={`h-[var(--d-icon)] w-[var(--d-icon)] transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-45' : ''}`} />
+        <Plus aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.9]" />
       </button>
       {open && (
         <div
@@ -612,12 +612,12 @@ export function Composer({
             onSend();
           }
         }}
-        className={`nimbus-composer-form nimbus-density-transition relative w-full rounded-[22px] border bg-raised transition-[border-color,box-shadow] ${
+        className={`nimbus-composer-form nimbus-composer-pill nimbus-density-transition relative w-full border transition-[border-color,box-shadow] ${
           isVoiceActive
             ? 'nimbus-composer-recording border-danger/45 ring-2 ring-danger-tint'
             : dragging
-              ? 'border-accent ring-2 ring-accent-tint focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint'
-              : 'border-hairline focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint'
+              ? 'border-accent ring-2 ring-accent-tint'
+              : 'border-hairline'
         }`}
       >
         <ComposerSnowCap enabled={seasonalEffects} shakeKey={sendShakeCount} paused={running} />
@@ -681,6 +681,40 @@ export function Composer({
         </ul>}
         {!isVoiceActive && dragging && <p role="status" className="mb-2 px-2 text-sm text-accent-text">Drop files to attach</p>}
         <div className="nimbus-composer-body">
+            {!isVoiceActive && (
+              <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
+                <AttachMenu
+                  driveConnected={driveConnected}
+                  onPickFiles={() => fileRef.current?.click()}
+                  onTakeScreenshot={() => {
+                    if (onTakeScreenshot) {
+                      onTakeScreenshot();
+                    } else {
+                      onChange('Take a screenshot of my screen.');
+                      requestAnimationFrame(() => inputRef.current?.focus());
+                    }
+                  }}
+                  onAddFolder={() => {
+                    if (onAttachFolder) {
+                      onAttachFolder();
+                    } else {
+                      folderRef.current?.click();
+                    }
+                  }}
+                  onFromGoogleDrive={() => {
+                    onChange('Find and open a file from my Google Drive: ');
+                    requestAnimationFrame(() => inputRef.current?.focus());
+                  }}
+                  onTeachTask={onTeachTask}
+                  teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
+                  onUseSkill={() => {
+                    setSlashDismissed(false);
+                    onChange('/');
+                    requestAnimationFrame(() => inputRef.current?.focus());
+                  }}
+                />
+              </div>
+            )}
           <textarea
             ref={inputRef}
             rows={1}
@@ -694,7 +728,7 @@ export function Composer({
               onPasteFiles(files);
             }}
             aria-label={running ? 'Add a message' : `Message ${botName}`}
-            placeholder={running ? 'Add a message…' : `Message ${botName} (or type / for skills)`}
+            placeholder={running ? 'Add a message…' : 'Send a message'}
             title={
               running
                 ? 'Enter to queue · Shift+Enter for a new line'
@@ -743,50 +777,15 @@ export function Composer({
                 }
               }
             }}
-            className={`nimbus-composer-input nimbus-density-transition min-h-7 max-h-40 w-full resize-none bg-transparent px-2 py-1 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none ${isVoiceActive ? 'hidden' : 'block'}`}
+            className={`nimbus-composer-input nimbus-density-transition min-h-7 max-h-40 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none ${isVoiceActive ? 'hidden' : 'block'}`}
           />
-          <div className="nimbus-composer-toolbar">
-            {!isVoiceActive && (
-              <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
-                <AttachMenu
-                  driveConnected={driveConnected}
-                  onPickFiles={() => fileRef.current?.click()}
-                  onTakeScreenshot={() => {
-                    if (onTakeScreenshot) {
-                      onTakeScreenshot();
-                    } else {
-                      onChange('Take a screenshot of my screen.');
-                      requestAnimationFrame(() => inputRef.current?.focus());
-                    }
-                  }}
-                  onAddFolder={() => {
-                    if (onAttachFolder) {
-                      onAttachFolder();
-                    } else {
-                      folderRef.current?.click();
-                    }
-                  }}
-                  onFromGoogleDrive={() => {
-                    onChange('Find and open a file from my Google Drive: ');
-                    requestAnimationFrame(() => inputRef.current?.focus());
-                  }}
-                  onTeachTask={onTeachTask}
-                  teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
-                  onUseSkill={() => {
-                    setSlashDismissed(false);
-                    onChange('/');
-                    requestAnimationFrame(() => inputRef.current?.focus());
-                  }}
-                />
-              </div>
-            )}
             <div className={`nimbus-composer-right relative flex items-center gap-1.5 ${isVoiceActive ? 'w-full' : 'shrink-0'}`}>
               <DictateButton
                 inputRef={inputRef}
                 fullWidth
                 onPhaseChange={setVoicePhase}
                 onTranscript={(spoken) => onChange(appendTranscript(value, spoken))}
-                className={`${iconButton} text-fg-muted hover:text-fg`}
+                className={`${iconButton} nimbus-pill-btn text-fg-muted hover:text-fg`}
               />
               {!isVoiceActive && (running ? (
                 <>
@@ -795,7 +794,7 @@ export function Composer({
                     disabled={!canQueueWhileRunning}
                     aria-label="Queue message"
                     title="Add to queue"
-                    className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-accent text-on-accent nimbus-density-transition transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 cursor-pointer disabled:cursor-default ${focus}`}
+                    className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center nimbus-pill-send rounded-full bg-accent text-on-accent nimbus-density-transition disabled:opacity-45 cursor-pointer disabled:cursor-default ${focus}`}
                   >
                     <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
                   </button>
@@ -818,7 +817,7 @@ export function Composer({
                   disabled={!canSendIdle}
                   aria-label="Send"
                   title="Send message"
-                  className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-accent text-on-accent nimbus-density-transition transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 cursor-pointer ${focus}`}
+                  className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center nimbus-pill-send rounded-full bg-accent text-on-accent nimbus-density-transition disabled:opacity-45 cursor-pointer disabled:cursor-default ${focus}`}
                 >
                   <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
                 </button>
@@ -835,7 +834,6 @@ export function Composer({
                 </button>
               )}
             </div>
-          </div>
         </div>
       </form>
     </div>

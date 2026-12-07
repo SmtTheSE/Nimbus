@@ -310,6 +310,106 @@ body.mode-studio {
   gap: var(--d-gap);
 }
 
+/* Chat composer: one soft rounded row, + on the left, text, then mic and send */
+.nimbus-composer-form.nimbus-composer-pill {
+  --pill-bg: var(--bg-surface);
+  --pill-edge: rgb(0 0 0 / 0.07);
+  --pill-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.02), 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 20px -4px rgb(0 0 0 / 0.08);
+  --pill-shadow-focus: 0 0 0 0.5px rgb(0 0 0 / 0.03), 0 2px 4px rgb(0 0 0 / 0.04), 0 12px 32px -6px rgb(0 0 0 / 0.14);
+  border-radius: 28px;
+  padding: 7px 8px;
+  min-height: 0;
+  background: var(--pill-bg);
+  box-shadow: var(--pill-shadow);
+  transition: box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 260ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nimbus-composer-form.nimbus-composer-pill:hover {
+  --pill-edge: rgb(0 0 0 / 0.1);
+}
+
+.nimbus-composer-form.nimbus-composer-pill:focus-within {
+  --pill-edge: color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: var(--pill-shadow-focus);
+  transform: translateY(-1px);
+}
+
+:root[data-theme="dark"] .nimbus-composer-form.nimbus-composer-pill {
+  --pill-bg: var(--bg-raised);
+  --pill-edge: rgb(255 255 255 / 0.08);
+  --pill-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -6px rgb(0 0 0 / 0.45);
+  --pill-shadow-focus: 0 2px 4px rgb(0 0 0 / 0.35), 0 14px 34px -8px rgb(0 0 0 / 0.6);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .nimbus-composer-form.nimbus-composer-pill {
+    --pill-bg: var(--bg-raised);
+    --pill-edge: rgb(255 255 255 / 0.08);
+    --pill-shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px -6px rgb(0 0 0 / 0.45);
+    --pill-shadow-focus: 0 2px 4px rgb(0 0 0 / 0.35), 0 14px 34px -8px rgb(0 0 0 / 0.6);
+  }
+}
+
+.nimbus-composer-pill .nimbus-composer-body {
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+:root[data-density="compact"] .nimbus-composer-pill .nimbus-composer-body {
+  gap: 2px;
+}
+
+.nimbus-composer-pill .nimbus-composer-input::placeholder {
+  color: var(--fg-muted);
+  opacity: 0.75;
+  transition: opacity 200ms ease;
+}
+
+.nimbus-composer-pill .nimbus-composer-input:focus::placeholder {
+  opacity: 0.5;
+}
+
+/* The soft edge, unless recording or a file is being dragged in (those keep their own colour) */
+.nimbus-composer-form.nimbus-composer-pill.border-hairline {
+  border-color: var(--pill-edge);
+}
+
+/* The + and mic: a soft circle on hover, a gentle press; they never rotate or change icon */
+.nimbus-composer-pill .nimbus-pill-btn {
+  transition: background-color 180ms ease, color 180ms ease, transform 160ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+
+.nimbus-composer-pill .nimbus-pill-btn:hover,
+.nimbus-composer-pill .nimbus-pill-btn.is-open {
+  background: var(--bg-hover);
+}
+
+.nimbus-composer-pill .nimbus-pill-btn:active {
+  transform: scale(0.9);
+}
+
+/* Send: pale while empty, full colour with a soft glow once there is something to send */
+.nimbus-composer-pill .nimbus-pill-send {
+  transition: opacity 220ms ease, transform 220ms cubic-bezier(0.34, 1.4, 0.64, 1), box-shadow 220ms ease, filter 180ms ease;
+  box-shadow: 0 2px 10px -2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.nimbus-composer-pill .nimbus-pill-send:disabled {
+  opacity: 0.4;
+  transform: scale(0.94);
+  box-shadow: none;
+}
+
+.nimbus-composer-pill .nimbus-pill-send:not(:disabled):hover {
+  transform: translateY(-1px) scale(1.04);
+  filter: brightness(1.06);
+}
+
+.nimbus-composer-pill .nimbus-pill-send:not(:disabled):active {
+  transform: scale(0.9);
+}
+
 /* Compact keeps the textarea full-width on row 1 with a tight toolbar row underneath */
 :root[data-density="compact"] .nimbus-composer-body {
   gap: 4px;
@@ -1425,6 +1525,9 @@ dialog.nimbus-dialog::backdrop {
   .animate-nimbus-msg-in,
   .nimbus-send-rise,
   .nimbus-reply-settle,
+  .nimbus-composer-form.nimbus-composer-pill,
+  .nimbus-composer-pill .nimbus-pill-btn,
+  .nimbus-composer-pill .nimbus-pill-send,
   .nimbus-status-swap,
   .nimbus-status-shimmer,
   .animate-nimbus-wizard-forward,
