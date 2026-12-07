@@ -52,9 +52,26 @@ export function UpdateCard() {
         {!status && 'Checking…'}
         {status?.state === 'current' && `Nimbus ${status.version} is the latest.`}
         {status?.state === 'available' && `Nimbus ${status.latest} is available (you have ${status.version}).`}
+        {status?.state === 'downloading' && `Getting Nimbus ${status.latest} ready…`}
+        {status?.state === 'ready' && `Nimbus ${status.latest} is downloaded and checked. Restart to update.`}
         {status?.state === 'error' && <span className="text-danger-text">Could not check: {status.error}</span>}
       </div>
       <div className="flex flex-wrap gap-1.5">
+        {status?.state === 'ready' && (
+          <button
+            type="button"
+            className={PRIMARY}
+            disabled={busy !== null}
+            onClick={async () => {
+              setBusy('install');
+              const res = await window.nimbus!.restartToUpdate?.().catch((err: Error) => ({ ok: false as const, error: err.message }));
+              if (res && !res.ok) setNote(res.error);
+              setBusy(null);
+            }}
+          >
+            {busy === 'install' ? 'Restarting…' : 'Restart to update'}
+          </button>
+        )}
         {status?.state === 'available' && status.file && (
           <button type="button" className={PRIMARY} disabled={busy !== null} onClick={install}>
             {busy === 'install' ? 'Downloading…' : 'Download and open'}

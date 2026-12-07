@@ -313,6 +313,8 @@ export interface CancelRunResult {
 export type UpdateStatus =
   | { state: 'current'; version: string; checkedAt: string }
   | { state: 'available'; version: string; latest: string; page: string; file: string | null; checkedAt: string }
+  | { state: 'downloading'; version: string; latest: string; page: string; checkedAt: string }
+  | { state: 'ready'; version: string; latest: string; page: string; checkedAt: string }
   | { state: 'error'; version: string; error: string; checkedAt: string };
 export interface WorkspaceService {
   id: 'gmail' | 'gcalendar' | 'gdrive' | 'gdocs' | 'gsheets';
@@ -755,6 +757,10 @@ export interface NimbusBridge {
   checkForUpdate: () => Promise<UpdateStatus>;
   /** Downloads the installer, checks its SHA-256 against the release, then opens it. */
   installUpdate: () => Promise<{ version: string; file: string }>;
+  getUpdateStatus?: () => Promise<UpdateStatus | null>;
+  /** Puts a downloaded update in place and starts Nimbus again. */
+  restartToUpdate?: () => Promise<{ ok: true } | { ok: false; error: string } | undefined>;
+  onUpdateStatus?: (cb: (status: UpdateStatus) => void) => () => void;
   pathForFile: (file: File) => string;
   /** Saves an image pasted into the chat (it has no file on disk) and returns where. */
   /** A local image as a data URL for showing inline, or null when it can't be shown. */

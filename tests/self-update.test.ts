@@ -1,0 +1,185 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { appBundleOf, macSwapScript, selfUpdateFileName, shQuote, WINDOWS_SILENT_ARGS } from '../backend/updates.ts';
+import { SelfUpdater, BUNDLE_ID } from '../backend/self-update.ts';
+import type { UpdateStatus } from '../backend/updates.ts';
+
+const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-self-'));
+
+/** A local stand-in for GitHub serving one release file and its checksum. */
+async function fakeGithub(name: string, body: Buffer, version = '2.0.0') {
+  const server = http.createServer((req, res) => {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    if (req.url === '/api') {
+      res.end(
+        JSON.stringify({
+          tag_name: `v${version}`,
+          html_url: 'https://github.com/SmtTheSE/Nimbus/releases/tag/x',
+          assets: [
+            { name, browser_download_url: `${base}/dl/${name}`, size: body.length },
+            { name: 'SHA256SUMS.txt', browser_download_url: `${base}/dl/SHA256SUMS.txt`, size: 100 },
+          ],
+        }),
+      );
+    } else if (req.url === `/dl/${name}`) res.end(body);
+    else if (req.url === '/dl/SHA256SUMS.txt') res.end(`${sha(body)}  ${name}\n`);
+    else {
+      res.statusCode = 404;
+      res.end();
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return { env: { api: `${base}/api`, prefix: `${base}/dl/` }, close: () => server.close() };
+}
+
+test('the restart-to-update file is the app zip on macOS and the setup exe on Windows', () => {
+  assert.equal(selfUpdateFileName('darwin', 'arm64'), 'Nimbus-mac-arm64.zip');
+  assert.equal(selfUpdateFileName('darwin', 'x64'), 'Nimbus-mac-x64.zip');
+  assert.equal(selfUpdateFileName('win32', 'x64'), 'Nimbus-win-x64.exe');
+  assert.equal(selfUpdateFileName('linux', 'x64'), null);
+  assert.deepEqual([...WINDOWS_SILENT_ARGS], ['/S', '--force-run']);
+});
+
+test('the app folder is found from the running executable, never for a dev run', () => {
+  assert.equal(appBundleOf('/Applications/Nimbus.app/Contents/MacOS/Nimbus'), '/Applications/Nimbus.app');
+  assert.equal(appBundleOf('/Users/me/Apps/My Nimbus.app/Contents/MacOS/Nimbus'), '/Users/me/Apps/My Nimbus.app');
+  assert.equal(appBundleOf('/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'), null);
+  assert.equal(appBundleOf('C:\\Program Files\\Nimbus\\Nimbus.exe'), null);
+});
+
+test('paths in the swap script are always one quoted word', () => {
+  assert.equal(shQuote("it's here"), `'it'\\''s here'`);
+  const script = macSwapScript({ pid: 42, app: '/Applications/Nimbus.app', staged: "/tmp/a b/x'y.app", backup: '/tmp/old.app' });
+  assert.match(script, /^#!\/bin\/sh\n/);
+  assert.match(script, /pid=42\n/);
+  assert.ok(script.includes(`mv '/tmp/a b/x'\\''y.app' '/Applications/Nimbus.app'`));
+  assert.ok(script.trimEnd().endsWith(`open '/Applications/Nimbus.app'`));
+});
+
+test('the swap script replaces the app after Nimbus quits, and puts the old one back if the new one is missing', { skip: process.platform === 'win32' }, () => {
+  const dir = tmp();
+  const bin = path.join(dir, 'bin');
+  fs.mkdirSync(bin);
+  // A stand-in `open` that records what it was asked to open
+  fs.writeFileSync(path.join(bin, 'open'), `#!/bin/sh\necho "$1" > ${shQuote(path.join(dir, 'opened'))}\n`, { mode: 0o755 });
+  const env = { ...process.env, PATH: `${bin}:/bin:/usr/bin` };
+  const app = path.join(dir, 'Apps', 'Nimbus.app');
+  const staged = path.join(dir, 'staged', 'Nimbus.app');
+  for (const [p, v] of [[app, 'old'], [staged, 'new']] as const) {
+    fs.mkdirSync(p, { recursive: true });
+    fs.writeFileSync(path.join(p, 'version'), v);
+  }
+  const done = 999_999; // a pid that is not running: no wait
+  const script = path.join(dir, 'swap.sh');
+  fs.writeFileSync(script, macSwapScript({ pid: done, app, staged, backup: path.join(dir, 'previous.app') }));
+  execFileSync('/bin/sh', [script], { env });
+  assert.equal(fs.readFileSync(path.join(app, 'version'), 'utf8'), 'new');
+  assert.equal(fs.existsSync(path.join(dir, 'previous.app')), false, 'the old app is removed');
+  assert.equal(fs.readFileSync(path.join(dir, 'opened'), 'utf8').trim(), app, 'Nimbus opens again');
+
+  // The staged app is gone (a failed unpack): the old app stays and still opens
+  fs.rmSync(path.join(dir, 'opened'));
+  execFileSync('/bin/sh', [script], { env });
+  assert.equal(fs.readFileSync(path.join(app, 'version'), 'utf8'), 'new', 'the app in place is kept');
+  assert.equal(fs.readFileSync(path.join(dir, 'opened'), 'utf8').trim(), app);
+});
+
+test('Windows: the checked setup exe is downloaded in the background, then run silently on restart', async () => {
+  const exe = Buffer.from('setup '.repeat(500));
+  const gh = await fakeGithub('Nimbus-win-x64.exe', exe);
+  try {
+    const launched: Array<[string, string[]]> = [];
+    const seen: string[] = [];
+    const u = new SelfUpdater({ version: '1.0.0', dir: tmp(), exePath: 'C:\\Nimbus\\Nimbus.exe', platform: 'win32', arch: 'x64', env: gh.env, launch: (c, a) => launched.push([c, a]) });
+    u.on('status', (s: UpdateStatus) => seen.push(s.state));
+    assert.deepEqual(u.apply(), { ok: false, error: 'No update is ready yet.' });
+    const st = await u.check();
+    assert.equal(st.state, 'ready');
+    assert.deepEqual(seen, ['downloading', 'ready']);
+    assert.deepEqual(u.apply(), { ok: true, how: 'installer' });
+    assert.equal(launched.length, 1);
+    assert.deepEqual(fs.readFileSync(launched[0][0]), exe, 'the file run is the checked download');
+    assert.deepEqual(launched[0][1], ['/S', '--force-run']);
+    assert.equal((await u.check()).state, 'ready', 'a second check keeps the download');
+  } finally {
+    gh.close();
+  }
+});
+
+test('an update that cannot be put in place is still offered, without a restart', async () => {
+  const gh = await fakeGithub('Nimbus-mac-arm64.zip', Buffer.from('zip'));
+  try {
+    // A dev run is not inside an app folder, so Nimbus cannot swap itself
+    const u = new SelfUpdater({ version: '1.0.0', dir: tmp(), exePath: '/repo/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron', platform: 'darwin', arch: 'arm64', env: gh.env });
+    assert.equal((await u.check()).state, 'available');
+    assert.equal((await new SelfUpdater({ version: '2.0.0', dir: tmp(), exePath: '/x', platform: 'darwin', arch: 'arm64', env: gh.env }).check()).state, 'current');
+  } finally {
+    gh.close();
+  }
+});
+
+test('macOS: the app zip is checked, unpacked and read back before it is offered, then swapped in on restart', { skip: process.platform !== 'darwin' }, async () => {
+  const dir = tmp();
+  // Build a release zip of a tiny Nimbus.app the way electron-builder ships it
+  const makeZip = (id: string, version: string) => {
+    const src = path.join(tmp(), 'Nimbus.app');
+    fs.mkdirSync(path.join(src, 'Contents', 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(src, 'Contents', 'MacOS', 'Nimbus'), version);
+    fs.writeFileSync(
+      path.join(src, 'Contents', 'Info.plist'),
+      `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`,
+    );
+    const zip = path.join(path.dirname(src), 'out.zip');
+    execFileSync('/usr/bin/ditto', ['-c', '-k', '--keepParent', src, zip]);
+    return fs.readFileSync(zip);
+  };
+  const installed = path.join(dir, 'Applications', 'Nimbus.app');
+  fs.mkdirSync(path.join(installed, 'Contents', 'MacOS'), { recursive: true });
+  fs.writeFileSync(path.join(installed, 'Contents', 'MacOS', 'Nimbus'), '1.0.0');
+  const exePath = path.join(installed, 'Contents', 'MacOS', 'Nimbus');
+
+  const good = await fakeGithub('Nimbus-mac-arm64.zip', makeZip(BUNDLE_ID, '2.0.0'));
+  try {
+    const scripts: string[] = [];
+    const u = new SelfUpdater({ version: '1.0.0', dir: path.join(dir, 'updates'), exePath, platform: 'darwin', arch: 'arm64', env: good.env, pid: 999_999, launch: (c, a) => scripts.push(a[0]) });
+    assert.equal((await u.check()).state, 'ready');
+    assert.deepEqual(u.apply(), { ok: true, how: 'swap' });
+    // Run the script it wrote, with a stand-in `open`
+    const bin = path.join(dir, 'bin');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, 'open'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    execFileSync('/bin/sh', [scripts[0]], { env: { ...process.env, PATH: `${bin}:/bin:/usr/bin` } });
+    assert.equal(fs.readFileSync(exePath, 'utf8'), '2.0.0', 'the new app is in place');
+  } finally {
+    good.close();
+  }
+
+  // A zip that is not Nimbus, or not the version the release says, is refused
+  for (const [id, version, why] of [['com.example.other', '2.0.0', /not Nimbus/], [BUNDLE_ID, '1.9.0', /not version 2\.0\.0/]] as const) {
+    const bad = await fakeGithub('Nimbus-mac-arm64.zip', makeZip(id, version));
+    try {
+      const u = new SelfUpdater({ version: '1.0.0', dir: path.join(dir, 'updates-bad'), exePath, platform: 'darwin', arch: 'arm64', env: bad.env });
+      const warn = console.warn;
+      const warned: string[] = [];
+      console.warn = (...a: unknown[]) => void warned.push(a.join(' '));
+      try {
+        assert.equal((await u.check()).state, 'available', 'still offered through the installer');
+      } finally {
+        console.warn = warn;
+      }
+      assert.match(warned.join('\n'), why);
+      assert.deepEqual(u.apply(), { ok: false, error: 'No update is ready yet.' });
+    } finally {
+      bad.close();
+    }
+  }
+});

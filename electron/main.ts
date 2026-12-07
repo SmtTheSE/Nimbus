@@ -38,7 +38,8 @@ import { ringAlarm } from '../backend/alarm-sound.ts';
 import { ListStore } from '../backend/lists.ts';
 import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
 import { parseSchedule } from '../shared/schedule.ts';
-import { checkForUpdate, downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
+import { downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
+import { SelfUpdater } from '../backend/self-update.ts';
 import { dictationPlan } from '../shared/dictation.ts';
 import { MAX_PROMPT_AUDIO_BYTES } from '../shared/prompt-voice.ts';
 import { transcribeWavLocally } from '../backend/local-speech.ts';
@@ -159,6 +160,10 @@ let mascotWindow: BrowserWindow | null = null;
 let mascotPageIgnores = true;
 let tray: Tray | null = null;
 let isQuitting = false;
+/** Set once a newer version is downloaded and checked: the tray offers the restart. */
+let updateReadyVersion: string | null = null;
+let restartToUpdate: (() => Promise<unknown>) | null = null;
+let rebuildTrayMenu: (() => void) | null = null;
 let teachOverlay: TeachOverlayController | null = null;
 let teachStopInFlight: Promise<{ ok: boolean; draft?: TeachSkillDraft; sessionId?: string; error?: string }> | null = null;
 let teachStopRequestedResolve: (() => void) | null = null;
@@ -896,6 +901,9 @@ function createSystemTray(): void {
         ],
       },
       { type: 'separator' },
+      ...(updateReadyVersion && restartToUpdate
+        ? [{ label: `Restart to update to ${updateReadyVersion}`, click: () => void restartToUpdate?.() }, { type: 'separator' as const }]
+        : []),
       {
         label: 'Quit Nimbus',
         click: () => {
@@ -914,6 +922,7 @@ function createSystemTray(): void {
   }
 
   tray.on('double-click', () => createStudioWindow());
+  rebuildTrayMenu = rebuildMenu;
   mcpHub.on('status', rebuildMenu);
   rebuildMenu();
 }
@@ -1050,26 +1059,41 @@ function registerIpc(): void {
     }
   });
 
-  // Updates from GitHub Releases: a daily check, and a download that is opened only after its checksum matches.
-  // Unsigned builds update by opening the verified installer; the OS installer replaces the app.
-  let updateStatus: UpdateStatus | null = null;
-  const runUpdateCheck = async (notify: boolean) => {
-    const before = updateStatus;
-    updateStatus = await checkForUpdate(app.getVersion());
-    if (notify && desktopNotifsEnabled() && updateStatus.state === 'available' && !(before?.state === 'available' && before.latest === updateStatus.latest) && Notification.isSupported()) {
-      new Notification({ title: 'Nimbus update available', body: `Version ${updateStatus.latest} is ready to download.`, silent: true }).show();
+  // Updates from GitHub Releases, like Claude's: a newer version downloads and is checked in the
+  // background, the app shows an Update badge, and one restart puts it in place (backend/self-update.ts).
+  // Where Nimbus can't replace itself, the verified installer opens instead.
+  const updater = new SelfUpdater({ version: app.getVersion(), dir: path.join(getDataDir(), 'updates'), exePath: app.getPath('exe') });
+  updater.on('status', (st: UpdateStatus) => {
+    const ready = st.state === 'ready' ? st.latest : null;
+    if (ready && ready !== updateReadyVersion && desktopNotifsEnabled() && Notification.isSupported()) {
+      const note = new Notification({ title: 'Nimbus update ready', body: `Version ${ready} is downloaded. Restart Nimbus to update.`, silent: true });
+      note.on('click', () => createStudioWindow());
+      note.show();
     }
-    return updateStatus;
+    if (st.state !== 'downloading') updateReadyVersion = ready;
+    rebuildTrayMenu?.();
+    broadcast('nimbus:update:status', st);
+  });
+  restartToUpdate = async () => {
+    const busy = orchestrator.runLedger?.activeCount() ?? 0;
+    if (busy > 0) return { ok: false, error: `Nimbus is finishing ${busy === 1 ? 'a job' : `${busy} jobs`}. Restart when ${busy === 1 ? 'it is' : 'they are'} done.` };
+    const res = updater.apply();
+    if (!res.ok) return res;
+    await saveAndStop();
+    app.exit(0);
+    return res;
   };
-  ipcMain.handle('nimbus:update:check', () => runUpdateCheck(false));
+  ipcMain.handle('nimbus:update:check', () => updater.check());
+  ipcMain.handle('nimbus:update:status', () => updater.status);
+  ipcMain.handle('nimbus:update:restart', () => restartToUpdate?.());
   ipcMain.handle('nimbus:update:install', async () => {
-    const { file, version } = await downloadInstaller(path.join(getDataDir(), 'updates'));
+    const { file, version } = await downloadInstaller(path.join(getDataDir(), 'updates-installer'));
     const err = await shell.openPath(file);
     if (err) throw new Error(`The update ${version} was downloaded and checked, but could not be opened: ${err}`);
     return { version, file };
   });
-  setTimeout(() => void runUpdateCheck(true), 30_000).unref();
-  setInterval(() => void runUpdateCheck(true), 24 * 60 * 60 * 1000).unref();
+  setTimeout(() => void updater.check(), 30_000).unref();
+  setInterval(() => void updater.check(), 6 * 60 * 60 * 1000).unref();
 
   // Dictation: the OS's own (macOS starts it for the focused field; Windows has no such call, so the page shows Win+H)
   ipcMain.handle('nimbus:dictation:start', (e: IpcMainInvokeEvent) => {
