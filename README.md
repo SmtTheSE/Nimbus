@@ -115,7 +115,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 
 **Landing page promises vs. today**
 
-The [landing page](https://smtthese.github.io/Nimbus/) describes the product we are building. This table keeps it honest: every promise, whether the code does it today, and which phase below closes the gap.
+The [landing page](https://nimbusbot.tech/) describes the product we are building. This table keeps it honest: every promise, whether the code does it today, and which phase below closes the gap.
 
 | Landing page promise | Today | Phase |
 | --- | --- | --- |

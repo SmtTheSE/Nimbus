@@ -5,10 +5,10 @@ import { readBotCardLink } from '../../shared/bot-card.ts';
 import type { BotCard } from '../../shared/bot-card.ts';
 
 const DOWNLOAD_URL = 'https://github.com/SmtTheSE/Nimbus/releases/latest';
-const HOME_URL = 'https://smtthese.github.io/Nimbus/';
+const HOME_URL = 'https://nimbusbot.tech/';
 
 /**
- * The page a shared bot link opens (https://smtthese.github.io/Nimbus/#bot=...). Minimal: the bot,
+ * The page a shared bot link opens (https://nimbusbot.tech/#bot=...). Minimal: the bot,
  * one button to get Nimbus, one to copy the link. The bot is read from the #fragment in this
  * browser; the site never receives it.
  */

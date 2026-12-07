@@ -13,7 +13,7 @@
 import { describeSchedule, parseSchedule } from './schedule.ts';
 import type { Schedule } from './schedule.ts';
 
-export const BOT_LINK_BASE = 'https://smtthese.github.io/Nimbus/';
+export const BOT_LINK_BASE = 'https://nimbusbot.tech/';
 const PREFIX = '#bot=';
 const VERSION = 1;
 

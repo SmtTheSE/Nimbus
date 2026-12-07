@@ -231,7 +231,7 @@ export async function handle(request, env) {
       return await routeRelaySocket(request, env, parts[1], parts[2]);
     }
     if (request.method === 'GET' && url.pathname === '/api/health') return json(200, { ok: true, service: 'nimbus-share' });
-    if (request.method === 'GET' && url.pathname === '/') return Response.redirect('https://smtthese.github.io/Nimbus/', 302);
+    if (request.method === 'GET' && url.pathname === '/') return Response.redirect('https://nimbusbot.tech/', 302);
     return json(404, { ok: false, error: 'Not found.' });
   } catch (err) {
     console.error('[nimbus-share]', err);

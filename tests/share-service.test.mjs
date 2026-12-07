@@ -99,7 +99,7 @@ test('links: readable, unguessable, and odd paths go nowhere', async () => {
   assert.equal((await get(env, '/r/../../etc/passwd')).status, 404);
   assert.equal((await get(env, '/r/NOPE')).status, 404);
   assert.equal((await get(env, '/api/health')).status, 200);
-  assert.equal((await get(env, '/')).headers.get('Location'), 'https://smtthese.github.io/Nimbus/');
+  assert.equal((await get(env, '/')).headers.get('Location'), 'https://nimbusbot.tech/');
 });
 
 test('Nimbus end to end: share a stored report, copy the same link again, turn it off', async () => {

@@ -68,7 +68,7 @@
     "wait-on": "^8.0.3"
   },
   "author": "Nimbus contributors",
-  "homepage": "https://smtthese.github.io/Nimbus/",
+  "homepage": "https://nimbusbot.tech/",
   "repository": {
     "type": "git",
     "url": "https://github.com/SmtTheSE/Nimbus.git"
