@@ -150,6 +150,30 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      # macOS: one fixed Nimbus certificate signs every release (scripts/stable-sign.cjs), so macOS keeps
+      # Accessibility, Screen Recording and the other permissions after an update. Without the secret the
+      # build stays ad-hoc signed and says so.
+      - name: Load the Nimbus signing certificate
+        if: runner.os == 'macOS' && steps.signing.outputs.signed != 'true'
+        shell: bash
+        env:
+          P12: ${{ secrets.NIMBUS_MAC_SIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.NIMBUS_MAC_SIGN_PASSWORD }}
+        run: |
+          if [ -z "$P12" ]; then
+            echo "::warning::NIMBUS_MAC_SIGN_P12 is not set: this release is ad-hoc signed, so macOS asks for permissions again after updating."
+            exit 0
+          fi
+          kc="$RUNNER_TEMP/nimbus-sign.keychain-db"
+          kcpw="$(openssl rand -hex 16)"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/nimbus-sign.p12"
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          security import "$RUNNER_TEMP/nimbus-sign.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign >/dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpw" "$kc" >/dev/null
+          rm -f "$RUNNER_TEMP/nimbus-sign.p12"
+          echo "NIMBUS_SIGN_KEYCHAIN=$kc" >> "$GITHUB_ENV"
       - name: Package (unsigned)
         if: steps.signing.outputs.signed != 'true'
         run: npx electron-builder ${{ matrix.target }} --publish never

@@ -309,6 +309,8 @@ The state lives in `autonomous.json` in the data folder (owner-only), not in `ni
 
 **Signing (needs your certificates).** The release workflow signs when these repository secrets exist, and builds unsigned otherwise: macOS `CSC_LINK` and `CSC_KEY_PASSWORD` (Developer ID Application certificate) plus `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` (notarization); Windows `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. A macOS certificate without the three Apple values builds ad-hoc and warns.
 
+**Permissions that survive updates (macOS).** macOS ties Accessibility, Screen Recording and the other permissions to the app's signature, and an ad-hoc signature changes with every build, so each update used to look like a new app. Without a Developer ID, every build is signed with one fixed Nimbus certificate instead ([scripts/stable-sign.cjs](scripts/stable-sign.cjs), an electron-builder `afterSign` hook): the app's designated requirement stays `identifier "io.github.smtthese.nimbus" and certificate leaf = H"…"`, so permissions granted once stay granted. Releases read it from the `NIMBUS_MAC_SIGN_P12` (base64 .p12) and `NIMBUS_MAC_SIGN_PASSWORD` secrets; local builds (`npm run install:app`, `npm run dist`) use a "Nimbus Code Signing" identity in the login keychain. Both must be the same certificate. Without one, builds stay ad-hoc and the log says so.
+
 **First-pass UI, for TK to restyle.** `WorkspaceCard`, `UpdateCard` (both inside `TeamworkPanel`), `DictateButton` (one line in `Composer`) and the file chips and drop target in `FloatingMascotApp`.
 
 ## Key Features

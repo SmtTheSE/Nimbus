@@ -24,6 +24,8 @@ files:
 asar: false
 npmRebuild: false
 artifactName: ${productName}-${os}-${arch}.${ext}
+# macOS: sign with the same certificate every build so permissions survive updates (scripts/stable-sign.cjs)
+afterSign: scripts/stable-sign.cjs
 mac:
   # Same mascot as build/icon.png, so a drag-installed app matches Launchpad and Spotlight.
   icon: build/icon.png
