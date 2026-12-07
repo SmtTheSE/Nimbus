@@ -96,7 +96,7 @@ export function classifyMcpCall(server: string, tool: string, args?: Record<stri
 export function decide(
   actions: PermissionAction[],
   modes?: Partial<PermissionModes> | Record<string, string>,
-  extra?: { rule?: 'allow' | 'deny' | 'ask' | null; ruleName?: string; builtinAsk?: string | null; autonomous?: boolean }
+  extra?: { rule?: 'allow' | 'deny' | 'ask' | null; ruleName?: string; builtinAsk?: string | null; autonomous?: boolean; signInPause?: { site: string } | null }
 ): PermissionDecision;
 export function unsafeToRemember(actions: PermissionAction[]): boolean;
 export function audit(dataDir: string, entry: AuditEntry): void;

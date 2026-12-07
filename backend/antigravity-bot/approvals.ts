@@ -19,6 +19,7 @@
  */
 import { classifyCommand, classifyMcpCall, classifyToolCall, decide, shellWords, unsafeToRemember, DEFAULT_MODES } from '../../mcp-server/permissions.mjs';
 import { isAutonomous } from '../../mcp-server/autonomous.mjs';
+import { readSignInPause } from '../../mcp-server/sign-in-pause.mjs';
 import type { PermissionAction, PermissionDecision, PermissionModes } from '../../mcp-server/permissions.mjs';
 import { planShellDelete, trashCommand } from '../../mcp-server/safe-delete.mjs';
 import { controlRefusal, markDriving } from '../../mcp-server/computer-use.mjs';
@@ -179,8 +180,8 @@ export function matchRules(call: RuleTarget, rules: ApprovalRules = {}): { rule:
 const describeRule = (p: string): string => p.replace(/^(command|mcp)\((.+)\)$/, '$2');
 
 /** Decides one call with the category settings and the user's rules. */
-export function evaluateCall(actions: PermissionAction[], call: RuleTarget, rules: ApprovalRules = {}, modes: PermissionModes = DEFAULT_MODES, extra: { autonomous?: boolean } = {}): CallVerdict {
-  const verdict = decide(actions, modes, { ...matchRules(call, rules), autonomous: extra.autonomous });
+export function evaluateCall(actions: PermissionAction[], call: RuleTarget, rules: ApprovalRules = {}, modes: PermissionModes = DEFAULT_MODES, extra: { autonomous?: boolean; signInPause?: { site: string } | null } = {}): CallVerdict {
+  const verdict = decide(actions, modes, { ...matchRules(call, rules), autonomous: extra.autonomous, signInPause: extra.signInPause });
   return { ...verdict, actions, noRemember: unsafeToRemember(actions) };
 }
 
@@ -699,7 +700,8 @@ export function hookVerdict(
       : { kind: 'other', target: '' };
   const { scope, botName } = scopeOf(state, payload.conversationId);
   const autonomous = Boolean(ctx.autonomous) || (ctx.dataDir ? isAutonomous(ctx.dataDir) : false);
-  const base = evaluateCall(actions, call, state.approvalRules || {}, modes, { autonomous });
+  const base = evaluateCall(actions, call, state.approvalRules || {}, modes, { autonomous, signInPause: ctx.dataDir ? readSignInPause(ctx.dataDir) : null });
+  if (base.code === 'paused:sign-in') return base;
   // After an "Edit draft", only the exact edited command may run, and it needs no second OK
   const edit = line ? editedCommandOf(state, payload.conversationId) : null;
   if (edit && base.decision !== 'deny') {

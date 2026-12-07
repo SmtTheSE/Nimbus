@@ -27,6 +27,7 @@ Nimbus is a personal assistant that lives on your desktop as a small cloud. You 
 - **Routines.** Each routine is one row with an on/off switch: daily, weekly, when a folder changes, when an email arrives, when a web page changes, at a set time, or when a webhook fires. Each webhook routine has its own key, sent as an `Authorization: Bearer` header, which opens only that routine.
 - **Reminders and alarms in words.** "Remind me at 5pm to call mom" or "tell me when this page drops below $500" are set up instantly, with no tokens used.
 - **Bot teams.** Add a ready-made team (Business, Back office, Founder's office) in one click. A Chief of Staff hands each job to the right bot and brings back one list of what needs your OK.
+- **Social bot and sign in once.** A Social bot in the library makes posts and short videos and posts them to your pages after you approve, with a report of every link. When a job reaches a login, a card asks you to sign in yourself in your browser. Nimbus never sees the password, and no bot can look at your screen until you are done.
 - **Reports you can share.** Ask for research and get a hand-drawn report page with real sources, shareable with a private link.
 - **On your phone too.** Chat from your phone's browser on the same Wi-Fi, or through Telegram.
 - **Private by default.** Everything stays on your computer until you share it. Permissions for files, shell, mail, messages and computer control are each set to Always, Ask or Never.

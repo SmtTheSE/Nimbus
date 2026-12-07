@@ -47,6 +47,8 @@ import { parsePlanUsage, planNameFromStatus, usageHasPercent } from '../../share
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { plainReply } from '../../shared/plain-reply.ts';
 import { splitNextSteps } from '../../shared/next-steps.ts';
+import { splitSignIn } from '../../shared/sign-in.ts';
+import type { SignInRequest } from '../../shared/sign-in.ts';
 import type { WebSource } from '../../shared/sources.ts';
 
 export type { Approval, ApprovalDecision, ApprovalRules, AskedQuestion, PendingQuestion, Skill, TokenCounts, TranscriptToolCall, ChecklistItem };
@@ -272,6 +274,8 @@ export interface TurnResult {
   next: string[];
   /** Web pages its tools really used for this answer (shared/sources.ts). */
   sources: WebSource[];
+  /** A site the user must sign in to before the bot can go on (shared/sign-in.ts). */
+  signIn?: SignInRequest | null;
 }
 
 export interface TurnRouting {
@@ -1000,7 +1004,10 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       if (edit && result.toolCalls.some((c) => typeof c.args.CommandLine === 'string' && compareToEdit(c.args.CommandLine, edit) === 'exact')) {
         sess.editedCommand = null;
       }
-      const { text: answer, next } = splitNextSteps(stripChecklist(result.reply));
+      const { text: withoutNext, next: offered } = splitNextSteps(stripChecklist(result.reply));
+      const { text: answer, signIn } = splitSignIn(withoutNext);
+      // Waiting on a sign-in: the card is the next step, not suggestions
+      const next = signIn ? [] : offered;
       const spoken = plainReply(await this._checkReply(threadKey, answer, result, started));
       const base = {
         conversationId: convId,
@@ -1049,7 +1056,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       if (!spoken && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
       if (!spoken) throw new BotError('no_reply', FRIENDLY.no_reply);
       if (!result.error) void this._logWork(botName, prompt, spoken);
-      return { ...base, text: spoken, next };
+      return { ...base, text: spoken, next, signIn };
     } catch (err) {
       if (!(err instanceof BotError)) this.log.error('turn failed', { threadKey, error: (err as Error).message });
       throw err;

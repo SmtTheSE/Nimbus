@@ -14,6 +14,7 @@ import os from 'node:os';
 import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './permissions.mjs';
 import { readGateway } from './nimbus-hub-mcp.mjs';
 import { isAutonomous } from './autonomous.mjs';
+import { readSignInPause } from './sign-in-pause.mjs';
 import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
 import { describeToolError } from './tool-errors.mjs';
 import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
@@ -88,7 +89,7 @@ const DATA_DIR = defaultDataDir();
 function permissionRefusal(toolName, args, actions) {
   if (!actions.length) return null;
   const policy = loadPolicy(DATA_DIR);
-  const v = decide(actions, policy.modes, { autonomous: isAutonomous(DATA_DIR) });
+  const v = decide(actions, policy.modes, { autonomous: isAutonomous(DATA_DIR), signInPause: readSignInPause(DATA_DIR) });
   if (v.code === 'autonomous') {
     audit(DATA_DIR, { source: 'mcp-server', tool: toolName, decision: v.decision, code: v.code, key: v.key, target: v.target });
   }

@@ -40,6 +40,7 @@ const BOT_DESCRIPTIONS: Record<string, string> = {
   'customer-support': 'Answers your customers',
   'constraint-finder': "Finds what's slowing you down",
   'brand-builder': 'Grows your reputation',
+  'social-manager': 'Posts to your social pages',
 };
 
 function botDescription(t: BotTemplate): string {

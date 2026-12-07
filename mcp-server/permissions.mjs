@@ -772,6 +772,14 @@ export function decide(actions, modes = DEFAULT_MODES, extra = {}) {
   const locked = list.find((a) => a.locked);
   if (locked) return res('deny', `locked:${locked.locked}`, locked, LOCKED_TEXT[locked.locked](actionInfo(locked.key).verb, locked.target));
 
+  // A "Sign in once" card is waiting (mcp-server/sign-in-pause.mjs): the person is typing a password, so
+  // no screen access at all, not even in Autonomous mode
+  const screen = extra.signInPause ? list.find((a) => String(a.key || '').startsWith('computer.')) : null;
+  if (screen) {
+    const reason = `Screen viewing and control are paused while the user signs in to ${extra.signInPause.site}.`;
+    return { ...res('deny', 'paused:sign-in', screen, reason), agentReason: `${reason} Do not try another way. End your turn; carry on when the user says they are signed in.` };
+  }
+
   // Autonomous mode bypasses Ask / Never / rules / opaque / built-in asks. Locked paths already returned above.
   if (extra.autonomous) {
     return res('allow', 'autonomous', list[0], 'Allowed because Autonomous mode is on. This was not asked.');

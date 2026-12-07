@@ -1444,7 +1444,7 @@ export const FloatingMascotApp: React.FC = () => {
 
               {/* Reply & Live Progress */}
               {(lastPrompt || isWorkingMood || replyText) && (
-                <div className="max-h-44 overflow-y-auto space-y-2 pr-0.5">
+                <div className="max-h-44 overflow-y-auto overflow-x-hidden space-y-2 pr-0.5">
                   {lastPrompt && (
                     <div className="flex justify-end">
                       <div className="max-w-[85%] rounded-2xl rounded-br-md bg-bubble-user px-3 py-1.5 text-[12px] text-fg leading-snug">

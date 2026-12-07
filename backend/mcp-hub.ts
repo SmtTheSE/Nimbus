@@ -13,6 +13,7 @@ import { classifyToolRisk as classifyToolRiskJs, requiresApproval as requiresApp
 import { nodeRuntime, projectRoot } from '../shared/paths.ts';
 import { classifyMcpCall, decide, loadPolicy, audit } from '../mcp-server/permissions.mjs';
 import { isAutonomous } from '../mcp-server/autonomous.mjs';
+import { readSignInPause } from '../mcp-server/sign-in-pause.mjs';
 import { getDataDir } from './store.ts';
 import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from './store.ts';
 import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
@@ -471,7 +472,7 @@ export class McpHub extends EventEmitter {
     const dataDir = getDataDir();
     const actions = classifyMcpCall(serverId, toolName, args || {}, { dataDir });
     const autonomous = isAutonomous(dataDir);
-    const verdict = actions.length ? decide(actions, loadPolicy(dataDir).modes, { autonomous }) : null;
+    const verdict = actions.length ? decide(actions, loadPolicy(dataDir).modes, { autonomous, signInPause: readSignInPause(dataDir) }) : null;
     if (verdict && (verdict.decision !== 'allow' || verdict.code === 'autonomous')) {
       audit(dataDir, { source: 'hub', tool: toolKey, decision: verdict.decision, code: verdict.code, key: verdict.key, target: verdict.target });
     }

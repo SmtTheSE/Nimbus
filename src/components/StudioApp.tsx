@@ -1,5 +1,7 @@
 import { ApprovalCard } from './ApprovalCard';
 import { OfferChoices } from './OfferChoices';
+import { SignInCard } from './SignInCard';
+import { signInOf } from '../../shared/sign-in.ts';
 import { ThemePicker } from './ThemePicker';
 import { ThreadHistory } from './ThreadHistory';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
@@ -3061,6 +3063,17 @@ export const StudioApp: React.FC = () => {
                             onDecide={(d) => sendPrompt(d)}
                           />
                         )}
+                        {(() => {
+                          const signIn = signInOf(msg.orchestration);
+                          return signIn ? (
+                            <SignInCard
+                              request={signIn}
+                              active={idx === messages.length - 1}
+                              disabled={isRunning}
+                              onAnswer={(text) => void sendPrompt(text)}
+                            />
+                          ) : null;
+                        })()}
                       </div>
                       {!replyStillWorking && <div
                         role="toolbar"

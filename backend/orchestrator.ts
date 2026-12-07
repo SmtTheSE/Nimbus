@@ -55,6 +55,7 @@ function isFactualQuery(prompt: string): boolean {
   return FACTUAL_QUERY_RE.test(prompt);
 }
 import { isAutonomous } from '../mcp-server/autonomous.mjs';
+import { endSignInPause, startSignInPause } from '../mcp-server/sign-in-pause.mjs';
 import { BOT_TEAMS } from '../shared/bot-teams.ts';
 import { isLeadTemplate, shouldStartLeadRun } from '../shared/tasks.ts';
 
@@ -481,6 +482,15 @@ export class NimbusOrchestrator extends EventEmitter {
     this._interruptForSteer(threadId);
   }
 
+  /** A "Sign in once" card is up: no bot sees or controls the screen until the user answers it. */
+  private _startSignInPause(threadId: string, site: string): void {
+    try {
+      startSignInPause(getDataDir(), { site, threadId });
+    } catch (err) {
+      console.warn('[orchestrator] sign-in pause not saved:', (err as Error).message);
+    }
+  }
+
   private _clearProviderCancel(threadId: string, trace: OrchestrationTrace): void {
     const turn = this._steersMap().get(threadId);
     if (!turn || turn.trace !== trace) return;
@@ -645,6 +655,15 @@ export class NimbusOrchestrator extends EventEmitter {
         if (!rewriteOnly && readTakeover(getDataDir()).active) setTakeover(getDataDir(), false);
       } catch {
         /* a missing data dir means there is nothing to clear */
+      }
+    }
+    // A sign-in card was waiting in this chat: any message from the user (signed in, skipped, or
+    // something else) ends the screen pause, so the bot can carry on
+    if (!rewriteOnly) {
+      try {
+        endSignInPause(getDataDir(), thread.id);
+      } catch {
+        /* nothing to clear */
       }
     }
     const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
@@ -1250,7 +1269,9 @@ export class NimbusOrchestrator extends EventEmitter {
           routing: agyRes.routing || null,
           ...(agyRes.next?.length && !agyRes.silent ? { next: agyRes.next } : {}),
           ...(agyRes.sources?.length && !agyRes.silent ? { sources: agyRes.sources } : {}),
+          ...(agyRes.signIn && !agyRes.silent ? { signIn: agyRes.signIn } : {}),
         };
+        if (agyRes.signIn && !agyRes.silent) this._startSignInPause(thread.id, agyRes.signIn.site);
       } else {
         const hasLlmKey =
           settings.provider === 'ollama' ||

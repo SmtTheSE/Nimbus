@@ -162,6 +162,8 @@ export interface AntigravityTurnInfo {
   next?: string[];
   /** Web pages its tools really used for the answer (shared/sources.ts). */
   sources?: { url: string; site: string }[];
+  /** A site the user must sign in to themselves before the bot goes on (shared/sign-in.ts). */
+  signIn?: { site: string; url: string; host: string; why: string } | null;
   /** Why this model answered: the router's route and a short reason. */
   routing?: { route: string; reason: string; escalated: boolean; switched: boolean } | null;
 }

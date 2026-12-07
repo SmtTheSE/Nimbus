@@ -2383,13 +2383,40 @@ function saveAndStop(): Promise<void> {
   return shutdown;
 }
 
+// Quitting while a bot is mid-job cuts the job off (it is not redone on its own), so ask first.
+// The computer shutting down never asks.
+let quitAsking = false;
+let systemShuttingDown = false;
 app.on('before-quit', (event) => {
   if (shutdown) return; // already saved (or saving): let this quit through
   event.preventDefault();
+  const busy = orchestrator.runLedger?.activeCount() ?? 0;
+  if (busy > 0 && !systemShuttingDown) {
+    if (quitAsking) return;
+    quitAsking = true;
+    void dialog
+      .showMessageBox({
+        type: 'question',
+        buttons: ['Keep working', 'Quit anyway'],
+        defaultId: 0,
+        cancelId: 0,
+        message: busy === 1 ? 'A bot is still working on a job.' : `Bots are still working on ${busy} jobs.`,
+        detail: 'Quitting now stops it partway. You can say "continue" in that chat later to pick it up.',
+      })
+      .then(({ response }) => {
+        quitAsking = false;
+        if (response === 1) void saveAndStop().finally(() => app.quit());
+      })
+      .catch(() => {
+        quitAsking = false;
+      });
+    return;
+  }
   void saveAndStop().finally(() => app.quit());
 });
 
 // macOS and Linux: the computer is shutting down or restarting
 powerMonitor.on('shutdown', () => {
+  systemShuttingDown = true;
   void saveAndStop();
 });

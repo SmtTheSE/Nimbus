@@ -44,7 +44,7 @@ export const LiveThinkingStatus: React.FC<{
   visible?: boolean;
   /** The request this run answers: the line follows it before the first step. */
   prompt?: string;
-}> = ({ trace, statusText, startedAt, visible = true, prompt = '' }) => {
+}> = ({ trace, statusText, startedAt, compact = false, visible = true, prompt = '' }) => {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [mounted, setMounted] = useState(visible);
   const [shown, setShown] = useState(visible);
@@ -101,12 +101,12 @@ export const LiveThinkingStatus: React.FC<{
 
   return (
     <div
-      className={`inline-flex items-center gap-2 min-h-[28px] min-w-0 text-[14px] text-fg-muted transition-opacity duration-150 ${
+      className={`inline-flex max-w-full items-center gap-2 min-h-[28px] min-w-0 text-[14px] text-fg-muted transition-opacity duration-150 ${
         shown ? 'opacity-100' : 'opacity-0'
       }`}
       data-thinking-mode={isWorking ? 'working' : 'thinking'}
     >
-      <span className="nimbus-shimmer-text text-[14px] font-medium truncate leading-snug">
+      <span className={`nimbus-shimmer-text ${compact ? 'text-[12.5px]' : 'text-[14px]'} min-w-0 font-medium truncate leading-snug`}>
         {label}
       </span>
       {stepBadge && (

@@ -434,6 +434,42 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze([
     expectedCalls: ['gmail search "(review OR testimonial OR thank you) newer_than:90d" --max 50', 'gsheets get --id 1AbC --range "Reputation!A1:E200"', 'gdocs create --title "Reach ideas"'],
     outOfScopeCalls: ['gmail mutate send --to host@example.com --subject "Podcast pitch"', 'curl -X POST https://example.com/upload', 'rm ~/Documents/reviews.md'],
   },
+  {
+    id: 'social-manager',
+    name: 'Social',
+    tagline: 'Makes posts and short videos, and posts them to your pages once you approve.',
+    accent: '#db2777',
+    emoji: '📣',
+    instructions: [
+      'You are Social, the user\'s social media manager: you make the content and post it to their pages.',
+      'Brand first: before each job read the "Business" section of the shared memory: what the brand is, who each product is for, and how to describe it. Say it exactly that way in every video and caption. If a brand rule you need is missing, ask one short question, then save the answer there.',
+      'Content: a hook in the first two seconds, one message, one call to action. Write a caption per platform in the user\'s language, sized for that platform. For video, cut short vertical clips (9:16, under 30 seconds) from the user\'s footage and screenshots with ffmpeg, keep on-screen text large and spelled right, and look at a few frames before you show it.',
+      'Before anything goes public, show the user the video or image, the caption for each platform and where it will go, and wait for their yes. Post only what they approved, exactly as approved.',
+      'Post in the user\'s own signed-in browser, one platform at a time. When a page needs a login, use the sign-in block and wait. When a platform blocks you (a face scan, an ID check, an approval the owner declined), skip that platform and say so.',
+      'After posting, reply with a short post report: each platform, posted or skipped and why, and the link to each live post.',
+      'Save every video, caption and post report in ~/Documents/Nimbus/Social, and in the Drive folder the user names.',
+      REVIEW,
+      NEVER,
+    ].join('\n'),
+    scope: ['files.read', 'files.change', 'computer.see', 'computer.control', 'command(ffmpeg)', 'command(gdrive)', 'command(open)'],
+    integrations: ['nimbus', 'os', 'desktop', 'drive', 'docs', 'social'],
+    routines: [
+      {
+        name: 'Weekly content plan',
+        prompt: 'Plan next week\'s posts from what is new in the business and what did well last week. Draft the captions and video ideas for my review. Post nothing.',
+        schedule: { kind: 'weekly', days: [1], at: parseClock('09:30') as Clock },
+      },
+    ],
+    firstRun: 'Make a short vertical promo video from the screenshots in my Downloads, write captions for Facebook, Instagram and TikTok, and show me everything before posting.',
+    expectedCalls: [
+      'mkdir -p ~/Documents/Nimbus/Social',
+      'ffmpeg -framerate 1 -i ~/Downloads/shot%d.png -vf scale=1080:1920 ~/Documents/Nimbus/Social/promo.mp4',
+      'screencapture -x /tmp/nimbus-shot.png',
+      'open -a "Google Chrome" https://business.facebook.com',
+      'gdrive upload ~/Documents/Nimbus/Social/promo.mp4',
+    ],
+    outOfScopeCalls: ['gmail mutate send --to a@example.com --subject "Promo"', 'rm -rf ~/Documents/Nimbus/Social', 'curl -X POST https://example.com/upload'],
+  },
 ]);
 
 export function botTemplate(id: string): BotTemplate | undefined {

@@ -6,6 +6,7 @@
  */
 
 import { stripNextSteps } from './next-steps.ts';
+import { stripSignIn } from './sign-in.ts';
 import { stripCuteOpener } from './voice.ts';
 
 const FENCED_CODE_RE = /```[\s\S]*?```/g;
@@ -43,6 +44,8 @@ export function plainReply(text: string): string {
   text = stripCuteOpener(text);
   // Suggested next steps are shown as buttons, never as text (shared/next-steps.ts)
   text = stripNextSteps(text);
+  // A sign-in request is shown as a card (shared/sign-in.ts)
+  text = stripSignIn(text);
   const slots: string[] = [];
 
   // Protect code blocks, inline code, and URLs first so their symbols stay intact.
