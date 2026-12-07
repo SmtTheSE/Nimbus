@@ -84,9 +84,3 @@ export function plainFailureMessage(detail: unknown, denied = false): string {
   return 'I could not finish that. Please try again.';
 }
 
-/** "v1.2.0" from a GitHub release tag. Anything else (drafts, "latest", nightly) is not a label. */
-export function releaseTagLabel(tag: unknown): string | null {
-  if (typeof tag !== 'string') return null;
-  const t = tag.trim();
-  return /^v\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(t) ? t : null;
-}

@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, Copy, Download, Lock, Mic, Plus, RotateCcw, Search, X } from 'lucide-react';
 import type { MascotMood } from '../types';
-import { releaseTagLabel } from '../../shared/voice.ts';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
 
@@ -13,7 +12,6 @@ import { DraggableMascot } from './DraggableMascot';
 
 const REPO_URL = 'https://github.com/SmtTheSE/Nimbus';
 const RELEASES_URL = 'https://github.com/SmtTheSE/Nimbus/releases/latest';
-const LATEST_API = 'https://api.github.com/repos/SmtTheSE/Nimbus/releases/latest';
 // Stable file names on /releases/latest/download, so a cached page still installs the newest build.
 const DOWNLOAD_BASE = 'https://github.com/SmtTheSE/Nimbus/releases/latest/download';
 const DOWNLOADS = {
@@ -538,28 +536,8 @@ const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isM
 
 /* ------------------------------------------------------------------ page ---------------------------------------------------------------- */
 
-/** Live label for whatever GitHub currently marks latest. Links themselves stay on /releases/latest. */
-function useLatestReleaseTag(): string | null {
-  const [tag, setTag] = useState<string | null>(null);
-  useEffect(() => {
-    let cancel = false;
-    fetch(LATEST_API, { headers: { Accept: 'application/vnd.github+json' } })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { tag_name?: unknown } | null) => {
-        const label = releaseTagLabel(json?.tag_name);
-        if (!cancel && label) setTag(label);
-      })
-      .catch(() => {});
-    return () => {
-      cancel = true;
-    };
-  }, []);
-  return tag;
-}
-
 export const WebInstallPage: React.FC = () => {
   const [os, setOs] = useState<OsTarget>(detectInitialOs);
-  const latestTag = useLatestReleaseTag();
   const [botIdx, setBotIdx] = useState(0);
   const [approved, setApproved] = useState<null | 'sent' | 'review'>(null);
   const [copied, setCopied] = useState(false);
@@ -683,7 +661,7 @@ export const WebInstallPage: React.FC = () => {
                   {isMac ? 'Windows' : 'macOS'}
                 </button>
                 {' · '}
-                {latestTag ? latestTag : 'latest release'}
+                latest release
               </div>
             </div>
             <p className="text-[19px] leading-[1.55] text-zinc-500 lg:pt-3">
@@ -919,10 +897,10 @@ export const WebInstallPage: React.FC = () => {
             </DraggableMascot>
             <h2 className="mt-3 text-[40px] font-medium tracking-[-0.03em] sm:text-[60px]">Say hi to Nimbus.</h2>
             <p className="mt-3 max-w-[540px] text-[16px] text-zinc-600">
-              A small cloud that does your chores. {latestTag ? `${latestTag} is out now` : 'The latest build is out now'} for macOS and Windows, free and open source.
+              A small cloud that does your chores. Nimbus is out now for macOS and Windows, free and open source.
             </p>
             <a href="#download" className="mt-6 inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-[14px] font-medium shadow-sm transition hover:bg-zinc-50">
-              <Download className="h-4 w-4" /> Get {latestTag ?? 'the latest'}
+              <Download className="h-4 w-4" /> Get Nimbus
             </a>
           </div>
         </section>
@@ -1225,9 +1203,9 @@ export const WebInstallPage: React.FC = () => {
 
           <div className="mt-12 grid grid-cols-1 gap-4 sm:grid-cols-3">
             {[
-              { name: 'macOS · Apple Silicon', meta: `M1 and later · macOS 11+ · ${latestTag ?? 'latest'}`, href: DOWNLOADS.macArm, primary: isMac },
-              { name: 'macOS · Intel', meta: `Intel Macs · macOS 11+ · ${latestTag ?? 'latest'}`, href: DOWNLOADS.macIntel, primary: false },
-              { name: 'Windows', meta: `Windows 10 and 11 · 64-bit · ${latestTag ?? 'latest'}`, href: DOWNLOADS.win, primary: !isMac },
+              { name: 'macOS · Apple Silicon', meta: `M1 and later · macOS 11+`, href: DOWNLOADS.macArm, primary: isMac },
+              { name: 'macOS · Intel', meta: `Intel Macs · macOS 11+`, href: DOWNLOADS.macIntel, primary: false },
+              { name: 'Windows', meta: `Windows 10 and 11 · 64-bit`, href: DOWNLOADS.win, primary: !isMac },
             ].map((d) => (
               <a
                 key={d.name}
@@ -1245,7 +1223,7 @@ export const WebInstallPage: React.FC = () => {
             ))}
           </div>
           <p className="mt-5 text-[13px] leading-relaxed text-zinc-500">
-            These buttons always install the latest release{latestTag ? ` (${latestTag})` : ''}. Not yet notarized: on macOS, right-click Nimbus and choose Open the first time; on Windows, choose More info, then Run anyway. Checksums are on
+            These buttons always install the latest release. Not yet notarized: on macOS, right-click Nimbus and choose Open the first time; on Windows, choose More info, then Run anyway. Checksums are on
             the{' '}
             <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
               release page

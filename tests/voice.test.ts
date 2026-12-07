@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dropCuteSounds, stripCuteOpener, releaseTagLabel, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
+import { dropCuteSounds, stripCuteOpener, DEFAULT_CLOUD_PERSONA } from '../shared/voice.ts';
 import { plainReply } from '../shared/plain-reply.ts';
 
 test('a reply never opens with a sound word: the answer comes first', () => {
@@ -23,11 +23,3 @@ test('saved personalities and bot instructions lose the sound-word sentences, no
   assert.equal(dropCuteSounds(DEFAULT_CLOUD_PERSONA), DEFAULT_CLOUD_PERSONA);
 });
 
-test('only a stable release tag is a landing-page version', () => {
-  assert.equal(releaseTagLabel('v1.2.0'), 'v1.2.0');
-  assert.equal(releaseTagLabel(' v1.2.0 '), 'v1.2.0');
-  assert.equal(releaseTagLabel('1.2.0'), null);
-  assert.equal(releaseTagLabel('latest'), null);
-  assert.equal(releaseTagLabel('v1.2.0-beta'), null);
-  assert.equal(releaseTagLabel(null), null);
-});
