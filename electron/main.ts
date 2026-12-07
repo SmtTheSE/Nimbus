@@ -68,6 +68,7 @@ import { getDataDir } from '../backend/store.ts';
 import type { SettingsPatch } from '../backend/store.ts';
 import { startDrivingOverlay } from './driving-overlay.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
+import { badgeLabel, doneAlert } from '../shared/done-badge.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
 import { readRoadmapFile, writeRoadmapFile } from '../mcp-server/roadmap-file.mjs';
 import { ensureAutonomousDefault, readAutonomous, writeAutonomous } from '../mcp-server/autonomous.mjs';
@@ -109,6 +110,8 @@ interface BotNotifyEvent {
   reminder?: boolean;
   /** An alarm, timer or wake-up: it rings until answered (backend/alarm-sound.ts), with Snooze. */
   alarm?: { routineId: string };
+  /** A job that finished in the background: alerted whenever you are away from Nimbus. */
+  done?: boolean;
 }
 
 /** Renderer payload for turning a learned skill into a routine. */
@@ -1967,8 +1970,105 @@ mcpHub.on('approval:request', (req: unknown) => {
 mcpHub.on('approval:expired', ({ toolName, minutes }: { toolName: string; minutes: number }) => {
   if (Notification.isSupported()) new Notification({ title: 'Approval expired', body: `No answer within ${minutes} min, so ${toolName} was not run. Ask again when you're back.`, silent: true }).show();
 });
+// ---- Finished jobs while you are away: a count on the Dock icon and next to the menu-bar cloud ----
+let doneWhileAway = 0;
+let windowsBadgeDot: Electron.NativeImage | null = null;
+
+/** True when any Nimbus window (Studio, mascot, HUD) has focus: then you are not away. */
+function nimbusFocused(): boolean {
+  return BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isFocused());
+}
+
+/** A small red dot for the Windows taskbar button (Windows has no numbered app badge). */
+function redDot(): Electron.NativeImage {
+  if (windowsBadgeDot) return windowsBadgeDot;
+  const size = 16;
+  const buf = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const d = Math.hypot(x - 7.5, y - 7.5);
+      const a = d <= 6.5 ? 255 : d <= 7.5 ? Math.round(255 * (7.5 - d)) : 0;
+      const i = (y * size + x) * 4;
+      buf[i] = 48; buf[i + 1] = 59; buf[i + 2] = 255; buf[i + 3] = a; // BGRA
+    }
+  }
+  windowsBadgeDot = nativeImage.createFromBitmap(buf, { width: size, height: size });
+  return windowsBadgeDot;
+}
+
+function showDoneBadge(): void {
+  const label = badgeLabel(doneWhileAway);
+  try {
+    if (process.platform === 'darwin') app.dock?.setBadge(label);
+    else app.setBadgeCount(doneWhileAway);
+    if (tray && !tray.isDestroyed()) {
+      if (process.platform === 'darwin') tray.setTitle(label ? ` ${label}` : '');
+      tray.setToolTip(label ? `Nimbus · ${label} finished while you were away` : 'Nimbus');
+    }
+    if (process.platform === 'win32' && studioWindow && !studioWindow.isDestroyed()) {
+      studioWindow.setOverlayIcon(label ? redDot() : null, label ? `${label} finished` : '');
+      if (label) studioWindow.flashFrame(true);
+    }
+  } catch {
+    /* the badge is a courtesy; never break a run over it */
+  }
+}
+
+function countDoneWhileAway(): void {
+  if (nimbusFocused()) return;
+  doneWhileAway += 1;
+  showDoneBadge();
+}
+
+/** Coming back to any Nimbus window clears the count. */
+app.on('browser-window-focus', () => {
+  if (process.platform === 'win32') studioWindow?.flashFrame(false);
+  if (!doneWhileAway) return;
+  doneWhileAway = 0;
+  showDoneBadge();
+});
+
+function openThread(threadId: string): void {
+  store.setActive(undefined, threadId);
+  broadcast('nimbus:state:updated', store.getState());
+  bringAppToFront();
+}
+
+function alertDone(threadId: string, alert: { title: string; body: string }): void {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: alert.title, body: alert.body, silent: false });
+  n.on('click', () => openThread(threadId));
+  n.show();
+}
+
+/** The name of the bot that owns a chat, for the alert title. */
+function botNameFor(threadId: string): string {
+  const state = store.getState();
+  const thread = state.threads.find((t) => t.id === threadId);
+  return state.projects.find((p) => p.id === thread?.projectId)?.name || 'Nimbus';
+}
+
+/** Whether a finished turn really finished, rather than waiting on you or still going in the background. */
+function turnFinished(msg: unknown): boolean {
+  const ag = (msg as { orchestration?: { antigravity?: { pending?: boolean; approval?: unknown; question?: unknown } } } | null)?.orchestration?.antigravity;
+  return Boolean(msg) && !ag?.pending && !ag?.approval && !ag?.question;
+}
+
 orchestrator.on('orchestrator:event', (ev: OrchestratorEvent) => {
   broadcast('nimbus:orchestrator:event', ev);
+  const threadId = typeof ev.threadId === 'string' ? ev.threadId : '';
+  if (threadId && !nimbusFocused()) {
+    if (ev.type === 'run_complete' && turnFinished(ev.assistantMsg)) {
+      countDoneWhileAway();
+      const reply = (ev.assistantMsg as { content?: string } | null)?.content;
+      alertDone(threadId, doneAlert({ botName: botNameFor(threadId), reply }));
+    } else if (ev.type === 'run_error') {
+      countDoneWhileAway();
+      alertDone(threadId, doneAlert({ botName: botNameFor(threadId), failed: true }));
+    } else if (ev.type === 'proactive_message' && ev.assistantMsg) {
+      countDoneWhileAway(); // its alert, if any, comes through bot:notify
+    }
+  }
   // Routine / gateway runs and proactive "work landed" messages must show up live too
   if (ev.type === 'proactive_message' || ev.type === 'run_complete' || ev.type === 'run_error') {
     broadcast('nimbus:state:updated', store.getState());
@@ -1979,8 +2079,13 @@ orchestrator.on('antigravity:usage', (u: unknown) => broadcast('nimbus:antigravi
 
 // Proactive follow-up: when background work lands, deliver quietly inside Nimbus by default.
 // Only pops an OS banner if the user explicitly turned on "OS notification banners" in Settings.
-orchestrator.on('bot:notify', ({ threadId, title, body, reminder, alarm }: BotNotifyEvent) => {
+orchestrator.on('bot:notify', ({ threadId, title, body, reminder, alarm, done }: BotNotifyEvent) => {
   const state = store.getState();
+  // A background job that finished while you are away always gets its alert
+  if (done && !nimbusFocused()) {
+    alertDone(threadId, doneAlert({ botName: title, reply: body }));
+    return;
+  }
   if (alarm) {
     const open = () => {
       store.setActive(undefined, threadId);
