@@ -250,6 +250,9 @@ export function credentialPaths(home = os.homedir()) {
     path.join(home, '.mozilla'),
     path.join(home, '.config', 'google-chrome'),
     path.join(home, 'AppData', 'Local', 'Google', 'Chrome', 'User Data'),
+    path.join(home, 'AppData', 'Local', 'Microsoft', 'Edge', 'User Data'),
+    path.join(home, 'AppData', 'Local', 'BraveSoftware', 'Brave-Browser', 'User Data'),
+    path.join(home, 'AppData', 'Roaming', 'Mozilla', 'Firefox'),
     path.join(home, 'AppData', 'Roaming', 'Microsoft', 'Credentials'),
   ];
 }

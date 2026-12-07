@@ -77,6 +77,18 @@ test('credential stores are locked, also through $( ), symlinks, redirects and t
   assert.doesNotMatch(v.agentReason, /change it in Nimbus/, 'locked items are not a setting');
 });
 
+test('every browser profile is locked on Windows too: Chrome, Edge, Brave and Firefox', () => {
+  for (const parts of [
+    ['AppData', 'Local', 'Google', 'Chrome', 'User Data', 'Default', 'Cookies'],
+    ['AppData', 'Local', 'Microsoft', 'Edge', 'User Data', 'Default', 'Login Data'],
+    ['AppData', 'Local', 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'Cookies'],
+    ['AppData', 'Roaming', 'Mozilla', 'Firefox', 'Profiles', 'abc.default', 'logins.json'],
+  ]) {
+    const v = decide(classifyToolCall('view_file', { AbsolutePath: path.join(HOME, ...parts) }, ctx), modes());
+    assert.equal(v.code, 'locked:credentials', parts.join('/'));
+  }
+});
+
 test("the bot can read but never change its own permission files", () => {
   const policyFile = path.join(DATA, 'permissions.json');
   assert.equal(cmd(`cat '${policyFile}'`).decision, 'allow');

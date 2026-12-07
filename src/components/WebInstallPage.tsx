@@ -100,11 +100,11 @@ const BOTS: Bot[] = [
     tile: 'bg-amber-100',
     accent: '#f59e0b',
     mood: 'listening',
-    preview: 'Chrome left, Notes right. Focus on.',
+    preview: 'Chrome left, Notes right. Sound off.',
     time: 'Mon',
     thread: [
       { from: 'you', text: 'set me up for writing' },
-      { from: 'bot', text: 'Chrome on the left, Notes on the right, notifications muted for an hour.' },
+      { from: 'bot', text: 'Chrome on the left, Notes on the right, sound muted.' },
     ],
     working: 'Arranging your windows',
   },
@@ -228,10 +228,10 @@ const USE_CASES = [
 ];
 
 const JOBS = [
-  { b: BOTS[0], t: 'Inbox Manager', d: 'Triages mail, drafts replies in your voice and leaves you a short review list.', rows: [['Northwind', 'Reply drafted'], ['Helios Freight', 'Invoice filed'], ['Newsletters', '38 archived']] },
-  { b: BOTS[4], t: 'Research Analyst', d: 'Compares options, collects prices and sources, and hands you a sheet you can decide from.', rows: [['Venue A', '$7,400 · May 14'], ['Venue B', 'No projector'], ['Venue C', '$7,950 · Full board']] },
-  { b: BOTS[1], t: 'Meeting Prep', d: 'Reads your calendar, pulls the related docs and threads, and briefs you before each call.', rows: [['09:00', 'Brief ready'], ['11:30', '3 comments'], ['14:00', 'Notes ready']] },
-  { b: BOTS[3], t: 'Desktop Pilot', d: 'Arranges windows, launches your setup and handles the clicks you repeat every day.', rows: [['Writing setup', 'Chrome + Notes'], ['Focus', 'Muted 1 hour'], ['End of day', 'Apps closed']] },
+  { b: BOTS[0], t: 'Inbox', d: 'Triages mail, drafts replies in your voice and leaves you a short review list.', rows: [['Northwind', 'Reply drafted'], ['Helios Freight', 'Invoice filed'], ['Newsletters', '38 archived']] },
+  { b: BOTS[4], t: 'Research', d: 'Compares options, collects prices and sources, and hands you a sheet you can decide from.', rows: [['Venue A', '$7,400 · May 14'], ['Venue B', 'No projector'], ['Venue C', '$7,950 · Full board']] },
+  { b: BOTS[1], t: 'Meetings', d: 'Reads your calendar, pulls the related docs and threads, and briefs you before each call.', rows: [['09:00', 'Brief ready'], ['11:30', '3 comments'], ['14:00', 'Notes ready']] },
+  { b: BOTS[3], t: 'Desktop', d: 'Arranges windows, launches your setup and handles the clicks you repeat every day.', rows: [['Writing setup', 'Chrome + Notes'], ['Sound', 'Muted'], ['End of day', 'Apps closed']] },
 ];
 
 /* -------------------------------------------------------- floating companion ----------------------------------------------------------- */
