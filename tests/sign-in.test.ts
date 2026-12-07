@@ -80,7 +80,7 @@ test('while a sign-in card waits, no bot may see or control the screen, even in 
   const now = Date.parse('2026-12-07T10:00:00Z');
   assert.equal(readSignInPause(dir, now), null);
   startSignInPause(dir, { site: 'Facebook', threadId: 't1' }, now);
-  assert.equal((fs.statSync(path.join(dir, PAUSE_FILE)).mode & 0o777).toString(8), '600');
+  if (process.platform !== 'win32') assert.equal((fs.statSync(path.join(dir, PAUSE_FILE)).mode & 0o777).toString(8), '600'); // no POSIX modes on Windows
   const pause = readSignInPause(dir, now + 1000);
   assert.equal(pause?.site, 'Facebook');
 
