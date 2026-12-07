@@ -306,7 +306,7 @@ export function createDefaultState(): AppState {
         openai: process.env.OPENAI_API_KEY || '',
       },
       ollamaBaseUrl: 'http://localhost:11434/v1',
-      safetyMode: 'auto', // 'auto' (autonomous) | 'smart' | 'strict'
+      safetyMode: 'smart', // new installs ask before changes; 'auto' (autonomous) | 'smart' | 'strict'
       sessionApprovedTools: [],
       mascotVisible: true,
       mascotVoice: false,

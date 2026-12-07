@@ -225,7 +225,7 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
               <CloudMascotAvatar bare staticBody size={22} />
             </span>
             <div className="min-w-0">
-              <div className="truncate text-sm font-medium text-fg">Antigravity Pro</div>
+              <div className="truncate text-sm font-medium text-fg">Antigravity</div>
               <div className={`text-xs font-medium ${isConnected ? 'text-success-text' : 'text-warning-text'}`}>
                 {isConnected ? 'Connected' : 'Not connected'}
               </div>

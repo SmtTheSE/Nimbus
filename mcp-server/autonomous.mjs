@@ -47,12 +47,12 @@ export function writeAutonomous(dataDir, enabled, now = new Date()) {
 }
 
 /**
- * Nimbus starts with the bot acting on its own. The first launch writes Autonomous on, once; after
+ * Nimbus starts asking first (guard on). The first launch writes Autonomous off, once; after
  * that the person's own choice (on or off) is kept. A file that exists but can't be read is left
  * alone, so it still reads as off.
  */
 export function ensureAutonomousDefault(dataDir, now = new Date()) {
   if (!dataDir) return readAutonomous(dataDir);
   if (fs.existsSync(autonomousPath(dataDir))) return readAutonomous(dataDir);
-  return writeAutonomous(dataDir, true, now);
+  return writeAutonomous(dataDir, false, now);
 }

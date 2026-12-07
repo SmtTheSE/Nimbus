@@ -429,12 +429,12 @@ test('autonomous.json is off when missing or corrupt, and write is round-trip an
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('a fresh Nimbus acts without asking; a choice the person made is kept; a damaged file stays off', () => {
+test('a fresh Nimbus asks first; a choice the person made is kept; a damaged file stays off', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-default-'));
-  assert.equal(ensureAutonomousDefault(dir).enabled, true, 'first launch: on');
-  assert.equal(isAutonomous(dir), true);
-  writeAutonomous(dir, false);
-  assert.equal(ensureAutonomousDefault(dir).enabled, false, 'the guard the person turned on stays on');
+  assert.equal(ensureAutonomousDefault(dir).enabled, false, 'first launch: off (asks first)');
+  assert.equal(isAutonomous(dir), false);
+  writeAutonomous(dir, true);
+  assert.equal(ensureAutonomousDefault(dir).enabled, true, 'Autonomous the person turned on stays on');
   fs.writeFileSync(path.join(dir, AUTONOMOUS_FILE), '{', 'utf8');
   assert.equal(ensureAutonomousDefault(dir).enabled, false, 'never overwrites a file it cannot read');
   assert.equal(fs.readFileSync(path.join(dir, AUTONOMOUS_FILE), 'utf8'), '{');

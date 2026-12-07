@@ -6,6 +6,14 @@ Give a bot a job in plain words: sort your inbox, file last month's invoices, ch
 
 <!-- Add a short screen recording here: docs/nimbus-demo.gif -->
 
+<p align="center">
+  <img src="docs/screenshots/chat.png" alt="A bot's finished inbox summary with the three emails that matter and Yes / Not now follow-ups" width="100%">
+</p>
+<p align="center">
+  <img src="docs/screenshots/bot-library.png" alt="The bot library with ready-made teams and bots" width="49%">
+  <img src="docs/screenshots/floating-mascot.png" alt="The floating cloud mascot with its quick ask bar" width="49%">
+</p>
+
 - **Works while you do something else.** Bots keep long-running chats with memory, follow up when work finishes, and run routines on a schedule.
 - **You choose how much it does alone.** Let it work fully on its own, or have it ask before sending, buying or deleting anything.
 - **Stays on your machine.** Your files, apps and screen are reached locally. Nothing goes through a Nimbus server unless you turn on report sharing or the phone remote. See [PRIVACY.md](PRIVACY.md).
