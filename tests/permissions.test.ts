@@ -34,7 +34,12 @@ const DATA = path.join(HOME, 'Library', 'Application Support', 'NimbusOrchestrat
 fs.mkdirSync(path.join(HOME, '.ssh'), { recursive: true });
 fs.writeFileSync(path.join(HOME, '.ssh', 'id_ed25519'), 'secret');
 fs.mkdirSync(path.join(HOME, 'Documents'), { recursive: true });
-fs.symlinkSync(path.join(HOME, '.ssh'), path.join(HOME, 'Documents', 'innocent'));
+let symlinkSkip: string | undefined;
+try { fs.symlinkSync(path.join(HOME, '.ssh'), path.join(HOME, 'Documents', 'innocent'), 'dir'); }
+catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+  symlinkSkip = 'The OS refused test symlink creation (EPERM); other credential-lock checks still run.';
+}
 const ctx = { home: HOME, dataDir: DATA, cwd: HOME };
 
 const modes = (over: Partial<PermissionModes> = {}): PermissionModes => ({ ...DEFAULT_MODES, ...over });
@@ -61,7 +66,6 @@ test('credential stores are locked, also through $( ), symlinks, redirects and t
   for (const line of [
     'cat ~/.ssh/id_ed25519',
     'echo "$(cat ~/.ssh/id_ed25519)"',
-    'cat ~/Documents/innocent/id_ed25519', // symlink into ~/.ssh
     'cp ~/.aws/credentials /tmp/x',
     'cat project/.env',
     'tar czf /tmp/x.tgz ~/Library/Keychains',
@@ -75,6 +79,12 @@ test('credential stores are locked, also through $( ), symlinks, redirects and t
   assert.match(v.reason, /passwords, keys or sign-in cookies/);
   assert.match(v.agentReason, /This cannot be allowed/);
   assert.doesNotMatch(v.agentReason, /change it in Nimbus/, 'locked items are not a setting');
+});
+
+test('a symlink cannot bypass the credential lock', { skip: symlinkSkip }, () => {
+  const result = cmd('cat ~/Documents/innocent/id_ed25519');
+  assert.equal(result.decision, 'deny');
+  assert.equal(result.code, 'locked:credentials');
 });
 
 test('every browser profile is locked on Windows too: Chrome, Edge, Brave and Firefox', () => {

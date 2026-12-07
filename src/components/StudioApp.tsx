@@ -393,6 +393,8 @@ const AttachmentCard: React.FC<{ file: FileAttachment }> = ({ file }) => {
 
 export const StudioApp: React.FC = () => {
   const [state, setState] = useState<NimbusState | null>(null);
+  const [bootstrapError, setBootstrapError] = useState('');
+  const [bootstrapAttempt, setBootstrapAttempt] = useState(0);
   const [mcp, setMcp] = useState<McpSnapshot | null>(null);
   const [agents, setAgents] = useState<AgentProfile[]>([]);
   const [cliAgents, setCliAgents] = useState<CliAgentInfo[]>([]);
@@ -968,9 +970,16 @@ export const StudioApp: React.FC = () => {
 
   useEffect(() => {
     const api = window.nimbus;
-    if (!api) return;
+    if (!api) { setBootstrapError('Open the Nimbus desktop app to continue.'); return; }
 
+    let live = true;
+    setBootstrapError('');
+    const timeout = window.setTimeout(() => { if (live) setBootstrapError('Nimbus is taking longer to open. Try again.'); }, 12000);
     api.getBootstrap().then((data: NimbusBootstrap) => {
+      if (!live) return;
+      window.clearTimeout(timeout);
+      if (!data.state?.projects?.length || !data.mcp || !data.mascotState) { setBootstrapError('Nimbus could not open your bots. Try again, or reopen the app.'); return; }
+      setBootstrapError('');
       setState(data.state);
       setMcp(data.mcp);
       setAgents(data.agents);
@@ -986,7 +995,7 @@ export const StudioApp: React.FC = () => {
       if (!data.state.settings.onboardingCompleted) {
         setInstallOpen(true);
       }
-    });
+    }).catch(() => { if (live) { window.clearTimeout(timeout); setBootstrapError('Nimbus could not open. Try again, or reopen the app.'); } });
 
     const unsubs = [
       api.onStateUpdate((s) => setState({ ...s })),
@@ -1017,8 +1026,8 @@ export const StudioApp: React.FC = () => {
         setRunsByThread((cur) => applyOrchestratorEventToRuns(cur, ev));
       }),
     ];
-    return () => unsubs.forEach((u) => u());
-  }, []);
+    return () => { live = false; window.clearTimeout(timeout); unsubs.forEach((u) => u()); };
+  }, [bootstrapAttempt]);
 
   const activeBot = state?.projects.find((p) => p.id === state.activeProjectId) || state?.projects[0];
   // The empty-chat home, header, composer, and rail reflect each bot's customized mascot look and name.
@@ -1968,8 +1977,10 @@ export const StudioApp: React.FC = () => {
 
   if (!state || !mcp || !activeBot || !mascotState) {
     return (
-      <div className="h-full flex items-center justify-center bg-canvas">
-        <CloudMascotAvatar mood="thinking" size={64} />
+      <div className="h-full flex flex-col items-center justify-center gap-4 bg-canvas p-6 text-fg">
+        <CloudMascotAvatar mood={bootstrapError ? 'idle' : 'thinking'} size={64} />
+        <p role="status" className="text-sm text-fg-muted">{bootstrapError || 'Opening your bots…'}</p>
+        {bootstrapError && <button onClick={() => setBootstrapAttempt(n => n + 1)} className="rounded-full border border-hairline px-4 py-2 text-sm hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent">Try again</button>}
       </div>
     );
   }

@@ -1,8 +1,21 @@
-# Nimbus — Antigravity Cloud Orchestrator & Whole-OS Control MCP
+# Nimbus
 
-**Open-source (MIT) cross-platform macOS & Windows AI Desktop Studio, Floating Cloud Mascot, Workspace-Free Project Threads IDE, and Whole-OS Control MCP Server.**
+**Bots that do the work on your computer, running on the Antigravity plan you already have.**
 
-Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API key needed!) plus optional Grok (xAI), Claude, OpenAI, or local Ollama models — combining a Claude-Projects-style workspace-free IDE, a 5-agent Quality Control orchestrator, an **Everything-MCP Hub**, and an always-on-top **Floating Cloud Mascot** on both **macOS and Windows**.
+Give a bot a job in plain words: sort your inbox, file last month's invoices, check why your computer is slow, post a daily summary. It does the whole job with your apps, files and accounts, then tells you what it did. No API key, no token bill, no terminal. Free and open source (MIT) for macOS and Windows.
+
+<!-- Add a short screen recording here: docs/nimbus-demo.gif -->
+
+- **Works while you do something else.** Bots keep long-running chats with memory, follow up when work finishes, and run routines on a schedule.
+- **You choose how much it does alone.** Let it work fully on its own, or have it ask before sending, buying or deleting anything.
+- **Stays on your machine.** Your files, apps and screen are reached locally. Nothing goes through a Nimbus server unless you turn on report sharing or the phone remote. See [PRIVACY.md](PRIVACY.md).
+- **A cloud on your desktop.** A small floating mascot you can call from any app with `Ctrl+I` (Windows) or `⌘I` (Mac).
+
+## Get started in 3 steps
+
+1. **Download** the installer for your computer (below) and open it. The first launch shows a security warning; see [First launch](#first-launch) for the two clicks that get past it.
+2. **Sign in to Antigravity** with your Google account, if you haven't already. Nimbus uses that sign-in; there's nothing else to set up.
+3. **Pick a bot** from the library and give it a job, such as "Summarize my inbox from today".
 
 ## Download
 
@@ -14,7 +27,20 @@ Nimbus connects directly with your **Antigravity Pro Account** (no Gemini API ke
 
 All files and SHA-256 checksums are on the [latest release](https://github.com/SmtTheSE/Nimbus/releases/latest). You need the Antigravity app signed in with your Google account; no API key and no terminal.
 
-Until the release job has Apple and Windows signing certificates, builds are not notarized or code-signed, so the first launch asks once. On macOS, right-click Nimbus in Applications and choose **Open** (or use System Settings > Privacy & Security > **Open Anyway**). On Windows, choose **More info**, then **Run anyway** in SmartScreen.
+### First launch
+
+Nimbus isn't signed with an Apple or Microsoft certificate yet, so your computer asks once before opening it. This is expected and only happens the first time.
+
+**Windows**
+1. Open `Nimbus-win-x64.exe`. A blue **Windows protected your PC** box appears.
+2. Click **More info**, then **Run anyway**.
+
+**Mac**
+1. Drag Nimbus into **Applications** and open it. If you see **"Nimbus" can't be opened**, click **Done** (not Move to Trash).
+2. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to the Nimbus message. Confirm with your password or Touch ID.
+3. Older macOS: right-click Nimbus in Applications and choose **Open**, then **Open** again.
+
+After that, Nimbus opens normally and updates itself.
 
 To build the installers yourself: `npm ci && npm run dist` (macOS builds the dmg and zip, Windows builds the setup exe, into `release/`). To ship a new version, bump `version` in `package.json` and push to main: CI builds both and publishes them as the one **Nimbus 1** release (tag `v<version>`; older releases are removed, so there is only ever one), which the download links above, the landing page and the in-app updater always point to ([release.yml](.github/workflows/release.yml)). Pushing a `v*` tag does the same. If the repository has the signing secrets below, the same job signs (and on macOS notarizes) with `electron-builder.signed.yml`; without them it builds as before, and says so in the log.
 
@@ -369,7 +395,7 @@ npm run dev
 ### 2. Connect to Your Antigravity Pro Account (No Gemini API Key!)
 1. Inside Nimbus Studio, click **Connect OS MCP → Antigravity Pro** (bottom-left or in **Settings**).
 2. This automatically registers `nimbus-os-control` into `~/.gemini/antigravity/mcp_config.json` while preserving all your existing MCP servers.
-3. For autonomous multi-step prompts inside Nimbus Studio & the Floating Cloud Mascot, sign in to Antigravity once; after that Nimbus runs Antigravity's agent itself, with the app closed — or switch to **Instant OS Router** (works offline immediately!) / **Grok (xAI)** / **Claude** / **Ollama**.
+3. For autonomous multi-step prompts inside Nimbus Studio & the Floating Cloud Mascot, sign in to Antigravity once; after that Nimbus runs Antigravity's agent itself, with the app closed — or switch to **Instant OS Router** (works offline immediately), **Claude** or **Ollama**.
 
 **agy-fast, built in.** Nimbus ships [agy-fast](https://github.com/INK-Q/agy-fast) (MIT, v0.3.4, in `vendor/agy-fast`) and keeps it in Antigravity's plugins folder (`~/.gemini/config/plugins/agy-fast`, `%USERPROFILE%\.gemini\config\plugins\agy-fast` on Windows) each time it starts, so the bot gets batched search, file outlines, ranged reading, multi-file edits and parallel build and test checks in fewer turns. Nothing to install:
 

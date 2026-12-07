@@ -188,7 +188,7 @@ export const InstallWizardModal: React.FC<Props> = ({
     finally { setIntroBusy(false); }
   };
   const finishIntro = async (prompt?: string) => {
-    if (introBusy) return;
+    if (introBusy || (prompt && !canTryTask)) return;
     setIntroBusy(true); setIntroError('');
     try { await onCompleteOnboarding(); onClose(); if (prompt) onTryPrompt?.(prompt, introTarget); }
     catch { setIntroError('Could not finish setup. Try again.'); }
@@ -368,6 +368,8 @@ export const InstallWizardModal: React.FC<Props> = ({
   // merely installed, and `mcpRegistered` only means Nimbus is listed in its config.
   const agReady = Boolean(antigravity?.conversationServiceReady);
   // Connected means installed, even when the `agy` command isn't on PATH (the app alone is enough)
+  const needsAntigravity = settings.provider === 'antigravity-pro' || settings.provider === 'cli-agy';
+  const canTryTask = !needsAntigravity || agReady;
   const agInstalled = agReady || Boolean(antigravity?.agyInstalled || antigravity?.agyPath);
   const agMcpRegistered = Boolean(antigravity?.mcpRegistered);
   const agError = antigravity?.conversationServiceError || null;
@@ -648,9 +650,17 @@ export const InstallWizardModal: React.FC<Props> = ({
         <div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={3} aria-valuenow={introStep + 1} className="mt-3 h-1.5 overflow-hidden rounded-full bg-hover"><div className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none" style={{ width: `${(introStep + 1) / 3 * 100}%` }} /></div>
         <div className="flex-1 py-8">
           <h2 className="mb-2 text-2xl font-semibold text-fg">{['Name your bot', 'Connect one app', 'Try one task'][introStep]}</h2>
+          {needsAntigravity && <div className="mb-5 space-y-2 rounded-xl border border-hairline p-3" aria-label="Connection setup">
+            <p role="status" className="text-sm text-fg-muted">{agReady ? 'You are signed in. Pick a task when you are ready.' : !agInstalled ? 'Install Antigravity, then choose Check again.' : agSignedOut ? 'Sign in with Google to let your bot work.' : 'Choose Connect to get your bot ready.'}</p>
+            {!agReady && <div className="flex flex-wrap gap-2">
+              {!agInstalled ? <button onClick={() => { void window.nimbus?.openExternal('https://antigravity.google/').catch(() => setIntroError('Open antigravity.google in your browser to install it.')); }} className="rounded-full border border-hairline px-3 py-1.5 text-xs hover:bg-hover">Get Antigravity</button> : <button onClick={() => { setIntroError(agSignedOut ? 'Finish signing in in your browser, then choose Check again.' : 'Choose Check again in a moment. You can keep setting up meanwhile.'); void onLaunchAntigravity().catch(() => setIntroError('Could not connect. Choose Check again, or reopen Nimbus.')); }} className="rounded-full border border-hairline px-3 py-1.5 text-xs hover:bg-hover">{agSignedOut ? 'Sign in with Google' : 'Connect'}</button>}
+              <button onClick={() => { setIntroError(''); void onRefreshAntigravity().catch(() => setIntroError('Could not check the connection. Try again, or reopen Nimbus.')); }} className="rounded-full border border-hairline px-3 py-1.5 text-xs hover:bg-hover">Check again</button>
+            </div>}
+          </div>}
+
           {introStep === 0 && <><p className="mb-6 text-sm text-fg-muted">Choose a name you will recognize.</p><label className="block text-sm text-fg">Bot name<input autoFocus disabled={!introLoaded || introBusy} maxLength={80} value={botName} onChange={e => setBotName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void saveIntroName(); } }} className="mt-2 block w-full rounded-xl border border-hairline bg-input p-3 text-fg focus:outline-none focus:ring-2 focus:ring-accent" /></label></>}
           {introStep === 1 && <><p className="mb-5 text-sm text-fg-muted">Optional. You can add more in Settings whenever you like.</p>{apps === null ? <Skeleton avatar lines={3} label="Loading apps" /> : <div className="max-h-56 space-y-2 overflow-y-auto">{apps.filter(app => app.connectable || app.status === 'connected' || app.status === 'needs-sign-in').map(app => <div key={app.id} className="flex items-center justify-between gap-3 rounded-xl border border-hairline p-3"><span className="text-sm text-fg">{app.name}</span><button disabled={introBusy || app.status === 'connected'} onClick={() => void connectIntroApp(app.id)} className="rounded-full bg-hover px-3 py-1.5 text-xs text-fg disabled:opacity-50">{app.status === 'connected' ? 'Connected' : 'Connect'}</button></div>)}{apps.length === 0 && <p className="text-sm text-fg-muted">No apps available yet. You can add one later in Settings.</p>}</div>}</>}
-          {introStep === 2 && <><p className="mb-5 text-sm text-fg-muted">Pick a task to start your first chat.</p><div className="space-y-2">{STARTER_PROMPTS.map(task => <button key={task.title} disabled={introBusy || !onTryPrompt} onClick={() => void finishIntro(task.prompt)} className="block w-full rounded-xl border border-hairline p-3 text-left text-sm text-fg hover:bg-hover disabled:opacity-50"><span className="block font-medium">{task.title}</span><span className="text-xs text-fg-muted">{task.desc}</span></button>)}</div></>}
+          {introStep === 2 && <><p className="mb-5 text-sm text-fg-muted">Pick a task to start your first chat.</p><div className="space-y-2">{STARTER_PROMPTS.map(task => <button key={task.title} disabled={introBusy || !onTryPrompt || !canTryTask} onClick={() => void finishIntro(task.prompt)} className="block w-full rounded-xl border border-hairline p-3 text-left text-sm text-fg hover:bg-hover disabled:opacity-50"><span className="block font-medium">{task.title}</span><span className="text-xs text-fg-muted">{task.desc}</span></button>)}</div></>}
           {introError && <p role="status" className="mt-4 text-sm text-fg-muted">{introError}</p>}
         </div>
         <div className="flex items-center justify-between gap-3"><button disabled={introBusy || introStep === 0} onClick={() => { setIntroError(''); setIntroStep(s => s - 1); }} className="rounded-full px-4 py-2 text-sm text-fg hover:bg-hover disabled:opacity-40">Back</button><button disabled={introBusy || (introStep === 0 && (!introLoaded || !botName.trim()))} onClick={() => { if (introStep === 0) void saveIntroName(); else if (introStep === 1) { setIntroError(''); setIntroStep(2); } else void finishIntro(); }} className="rounded-full bg-fg px-5 py-2 text-sm text-canvas disabled:opacity-50">{introBusy ? 'Please wait…' : introStep === 2 ? 'Finish' : 'Next'}</button></div>
@@ -861,7 +871,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                             ? 'Install Antigravity and sign in once, then check again.'
                             : agSignedOut
                               ? 'Sign in with Google once. After that the app can stay closed.'
-                              : agError || 'Nimbus is starting Antigravity in the background.'}
+                              : 'Choose Connect, then check again. You can finish this later.'}
                       </div>
                     </div>
                   </div>
@@ -993,7 +1003,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                       <li>Click Check again below.</li>
                     </ol>
                     {agError && (
-                      <div className="text-xs text-fg-muted break-words">Details: {agError}</div>
+                      <div className="text-xs text-fg-muted break-words">Could not connect. Check your sign-in, then try again.</div>
                     )}
                     <button
                       type="button"

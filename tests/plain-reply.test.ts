@@ -145,7 +145,7 @@ test('Shorter rewrite replaces assistant reply in place with Undo and creates no
     assert.equal(thread.messages[1].content, 'Plants use sunlight, water, and air to make their own food and release oxygen into the air.');
     assert.equal(thread.messages[1].previousContent, undefined);
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -186,6 +186,6 @@ test('one-time jargon rewrite runs quietly once and falls back to cleaned origin
     assert.equal(res2.ok, true);
     assert.equal((res2.assistantMsg as Message).content, 'Done! The MCP server returned a JSON payload from the API endpoint.');
   } finally {
-    await fs.rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

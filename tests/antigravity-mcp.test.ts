@@ -257,7 +257,7 @@ test('extract writes a flat plugin and hoists a single nested directory', async 
     await fs.writeFile(path.join(flat, 'plugin.json'), '{"name":"linear"}\n');
     await fs.writeFile(path.join(flat, 'mcp_config.json'), '{"mcpServers":{"linear":{"command":"linear"}}}\n');
     const flatZip = path.join(root, 'flat.zip');
-    await execFileAsync('tar', ['-a', '-cf', flatZip, '-C', flat, '.']);
+    await execFileAsync('tar', ['-a', '-cf', path.relative(flat, flatZip), '.'], { cwd: flat });
     const flatDest = path.join(root, 'flat-out');
     await extractPluginArchive(flatZip, flatDest);
     assert.equal(JSON.parse(await fs.readFile(path.join(flatDest, 'plugin.json'), 'utf8')).name, 'linear');
@@ -267,7 +267,7 @@ test('extract writes a flat plugin and hoists a single nested directory', async 
     await fs.writeFile(path.join(nested, 'Wrapper', 'plugin.json'), '{"name":"figma"}\n');
     await fs.writeFile(path.join(nested, 'Wrapper', 'mcp_config.json'), '{}\n');
     const nestedZip = path.join(root, 'nested.zip');
-    await execFileAsync('tar', ['-a', '-cf', nestedZip, '-C', nested, 'Wrapper']);
+    await execFileAsync('tar', ['-a', '-cf', path.relative(nested, nestedZip), 'Wrapper'], { cwd: nested });
     const nestedDest = path.join(root, 'nested-out');
     await extractPluginArchive(nestedZip, nestedDest);
     assert.equal(JSON.parse(await fs.readFile(path.join(nestedDest, 'plugin.json'), 'utf8')).name, 'figma');

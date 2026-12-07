@@ -78,7 +78,7 @@ export const LiveThinkingStatus: React.FC<{
   const doneSteps = (trace?.steps || []).filter((s) => s.status === 'done').length;
   const cleanStatus = statusText && !isBareCloudAck(statusText) ? statusText : '';
 
-  // GrokBot / Lauren Tan style: acknowledge immediately with action-oriented phrasing (never bare "Yippee")
+  // Acknowledge immediately with action-oriented phrasing (never bare filler):
   // What it is really doing: milestone, running step, a real status (approval, question), the step just
   // finished, then the request itself. Generic words are only the last resort, with no request to go on.
   const realStatus = cleanStatus && !GENERIC_STATUS.test(cleanStatus) ? cleanStatus : '';
@@ -101,7 +101,7 @@ export const LiveThinkingStatus: React.FC<{
 
   return (
     <div
-      className={`inline-flex max-w-full items-center gap-2 min-h-[28px] min-w-0 text-[14px] text-fg-muted transition-opacity duration-150 ${
+      className={`inline-flex max-w-full items-center gap-2 min-h-[28px] min-w-0 text-[14px] text-fg-muted transition-opacity duration-150 motion-reduce:transition-none ${
         shown ? 'opacity-100' : 'opacity-0'
       }`}
       data-thinking-mode={isWorking ? 'working' : 'thinking'}
@@ -115,7 +115,7 @@ export const LiveThinkingStatus: React.FC<{
         </span>
       )}
       {elapsedLabel && (
-        <span className="text-[12px] font-mono tabular-nums text-fg-faint shrink-0">{elapsedLabel}</span>
+        <span className="min-w-[2.2ch] text-[12px] font-mono tabular-nums text-fg-faint shrink-0">{elapsedLabel}</span>
       )}
     </div>
   );

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowUpRight, KeyRound, EyeOff } from 'lucide-react';
+import { ArrowUpRight, KeyRound } from 'lucide-react';
 import type { SignInRequest } from '../../shared/sign-in.ts';
 import { signInAnswer } from '../../shared/sign-in.ts';
 
@@ -23,57 +23,61 @@ export function SignInCard({ request, active, disabled, onAnswer }: Props) {
     setOpened(true);
     void window.nimbus?.openExternal?.(request.url);
   };
-  const primary = 'rounded-full bg-fg text-canvas hover:opacity-90 px-3.5 py-1.5 text-[13px] font-medium disabled:opacity-40 transition cursor-pointer';
-  const secondary = 'rounded-full border border-hairline bg-surface hover:bg-hover px-3.5 py-1.5 text-[13px] font-medium text-fg disabled:opacity-40 transition cursor-pointer';
+  const pill =
+    'shrink-0 inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12.5px] font-medium transition disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default';
+  const primary = `${pill} border border-hairline bg-raised text-fg hover:bg-hover`;
+  const secondary = `${pill} border border-hairline text-fg hover:bg-hover`;
+  const ghost = `${pill} text-fg-muted hover:bg-hover hover:text-fg`;
+
+  const explanation = request.why
+    ? `${request.why} Sign in in your browser — Nimbus never sees your password.`
+    : 'Sign in in your browser — Nimbus never sees your password or watches your screen.';
 
   return (
-    <div className="mt-3 max-w-[380px] rounded-[20px] border border-hairline bg-surface p-4 text-sm text-fg shadow-[0_10px_30px_rgba(15,23,42,0.08)] space-y-2.5 animate-nimbus-msg-in">
-      <div>
-        <span className="inline-flex items-center gap-1.5 text-[12px] text-fg-muted">
-          <KeyRound className="h-3.5 w-3.5 shrink-0 stroke-[1.75]" aria-hidden />
-          Sign in yourself
-        </span>
-        <div className="mt-1 flex items-center gap-2 min-w-0">
-          <span className="text-[14.5px] font-medium text-fg truncate">{request.site}</span>
-          <span className="shrink-0 rounded-full border border-hairline bg-canvas px-2 py-0.5 text-[11px] font-medium text-fg-muted">{request.host}</span>
-        </div>
-        {request.why && <p className="mt-0.5 text-[13px] text-fg-muted">{request.why}</p>}
+    <div
+      data-signin-card="true"
+      className="mt-3 max-w-[460px] rounded-2xl border border-hairline bg-surface px-4 py-3 text-fg space-y-2 animate-nimbus-msg-in"
+    >
+      <div className="flex items-center gap-2 min-w-0">
+        <KeyRound className="h-3.5 w-3.5 shrink-0 stroke-[1.75] text-fg-muted" aria-hidden />
+        <span className="text-[13.5px] font-medium text-fg truncate">Sign in to {request.site}</span>
+        {request.host && (
+          <span className="shrink-0 text-[12px] text-fg-faint truncate">{request.host}</span>
+        )}
       </div>
 
-      {active && (
-        <p className="flex items-start gap-1.5 text-[12px] leading-snug text-fg-muted">
-          <EyeOff className="mt-px h-3.5 w-3.5 shrink-0 stroke-[1.75]" aria-hidden />
-          <span>Type the password and any code in your browser. Nimbus never sees them, and bots can&apos;t look at your screen until you&apos;re done.</span>
-        </p>
-      )}
-
       {active ? (
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-          {opened ? (
-            <>
-              <button type="button" disabled={disabled} onClick={() => onAnswer(signInAnswer(request.site, 'done'))} className={primary}>
-                I&apos;m signed in
-              </button>
-              <button type="button" disabled={disabled} onClick={open} className={`${secondary} inline-flex items-center gap-1`}>
-                Open again <ArrowUpRight className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
-              </button>
-            </>
-          ) : (
-            <>
-              <button type="button" disabled={disabled} onClick={open} className={`${primary} inline-flex items-center gap-1`}>
-                Open sign-in page <ArrowUpRight className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
-              </button>
-              <button type="button" disabled={disabled} onClick={() => onAnswer(signInAnswer(request.site, 'done'))} className={secondary}>
-                I&apos;m signed in
-              </button>
-            </>
-          )}
-          <button type="button" disabled={disabled} onClick={() => onAnswer(signInAnswer(request.site, 'skip'))} className={`${secondary} text-fg-muted`}>
-            Skip
-          </button>
-        </div>
+        <>
+          <p className="text-[12.5px] leading-snug text-fg-muted">{explanation}</p>
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {opened ? (
+              <>
+                <button type="button" disabled={disabled} onClick={() => onAnswer(signInAnswer(request.site, 'done'))} className={primary}>
+                  I&apos;m signed in
+                </button>
+                <button type="button" disabled={disabled} onClick={open} className={secondary}>
+                  <span>Open again</span>
+                  <ArrowUpRight className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" disabled={disabled} onClick={open} className={primary}>
+                  <span>Open sign-in page</span>
+                  <ArrowUpRight className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+                </button>
+                <button type="button" disabled={disabled} onClick={() => onAnswer(signInAnswer(request.site, 'done'))} className={secondary}>
+                  I&apos;m signed in
+                </button>
+              </>
+            )}
+            <button type="button" disabled={disabled} onClick={() => onAnswer(signInAnswer(request.site, 'skip'))} className={ghost}>
+              Skip
+            </button>
+          </div>
+        </>
       ) : (
-        <p className="text-xs text-fg-muted">Answered.</p>
+        <p className="text-[12px] text-fg-faint">Answered.</p>
       )}
     </div>
   );

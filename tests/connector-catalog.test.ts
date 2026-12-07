@@ -108,7 +108,7 @@ test('CLI and MCP connect/disconnect reuse the enabled map, installer and hub pa
     const archiveDir = path.join(f.fake.home, 'archive');
     await write(path.join(archiveDir, 'plugin.json'), { name: 'new-cli' });
     const zip = path.join(f.fake.home, 'new-cli.zip');
-    await promisify(execFile)('tar', ['-a', '-cf', zip, '-C', archiveDir, 'plugin.json']);
+    await promisify(execFile)('tar', ['-a', '-cf', path.relative(archiveDir, zip), 'plugin.json'], { cwd: archiveDir });
     const bytes = await fs.readFile(zip);
     globalThis.fetch = async () => new Response(bytes);
     await f.market([{ name: 'new-cli', source: { ...archiveSource, sha256: crypto.createHash('sha256').update(bytes).digest('hex') } }]);
