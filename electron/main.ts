@@ -844,7 +844,7 @@ function createSystemTray(): void {
   // so macOS keeps its colours in the menu bar.
   const file = process.platform === 'darwin' ? 'tray.png' : 'tray-win.png';
   tray = new Tray(nativeImage.createFromPath(path.join(ASSETS_DIR, file)));
-  tray.setToolTip('Nimbus — Floating Cloud Mascot & OS MCP Orchestrator');
+  tray.setToolTip('Nimbus Bot');
 
   const rebuildMenu = () => {
     const settings = store.getState().settings;
@@ -2003,7 +2003,7 @@ function showDoneBadge(): void {
     else app.setBadgeCount(doneWhileAway);
     if (tray && !tray.isDestroyed()) {
       if (process.platform === 'darwin') tray.setTitle(label ? ` ${label}` : '');
-      tray.setToolTip(label ? `Nimbus · ${label} finished while you were away` : 'Nimbus');
+      tray.setToolTip(label ? `Nimbus Bot · ${label} finished while you were away` : 'Nimbus Bot');
     }
     if (process.platform === 'win32' && studioWindow && !studioWindow.isDestroyed()) {
       studioWindow.setOverlayIcon(label ? redDot() : null, label ? `${label} finished` : '');
