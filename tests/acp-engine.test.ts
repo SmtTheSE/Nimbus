@@ -279,9 +279,6 @@ test('a bot answers and asks for approval with the Antigravity app closed', asyn
   const bot = new AntigravityBot({
     dataDir,
     timings: { pollMs: 15, settleTicks: 3, startGraceMs: 400, approvalCheckMs: 30, launchWaitMs: 0, retryDelayMs: 5 },
-    launchApp: async () => {
-      throw new Error('the app must not be opened');
-    },
     readBackRunner: async () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' }),
     makeEngine: async () => makeEngine(),
     getSettings: () => ({ antigravityBotModel: 'gemini-4-hydrogen-low' }),
@@ -329,7 +326,7 @@ test('an engine that cannot start says why, and does not try again on every call
 
 test('signed out: Nimbus says so, and Google sign-in goes through the engine', async () => {
   const { AntigravityBot } = await import('../backend/antigravity-bot/bot.ts');
-  const bot = new AntigravityBot({ dataDir: tmp('agy-bot-'), makeEngine: async () => makeEngine({ FAKE_AGY_SIGNED_OUT: '1' }), launchApp: async () => { throw new Error('the app must not be opened'); } });
+  const bot = new AntigravityBot({ dataDir: tmp('agy-bot-'), makeEngine: async () => makeEngine({ FAKE_AGY_SIGNED_OUT: '1' }) });
   try {
     const before = await bot.engineCheck();
     assert.equal(before.installed, true);
@@ -348,14 +345,9 @@ test('a chat started in the Antigravity app goes on on the engine, with its hist
   const dataDir = tmp('agy-bot-');
   const oldId = '99999999-8888-7777-6666-555555555555';
   fs.writeFileSync(path.join(dataDir, 'antigravity-bot.json'), JSON.stringify({ sessions: { old: { conversationId: oldId, model: 'gemini-4-hydrogen-low', botName: 'Testy', createdAt: new Date().toISOString(), turns: 3, deliveredStep: 5 } }, usage: {}, approvalRules: { allow: [], ask: [], deny: [] } }));
-  let launched = 0;
   const bot = new AntigravityBot({
     dataDir,
     timings: { pollMs: 15, settleTicks: 3, startGraceMs: 400, approvalCheckMs: 30, launchWaitMs: 0, retryDelayMs: 5 },
-    launchApp: async () => {
-      launched++;
-      return false;
-    },
     makeEngine: async () => makeEngine(),
     getSettings: () => ({ antigravityBotModel: 'gemini-4-hydrogen-low' }),
   });
@@ -366,7 +358,6 @@ test('a chat started in the Antigravity app goes on on the engine, with its hist
     assert.ok(bot.engine!.owns(now.conversationId!));
     assert.match(transcriptOf(now.conversationId!), /The first is at 9/, 'the chat history came along');
     assert.match(res.text, /echo:/);
-    assert.equal(launched, 0, 'the Antigravity app was never opened');
   } finally {
     await bot.stopAll();
   }
@@ -374,9 +365,7 @@ test('a chat started in the Antigravity app goes on on the engine, with its hist
 
 test('with Antigravity not installed, the error says to install it, and the app is never opened', async () => {
   const { AntigravityBot } = await import('../backend/antigravity-bot/bot.ts');
-  let launched = 0;
-  const bot = new AntigravityBot({ dataDir: tmp('agy-bot-'), makeEngine: async () => null, launchApp: async () => { launched++; return false; } });
+  const bot = new AntigravityBot({ dataDir: tmp('agy-bot-'), makeEngine: async () => null });
   await assert.rejects(bot.runTurn({ threadKey: 'n', prompt: 'hi', botName: 'Testy', turnTimeoutMs: 1000 }), (err: Error & { kind?: string }) => err.kind === 'not_installed' && /not installed/.test(err.message));
-  assert.equal(launched, 0);
   assert.equal((await bot.engineCheck()).installed, false);
 });

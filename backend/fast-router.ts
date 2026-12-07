@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { looksLikeAppName } from '../shared/app-name.ts';
 import path from 'node:path';
 import { plainFailureMessage } from '../shared/voice.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
@@ -142,10 +143,22 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
     return `${connected} of ${snap.servers.length} connected apps are ready. You can manage them in Settings.`;
   }
 
-  // 6. System telemetry
+  // 6. Whole-device check-up: disk, battery health, memory, busy apps, restart, internet
+  const DEVICE = '(?:mac|macbook|pc|computer|laptop|device)';
+  if (
+    lower === '/check' ||
+    new RegExp(`^(?:please\\s+)?(?:check|scan)\\s+(?:up\\s+)?(?:on\\s+)?(?:everything\\s+on\\s+)?(?:my|this)\\s+${DEVICE}$`, 'i').test(raw.replace(/[?.!]+$/, '')) ||
+    /^(?:run\s+a\s+|do\s+a\s+)?(?:device|computer|health)\s*check(?:[-\s]?up)?$/i.test(raw.replace(/[?.!]+$/, '')) ||
+    new RegExp(`^(?:how\\s+is\\s+my\\s+${DEVICE}(?:\\s+doing)?|is\\s+(?:anything|something)\\s+wrong\\s+with\\s+my\\s+${DEVICE})$`, 'i').test(raw.replace(/[?.!]+$/, ''))
+  ) {
+    const res = await execTool('nimbus-os-control', 'os_device_check', {});
+    return res.parsed?.summary || cloud(res.isError ? 'oops' : 'agree', res.text);
+  }
+
+  // 6b. System telemetry
   if (
     lower === '/sys' ||
-    /^(system\s*(status|info)|sys\s*info|specs|battery|ram|cpu|memory|how is my (mac|pc|computer))\??$/i.test(raw)
+    /^(system\s*(status|info)|sys\s*info|specs|battery|ram|cpu|memory)\??$/i.test(raw)
   ) {
     const res = await execTool('nimbus-os-control', 'os_system_info', {});
     const d = res.parsed;
@@ -221,6 +234,43 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
     return cloud(res.isError ? 'oops' : 'agree', `Audio → ${res.parsed?.muted ? 'Muted' : `${res.parsed?.volume ?? args.volume ?? ''}%`}`);
   }
 
+  // 13b. Music: play, pause, skip
+  const bare = lower.replace(/[?.!]+$/, '').trim();
+  const media =
+    /^(?:play|resume)(?:\s+(?:the\s+)?(?:music|song|track))?$/.test(bare) ? 'play'
+    : /^(?:pause|stop)\s+(?:the\s+)?(?:music|song|track)$/.test(bare) ? 'pause'
+    : /^(?:next|skip)(?:\s+this)?\s+(?:song|track)$/.test(bare) ? 'next'
+    : /^(?:previous|prev|last)\s+(?:song|track)$/.test(bare) ? 'previous'
+    : null;
+  if (media) {
+    const res = await execTool('nimbus-os-control', 'os_media', { action: media });
+    const d = res.parsed;
+    if (d?.status === 'nothing_playing') return 'Nothing is playing: Spotify and Music are both closed.';
+    const done = { play: 'Playing', pause: 'Paused', next: 'Skipped to the next track', previous: 'Went back a track' }[media];
+    return d?.track ? `${done}${media === 'pause' ? '' : `: ${d.track}`}.` : `${done}.`;
+  }
+
+  // 13c. Lock, screen off, sleep
+  const power = new RegExp(`^lock\\s+(?:my\\s+|the\\s+)?(?:screen|${DEVICE})$`).test(bare) ? 'lock'
+    : /^turn\s+off\s+(?:my\s+|the\s+)?(?:screen|display)$/.test(bare) ? 'display_off'
+    : new RegExp(`^(?:put\\s+(?:my\\s+|the\\s+)?${DEVICE}\\s+to\\s+sleep|sleep\\s+(?:my\\s+|the\\s+)?${DEVICE})$`).test(bare) ? 'sleep'
+    : null;
+  if (power) {
+    await execTool('nimbus-os-control', 'os_power', { action: power });
+    return { lock: 'Locked your screen.', display_off: 'Turned the screen off.', sleep: 'Putting the computer to sleep.' }[power];
+  }
+
+  // 13d. Brightness
+  const brightMatch = bare.match(/^(?:set\s+)?(?:screen\s+)?brightness\s*(?:to|at|=)?\s*(\d{1,3})%?$/);
+  const brightStep = /^(?:(?:screen\s+)?brightness\s+up|brighter|brighten(?:\s+the)?\s+screen)$/.test(bare) ? 'up'
+    : /^(?:(?:screen\s+)?brightness\s+down|dimmer|dim(?:\s+the)?\s+screen)$/.test(bare) ? 'down'
+    : null;
+  if (brightMatch || brightStep) {
+    const args = brightMatch ? { level: Math.min(100, Number(brightMatch[1])) } : { change: brightStep };
+    await execTool('nimbus-os-control', 'os_brightness', args);
+    return brightMatch ? `Brightness set to ${args.level}%.` : brightStep === 'up' ? 'Made the screen brighter.' : 'Dimmed the screen.';
+  }
+
   // 14. Speak / Notify
   const sayMatch = raw.match(/^(?:say|speak)\s+(.+)/i);
   if (sayMatch) {
@@ -254,7 +304,8 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
     return cloud('agree', `Opened ${urlMatch[1]}.`);
   }
   const openMatch = raw.match(/^(?:open|launch|focus|switch to)\s+(.+)/i);
-  if (openMatch) {
+  // "open a pull request from my branch" is a job for the bot, not an app to launch
+  if (openMatch && (QUICK_SITES[openMatch[1].trim().toLowerCase()] || /^[a-z0-9-]+\.(com|org|io|dev|ai|app|net|co)(\/.*)?$/i.test(openMatch[1].trim()) || looksLikeAppName(openMatch[1]))) {
     const target = openMatch[1].trim();
     const siteKey = target.toLowerCase();
     if (QUICK_SITES[siteKey]) {
@@ -272,7 +323,7 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
 
   // 17. Quit / Close app
   const quitMatch = raw.match(/^(?:quit|close|kill)\s+(.+)/i);
-  if (quitMatch) {
+  if (quitMatch && looksLikeAppName(quitMatch[1])) {
     const appName = quitMatch[1].trim();
     const res = await execTool('nimbus-os-control', 'os_quit_app', { appName });
     if (res.denied) return cloud('oops', res.text);
@@ -367,11 +418,8 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
 
   // 20. Quick QC Health Sweep
   if (lower === '/qc' || lower === 'quality check' || lower === 'qc') {
-    const [sysRes, appsRes] = await Promise.all([
-      execTool('nimbus-os-control', 'os_system_info', {}),
-      execTool('nimbus-os-control', 'os_list_apps', {}),
-    ]);
-    return `Finished checking your computer. ${appsRes.parsed?.count ?? 0} apps are open.`;
+    const res = await execTool('nimbus-os-control', 'os_device_check', {});
+    return res.parsed?.summary || cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
   return null;

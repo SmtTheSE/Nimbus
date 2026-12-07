@@ -183,7 +183,15 @@ Moments understood: in N minutes, hours, days or weeks (also "an hour", "half an
 
 Anything that doesn't read clearly as one of these, like "what is love" or a phone number such as 555-1234, goes to the bot as usual. Write "what is 10/4" to have a date-like sum worked out.
 
-**Initiative.** Once a day each bot that isn't muted gets one read-only turn on the fast model: look at recent mail, the next 7 days of calendar and recent files for due dates, unanswered threads, renewals and meeting prep, and reply in a fixed JSON form. Each finding becomes an offer ("Want me to…?"). Nothing runs until you accept one; accepting starts a normal run in a new thread for that bot.
+**Meeting a new bot.** A new bot opens its first chat with a hello (using your first name from About me), says what it can do, and asks whether you want to give it a name. Answering with a name renames it at once; "keep it" keeps the name; anything else goes to the bot as a normal message.
+
+**Initiative.** Once a day each bot that isn't muted gets one read-only turn on the fast model: look at recent mail, the next 7 days of calendar, recent files and every connected app (GitHub mentions, issues and reviews; overdue Jira or Linear items; chat mentions; failed payments) for things that need you, and reply in a fixed JSON form. Between daily scans, the team lead (or the first bot) checks the connected apps for anything new every few hours, from 08:00 to 21:00. Each finding becomes an offer ("Want me to…?"), posted in that bot's Updates chat with Yes, do it and Not now buttons. Nothing runs until you say yes; yes runs the job in that same chat.
+
+**PR follow-through.** Give your Antigravity bot an outcome instead of asking it to check repeatedly: `Tell me when https://github.com/OWNER/REPO/pull/123 is green` (or `/watch-pr <PR URL>`). Nimbus owns the follow-up without spending Antigravity turns. It watches the latest commit, reports a failure once per commit, keeps checking after a rerun or push, then posts the verified result in the same chat. It reports CI checks, not review approval or merge readiness. Watches resume after a restart and run with the background runner when it is enabled. This needs a signed-in GitHub CLI (`gh auth login`); it never edits, reruns, or merges a PR. Use `/pr-watches` and `/unwatch-pr <PR URL>` in the same chat. A watch expires after seven days.
+
+**Follow-ups and CI briefs.** Type `/follow-ups` to see which jobs in this chat need you and which are still running or scheduled. It groups team jobs, direct handoffs, PR watches, and linked routines. On a CI failure, use `/pr-brief <PR URL>` for a copyable snapshot with the observed commit, failing check names, and a link to GitHub. It works with any coding engine: paste it into your preferred agent only if you want help. Nimbus does not start a model, send logs or credentials to a provider, or perform CI or GitHub writes. These commands work independently of an Antigravity plan.
+
+**Integration boundary.** Nimbus should own follow-ups, local state, and approval UX; an optional coding engine does the coding. [Google's Antigravity Terms, §6](https://antigravity.google/terms/) permit the unmodified runtime through supported interfaces, and prohibit using service credentials outside that runtime, using the runtime as a raw model proxy, or pooling individual seats. Bots run only on Antigravity's official headless agent (`agy acp`), started by Nimbus on each user's own sign-in. The old fallback that found the Antigravity desktop app's language server and read its CSRF token is removed: Nimbus never looks for, opens or connects to the desktop app, and the settings for it are dropped on launch. One thing still uses an undocumented call: the account check and the plan-usage meter read `GetUserStatus` and `RetrieveUserQuotaSummary` from the engine's own local service. Keep new Antigravity integrations on documented interfaces such as ACP. Sell Nimbus's workflow layer, not access to somebody else's subscription.
 
 | Setting (`settings.initiative`) | Default | |
 | --- | --- | --- |
@@ -191,6 +199,7 @@ Anything that doesn't read clearly as one of these, like "what is love" or a pho
 | `at` | `"09:00"` | Local time; after sleep the scan runs once on wake |
 | `maxPerBotPerDay` | `3` | New offers per bot per day (1–20) |
 | `dismissCooldownDays` | `30` | A dismissed offer doesn't come back for this long (1–365) |
+| `everyHours` | `3` | Update checks between daily scans (0–12; 0 means daily only) |
 
 Each finding has a stable `key` (for example `renewal:example-com`), so the same thing is never offered twice while it is open or accepted. A reply that isn't valid JSON in that form makes no offers; the reason is kept in `state.initiative.lastResults`. To leave a bot out, set `initiativeMuted: true` on it. A scan with nothing new shows nothing.
 
@@ -305,10 +314,12 @@ The state lives in `autonomous.json` in the data folder (owner-only), not in `ni
 ## Key Features
 
 - **Cross-Platform Whole-OS Control MCP (`mcp-server/os-control-mcp.mjs`)**
-  - 27 native tools for **macOS** (AppleScript / System Events / Spotlight / `screencapture` / `zsh`) and **Windows** (PowerShell / Win32 API / `System.Drawing` / SendKeys):
+  - 37 native tools for **macOS** (AppleScript / System Events / Spotlight / `screencapture` / `zsh`) and **Windows** (PowerShell / Win32 API / `System.Drawing` / SendKeys):
     - System telemetry (`os_system_info`), running apps (`os_list_apps`, `os_open_app`, `os_quit_app`)
     - Window management (`os_list_windows`, `os_window_manage` — maximize, left/right split, center, quadrants)
     - Screenshots (`os_screenshot` with inline preview), clipboard (`os_clipboard_read` / `write`), notifications (`os_notify`), OS voice TTS (`os_speak`), volume (`os_volume_set`), Dark Mode (`os_dark_mode`)
+    - Device check-up (`os_device_check`: free space on every drive, battery charge and health, memory, the apps keeping the computer busy, days since restart, internet, and pending system updates, as plain findings worst first). The daily Initiative check runs it and offers a fix for anything it flags. Say "check my computer" for an instant answer.
+    - Music (`os_media`: play, pause, next, previous in Spotify or Music on macOS, media keys on Windows), screen brightness (`os_brightness`), and lock / screen off / sleep (`os_power`, never restart or shut down; it goes through the same take-over check as clicking and typing)
     - Browser active tab inspection (`os_browser_active_tab`), URL launcher (`os_open_url`), Spotlight / Windows file search (`os_search_files`)
     - Workspace-free file access anywhere on disk (`os_fs_list`, `os_fs_read`, `os_fs_write`, `os_fs_search`, `os_reveal_file`)
     - Deep automation (`os_run_automation_script`, `os_ui_type`, `os_shell_exec`)
@@ -374,7 +385,7 @@ npm run dev
   - **Nothing lost**: conversations are kept in `~/.gemini/antigravity-cli/brain` and pick up where they left off after Nimbus restarts. A chat that was started in the app before goes on on the engine with its chat history. An approval answered after a restart still reaches the bot.
   - **Same approvals**: sends, deletes and anything else Nimbus asks about are held exactly as in the app; the agent's own review runs what is plainly safe.
   - **Workspace tools at once**: Gmail, Calendar, Drive, Docs and Sheets tools are copied from the app's verified copies (only when the file's SHA-256 matches the plugin's pinned digest) instead of downloading again.
-  - macOS and Windows (`agy.exe`, process-tree stop on quit). `backend/antigravity-bot/acp-engine.ts`, `acp-protocol.ts`. Setting `antigravityEngine: 'app'` switches bots back to the app.
+  - macOS and Windows (`agy.exe`, process-tree stop on quit). `backend/antigravity-bot/acp-engine.ts`, `acp-protocol.ts`.
 - **Approval hook for both**: the app reads a hook reply of `{}` as "no opinion", the headless agent reads it as "deny". The hook now answers each the way it understands, so it also no longer blocks your own `agy` sessions (`backend/antigravity-bot/hook-reply.ts`).
 - **Persistent memory per thread**: each Nimbus thread maps to one Antigravity conversation. Follow-ups go into that same conversation, so the bot remembers the thread.
 - **Cloudy mascot contract**: speaks in the first person, opens with the result, never with a sound word (a saved personality that still asks for Woopie or Ops is cleaned on launch, and a reply that opens with one has it dropped). Before it acts it reads a prep note of important work that is done or still open. It doesn't narrate tools, and asks before anything irreversible.

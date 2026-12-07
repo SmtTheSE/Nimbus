@@ -1,4 +1,7 @@
+import { PrFollowThrough } from './pr-follow-through.ts';
+import { followUpsReply } from './follow-ups.ts';
 import { EventEmitter } from 'node:events';
+import { nameFromReply, namingReply } from '../shared/intro.ts';
 import crypto from 'node:crypto';
 import { callLLMWithTools } from './llm-providers.ts';
 import type { LlmMessage } from './llm-providers.ts';
@@ -172,7 +175,7 @@ export type OrchestratorEvent =
   | { type: 'checklist'; threadId: string; trace: OrchestrationTrace }
   | { type: 'run_complete'; threadId: string; trace: OrchestrationTrace; assistantMsg: Message | null }
   | { type: 'run_error'; threadId: string; trace: OrchestrationTrace; assistantMsg: Message | null; error: string }
-  | { type: 'proactive_message'; threadId: string; assistantMsg: Message | null };
+  | { type: 'proactive_message'; threadId: string; assistantMsg: Message | null; watchUpdate?: boolean };
 
 export interface BotNotification {
   threadId: string;
@@ -357,10 +360,18 @@ export class NimbusOrchestrator extends EventEmitter {
   private leadGoals = new Map<string, string>();
 
   /** `botOptions` adjusts the Antigravity Bot (tests pass fast timings). */
+  readonly prFollowThrough: PrFollowThrough;
+
   constructor(store: NimbusStore, mcpHub: McpHub, botOptions: Partial<AntigravityBotOptions> = {}) {
     super();
     this.store = store;
     this.mcpHub = mcpHub;
+    this.prFollowThrough = new PrFollowThrough(store, (threadId, assistantMsg) => {
+      this.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg, watchUpdate: true });
+      if (store.getState().settings.desktopNotifications) {
+        this.emit('bot:notify', { threadId, title: 'PR watch update', body: 'Open Nimbus to see the latest CI result.' });
+      }
+    });
     this.runLedger = new RunLedger(path.join(store.dataDir, 'runs-in-flight.json'));
     this.activeRuns = new Map();
     this._cancelByThread = new Map();
@@ -688,6 +699,30 @@ export class NimbusOrchestrator extends EventEmitter {
       this._finishRun(thread.id, trace);
       const assistantMsg = thread.messages[thread.messages.length - 1] ?? null;
       this.setMascotState({ mood: 'success', statusText: handedOff.status === 'refused' ? 'Not handed off' : 'Handed off', activeTool: null });
+      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
+      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
+    }
+
+    // These explicit user commands read or update Nimbus-owned follow-ups without a model.
+    const followUp = !rewriteOnly && userMsg && (USER_SOURCES.has(source) || source === 'remote')
+      ? followUpsReply(prompt, state, thread.id) ?? await this.prFollowThrough?.fromChat(prompt, thread.id).catch(() => 'I couldn’t save the PR watch change. Try again.')
+      : null;
+    if (followUp) {
+      trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
+      this._finishRun(thread.id, trace);
+      const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: followUp });
+      this.setMascotState({ mood: 'idle', statusText: 'Follow-ups', activeTool: null });
+      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
+      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
+    }
+
+    // A new bot asked "Want to give me a name?": a name, "keep it" or "yes" is answered here, no model turn
+    const naming = !rewriteOnly && USER_SOURCES.has(source) && userMsg ? this._namingAnswer(thread, project, prompt, userMsg.id) : null;
+    if (naming) {
+      trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
+      this._finishRun(thread.id, trace);
+      const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: naming.text, ...(naming.askAgain ? { orchestration: { intro: 'name' } } : {}) });
+      this.setMascotState({ mood: 'success', statusText: 'Named', activeTool: null });
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     }
@@ -1250,7 +1285,9 @@ export class NimbusOrchestrator extends EventEmitter {
       ag = trace.antigravity;
       // One quiet jargon rewrite if the drafted reply uses technical words the user didn't use first.
       if (!rewriteOnly && !ag?.approval && !ag?.question && !ag?.silent && finalReply) {
-        const jargon = findDisallowedJargon(finalReply, [prompt, ...(steered.message?.steers || []).map((note) => note.text)].join('\n'));
+        // Words the user has used anywhere in this chat are theirs too ("repo" in a coding chat is fine)
+        const earlier = (thread.messages || []).filter((m) => m.role === 'user').slice(-20).map((m) => String(m.content || ''));
+        const jargon = findDisallowedJargon(finalReply, [...earlier, prompt, ...(steered.message?.steers || []).map((note) => note.text)].join('\n'));
         if (jargon.length > 0) {
           const rewritten = await this._rewriteJargonOnce({
             reply: finalReply,
@@ -1509,6 +1546,18 @@ export class NimbusOrchestrator extends EventEmitter {
       console.warn('[reports] could not store a report:', (err as Error).message);
       return text;
     }
+  }
+
+  /** The user's answer to a new bot's "Want to give me a name?", or null when this message is about something else. */
+  private _namingAnswer(thread: Thread, project: Project, prompt: string, userMsgId: string): { text: string; askAgain: boolean } | null {
+    const msgs = thread.messages || [];
+    const at = msgs.findIndex((m) => m.id === userMsgId);
+    const asked = at > 0 ? msgs[at - 1] : null;
+    if (asked?.role !== 'assistant' || (asked.orchestration as { intro?: unknown } | undefined)?.intro !== 'name') return null;
+    const answer = nameFromReply(prompt);
+    if (!answer) return null;
+    if (answer.kind === 'name') this.store.updateProject(project.id, { name: answer.name });
+    return { text: namingReply(answer, project.name), askAgain: answer.kind === 'ask' };
   }
 
   /**

@@ -1,4 +1,5 @@
 // Hand-offs end to end through the real orchestrator and Antigravity Bot, against the fake Antigravity.
+import { TestLsClient } from './helpers/ls-test-client.ts';
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -43,11 +44,11 @@ async function setup() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'handoff-scenario-'));
   const store = new NimbusStore(dir);
   await store.load();
-  store.updateSettings({ provider: 'antigravity-pro', model: 'fast', antigravityLsAddress: fake.address, antigravityCsrfToken: fake.csrfToken, mascotVoice: false });
+  store.updateSettings({ provider: 'antigravity-pro', model: 'fast', mascotVoice: false });
   const files = store.createProject({ name: 'Files Bot' });
   const inbox = store.createProject({ name: 'Inbox Bot' });
   store.setActive(files.project.id, files.thread.id); // the user is looking at the Files Bot
-  const orch = new NimbusOrchestrator(store, hub, { timings: TIMINGS, launchApp: async () => false, readBackRunner: async () => ({ code: 0, stdout: '{}', stderr: '' }) });
+  const orch = new NimbusOrchestrator(store, hub, { timings: TIMINGS, connectClient: async () => new TestLsClient({ address: fake.address, csrfToken: fake.csrfToken }), readBackRunner: async () => ({ code: 0, stdout: '{}', stderr: '' }) });
   const thread = (id: string) => store.getState().threads.find((t) => t.id === id)!;
   const waitFor = async <T,>(fn: () => T, ms = 8000): Promise<NonNullable<T>> => {
     const until = Date.now() + ms;

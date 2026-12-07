@@ -1,8 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronRight, Clock, Cloud, CornerDownRight, Folder, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Folder, Gauge, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton } from './DictateButton';
 import { appendTranscript } from '../../shared/prompt-voice.ts';
-import type { BotSkill, FileAttachment, ModelOption, TeachSessionStatus } from '../types';
+import type { BotSkill, FileAttachment, TeachSessionStatus } from '../types';
 import type { QueuedMessage } from '../lib/turnControls';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
 import { ComposerSnowCap } from './SeasonalEffects';
@@ -36,10 +36,11 @@ interface Props {
   pausedQueuePrompt?: boolean;
   onSendQueuedNow?: () => void;
   onClearQueue?: () => void;
-  model: string;
-  models: Pick<ModelOption, 'id' | 'label'>[];
-  onModelChange: (model: string) => void;
   modelBusy: boolean;
+  /** Reply speed (Auto/Fast/Max), offered inside the + menu. */
+  model?: string;
+  models?: { id: string; label: string }[];
+  onModelChange?: (id: string) => void;
   driveConnected?: boolean;
   onTakeScreenshot?: () => void;
   onAttachFolder?: () => void;
@@ -67,6 +68,9 @@ interface AttachMenuProps {
   onUseSkill: () => void;
   onTeachTask?: () => void;
   teachingActive?: boolean;
+  speed?: string;
+  speedOptions?: { id: string; label: string }[];
+  onSpeedChange?: (id: string) => void;
 }
 
 function AttachMenu({
@@ -78,9 +82,13 @@ function AttachMenu({
   onUseSkill,
   onTeachTask,
   teachingActive = false,
+  speed,
+  speedOptions = [],
+  onSpeedChange,
 }: AttachMenuProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const [view, setView] = useState<'main' | 'speed'>('main');
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -93,6 +101,7 @@ function AttachMenu({
       icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
       hint?: string;
       chevron?: boolean;
+      keepOpen?: boolean;
       action: () => void;
     }[] = [
       { id: 'files', label: 'Files or photos', icon: Paperclip, hint: isMacPlatform ? '⌘U' : 'Ctrl+U', action: onPickFiles },
@@ -106,8 +115,20 @@ function AttachMenu({
       list.push({ id: 'teach', label: teachingActive ? 'Stop teaching' : 'Teach a task', icon: teachingActive ? Square : MonitorPlay, action: onTeachTask });
     }
     list.push({ id: 'skill', label: 'Use a skill', icon: Sparkles, chevron: true, action: onUseSkill });
+    // Only the plain speed tiers are offered, never engine or model names.
+    const tiers = speedOptions.filter((o) => ['auto', 'fast', 'max'].includes(o.id));
+    if (onSpeedChange && tiers.length > 0) {
+      const names: Record<string, string> = { auto: 'Auto', fast: 'Fast', max: 'Max' };
+      if (view === 'speed') {
+        return [
+          { id: 'speed-back', label: 'Back', icon: ChevronLeft, keepOpen: true, action: () => { setView('main'); setActiveIndex(0); } },
+          ...tiers.map((o) => ({ id: `speed-${o.id}`, label: names[o.id], icon: o.id === speed ? Check : Gauge, action: () => { if (o.id !== speed) onSpeedChange(o.id); } })),
+        ] as typeof list;
+      }
+      list.push({ id: 'speed', label: `Reply speed: ${names[speed || 'auto'] || 'Auto'}`, icon: Gauge, chevron: true, keepOpen: true, action: () => { setView('speed'); setActiveIndex(1); } });
+    }
     return list;
-  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill, onTeachTask, teachingActive]);
+  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill, onTeachTask, teachingActive, view, speed, speedOptions, onSpeedChange]);
 
   useEffect(() => {
     if (!open) return;
@@ -132,13 +153,14 @@ function AttachMenu({
   };
 
   const openMenu = (startIndex = 0) => {
+    setView('main');
     setActiveIndex(startIndex);
     setOpen(true);
   };
 
   const triggerItem = (item: (typeof items)[number] | undefined) => {
     if (!item) return;
-    setOpen(false);
+    if (!item.keepOpen) setOpen(false);
     item.action();
   };
 
@@ -168,9 +190,9 @@ function AttachMenu({
             openMenu(items.length - 1);
           }
         }}
-        className={`${iconButton} cursor-pointer text-fg-muted hover:text-fg ${open ? 'bg-hover text-fg' : ''}`}
+        className={`${iconButton} nimbus-pill-btn cursor-pointer text-fg-muted hover:text-fg ${open ? 'is-open text-fg' : ''}`}
       >
-        <Plus aria-hidden className={`h-[var(--d-icon)] w-[var(--d-icon)] transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-45' : ''}`} />
+        <Plus aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.9]" />
       </button>
       {open && (
         <div
@@ -232,68 +254,6 @@ function AttachMenu({
   );
 }
 
-function ModelPicker({ model, models, onModelChange, running, modelBusy }: Pick<Props, 'model' | 'models' | 'onModelChange' | 'running' | 'modelBusy'>) {
-  const [open, setOpen] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const buttonRef = useRef<HTMLButtonElement>(null);
-  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const menuId = useId();
-
-  // Only show plain speed tiers in the main chat UI (never raw engine or model names)
-  const tierLabels: Record<string, string> = { auto: 'Auto', fast: 'Fast', max: 'Max' };
-  const tierHints: Record<string, string> = {
-    auto: 'Picks the best pace for each task',
-    fast: 'Quickest replies',
-    max: 'Deepest thinking',
-  };
-  const tierOptions = models
-    .filter((o) => o.id in tierLabels)
-    .map((o) => ({ id: o.id, label: tierLabels[o.id] }));
-  const hasTierOptions = tierOptions.length > 0;
-  const selectedIndex = Math.max(0, tierOptions.findIndex((option) => option.id === model));
-  const disabled = running || modelBusy;
-
-  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: MouseEvent) => { if (!wrapRef.current?.contains(event.target as Node)) setOpen(false); };
-    document.addEventListener('mousedown', outside);
-    return () => document.removeEventListener('mousedown', outside);
-  }, [open]);
-  useEffect(() => { if (open) itemRefs.current[activeIndex]?.focus(); }, [open, activeIndex]);
-
-  if (!hasTierOptions) return null;
-
-  const close = () => { setOpen(false); buttonRef.current?.focus(); };
-  const openMenu = () => { if (!disabled) { setActiveIndex(selectedIndex); setOpen(true); } };
-  const choose = (id: string) => { if (!disabled) { close(); if (id !== model) onModelChange(id); } };
-
-  return <div ref={wrapRef} className="relative min-w-0 max-w-44" onBlur={(event) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
-  }}>
-    <button ref={buttonRef} type="button" aria-label="Reply speed" title="Choose reply speed" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined} disabled={disabled} onClick={() => open ? close() : openMenu()} onKeyDown={(event) => {
-      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') { event.preventDefault(); openMenu(); }
-    }} className={`inline-flex h-8 max-w-full items-center gap-1.5 rounded-full border border-hairline bg-raised px-3 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50 cursor-pointer ${focus}`}>
-      <span className="truncate">{tierOptions[selectedIndex]?.label || 'Auto'}</span><ChevronDown aria-hidden className={`h-3 w-3 shrink-0 ${open ? 'rotate-180' : ''}`} />
-    </button>
-    {open && <div id={menuId} role="menu" aria-label="Reply speed" onMouseLeave={() => setActiveIndex(selectedIndex)} onKeyDown={(event) => {
-      if (event.nativeEvent.isComposing) return;
-      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-      else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(tierOptions[activeIndex]?.id ?? model); }
-      else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
-        event.preventDefault();
-        setActiveIndex((i) => event.key === 'Home' ? 0 : event.key === 'End' ? tierOptions.length - 1 : (i + (event.key === 'ArrowDown' ? 1 : -1) + tierOptions.length) % tierOptions.length);
-      }
-    }} className="nimbus-rollout absolute bottom-full left-0 z-50 mb-2 max-h-[min(50vh,24rem)] w-60 max-w-[calc(100vw-3rem)] overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
-      {tierOptions.map((option, i) => <button key={option.id} ref={(element) => { itemRefs.current[i] = element; }} type="button" role="menuitemradio" aria-checked={option.id === model} tabIndex={i === activeIndex ? 0 : -1} onFocus={() => setActiveIndex(i)} onMouseMove={() => setActiveIndex(i)} onClick={() => choose(option.id)} className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${i === activeIndex ? 'bg-accent-tint' : ''}`}>
-        <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium">{option.label}</span><span className="block truncate text-xs text-fg-muted">{tierHints[option.id]}</span></span>
-        {option.id === model && <Check aria-hidden className="h-4 w-4 shrink-0 text-accent-text" />}
-      </button>)}
-    </div>}
-  </div>;
-}
-
 function formatTeachElapsed(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -324,10 +284,10 @@ export function Composer({
   pausedQueuePrompt = false,
   onSendQueuedNow,
   onClearQueue,
-  model,
-  models,
-  onModelChange,
   modelBusy,
+  model,
+  models = [],
+  onModelChange,
   driveConnected = false,
   onTakeScreenshot,
   onAttachFolder,
@@ -352,6 +312,14 @@ export function Composer({
   const [queueExpanded, setQueueExpanded] = useState(false);
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
   const [editingQueueText, setEditingQueueText] = useState('');
+  // iMessage-style squeeze on the send button each time a message leaves
+  const [sendPop, setSendPop] = useState(false);
+  useEffect(() => {
+    if (!sendShakeCount) return;
+    setSendPop(true);
+    const t = window.setTimeout(() => setSendPop(false), 360);
+    return () => window.clearTimeout(t);
+  }, [sendShakeCount]);
 
   useEffect(() => {
     window.nimbus?.listSkills?.().then((list) => Array.isArray(list) && setSkills(list)).catch(() => {});
@@ -686,12 +654,12 @@ export function Composer({
             onSend();
           }
         }}
-        className={`nimbus-composer-form nimbus-density-transition relative w-full rounded-[22px] border bg-raised transition-[border-color,box-shadow] ${
+        className={`nimbus-composer-form nimbus-composer-pill nimbus-density-transition relative w-full border transition-[border-color,box-shadow] ${
           isVoiceActive
             ? 'flex flex-col justify-center border-accent ring-2 ring-accent-tint'
             : dragging
-              ? 'border-accent ring-2 ring-accent-tint focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint'
-              : 'border-hairline focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint'
+              ? 'border-accent ring-2 ring-accent-tint'
+              : 'border-hairline'
         }`}
       >
         <ComposerSnowCap enabled={seasonalEffects} shakeKey={sendShakeCount} paused={running} />
@@ -755,6 +723,43 @@ export function Composer({
         </ul>}
         {!isVoiceActive && dragging && <p role="status" className="mb-2 px-2 text-sm text-accent-text">Drop files to attach</p>}
         <div className="nimbus-composer-body">
+            {!isVoiceActive && (
+              <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
+                <AttachMenu
+                  driveConnected={driveConnected}
+                  onPickFiles={() => fileRef.current?.click()}
+                  onTakeScreenshot={() => {
+                    if (onTakeScreenshot) {
+                      onTakeScreenshot();
+                    } else {
+                      onChange('Take a screenshot of my screen.');
+                      requestAnimationFrame(() => inputRef.current?.focus());
+                    }
+                  }}
+                  onAddFolder={() => {
+                    if (onAttachFolder) {
+                      onAttachFolder();
+                    } else {
+                      folderRef.current?.click();
+                    }
+                  }}
+                  onFromGoogleDrive={() => {
+                    onChange('Find and open a file from my Google Drive: ');
+                    requestAnimationFrame(() => inputRef.current?.focus());
+                  }}
+                  speed={model}
+                  speedOptions={running || modelBusy ? [] : models}
+                  onSpeedChange={onModelChange}
+                  onTeachTask={onTeachTask}
+                  teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
+                  onUseSkill={() => {
+                    setSlashDismissed(false);
+                    onChange('/');
+                    requestAnimationFrame(() => inputRef.current?.focus());
+                  }}
+                />
+              </div>
+            )}
           <textarea
             ref={inputRef}
             rows={1}
@@ -768,7 +773,7 @@ export function Composer({
               onPasteFiles(files);
             }}
             aria-label={running ? 'Add a message' : `Message ${botName}`}
-            placeholder={running ? 'Add a message…' : `Message ${botName} (or type / for skills)`}
+            placeholder={running ? 'Add a message…' : 'Send a message'}
             title={
               running
                 ? 'Enter to queue · Shift+Enter for a new line'
@@ -817,70 +822,34 @@ export function Composer({
                 }
               }
             }}
-            className={`nimbus-composer-input nimbus-density-transition min-h-7 max-h-40 w-full resize-none bg-transparent px-2 py-1 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none ${isVoiceActive ? 'hidden' : 'block'}`}
+            className={`nimbus-composer-input nimbus-density-transition min-h-7 max-h-40 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none ${isVoiceActive ? 'hidden' : 'block'}`}
           />
-          <div className="nimbus-composer-toolbar">
-            {!isVoiceActive && (
-              <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
-                <AttachMenu
-                  driveConnected={driveConnected}
-                  onPickFiles={() => fileRef.current?.click()}
-                  onTakeScreenshot={() => {
-                    if (onTakeScreenshot) {
-                      onTakeScreenshot();
-                    } else {
-                      onChange('Take a screenshot of my screen.');
-                      requestAnimationFrame(() => inputRef.current?.focus());
-                    }
-                  }}
-                  onAddFolder={() => {
-                    if (onAttachFolder) {
-                      onAttachFolder();
-                    } else {
-                      folderRef.current?.click();
-                    }
-                  }}
-                  onFromGoogleDrive={() => {
-                    onChange('Find and open a file from my Google Drive: ');
-                    requestAnimationFrame(() => inputRef.current?.focus());
-                  }}
-                  onTeachTask={onTeachTask}
-                  teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
-                  onUseSkill={() => {
-                    setSlashDismissed(false);
-                    onChange('/');
-                    requestAnimationFrame(() => inputRef.current?.focus());
-                  }}
-                />
-                <ModelPicker model={model} models={models} onModelChange={onModelChange} running={running} modelBusy={modelBusy} />
-                {!running && canStop && (
-                  <div
-                    role="status"
-                    data-working-chip="true"
-                    title={backgroundStatusText || 'Working in the background'}
-                    className="inline-flex h-8 min-w-0 items-center gap-1.5 rounded-full border border-hairline bg-surface pl-2.5 pr-1 text-xs text-fg-muted"
-                  >
-                    <span className="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden />
-                    <span className="truncate font-medium text-fg">Working…</span>
-                    <button
-                      type="button"
-                      onClick={onStopBackground || onStop}
-                      aria-label="Stop background work"
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
-                    >
-                      Stop
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
+          {!isVoiceActive && !running && canStop && (
+            <div
+              role="status"
+              data-working-chip="true"
+              title={backgroundStatusText || 'Working in the background'}
+              className="inline-flex h-8 min-w-0 shrink-0 items-center gap-1.5 rounded-full border border-hairline bg-surface pl-2.5 pr-1 text-xs text-fg-muted"
+            >
+              <span className="h-2 w-2 shrink-0 rounded-full bg-success" aria-hidden />
+              <span className="truncate font-medium text-fg">Working…</span>
+              <button
+                type="button"
+                onClick={onStopBackground || onStop}
+                aria-label="Stop background work"
+                className={`rounded-full px-2 py-0.5 text-[11px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
+              >
+                Stop
+              </button>
+            </div>
+          )}
             <div className={`nimbus-composer-right relative flex items-center gap-1.5 ${isVoiceActive ? 'w-full' : 'shrink-0'}`}>
               <DictateButton
                 inputRef={inputRef}
                 fullWidth
                 onPhaseChange={setVoicePhase}
                 onTranscript={(spoken) => onChange(appendTranscript(value, spoken))}
-                className={`${iconButton} text-fg-muted hover:text-fg`}
+                className={`${iconButton} nimbus-pill-btn text-fg-muted hover:text-fg`}
               />
               {!isVoiceActive && (running ? (
                 <>
@@ -889,7 +858,8 @@ export function Composer({
                     disabled={!canQueueWhileRunning}
                     aria-label="Queue message"
                     title="Add to queue"
-                    className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-accent text-on-accent nimbus-density-transition transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 cursor-pointer disabled:cursor-default ${focus}`}
+                    data-pop={sendPop ? 'true' : undefined}
+                    className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center nimbus-pill-send rounded-full bg-accent text-on-accent nimbus-density-transition disabled:opacity-45 cursor-pointer disabled:cursor-default ${focus}`}
                   >
                     <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
                   </button>
@@ -912,13 +882,13 @@ export function Composer({
                   disabled={!canSendIdle}
                   aria-label="Send"
                   title="Send message"
-                  className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full bg-accent text-on-accent nimbus-density-transition transition hover:opacity-90 active:scale-95 disabled:bg-subtle disabled:text-fg-muted disabled:opacity-60 cursor-pointer ${focus}`}
+                  data-pop={sendPop ? 'true' : undefined}
+                    className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center nimbus-pill-send rounded-full bg-accent text-on-accent nimbus-density-transition disabled:opacity-45 cursor-pointer disabled:cursor-default ${focus}`}
                 >
                   <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
                 </button>
               ))}
             </div>
-          </div>
         </div>
       </form>
     </div>

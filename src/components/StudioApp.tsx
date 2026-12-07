@@ -1,4 +1,5 @@
 import { ApprovalCard } from './ApprovalCard';
+import { OfferChoices } from './OfferChoices';
 import { ThemePicker } from './ThemePicker';
 import { ThreadHistory } from './ThreadHistory';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
@@ -135,6 +136,7 @@ import { PlanUsageChip } from './PlanUsageMeter';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { buildReplyRewriteRequest, isReplyRewritePrompt, type ReplyRewriteMode } from '../../shared/reply-rewrite';
 import { botTemplate } from '../../shared/bot-templates.ts';
+import { useSmoothText } from '../lib/useSmoothText';
 
 
 function formatBytes(bytes?: number) {
@@ -1047,6 +1049,25 @@ export const StudioApp: React.FC = () => {
   );
   const liveTrace = activeRunState?.trace ?? null;
   const liveStreamText = activeRunState?.streamText ?? '';
+  // What the reader sees: the reply at a steady pace, not in the bursts it arrives in
+  const smoothLiveText = useSmoothText(liveStreamText);
+  // Text the chat already showed live (the sent bubble, the streaming reply), so the saved copy
+  // that replaces it does not play its entrance a second time
+  const liveShownRef = useRef<{ user: string; assistant: string }>({ user: '', assistant: '' });
+  const entranceByMsgIdRef = useRef<Map<string, string>>(new Map());
+  const entranceFor = (msg: { id: string; role: string; content: string; createdAt: string }): string => {
+    const known = entranceByMsgIdRef.current.get(msg.id);
+    if (known !== undefined) return known;
+    const fresh = Date.now() - new Date(msg.createdAt).getTime() < 8000;
+    const shown = liveShownRef.current;
+    const content = msg.content.trim();
+    const wasLive = msg.role === 'user'
+      ? Boolean(shown.user) && content.endsWith(shown.user)
+      : Boolean(shown.assistant) && content.startsWith(shown.assistant);
+    const cls = !fresh || wasLive ? '' : msg.role === 'user' ? 'nimbus-send-rise' : 'nimbus-reply-settle';
+    entranceByMsgIdRef.current.set(msg.id, cls);
+    return cls;
+  };
   const optimisticUserText = activeRunState?.optimisticUserText ?? null;
   const optimisticFiles = activeRunState?.optimisticFiles ?? [];
 
@@ -2756,7 +2777,7 @@ export const StudioApp: React.FC = () => {
                   )}
 
                   {msg.role === 'user' ? (
-                    <div className="group/msg flex flex-col items-end gap-1 animate-nimbus-msg-in">
+                    <div className={`group/msg flex flex-col items-end gap-1 ${entranceFor(msg)}`}>
                       {attachedCards.map((f, i) => (
                         <AttachmentCard key={i} file={f} />
                       ))}
@@ -2869,7 +2890,7 @@ export const StudioApp: React.FC = () => {
                       </div>
                     </div>
                   ) : (
-                    <div className="group/msg flex flex-col items-start animate-nimbus-msg-in">
+                    <div className={`group/msg flex flex-col items-start ${entranceFor(msg)}`}>
                       <div
                         className="nimbus-density-transition w-full space-y-2 bg-transparent p-0 text-fg"
                         style={{
@@ -3052,6 +3073,11 @@ export const StudioApp: React.FC = () => {
                           </div>
                         );
                       })()}
+                      {/* Offers a bot posted on its own (connected-app updates): Yes / Not now for each */}
+                      {(() => {
+                        const ids = (msg.orchestration as { offers?: unknown } | undefined)?.offers;
+                        return Array.isArray(ids) && ids.length ? <OfferChoices ids={ids.map(String)} offers={state?.offers ?? []} /> : null;
+                      })()}
                       {/* What the bot offers to do next: only under the latest answer, gone once you reply */}
                       {isLatestFinished && idx === messages.length - 1 && !modelBusy && (() => {
                         const next = nextStepsOf(msg.orchestration);
@@ -3086,6 +3112,7 @@ export const StudioApp: React.FC = () => {
               if (!optimisticUserText) return null;
               const threadId = activeThread?.id;
               const trimmedOpt = optimisticUserText.trim();
+              liveShownRef.current.user = trimmedOpt;
               // runStartMsgCountRef counts the full saved list (including hidden internal prompts), so compare against it, not the filtered `messages`.
               const allMsgs = activeThread?.messages || [];
               const savedId = threadId ? savedRunUserMsgIdRef.current[threadId] : undefined;
@@ -3110,7 +3137,7 @@ export const StudioApp: React.FC = () => {
                 return null;
               }
               return (
-                <div className="nimbus-density-transition flex flex-col items-end gap-1 animate-nimbus-msg-in" style={{ marginTop: messages.length ? 'var(--d-turn-gap, 22px)' : 0 }}>
+                <div className="nimbus-density-transition flex flex-col items-end gap-1 nimbus-send-rise" style={{ marginTop: messages.length ? 'var(--d-turn-gap, 22px)' : 0 }}>
                   {optimisticFiles.map((f, i) => (
                     <AttachmentCard key={i} file={f} />
                   ))}
@@ -3143,6 +3170,7 @@ export const StudioApp: React.FC = () => {
                 const visibleLiveSteers = filterUnpersistedSteers(activeLiveSteers, persistedRunSteers);
                 const awaitingRedirect = Boolean(threadId && awaitingRedirectByThread[threadId] && !liveStreamText.trim());
                 const alreadyRenderedInList = Boolean(persistedRunAssistant);
+                if (liveStreamText.trim()) liveShownRef.current.assistant = liveStreamText.trim().slice(0, 60);
 
                 const runningStep = liveTrace?.steps.find((s) => s.status === 'running');
                 const liveWorking =
@@ -3176,16 +3204,23 @@ export const StudioApp: React.FC = () => {
                   <div className="nimbus-density-transition flex flex-col items-start gap-2 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'var(--d-intra-turn-gap, 12px)' : 'calc(var(--d-intra-turn-gap, 12px) * .75)' }}>
                     {!alreadyRenderedInList && !awaitingRedirect && (liveStreamText || visibleLiveSteers.length > 0) && (
                       <div
-                        className="nimbus-density-transition relative w-full space-y-1 bg-transparent p-0 text-fg"
+                        className="nimbus-density-transition nimbus-reply-settle relative w-full space-y-1 bg-transparent p-0 text-fg"
                         style={{
                           fontSize: 'var(--d-text, 15px)',
                           lineHeight: 'var(--d-leading, 1.52)',
                         }}
                       >
-                        <ReplyBodyWithSteers content={liveStreamText} steers={visibleLiveSteers} streaming />
-                        {liveStreamText && (
+                        <ReplyBodyWithSteers content={smoothLiveText} steers={visibleLiveSteers} streaming />
+                        {smoothLiveText && (
                           <span className="absolute -right-2 bottom-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
                         )}
+                      </div>
+                    )}
+                    {!alreadyRenderedInList && !steering && !smoothLiveText.trim() && visibleLiveSteers.length === 0 && (
+                      <div className="nimbus-typing-bubble" aria-hidden>
+                        <span />
+                        <span />
+                        <span />
                       </div>
                     )}
                     {steering && (
@@ -3205,7 +3240,9 @@ export const StudioApp: React.FC = () => {
                         accent={accent}
                         bare={false}
                       />
-                      <span>{liveStatusPhrase}</span>
+                      <span key={liveStatusPhrase} className="nimbus-status-swap">
+                        <span className="nimbus-status-shimmer">{liveStatusPhrase}</span>
+                      </span>
                     </div>
                   </div>
                 );

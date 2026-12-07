@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Initiative, admitOffers, parseOffers, DEFAULT_INITIATIVE, InitiativeSettingsError } from '../backend/initiative.ts';
+import { Initiative, admitOffers, parseOffers, briefText, scanPrompt, updateCheckDue, DEFAULT_INITIATIVE, InitiativeSettingsError } from '../backend/initiative.ts';
 import type { Finding, InitiativeStore, Offer } from '../backend/initiative.ts';
 import type { AskInput } from '../backend/ask.ts';
 import type { Project } from '../backend/store.ts';
@@ -131,4 +131,66 @@ test('admitOffers is pure: same input, same output, keys de-duplicated within on
   const now = at(3, 9);
   assert.deepEqual(admitOffers([f('k-1'), f('k-1'), f('k-2')], existing, 'p', DEFAULT_INITIATIVE, now).map((x) => x.key), ['k-1', 'k-2']);
   assert.equal(parseOffers('{"offers": []}').ok, true);
+});
+
+test('new offers are posted in the bot\'s Updates chat, and Yes runs the job there', async () => {
+  const state = { projects: [project('lead')], lastUserActivityAt: undefined, settings: {}, offers: [] as Offer[], threads: [] as { id: string; projectId: string; title: string }[] };
+  const posted: { threadId: string; content: string; orchestration: unknown }[] = [];
+  const runs: { threadId: string | undefined }[] = [];
+  const ini = new Initiative({
+    store: {
+      getState: () => state,
+      scheduleSave() {},
+      createThread: (projectId, title) => {
+        const t = { id: `th${state.threads.length + 1}`, projectId, title };
+        state.threads.push(t);
+        return t;
+      },
+      appendMessage: (threadId, m) => void posted.push({ threadId, content: m.content, orchestration: m.orchestration }),
+    },
+    ask: async () => ({ text: reply('github:issue-9', 'jira:kan-32'), tokens: 1 }),
+    startRun: async (input) => void runs.push(input),
+    now: () => at(3, 9),
+    log: () => {},
+  });
+  await ini.scan();
+  await ini.scan(); // a second scan reuses the same chat
+  assert.equal(state.threads.length, 1);
+  assert.equal(state.threads[0].title, 'Updates');
+  assert.equal(posted.length, 1, 'repeats are not posted again');
+  assert.match(posted[0].content, /^Two things need you\./);
+  const ids = (posted[0].orchestration as { offers: string[] }).offers;
+  assert.deepEqual(ids, ini.offers().map((o) => o.id));
+  await ini.accept(ids[0]);
+  assert.deepEqual(runs.map((r) => r.threadId), ['th1']);
+});
+
+test('between daily scans one bot checks for updates every few hours, in the daytime only', async () => {
+  const { ini, asked, setClock } = setup({}, [project('inbox'), project('lead')]);
+  await ini.tick(); // 08:00 on day 3: starts counting
+  setClock(at(3, 9));
+  await ini.tick(); // daily scan, both bots
+  assert.equal(asked.length, 2);
+  setClock(at(3, 11, 59));
+  await ini.tick();
+  assert.equal(asked.length, 2, 'not yet three hours');
+  setClock(at(3, 12));
+  await ini.tick();
+  assert.equal(asked.length, 3, 'one bot, not all of them');
+  assert.match(asked[2].prompt, /new or changed since/);
+  assert.match(asked[2].prompt, /do not go through folders or files/, 'update checks stay quick');
+  setClock(at(3, 22));
+  await ini.tick();
+  assert.equal(asked.length, 3, 'no checks at night');
+});
+
+test('the scan asks about each connected app in plain terms', () => {
+  const p = scanPrompt(3, { apps: ['GitHub', 'Atlassian Jira'] });
+  assert.match(p, /GitHub: issues and pull requests that mention me/);
+  assert.match(p, /task trackers: items assigned to me that are overdue/);
+  assert.doesNotMatch(scanPrompt(3), /connected apps/);
+  assert.match(scanPrompt(3), /os_device_check/, 'the daily check looks at the computer too');
+  assert.doesNotMatch(scanPrompt(3, { since: 'noon' }), /os_device_check/, 'quick update checks skip it');
+  assert.equal(briefText([{ title: 'x', why: 'Ann tagged you on issue 9.' }]), 'One thing needs you.\n\n- Ann tagged you on issue 9.');
+  assert.equal(updateCheckDue(at(3, 9), at(3, 12), 0), false, '0 means daily only');
 });

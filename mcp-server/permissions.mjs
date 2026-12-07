@@ -674,6 +674,7 @@ const OS_TOOLS = {
   os_pointer: (a) => [{ key: 'computer.control', target: `${a?.action || 'pointer'} at ${a?.x ?? '?'},${a?.y ?? '?'}` }],
   os_ui_type: (a) => [{ key: 'computer.control', target: a?.text ? 'typing text' : `key ${a?.key || ''}`.trim() }],
   os_window_manage: () => [{ key: 'computer.control', target: 'windows' }],
+  os_power: (a) => [{ key: 'computer.control', target: a?.action === 'sleep' ? 'put the computer to sleep' : a?.action === 'display_off' ? 'turn the screen off' : 'lock the screen' }],
   os_quit_app: (a) => [{ key: 'computer.control', target: `quit ${a?.appName || a?.name || 'app'}` }],
   os_fs_list: (a, ctx) => classifyPath(a?.dirPath || a?.path || '~', 'read', ctx),
   os_fs_read: (a, ctx) => classifyPath(a?.filePath || a?.path || '', 'read', ctx),

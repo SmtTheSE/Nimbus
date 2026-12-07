@@ -11,10 +11,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
-  discoverLanguageServer,
   engineHome,
   findHeadlessAgyBinary,
-  launchAntigravityApp,
   readTranscript,
   transcriptPath,
   isSilentReply,
@@ -115,16 +113,11 @@ export type BotErrorKind = ErrorKind | 'not_running' | 'engine_down' | 'not_inst
 
 /** The app settings the bot reads (a slice of the app's settings object). */
 export interface BotSettings {
-  antigravityLsAddress?: string | null;
-  antigravityCsrfToken?: string | null;
-  antigravityAutoLaunch?: boolean | null;
   /** Pin every turn to this Antigravity model id (routing off). */
   antigravityBotModel?: string | null;
   antigravityTurnTimeoutMs?: number | null;
   /** Past this many tokens a conversation hands over to a fresh one at the next turn (default 160k). */
   antigravityMaxContextTokens?: number | null;
-  /** 'engine' (default): bots run on Nimbus's own Antigravity engine, no app needed. 'app': only through the Antigravity app. */
-  antigravityEngine?: 'engine' | 'app' | null;
   model?: string | null;
 }
 
@@ -179,10 +172,11 @@ export interface AntigravityBotOptions {
   dataDir: string;
   getSettings?: () => BotSettings;
   timings?: Partial<BotTimings>;
-  launchApp?: () => Promise<boolean>;
   skillsDir?: string;
   /** Runs the read-back lookups for sends and events (tests inject a fake). */
   readBackRunner?: ReadBackDeps['run'];
+  /** Tests only: the connection to use instead of the engine (a fake Antigravity). */
+  connectClient?: () => Promise<BotClient | null>;
   /** Makes Nimbus's own engine; null when there is none (tests inject a fake, or none). */
   makeEngine?: (log: BotLogger) => Promise<AcpEngine | null>;
 }
@@ -431,7 +425,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   dataDir: string;
   getSettings: () => BotSettings;
   timings: BotTimings;
-  launchApp: () => Promise<boolean>;
+  private connectClient: (() => Promise<BotClient | null>) | null;
   readBackRunner: ReadBackDeps['run'];
   client: BotClient | null;
   /** Nimbus's own engine, made on first use (null: Antigravity is not installed here). */
@@ -452,7 +446,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   /** Quota summary is a local read. Share one fetch between the chip and Settings. */
   private _planUsageCache: { at: number; value: PlanUsage | null } = { at: 0, value: null };
 
-  constructor({ dataDir, getSettings = () => ({}), timings = {}, launchApp = launchAntigravityApp, skillsDir, readBackRunner = execRunner, makeEngine = defaultEngine }: AntigravityBotOptions) {
+  constructor({ dataDir, getSettings = () => ({}), timings = {}, connectClient, skillsDir, readBackRunner = execRunner, makeEngine = defaultEngine }: AntigravityBotOptions) {
     super();
     this.makeEngine = makeEngine;
     this.readBackRunner = readBackRunner;
@@ -460,7 +454,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     this.dataDir = dataDir;
     this.getSettings = getSettings;
     this.timings = { ...DEFAULT_TIMINGS, ...timings };
-    this.launchApp = launchApp;
+    this.connectClient = connectClient ?? null;
     this.client = null;
     this.state = { sessions: {}, usage: {}, approvalRules: { allow: [], ask: [], deny: [] } };
     this.log = new BotLogger(path.join(dataDir, 'logs', 'antigravity-bot.log'));
@@ -577,11 +571,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     return this._connecting;
   }
 
-  private async _connect({ autoLaunch }: { autoLaunch?: boolean }): Promise<BotClient> {
-    const s = this.getSettings();
-    const overrides = { address: s.antigravityLsAddress || '', csrfToken: s.antigravityCsrfToken || '' };
-    const useEngine = s.antigravityEngine !== 'app';
-    if (this.client && (this.client === this.engine) !== useEngine) this.client = null; // the setting changed
+  private async _connect(_opts: { autoLaunch?: boolean }): Promise<BotClient> {
     if (this.client) {
       try {
         await this.client.ping();
@@ -591,52 +581,35 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         this.client = null;
       }
     }
-    // Nimbus's own engine: bots run without the Antigravity app, which Nimbus never opens
-    if (useEngine) {
-      const engine = await this.ensureEngine();
-      let why = 'Antigravity is not installed on this computer (its agent, agy, was not found).';
-      if (engine) {
-        try {
-          await engine.ping();
-          this.client = engine;
-          this.emit('status', this._connSnapshot());
-          this.log.info('connected', { source: 'engine', version: engine.lsVersion });
-          return engine;
-        } catch (err) {
-          why = (err as Error).message;
-          this.log.warn('engine did not start', { error: why });
-        }
-      }
-      // Already open, the app can stand in while the engine can't start; it is never opened for this
-      this.client = await discoverLanguageServer(overrides);
+    if (this.connectClient) {
+      this.client = await this.connectClient();
       this.emit('status', this._connSnapshot());
-      if (this.client) return this.client;
-      if (isSignInError(why)) throw new BotError('auth', FRIENDLY.auth, why);
-      throw new BotError(engine ? 'engine_down' : 'not_installed', engine ? FRIENDLY.engine_down : FRIENDLY.not_installed, why);
+      if (!this.client) throw new BotError('not_running', FRIENDLY.not_running, 'no test connection');
+      return this.client;
     }
-    this.client = await discoverLanguageServer(overrides);
-    const shouldLaunch = autoLaunch ?? s.antigravityAutoLaunch !== false;
-    if (!this.client && shouldLaunch && (await this.launchApp())) {
-      this.log.info('opened Antigravity; waiting for its language server');
-      const until = Date.now() + this.timings.launchWaitMs;
-      while (!this.client && Date.now() < until) {
-        await sleep(1000);
-        this.client = await discoverLanguageServer(overrides);
+    // Bots run only on Antigravity's official headless agent (`agy acp`), started by Nimbus. Nimbus never
+    // looks for, opens or connects to the Antigravity desktop app.
+    const engine = await this.ensureEngine();
+    let why = 'Antigravity is not installed on this computer (its agent, agy, was not found).';
+    if (engine) {
+      try {
+        await engine.ping();
+        this.client = engine;
+        this.emit('status', this._connSnapshot());
+        this.log.info('connected', { source: 'engine', version: engine.lsVersion });
+        return engine;
+      } catch (err) {
+        why = (err as Error).message;
+        this.log.warn('engine did not start', { error: why });
       }
     }
     this.emit('status', this._connSnapshot());
-    if (!this.client) {
-      throw new BotError('not_running', FRIENDLY.not_running, (discoverLanguageServer.lastTried || []).join('; '));
-    }
-    // TS cannot see that the awaits above may have reassigned this.client
-    const client: BotClient = this.client;
-    this.log.info('connected', { source: client.source, address: client.address, lsVersion: client.lsVersion });
-    return client;
+    if (isSignInError(why)) throw new BotError('auth', FRIENDLY.auth, why);
+    throw new BotError(engine ? 'engine_down' : 'not_installed', engine ? FRIENDLY.engine_down : FRIENDLY.not_installed, why);
   }
 
   /** The engine, made once (null when Antigravity's agent is not on this computer, or the setting is 'app'). */
   ensureEngine(): Promise<AcpEngine | null> {
-    if (this.getSettings().antigravityEngine === 'app') return Promise.resolve(null);
     this._engineMade ||= this.makeEngine(this.log)
       .catch(() => null)
       .then((e) => (this.engine = e));

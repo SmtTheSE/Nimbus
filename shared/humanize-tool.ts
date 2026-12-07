@@ -1,4 +1,5 @@
-import { VERBS, ingOf } from './verbs.ts';
+import { toSecondPerson } from './pronouns.ts';
+import { VERBS, ingOf, pastOf } from './verbs.ts';
 
 /** Plain progress text; raw tool names and arguments remain in the execution trace. */
 export function unwrapToolCall(toolName: string, args?: Record<string, unknown>): { effectiveTool: string; effectiveArgs: Record<string, unknown> } {
@@ -40,13 +41,14 @@ const TECH_WORDS = new RegExp([
  * Antigravity's per-step `toolSummary`, written by the bot for this very step, as a progress line. Only
  * when it starts with a plain verb and passes the tech-word check; otherwise '' and the tool decides.
  */
-export function summaryLine(summary: unknown): string {
+export function summaryLine(summary: unknown, done = false): string {
   const text = typeof summary === 'string' ? summary.replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '') : '';
   const [first, ...rest] = text.split(' ');
   if (!first || !rest.length || !VERBS.has(first.toLowerCase())) return '';
-  // "Compile and check X" -> "Compiling and checking X"
-  const tail = rest.join(' ').replace(/\b(and|then) (\w+)\b/gi, (m, joint: string, verb: string) => (VERBS.has(verb.toLowerCase()) ? `${joint} ${ingOf(verb).toLowerCase()}` : m));
-  const line = `${ingOf(first)} ${tail}`;
+  const form = done ? pastOf : ingOf;
+  // "Compile and check X" -> "Compiling and checking X" (or "Compiled and checked X" once done)
+  const tail = rest.join(' ').replace(/\b(and|then) (\w+)\b/gi, (m, joint: string, verb: string) => (VERBS.has(verb.toLowerCase()) ? `${joint} ${form(verb).toLowerCase()}` : m));
+  const line = toSecondPerson(`${form(first)} ${tail}`);
   return line.length <= 60 && plainProgressLabel(line) === line ? line : '';
 }
 
@@ -135,10 +137,9 @@ function commandStep(command: string, running: boolean): string | null {
 /** One short line for a tool step, specific to what it acts on. Unknown tools get a safe phrase, never an identifier. */
 export function describeToolStep(toolName: string, args?: Record<string, unknown>, running = false): string {
   // The bot's own words for this step ("Find Nimbus repository path" -> "Finding Nimbus repository path"), when plain
-  if (running) {
-    const own = summaryLine(args?.toolSummary);
-    if (own) return own;
-  }
+  // once done, the same words in the past tense ("Set the wallpaper on every display")
+  const own = summaryLine(args?.toolSummary, !running);
+  if (own) return own;
   const { effectiveTool, effectiveArgs: a } = unwrapToolCall(toolName, args);
   const lower = effectiveTool.toLowerCase();
   const phrase = (doing: string, done: string) => (running ? doing : done);
@@ -194,6 +195,12 @@ export function describeToolStep(toolName: string, args?: Record<string, unknown
       return app ? phrase(`Opening ${app}`, `Opened ${app}`) : phrase('Opening the app', 'Opened the app');
     case 'os_quit_app':
       return app ? phrase(`Closing ${app}`, `Closed ${app}`) : phrase('Closing the app', 'Closed the app');
+    case 'os_power': {
+      const act = firstString(a, ['action']);
+      if (act === 'sleep') return phrase('Putting the computer to sleep', 'Put the computer to sleep');
+      if (act === 'display_off') return phrase('Turning the screen off', 'Turned the screen off');
+      return phrase('Locking your screen', 'Locked your screen');
+    }
     case 'os_reminder_set':
       return phrase('Setting your reminder', 'Set your reminder');
     case 'os_list':
@@ -212,6 +219,8 @@ export function describeToolStep(toolName: string, args?: Record<string, unknown
     os_clipboard_read: ['Reading what you copied', 'Read what you copied'], os_clipboard_write: ['Copying your text', 'Copied your text'],
     os_notify: ['Sending a notification', 'Sent a notification'], os_volume_set: ['Adjusting the volume', 'Adjusted the volume'],
     os_dark_mode: ['Changing the appearance', 'Changed the appearance'],
+    os_device_check: ['Checking your computer', 'Checked your computer'], os_media: ['Controlling your music', 'Controlled your music'],
+    os_brightness: ['Adjusting the brightness', 'Adjusted the brightness'],
     os_browser_active_tab: ['Checking your open page', 'Checked your open page'], os_reveal_file: ['Showing your file', 'Showed your file'],
     os_run_automation_script: ['Working in an app', 'Finished in the app'], os_ui_type: ['Typing your text', 'Typed your text'],
     os_pointer: ['Using your mouse', 'Finished this step'],

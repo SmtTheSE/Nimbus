@@ -25,3 +25,20 @@ export function ingOf(verb: string): string {
   const stem = v.endsWith('ie') ? `${v.slice(0, -2)}y` : v.endsWith('e') && !v.endsWith('ee') ? v.slice(0, -1) : v;
   return `${stem[0].toUpperCase()}${stem.slice(1)}ing`;
 }
+
+/** Irregular past forms; the rest follow the usual spelling rules. */
+const PAST: Record<string, string> = {
+  make: 'Made', write: 'Wrote', set: 'Set', get: 'Got', put: 'Put', run: 'Ran', find: 'Found', read: 'Read', build: 'Built',
+  send: 'Sent', tell: 'Told', show: 'Showed', go: 'Went', do: 'Did', keep: 'Kept', draw: 'Drew', learn: 'Learned',
+  teach: 'Taught', pay: 'Paid', plan: 'Planned', shop: 'Shopped', stop: 'Stopped', ship: 'Shipped', map: 'Mapped',
+  log: 'Logged', label: 'Labeled', commit: 'Committed', reply: 'Replied', tidy: 'Tidied', copy: 'Copied', query: 'Queried',
+  verify: 'Verified', play: 'Played',
+};
+
+/** "Find" -> "Found", "Check" -> "Checked", "Organize" -> "Organized". */
+export function pastOf(verb: string): string {
+  const v = verb.toLowerCase();
+  if (PAST[v]) return PAST[v];
+  const out = v.endsWith('e') ? `${v}d` : /[^aeiou]y$/.test(v) ? `${v.slice(0, -1)}ied` : `${v}ed`;
+  return `${out[0].toUpperCase()}${out.slice(1)}`;
+}

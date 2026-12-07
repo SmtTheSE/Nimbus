@@ -181,6 +181,8 @@ test('Nimbus OS tools map to categories', () => {
   assert.deepEqual(k('os_shell_exec', { command: 'gmail mutate send --to a@b.c' }).sort(), ['mail.send', 'shell.run']);
   assert.deepEqual(k('os_run_automation_script', { script: 'tell application "Messages" to send "x" to buddy "y"' }).sort(), ['messages.send', 'shell.run']);
   assert.deepEqual(k('os_system_info'), []);
+  assert.deepEqual(k('os_device_check'), [], 'a check-up only reads');
+  assert.deepEqual(k('os_power', { action: 'lock' }), ['computer.control'], 'locking or sleeping goes through the take-over check');
 });
 
 // ---- deciding --------------------------------------------------------------------------------

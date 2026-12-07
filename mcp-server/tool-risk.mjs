@@ -25,6 +25,9 @@ export const SAFE_TOOLS = new Set([
   'os_volume_set',
   'os_dark_mode',
   'os_clipboard_write',
+  'os_device_check',
+  'os_media',
+  'os_brightness',
 ]);
 
 export const GUARDED_TOOLS = new Set([
@@ -35,6 +38,7 @@ export const GUARDED_TOOLS = new Set([
   'os_pointer',
   'os_ax_action',
   'os_shell_exec',
+  'os_power',
 ]);
 
 const DESTRUCTIVE_NAME_HINTS = [

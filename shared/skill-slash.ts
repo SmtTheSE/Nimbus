@@ -37,6 +37,11 @@ export const RESERVED_SLASH_COMMANDS = new Set([
   'apps',
   'help',
   'fanout',
+  'follow-ups',
+  'watch-pr',
+  'unwatch-pr',
+  'pr-watches',
+  'pr-brief',
 ]);
 
 export function bareSkillCommand(name: string): string {
@@ -72,14 +77,14 @@ export function parseSlashSkill(prompt: string, skills: readonly SlashSkillSumma
 
 /**
  * Autocomplete suggestions when the user starts typing `/` in the composer (before any space).
- * Shows saved skills first, plus `/fanout` for parallel read-only sub-tasks.
+ * Shows saved skills and built-in work commands.
  */
 export function matchSlashSuggestions(input: string, skills: readonly SlashSkillSummary[]): SlashSuggestion[] {
   const m = /^\/([a-z0-9_-]*)$/i.exec(input);
   if (!m) return [];
   const q = m[1].toLowerCase();
 
-  const items: SlashSuggestion[] = skills.map((s) => {
+  const items: SlashSuggestion[] = skills.filter((s) => !RESERVED_SLASH_COMMANDS.has(bareSkillCommand(s.name))).map((s) => {
     const bare = bareSkillCommand(s.name);
     return {
       command: `/${bare}`,
@@ -96,6 +101,13 @@ export function matchSlashSuggestions(input: string, skills: readonly SlashSkill
     kind: 'command',
   });
 
+  items.push(...[
+    { label: 'follow-ups', description: 'See blocked and running work in this chat' },
+    { label: 'watch-pr', description: 'Watch CI for a GitHub pull request' },
+    { label: 'unwatch-pr', description: 'Stop following a GitHub pull request' },
+    { label: 'pr-watches', description: 'List active PR watches in this chat' },
+    { label: 'pr-brief', description: 'Get a copyable CI investigation brief' },
+  ].map(({ label, description }): SlashSuggestion => ({ label, description, kind: 'command', command: `/${label}` })));
   if (!q) return items.slice(0, 8);
   return items
     .filter((it) => it.label.includes(q) || it.description.toLowerCase().includes(q))

@@ -32,7 +32,6 @@ import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
 import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
 import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
-import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { ringAlarm } from '../backend/alarm-sound.ts';
@@ -47,6 +46,8 @@ import { clampCloudWindowPos, cursorOverCloud, effectiveIgnore } from '../shared
 import { antigravityAsk } from '../backend/ask.ts';
 import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
 import { defaultMailSource } from '../backend/mail-source.ts';
+import { BOT_TEAMS } from '../shared/bot-teams.ts';
+import { introMessages, firstNameOf } from '../shared/intro.ts';
 import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { PhoneRemote } from '../backend/remote/index.ts';
@@ -409,6 +410,13 @@ const initiative = new Initiative({
   store,
   ask,
   startRun: ({ prompt, projectId, threadId }) => orchestrator.runPrompt({ prompt, projectId, threadId, source: 'studio' }),
+  // Apps to check for updates: every connected one (Gmail and Calendar are always checked)
+  connectedApps: () => mcpHub.getSnapshot().servers.filter((x) => x.status === 'connected' && !/^nimbus-/.test(x.id)).map((x) => x.name || x.id),
+  // The team lead checks for updates between daily scans, so one bot does it, not all of them
+  watcher: () => {
+    const leads = new Set(BOT_TEAMS.map((t) => t.lead));
+    return store.getState().projects.find((p) => !p.initiativeMuted && p.templateId && leads.has(p.templateId))?.id ?? null;
+  },
 });
 let runnerLock: Awaited<ReturnType<typeof takeOverLock>> | null = null;
 // Keep the Mac awake while a routine runs, so a scheduled job is not cut off halfway
@@ -959,8 +967,6 @@ function registerIpc(): void {
     const [{ catalog: modelCatalog, cliAgents }, antigravity, install] = await Promise.all([
       getDynamicModelCatalog(settings.ollamaBaseUrl),
       detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
-        lsAddress: settings.antigravityLsAddress,
-        csrfToken: settings.antigravityCsrfToken,
         engine: () => orchestrator.agBot.engineCheck(),
       }),
       getInstallStatus(),
@@ -1568,8 +1574,6 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:antigravity:status', () => {
     const settings = store.getState().settings;
     return detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
-      lsAddress: settings.antigravityLsAddress,
-      csrfToken: settings.antigravityCsrfToken,
       engine: () => orchestrator.agBot.engineCheck(),
     });
   });
@@ -1597,8 +1601,6 @@ function registerIpc(): void {
     }
     const settings = store.getState().settings;
     const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
-      lsAddress: settings.antigravityLsAddress,
-      csrfToken: settings.antigravityCsrfToken,
       engine: () => orchestrator.agBot.engineCheck(),
     });
     broadcast('nimbus:state:updated', store.getState());
@@ -1611,9 +1613,8 @@ function registerIpc(): void {
   });
 
   // "Connect Antigravity": start Nimbus's own engine, or sign in with Google through it. The
-  // Antigravity app is opened only when the user switched bots back to it (antigravityEngine 'app').
+  // Antigravity desktop app is never opened or connected to.
   ipcMain.handle('nimbus:antigravity:launch', async () => {
-    if (store.getState().settings.antigravityEngine === 'app') return { ok: await launchAntigravityApp() };
     const check = await orchestrator.agBot.engineCheck();
     if (check.ready) return { ok: true };
     if (!check.installed) return { ok: false, error: 'Antigravity is not installed.' };
@@ -1641,8 +1642,19 @@ function registerIpc(): void {
     return store.getState();
   });
 
-  ipcMain.handle('nimbus:project:create', (_e: IpcMainInvokeEvent, payload: any) => {
+  // A new bot says hello in its first chat and asks for a name (shared/intro.ts); the answer is read in the orchestrator
+  const postIntro = async (projectId: string, threadId: string | undefined) => {
+    const project = store.getState().projects.find((p) => p.id === projectId);
+    if (!project || !threadId) return;
+    const userName = firstNameOf(await orchestrator.agBot.readAboutMe().catch(() => ''));
+    const [hello, ask] = introMessages({ userName, botName: project.name, job: project.description });
+    store.appendMessage(threadId, { role: 'assistant', content: hello });
+    store.appendMessage(threadId, { role: 'assistant', content: ask, orchestration: { intro: 'name' } });
+  };
+
+  ipcMain.handle('nimbus:project:create', async (_e: IpcMainInvokeEvent, payload: any) => {
     const res = store.createProject(payload);
+    await postIntro(res.project.id, res.thread.id).catch(() => {});
     broadcast('nimbus:state:updated', store.getState());
     return res;
   });
@@ -1650,6 +1662,7 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:library:add', async (_e: IpcMainInvokeEvent, { templateId }: { templateId: string }) => {
     const integrations = await discoverAntigravityCustomizations().catch(() => []);
     const added = addBotFromTemplate(templateId, { store, routines, integrations });
+    await postIntro(added.project.id, added.thread?.id).catch(() => {});
     broadcast('nimbus:state:updated', store.getState());
     return { project: added.project, thread: added.thread, routines: added.routines, firstRun: added.template.firstRun };
   });
@@ -2091,6 +2104,9 @@ app.whenReady().then(async () => {
     const dockIcon = nativeImage.createFromPath(APP_ICON_PATH);
     if (!app.isPackaged && !dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
   }
+  // The runner may have just saved a watch outcome. Take over before loading shared state.
+  runnerLock = await takeOverLock(getDataDir(), 'app');
+  if (!runnerLock.ok) console.warn('[nimbus] could not take the runner lock; holder:', runnerLock.holder);
   await store.load();
   if (store.recovery) {
     // Say so plainly: the damaged file was set aside, never overwritten, so it can still be recovered
@@ -2131,22 +2147,20 @@ app.whenReady().then(async () => {
     repairBackgroundRunner().catch((err) => console.warn('[nimbus] background runner repair skipped:', (err as Error).message));
   }
 
-  // One host runs routines and the bot inbox: take over from the background runner if it is active
-  runnerLock = await takeOverLock(getDataDir(), 'app');
-  if (!runnerLock.ok) console.warn('[nimbus] could not take the runner lock; holder:', runnerLock.holder);
-
   // Boot local HTTP+SSE Gateway & 24/7 Routine Scheduler
   gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
   phoneRemote.start().catch((err) => console.warn('[remote] start warning:', (err as Error).message));
   orchestrator.handoffs.reconcile(); // hand-offs cut off when the last host stopped
   routines.start();
   initiative.start();
+  if (runnerLock.ok) orchestrator.prFollowThrough.start();
 
   // After sleep: catch up on due routines, the daily scan and results that landed meanwhile
   powerMonitor.on('resume', () => {
     setTimeout(() => {
       routines._tick();
       initiative.tick().catch(() => {});
+      if (runnerLock?.ok) orchestrator.prFollowThrough.tick().catch(() => {});
       orchestrator.agBot.checkInbox().catch(() => {});
     }, 5000);
   });
@@ -2268,6 +2282,7 @@ function saveAndStop(): Promise<void> {
       { name: 'shortcuts', run: () => globalShortcut.unregisterAll() },
       { name: 'routines', run: () => routines.stop() },
       { name: 'initiative', run: () => initiative.stop() },
+      { name: 'PR watches', run: () => orchestrator.prFollowThrough.stop() },
       { name: 'bots', run: () => orchestrator.agBot.stopAll() },
       { name: 'bot state', run: () => orchestrator.agBot.flush() },
       { name: 'chats', run: () => store.saveNow() },

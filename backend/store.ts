@@ -12,6 +12,7 @@ import type { MailCost } from './mail-source.ts';
 import type { SteerKind } from '../shared/classify-steer.ts';
 import type { InitiativeSettings, InitiativeState, Offer } from './initiative.ts';
 import type { Handoff, HandoffNote, HandoffSettings, LeadJob } from './handoffs.ts';
+import type { PrWatch } from './pr-follow-through.ts';
 
 export type SafetyMode = 'auto' | 'smart' | 'strict';
 
@@ -24,8 +25,6 @@ export interface ApiKeys {
 export interface Settings {
   provider: string;
   model: string;
-  antigravityLsAddress: string;
-  antigravityCsrfToken: string;
   apiKeys: ApiKeys;
   ollamaBaseUrl: string;
   safetyMode: SafetyMode;
@@ -55,8 +54,6 @@ export interface Settings {
   antigravityTurnTimeoutMs?: number;
   /** Past this many tokens a bot's Antigravity conversation hands over to a fresh one (default 160k). */
   antigravityMaxContextTokens?: number;
-  /** 'engine' (default): bots run on Nimbus's own Antigravity engine; the app never needs to be open. 'app': through the Antigravity app. */
-  antigravityEngine?: 'engine' | 'app';
   /** Daily "Want me to…?" scan (backend/initiative.ts). Missing means the defaults. */
   initiative?: InitiativeSettings;
   /** Bots passing work to each other (backend/handoffs.ts). Missing means the defaults. */
@@ -253,6 +250,8 @@ export interface AppState {
   handoffs?: Handoff[];
   /** Lead-run sibling groups, newest last (the last 100). */
   jobs?: LeadJob[];
+  /** Read-only GitHub CI follow-through jobs, persisted with their originating chat. */
+  prWatches?: PrWatch[];
   /** Last time the user used Studio or the mascot; routines pause when the user is away. */
   lastUserActivityAt?: string;
 }
@@ -301,8 +300,6 @@ export function createDefaultState(): AppState {
     settings: {
       provider: 'antigravity-pro',
       model: 'auto',
-      antigravityLsAddress: process.env.ANTIGRAVITY_LS_ADDRESS || '',
-      antigravityCsrfToken: process.env.ANTIGRAVITY_CSRF_TOKEN || '',
       apiKeys: {
         xai: process.env.XAI_API_KEY || '',
         anthropic: process.env.ANTHROPIC_API_KEY || '',
@@ -486,6 +483,10 @@ export class NimbusStore {
           },
         },
       };
+      // Bots run only on Antigravity's official headless agent: the old desktop-app connection settings go
+      for (const key of ['antigravityLsAddress', 'antigravityCsrfToken', 'antigravityEngine', 'antigravityAutoLaunch']) {
+        delete (this.state.settings as unknown as Record<string, unknown>)[key];
+      }
       // Replace the old built-in persona text (only if the user never customised it)
       const oldPersona = this.state.settings.mascotPersona || '';
       const retiredPersonas = new Set([

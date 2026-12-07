@@ -346,6 +346,7 @@ export interface Offer {
   createdAt: string;
   status: 'open' | 'accepted' | 'dismissed';
   decidedAt: string | null;
+  threadId?: string | null;
 }
 
 export interface Thread {
@@ -482,10 +483,6 @@ export interface MascotState {
 export interface NimbusSettings {
   provider: ProviderId;
   model: string;
-  antigravityLsAddress?: string;
-  /** 'engine' (default): bots run on Nimbus's own Antigravity engine, the app never needs to be open. 'app': through the Antigravity app. */
-  antigravityEngine?: 'engine' | 'app';
-  antigravityCsrfToken?: string;
   apiKeys: Record<string, string>;
   ollamaBaseUrl: string;
   safetyMode: SafetyMode;
@@ -607,6 +604,8 @@ export interface NimbusState {
   mcpServers: McpServerStatus[];
   projects: Project[];
   threads: Thread[];
+  /** "Want me to…?" offers from Initiative (backend/initiative.ts). */
+  offers?: Offer[];
   routines?: Routine[];
   activeProjectId: string;
   activeThreadId: string;
