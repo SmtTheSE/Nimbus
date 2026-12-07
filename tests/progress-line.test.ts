@@ -5,15 +5,16 @@ import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts
 
 test('the opening line follows what the user asked', () => {
   assert.equal(openingLine('find cheap flights to Bangkok next week'), 'Finding cheap flights to Bangkok next week');
-  assert.equal(openingLine('hey yem, could you please write a short bio for my site'), 'Writing a short bio for my site');
+  assert.equal(openingLine('hey yem, could you please write a short bio for my site'), 'Writing a short bio for your site');
   assert.equal(openingLine('Fix the login bug on the settings page.'), 'Fixing the login bug on the settings page');
   assert.equal(openingLine('make me a packing list for Tokyo'), 'Making you a packing list for Tokyo');
   assert.equal(openingLine('summarize this PDF'), 'Summarizing this PDF');
   assert.equal(openingLine('hi explain me about vietnam'), 'Explaining about vietnam');
   assert.equal(openingLine('what is the weather in Hanoi tomorrow?'), 'Looking into the weather in Hanoi tomorrow');
-  assert.equal(openingLine('how do I reset my router'), 'Working out how to reset my router');
-  assert.equal(openingLine('why is my mac so slow'), 'Looking into why is my mac so slow');
+  assert.equal(openingLine('how do I reset my router'), 'Working out how to reset your router');
+  assert.equal(openingLine('why is my mac so slow'), 'Looking into why is your Mac so slow');
   assert.equal(openingLine('Vietnam'), 'Working on your request');
+  assert.equal(openingLine('upload my mac important files to drive'), 'Uploading your Mac important files to drive', 'the bot says "your", never "my"');
   assert.equal(openingLine(''), 'Getting started');
   assert.equal(openingLine('open https://example.com/private?token=abc'), 'Opening the link', 'links are never shown');
   assert.ok(openingLine('research ' + 'the history of the Mekong delta and its rice farming '.repeat(3)).length <= 52);
@@ -72,6 +73,8 @@ test("the bot's own step summary becomes the live line when it is plain, never w
   assert.equal(liveProgressLine({ steps: [step('Compile and check macOS Swift helper')] }), 'Compiling and checking macOS Swift helper');
   assert.equal(liveProgressLine({ steps: [step('Check MCP server schemas')] }), 'Sending your email', 'technical words fall back to what the step does');
   assert.equal(liveProgressLine({ steps: [step('gmail mutate send')] }), 'Sending your email');
+  assert.equal(liveProgressLine({ steps: [step('Upload my Mac files to Drive')] }), 'Uploading your Mac files to Drive');
+  assert.equal(liveProgressLine({ checklist: [{ status: 'in_progress', content: 'Sorting my invoices' }] }), 'Sorting your invoices');
   assert.equal(liveProgressLine({ steps: [step('Edit bot.ts and run tests')] }), 'Sending your email');
   assert.equal(describeToolStep('run_command', { CommandLine: 'gmail mutate send', toolSummary: 'Send intro email to Haru' }, false), 'Sent intro email to Haru', 'a finished step keeps the bot\'s own words, in the past tense');
 });

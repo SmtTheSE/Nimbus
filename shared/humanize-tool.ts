@@ -1,3 +1,4 @@
+import { toSecondPerson } from './pronouns.ts';
 import { VERBS, ingOf, pastOf } from './verbs.ts';
 
 /** Plain progress text; raw tool names and arguments remain in the execution trace. */
@@ -47,7 +48,7 @@ export function summaryLine(summary: unknown, done = false): string {
   const form = done ? pastOf : ingOf;
   // "Compile and check X" -> "Compiling and checking X" (or "Compiled and checked X" once done)
   const tail = rest.join(' ').replace(/\b(and|then) (\w+)\b/gi, (m, joint: string, verb: string) => (VERBS.has(verb.toLowerCase()) ? `${joint} ${form(verb).toLowerCase()}` : m));
-  const line = `${form(first)} ${tail}`;
+  const line = toSecondPerson(`${form(first)} ${tail}`);
   return line.length <= 60 && plainProgressLabel(line) === line ? line : '';
 }
 

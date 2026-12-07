@@ -11,6 +11,7 @@
  */
 import { describeToolStep, plainProgressLabel } from './humanize-tool.ts';
 import { VERBS, ingOf } from './verbs.ts';
+import { toSecondPerson } from './pronouns.ts';
 
 export interface ProgressStep {
   status: string;
@@ -27,8 +28,15 @@ function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).replace(/[\s,;:.-]+\S*$/, '')}…` : text;
 }
 
-/** The user's request as a progress line. Questions become "Looking into …"; anything else gets a safe default. */
+/**
+ * The user's request as a progress line, in the bot's voice ("my files" becomes "your files").
+ * Questions become "Looking into …"; anything else gets a safe default.
+ */
 export function openingLine(prompt: string, max = 52): string {
+  return toSecondPerson(openingLineRaw(prompt, max));
+}
+
+function openingLineRaw(prompt: string, max: number): string {
   let text = String(prompt || '')
     .replace(/\[Attached files:[^\]]*\]/gi, '')
     .replace(/https?:\/\/\S+/g, 'the link')
@@ -63,12 +71,12 @@ export function liveProgressLine(input: { checklist?: readonly ProgressChecklist
   // The bot's own milestone, unless it reads like code ("os write config"): then the step it is on says it better
   const active = input.checklist?.find((i) => i.status === 'in_progress');
   const milestone = active?.content ? plainProgressLabel(active.content, true) : '';
-  if (milestone && milestone !== 'Working on it') return milestone;
+  if (milestone && milestone !== 'Working on it') return toSecondPerson(milestone);
   const steps = input.steps || [];
   const running = [...steps].reverse().find((s) => s.status === 'running');
   if (running) {
     const label = running.label ? plainProgressLabel(running.label, true) : '';
-    return label && label !== 'Working on it' ? label : describeToolStep(running.toolName || '', running.args, true);
+    return label && label !== 'Working on it' ? toSecondPerson(label) : describeToolStep(running.toolName || '', running.args, true);
   }
   const done = [...steps].reverse().find((s) => s.status === 'done' && s.toolName);
   if (done) return describeToolStep(done.toolName || '', done.args, false);

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nextRevealLength, keptLength } from '../shared/smooth-reveal.ts';
+import { nextRevealLength, keptLength, wholeWordLength } from '../shared/smooth-reveal.ts';
 
 test('a reply flows at a steady pace and catches up quickly when a burst arrives', () => {
   assert.equal(nextRevealLength(0, 10, 16), 1, 'at least one character per frame');
@@ -23,4 +23,13 @@ test('text already shown stays shown; a rewritten reply keeps only the shared st
   assert.equal(keptLength('Hello world', 'Hello there'), 6);
   assert.equal(keptLength('Hello', ''), 0, 'a new turn starts empty');
   assert.equal(keptLength('', 'Hi'), 0);
+});
+
+test('words appear whole, never letter by letter', () => {
+  const text = 'Hello there, friend';
+  assert.equal(text.slice(0, wholeWordLength(text, 8)), 'Hello');
+  assert.equal(text.slice(0, wholeWordLength(text, 5)), 'Hello');
+  assert.equal(text.slice(0, wholeWordLength(text, 3)), '');
+  assert.equal(text.slice(0, wholeWordLength(text, 13)), 'Hello there,');
+  assert.equal(wholeWordLength(text, text.length), text.length, 'the last word shows once everything is in');
 });

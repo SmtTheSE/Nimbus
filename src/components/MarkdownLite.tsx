@@ -13,6 +13,22 @@ const openLink = (e: React.MouseEvent, url: string) => {
 
 const LINK_CLASS = 'text-accent-text underline decoration-accent/40 underline-offset-2 hover:decoration-accent';
 
+/** True while a reply is still streaming in: new words then fade in one by one. */
+const StreamingWords = React.createContext(false);
+
+/** Plain text; while streaming, each word is its own span so only words that just arrived fade in. */
+const WordText: React.FC<{ text: string }> = ({ text }) => {
+  const streaming = React.useContext(StreamingWords);
+  if (!streaming) return <>{text}</>;
+  return (
+    <>
+      {text.split(/(\s+)/).map((token, i) =>
+        !token || /^\s+$/.test(token) ? token : <span key={i} className="nimbus-word-in">{token}</span>,
+      )}
+    </>
+  );
+};
+
 function renderInline(text: string): React.ReactNode[] {
   // Order matters: code spans first so links/emphasis inside code stay literal.
   const parts = text.split(/(`[^`]+`|\[[^\]]+\]\((?:https?|nimbus):\/\/[^\s)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"]|\*\*[^*]+\*\*|\*[^*]+\*)/g);
@@ -75,7 +91,7 @@ function renderInline(text: string): React.ReactNode[] {
         </em>
       );
     }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
+    return <WordText key={idx} text={part} />;
   });
 }
 
@@ -339,7 +355,9 @@ export const MarkdownLite: React.FC<{ content: string; streaming?: boolean }> = 
 
   return (
     <div className="nimbus-density-transition text-fg space-y-2" style={{ fontFamily: 'var(--d-chat-font)', fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.52)' }}>
-      <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-1">{blocks}</div>
+      <StreamingWords.Provider value={streaming}>
+        <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-1">{blocks}</div>
+      </StreamingWords.Provider>
       {isVeryLongProse && (
         <button
           type="button"

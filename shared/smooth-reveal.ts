@@ -28,3 +28,15 @@ export function keptLength(shownText: string, nextText: string): number {
   while (i < max && shownText.charCodeAt(i) === nextText.charCodeAt(i)) i += 1;
   return i;
 }
+
+/**
+ * Where to cut the shown text so a word appears whole rather than letter by letter: back to the end
+ * of the last complete word. The full text is always shown once everything is revealed.
+ */
+export function wholeWordLength(text: string, shown: number): number {
+  if (shown >= text.length) return text.length;
+  if (shown <= 0) return 0;
+  if (/\s/.test(text[shown])) return shown;
+  const cut = text.slice(0, shown).search(/\s\S*$/);
+  return cut < 0 ? 0 : cut;
+}

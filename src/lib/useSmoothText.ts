@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { keptLength, nextRevealLength } from '../../shared/smooth-reveal';
+import { keptLength, nextRevealLength, wholeWordLength } from '../../shared/smooth-reveal';
 
 /**
  * Shows a streaming reply at a steady pace (see shared/smooth-reveal.ts) instead of in the uneven
@@ -36,5 +36,5 @@ export function useSmoothText(target: string): string {
     return () => cancelAnimationFrame(raf);
   }, [target, reduced]);
 
-  return reduced ? target : target.slice(0, shown);
+  return reduced ? target : target.slice(0, wholeWordLength(target, shown));
 }
