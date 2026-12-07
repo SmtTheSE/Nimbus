@@ -431,13 +431,20 @@ ${body}
 export const REPORT_OFFER = 'Want this as a visual report? Say "create report visualization".';
 
 /**
- * Whether the user asked for a visual report: they said so in their own words ("create report
- * visualization", "make a visual report", "visualize this as a report"), or they said yes to the offer.
- * Research, analysis and comparisons on their own get a plain chat answer.
+ * Whether the user asked for a report: a report is the thing they want made ("create report",
+ * "research X and write a report", "a report on our outreach", "make a visual report", "báo cáo"),
+ * or they said yes to the offer. Every report is drawn in the sketch style and shared with Nimbus's
+ * own link, never built as a website. Research, analysis and comparisons on their own get a plain
+ * chat answer, and "report" as a verb ("report back", "report this bug") is not a report.
  */
+const REPORT_MADE =
+  /\b(?:create|make|write|build|generate|prepare|produce|draft|compile|do|give me|send me|get me|need|want|put together|turn (?:it|this|that|these|them|everything) into|as)\b[^.?!\n]{0,40}\breports?\b(?!\s+(?:back|it|this|that|them|to\b|a bug|an? (?:bug|issue|problem|error)))/;
+const REPORT_FIRST = /^\s*(?:(?:a|an|the|my)\s+)?(?:\w+\s+){0,2}reports?\s+(?:on|about|of|for|covering)\b/;
 export function wantsVisualReport(prompt: string, lastAssistant = ''): boolean {
   const p = String(prompt || '').toLowerCase();
   if (/\breport visuali[sz]ation\b|\bvisual(?:i[sz]ed)? report\b|\bvisuali[sz]e\b[^.?!\n]{0,40}\breport\b|\breport\b[^.?!\n]{0,40}\bvisuali[sz]e\b/.test(p)) return true;
+  if (REPORT_MADE.test(p) || REPORT_FIRST.test(p)) return true;
+  if (/báo cáo|အစီရင်ခံစာ/.test(p)) return true;
   const offered = String(lastAssistant || '').includes('create report visualization');
   return offered && /^\s*(?:y|yes|yeah|yep|yup|sure|ok|okay|please|do it|go ahead|create it|make it)\b/.test(p);
 }
@@ -462,9 +469,15 @@ export function reportAsText(spec: ReportSpec): string {
   return out.join('\n\n');
 }
 
+/** Added to a turn where the user asked for a report, so the bot answers with the block. */
+export const REPORT_TURN_NOTE =
+  '(Nimbus: the user asked for a report. Do the research, then deliver it as one ```' + REPORT_FENCE + ' block at the end of your reply, after two or three lines with the main finding. Nimbus draws it and shares it. Do not build a website or HTML page, and do not deploy or publish anything.)';
+
 /** What a bot is told about writing reports (see backend/antigravity-bot/persona.ts). */
 export const REPORT_GUIDE = [
-  'Visual reports: answer in chat by default, research and analysis included. Only when the user asks for a visual report in their own words (for example "create report visualization" or "make a visual report"), or says yes after you offered one, give two or three lines in chat (the main finding) and put the report in one block at the end of your reply. When a report would really help (many numbers, a comparison over time) but was not asked for, end with this one line and nothing more: ' + REPORT_OFFER,
+  'Reports: answer in chat by default, research and analysis included. When the user asks for a report in their own words (for example "create report", "research X and write a report", "a report on our sales", "make a visual report"), or says yes after you offered one, give two or three lines in chat (the main finding) and put the report in one block at the end of your reply.',
+  'A report is always that block: Nimbus draws it as a hand-sketched page and shares it with its own private link. Never build a website, an HTML page, a slide deck or an app for a report, and never deploy or publish one anywhere (Netlify, Vercel, GitHub Pages, Cloudflare Pages, Surge, Firebase or any other host). If the user wants a public link, tell them to press Share on the report.',
+  'When a report would really help but was not asked for, end with this one line and nothing more: ' + REPORT_OFFER,
   'The block:',
   '```' + REPORT_FENCE,
   '{"title": "...", "subtitle": "one line", "sources": ["where each fact or number came from"], "sections": [',

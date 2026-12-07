@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { extractReports, parseReportSpec, renderReportHtml, reportLink, REPORT_GUIDE, ReportError, REPORT_OFFER, wantsVisualReport } from '../shared/report.ts';
+import { extractReports, parseReportSpec, renderReportHtml, reportLink, REPORT_GUIDE, ReportError, REPORT_OFFER, REPORT_TURN_NOTE, wantsVisualReport } from '../shared/report.ts';
 import { ReportStore } from '../backend/reports.ts';
 import { buildPersonaPreamble } from '../backend/antigravity-bot/persona.ts';
 
@@ -133,13 +133,24 @@ test('stat cards adapt grid width, font size and wrapping for long text values',
   assert.match(longHtml, /<div class="stats stats-wide">/);
 });
 
-test('a visual report is drawn only when the user asks for one in their own words, or says yes to the offer', () => {
+test('a report is drawn whenever the user asks for a report, or says yes to the offer', () => {
   assert.equal(wantsVisualReport('create report visualization of last month sales'), true);
   assert.equal(wantsVisualReport('Make a visual report for the team'), true);
   assert.equal(wantsVisualReport('can you visualize this as a report?'), true);
   assert.equal(wantsVisualReport('research the best flights to Bangkok'), false);
   assert.equal(wantsVisualReport('compare these three laptops'), false);
-  assert.equal(wantsVisualReport('write a report on our outreach'), false);
+  assert.equal(wantsVisualReport('write a report on our outreach'), true);
+  assert.equal(wantsVisualReport('research and find myanmar-vietnam food delivery on web and create report'), true);
+  assert.equal(wantsVisualReport('create report'), true);
+  assert.equal(wantsVisualReport('I need a quick report about our Facebook reach'), true);
+  assert.equal(wantsVisualReport('Report on last week sales please'), true);
+  assert.equal(wantsVisualReport('turn this into a report'), true);
+  assert.equal(wantsVisualReport('tạo báo cáo doanh số tuần này'), true);
+  // "report" as a verb, or a report that already exists, is not a request for one
+  assert.equal(wantsVisualReport('report back when the upload is done'), false);
+  assert.equal(wantsVisualReport('can you report this bug to the team'), false);
+  assert.equal(wantsVisualReport('did the report arrive?'), false);
+  assert.equal(wantsVisualReport('what did the reporter say'), false);
   assert.equal(wantsVisualReport('yes', `Done. ${REPORT_OFFER}`), true);
   assert.equal(wantsVisualReport('yes please', 'Should I send the email?'), false);
   assert.equal(wantsVisualReport('no thanks', `Done. ${REPORT_OFFER}`), false);
@@ -160,4 +171,12 @@ test('a report nobody asked for stays in chat as text, with one offer, and nothi
   assert.match(text, /Sources: Posts sheet, exported 3 Dec/);
   assert.ok(text.endsWith(REPORT_OFFER));
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a report is never a website: bots are told not to build or deploy one, and Nimbus shares it', () => {
+  assert.match(REPORT_GUIDE, /Never build a website, an HTML page/);
+  assert.match(REPORT_GUIDE, /Netlify, Vercel, GitHub Pages, Cloudflare Pages/);
+  assert.match(REPORT_GUIDE, /press Share on the report/);
+  assert.ok(REPORT_TURN_NOTE.includes('```nimbus-report'));
+  assert.match(REPORT_TURN_NOTE, /do not deploy or publish anything/);
 });

@@ -33,7 +33,7 @@ import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
 import { Handoffs, extractHandoffs, collectPrompt, cancelSummary } from './handoffs.ts';
 import { ReportStore } from './reports.ts';
-import { wantsVisualReport } from '../shared/report.ts';
+import { REPORT_TURN_NOTE, wantsVisualReport } from '../shared/report.ts';
 import type { Handoff, HandoffNote, HandoffRunResult, LeadJob } from './handoffs.ts';
 import { parseSlashSkill } from '../shared/skill-slash.ts';
 import { buildSkillReplayPrompt, extractPromptParams, matchSkillForPrompt } from '../shared/skill-match.ts';
@@ -924,6 +924,11 @@ export class NimbusOrchestrator extends EventEmitter {
 
       // A reminder in words Nimbus could not read itself: the bot sets it with its tool, never by waiting
       if (!rewriteOnly && !activeSkillName && USER_SOURCES.has(source) && asksForReminder(prompt)) effectivePrompt = `${prompt}\n\n${REMINDER_TOOL_NOTE}`;
+      // A report: the bot writes the sketch-style block for Nimbus to draw and share, never a website it deploys
+      if (!rewriteOnly && !activeSkillName && USER_SOURCES.has(source)) {
+        const before = [...(thread.messages || [])].reverse().find((m) => m.role === 'assistant' && m.id !== userMsg?.id);
+        if (wantsVisualReport(prompt, String(before?.content || ''))) effectivePrompt = `${effectivePrompt}\n\n${REPORT_TURN_NOTE}`;
+      }
       const bareFanout = instantReply === null && !slashSkill && /^\/fanout\s*$/i.test(prompt.trim());
       const fanoutCmd = instantReply === null && !slashSkill && !bareFanout ? parseFanoutCommand(prompt) : null;
 
