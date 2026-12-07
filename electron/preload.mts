@@ -163,15 +163,6 @@ contextBridge.exposeInMainWorld('nimbus', {
   startDictation: () => ipcRenderer.invoke('nimbus:dictation:start'),
   askMicPermission: () => ipcRenderer.invoke('nimbus:voice:askMic'),
   transcribeVoice: (input: { audioBase64: string; mimeType?: string }) => ipcRenderer.invoke('nimbus:voice:transcribe', input),
-  /** Settings > Voice: offline Whisper engine, its model download and the engine choice. */
-  voice: {
-    status: () => ipcRenderer.invoke('nimbus:voice:status'),
-    updateSettings: (patch: Payload) => ipcRenderer.invoke('nimbus:voice:settings', patch),
-    downloadModel: (quality: string) => ipcRenderer.invoke('nimbus:voice:download', quality),
-    cancelDownload: () => ipcRenderer.invoke('nimbus:voice:cancelDownload'),
-    deleteModel: (quality: string) => ipcRenderer.invoke('nimbus:voice:deleteModel', quality),
-    onStatus: (handler: (status: Payload) => void): Unsubscribe => subscribe('nimbus:voice:status', handler),
-  },
   /** The real path of a dropped or picked file (File.path was removed in Electron 32). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
   savePasted: (type: string, bytes: Uint8Array) => ipcRenderer.invoke('nimbus:files:savePasted', type, bytes),

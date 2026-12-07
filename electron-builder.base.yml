@@ -19,14 +19,6 @@ files:
   - "!dist-node/tests/**"
   # The offline voice engine ships per platform/arch below, not every build's copy in every app.
   - "!vendor/whisper/**"
-# whisper-server for offline voice (fetched/built by `npm run fetch:whisper`). Missing folder = voice
-# falls back to Gemini / system speech. The speech model is downloaded on first use, never shipped.
-extraResources:
-  - from: vendor/whisper/${platform}-${arch}
-    to: whisper
-    filter:
-      - "**/*"
-      - "!VERSION"
 # No asar: Antigravity's hook, the Antigravity MCP entry and the background runner run Nimbus's
 # scripts by file path from outside the app, so they must be plain files on disk.
 asar: false

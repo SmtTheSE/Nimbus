@@ -11,7 +11,6 @@ import {
   Shield,
   Sparkles,
   Smartphone,
-  Mic,
 } from 'lucide-react';
 import { ConnectorDirectory } from './ConnectorDirectory';
 import type {
@@ -37,7 +36,6 @@ import { RoutinesPane } from './settings/RoutinesPane';
 import { AppearancePane } from './settings/AppearancePane';
 import { AccountPane } from './settings/AccountPane';
 import { BotsPane } from './settings/BotsPane';
-import { VoicePane } from './settings/VoicePane';
 import { PhoneRemotePanel } from './PhoneRemotePanel';
 
 export type SettingsSection =
@@ -48,7 +46,6 @@ export type SettingsSection =
   | 'appearance'
   | 'permissions'
   | 'phone'
-  | 'voice'
   | 'mascot';
 
 interface SectionDef {
@@ -65,7 +62,6 @@ const SECTIONS: SectionDef[] = [
   { id: 'routines', label: 'Routines', keywords: 'routines schedule background runner daily cron automation', Icon: Clock },
   { id: 'appearance', label: 'Appearance', keywords: 'theme light dark system density compact comfortable voice persona', Icon: Palette },
   { id: 'permissions', label: 'Permissions', keywords: 'permissions safety guard approval always ask never lock', Icon: Shield },
-  { id: 'voice', label: 'Voice', keywords: 'voice speech dictation microphone mic whisper offline transcribe language model', Icon: Mic },
   { id: 'phone', label: 'Phone', keywords: 'phone remote telegram mobile wifi qr control away voice mic audio gemini live talk speech', Icon: Smartphone },
   { id: 'mascot', label: 'Mascot', keywords: 'mascot cloud avatar customize look accessories', Icon: Sparkles },
 ];
@@ -524,8 +520,6 @@ export const SettingsPage: React.FC<Props> = ({
                 saving={saving}
               />
             )}
-
-            {!q && section === 'voice' && <VoicePane />}
 
             {!q && section === 'permissions' && (
               <div className="space-y-4">

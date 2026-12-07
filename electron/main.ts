@@ -78,9 +78,6 @@ import { TeachSessionManager } from '../backend/teach-recorder.ts';
 import { createTeachOverlay, TEACH_HUD_TITLE, type TeachOverlayController } from './teach-overlay.ts';
 import type { TeachSkillDraft, TranscriptSegment } from '../shared/teach-types.ts';
 import crypto from 'node:crypto';
-import { WhisperService, whisperBinDirs } from '../backend/whisper/service.ts';
-import { transcribeVoiceClip, vocabularyPrompt, type VoiceSettings } from '../backend/whisper/engine.ts';
-import { isWhisperQuality } from '../backend/whisper/models.ts';
 
 type WindowMode = 'studio' | 'mascot';
 type SafetyMode = 'smart' | 'auto' | 'strict';
@@ -560,13 +557,6 @@ async function transcribeTeachAudioBuffer(bytes: Buffer, rawMime: string): Promi
   }
   return '';
 }
-
-// Offline voice (whisper.cpp): engine shipped in Resources/whisper, model downloaded on first use.
-const whisperVoice = new WhisperService({
-  dataDir: getDataDir(),
-  binDirs: whisperBinDirs({ resourcesPath: app.isPackaged ? process.resourcesPath : undefined, appRoot: app.getAppPath() }),
-  onChange: (status) => broadcast('nimbus:voice:status', status),
-});
 
 const phoneRemote = new PhoneRemote({
   store,
@@ -1107,56 +1097,24 @@ function registerIpc(): void {
     if (!bytes.length || bytes.length > MAX_PROMPT_AUDIO_BYTES) {
       return { ok: false, error: 'Recording is empty or too long.' };
     }
-    const rawMime = (typeof input.mimeType === 'string' ? input.mimeType.split(';')[0].trim() : '') || 'audio/wav';
-    // Order (Settings > Voice): on this computer (Whisper) → Gemini key → Windows / macOS speech.
-    const started = Date.now();
-    const res = await transcribeVoiceClip(bytes, rawMime, {
-      settings: whisperVoice.getSettings(),
-      platform: process.platform,
-      prompt: vocabularyPrompt(store.getState().projects.map((p) => p.name)),
-      whisper: {
-        ready: () => whisperVoice.ready(),
-        installed: () => !!whisperVoice.binaryPath(),
-        transcribe: (wav, opts) => whisperVoice.transcribe(wav, opts),
-        startAutoDownload: () => whisperVoice.startAutoDownload(),
-      },
-      gemini: {
-        hasKey: () => phoneRemote.voice.hasKey(),
-        transcribe: (audio, mime) => phoneRemote.voice.transcribeAudio(audio, mime),
-      },
-      system: { transcribe: (wav) => transcribeWavLocally(wav) },
-      // NIMBUS_VOICE_DEBUG=1 or "debug": true in whisper/voice-settings.json: keep each clip + a log line.
-      onDebug: whisperVoice.debugEnabled() ? (record) => void whisperVoice.writeDebug(record) : undefined,
-    });
-    if (res.ok) console.log(`[voice] ${res.engine} transcribed ${bytes.length} bytes in ${Date.now() - started} ms`);
-    return res.ok ? { ok: true, text: res.text } : res;
-  });
-
-  ipcMain.handle('nimbus:voice:status', () => whisperVoice.status());
-  ipcMain.handle('nimbus:voice:settings', (_e: IpcMainInvokeEvent, patch: unknown) => {
-    const p = (patch && typeof patch === 'object' ? patch : {}) as Partial<VoiceSettings>;
-    whisperVoice.updateSettings(p);
-    return whisperVoice.status();
-  });
-  ipcMain.handle('nimbus:voice:download', async (_e: IpcMainInvokeEvent, quality: unknown) => {
-    if (!isWhisperQuality(quality)) return { ok: false, error: 'Unknown model.' };
-    try {
-      await whisperVoice.downloadModel(quality);
-      // Choosing to download turns Auto's background download back on.
-      if (!whisperVoice.getSettings().autoDownload) whisperVoice.updateSettings({ autoDownload: true });
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, cancelled: (err as Error)?.name === 'DownloadCancelled', error: whisperVoice.status().downloadError };
+    const rawMime = typeof input.mimeType === 'string' ? input.mimeType.split(';')[0].trim() : 'audio/wav';
+    if (phoneRemote.voice.hasKey()) {
+      try {
+        const text = await phoneRemote.voice.transcribeAudio(bytes, rawMime || 'audio/wav');
+        return { ok: true, text };
+      } catch (err) {
+        // If Gemini fails (e.g. quota or offline) and we have WAV audio, fall back to local on-device recognition.
+        if (rawMime === 'audio/wav') {
+          const local = await transcribeWavLocally(bytes);
+          if (local.ok) return local;
+        }
+        return { ok: false, error: (err as Error).message || 'Could not transcribe audio.' };
+      }
     }
-  });
-  ipcMain.handle('nimbus:voice:cancelDownload', () => {
-    whisperVoice.cancelDownload();
-    return { ok: true };
-  });
-  ipcMain.handle('nimbus:voice:deleteModel', async (_e: IpcMainInvokeEvent, quality: unknown) => {
-    if (!isWhisperQuality(quality)) return { ok: false, error: 'Unknown model.' };
-    await whisperVoice.deleteModel(quality);
-    return { ok: true };
+    if (rawMime === 'audio/wav') {
+      return transcribeWavLocally(bytes);
+    }
+    return { ok: false, needsKey: true, error: 'Add a free Google AI Studio key in Settings, Phone, Voice to transcribe voice prompts.' };
   });
 
   // Google Workspace coverage: the free local check, or (opt-in, one fast-model turn) through Antigravity
@@ -2288,7 +2246,6 @@ function saveAndStop(): Promise<void> {
       { name: 'chats', run: () => store.saveNow() },
       { name: 'gateway', run: () => gateway.stop() },
       { name: 'phone', run: () => phoneRemote.stop() },
-      { name: 'voice', run: () => whisperVoice.shutdown() },
       { name: 'servers', run: () => mcpHub.shutdown() },
       { name: 'lock', run: () => runnerLock?.release() },
     ]);
