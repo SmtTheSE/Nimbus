@@ -185,10 +185,11 @@ jobs:
           TAG: ${{ needs.prepare.outputs.tag }}
           REF: ${{ needs.prepare.outputs.ref }}
         run: |
+          # Every release is titled "Nimbus 1"; the version underneath still goes up so installed apps update.
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" out/*.dmg out/*.zip out/*.exe out/SHA256SUMS.txt --clobber
           else
             # A version bump on main has no tag yet: the release creates it on the commit that was built.
             gh release create "$TAG" out/*.dmg out/*.zip out/*.exe out/SHA256SUMS.txt \
-              --title "Nimbus $TAG" --notes-file .github/release-notes.md --target "$(git rev-parse HEAD)" --latest
+              --title "Nimbus 1" --notes-file .github/release-notes.md --target "$(git rev-parse HEAD)" --latest
           fi

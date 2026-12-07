@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { RotateCw } from 'lucide-react';
 import type { UpdateStatus } from '../types';
 
 /**
@@ -52,26 +51,24 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
         disabled={busy}
         title={title}
         aria-label={title}
-        className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default"
+        className="nimbus-update-notice mb-1 h-6 shrink-0 rounded-full bg-fg px-1.5 text-[10px] font-semibold text-canvas transition hover:opacity-90 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default disabled:opacity-60"
       >
-        <RotateCw aria-hidden className={`h-4 w-4 stroke-[1.75] ${busy ? 'animate-spin' : ''}`} />
-        <span aria-hidden className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-accent" />
+        {busy ? '…' : 'Update'}
       </button>
     );
   }
 
   return (
-    <div className="nimbus-update-notice mb-1 flex items-center gap-2 rounded-lg px-2 py-1.5" role="status">
-      <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-      <span className="min-w-0 flex-1 truncate text-[12px] text-fg-muted" title={title}>
-        {ready ? 'Update ready' : 'Update available'}
+    <div role="status" className="nimbus-update-notice mb-1.5 flex items-center gap-2 rounded-xl border-[0.8px] border-hairline bg-surface py-2 pl-3 pr-2">
+      <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-fg" title={title}>
+        Update
       </span>
       <button
         type="button"
         onClick={() => void act()}
         disabled={busy}
         aria-label={ready ? `Relaunch to update to Nimbus ${status.latest}` : `Download Nimbus ${status.latest}`}
-        className="shrink-0 rounded-md px-1.5 py-0.5 text-[12px] font-medium text-fg underline decoration-hairline underline-offset-2 transition hover:decoration-fg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default disabled:text-fg-muted"
+        className="h-7 shrink-0 rounded-full bg-fg px-3 text-[12px] font-semibold text-canvas transition hover:opacity-90 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas cursor-pointer disabled:cursor-default disabled:opacity-60"
       >
         {action}
       </button>
