@@ -172,6 +172,8 @@ jobs:
           security unlock-keychain -p "$kcpw" "$kc"
           security import "$RUNNER_TEMP/nimbus-sign.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign >/dev/null
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpw" "$kc" >/dev/null
+          # codesign only finds identities in keychains on the search list
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
           rm -f "$RUNNER_TEMP/nimbus-sign.p12"
           echo "NIMBUS_SIGN_KEYCHAIN=$kc" >> "$GITHUB_ENV"
       - name: Package (unsigned)
@@ -217,3 +219,11 @@ jobs:
             gh release create "$TAG" out/*.dmg out/*.zip out/*.exe out/SHA256SUMS.txt \
               --title "Nimbus 1" --notes-file .github/release-notes.md --target "$(git rev-parse HEAD)" --latest
           fi
+          # One "Nimbus 1" release only: this one. Older releases and their tags go; the download links
+          # (releases/latest/download/...) and the in-app updater (releases/latest) follow this one.
+          gh release list --limit 100 --json tagName -q '.[].tagName' | while read -r old; do
+            if [ -n "$old" ] && [ "$old" != "$TAG" ]; then
+              echo "Removing older release $old"
+              gh release delete "$old" --yes --cleanup-tag
+            fi
+          done

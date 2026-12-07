@@ -32,5 +32,5 @@ test('macOS: every build is signed with the one Nimbus certificate when it is av
   assert.match(base, /afterSign:\s*scripts\/stable-sign\.cjs/);
   const hook = fs.readFileSync(path.join(import.meta.dirname, '..', 'scripts', 'stable-sign.cjs'), 'utf8');
   assert.match(hook, /Nimbus Code Signing/);
-  assert.match(hook, /certificate leaf = H"/, 'the build fails if the signature is not certificate-based');
+  assert.ok(hook.includes('/certificate (leaf|root) = H"/'), 'the build fails if the signature is not certificate-based');
 });

@@ -5,7 +5,7 @@
  * macOS ties each permission to the app's signature. An ad-hoc signature changes with every build, so
  * each update looked like a new app and permissions had to be granted again. Signed with one fixed
  * certificate (even a self-signed one), the app's designated requirement stays the same:
- *   identifier "io.github.smtthese.nimbus" and certificate leaf = H"<the certificate's hash>"
+ *   identifier "io.github.smtthese.nimbus" and certificate root (or leaf) = H"<the certificate hash>"
  *
  * Which certificate: NIMBUS_SIGN_IDENTITY (its SHA-1 hash or name), from NIMBUS_SIGN_KEYCHAIN when set
  * (the release workflow imports it into a temporary keychain), else a "Nimbus Code Signing" identity
@@ -51,6 +51,6 @@ exports.default = async function stableSign(context) {
   if (keychain) args.push('--keychain', keychain);
   execFileSync('/usr/bin/codesign', [...args, app], { stdio: 'inherit' });
   const req = execFileSync('/usr/bin/codesign', ['-d', '-r-', app], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  if (!/certificate leaf = H"/.test(req)) throw new Error(`stable-sign: ${app} did not get a certificate-based signature:\n${req}`);
+  if (!/certificate (leaf|root) = H"/.test(req)) throw new Error(`stable-sign: ${app} did not get a certificate-based signature:\n${req}`);
   console.log(`  • stable-sign: signed ${path.basename(app)} with a fixed certificate, so permissions stay after updates`);
 };
