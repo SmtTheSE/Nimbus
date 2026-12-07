@@ -902,7 +902,7 @@ function createSystemTray(): void {
       },
       { type: 'separator' },
       ...(updateReadyVersion && restartToUpdate
-        ? [{ label: `Restart to update to ${updateReadyVersion}`, click: () => void restartToUpdate?.() }, { type: 'separator' as const }]
+        ? [{ label: `Relaunch to update to ${updateReadyVersion}`, click: () => void restartToUpdate?.() }, { type: 'separator' as const }]
         : []),
       {
         label: 'Quit Nimbus',
@@ -1066,7 +1066,7 @@ function registerIpc(): void {
   updater.on('status', (st: UpdateStatus) => {
     const ready = st.state === 'ready' ? st.latest : null;
     if (ready && ready !== updateReadyVersion && desktopNotifsEnabled() && Notification.isSupported()) {
-      const note = new Notification({ title: 'Nimbus update ready', body: `Version ${ready} is downloaded. Restart Nimbus to update.`, silent: true });
+      const note = new Notification({ title: 'Nimbus update ready', body: `Version ${ready} is downloaded. Relaunch Nimbus to update.`, silent: true });
       note.on('click', () => createStudioWindow());
       note.show();
     }

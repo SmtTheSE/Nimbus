@@ -132,7 +132,7 @@ import { ShareBotDialog } from './ShareBotDialog';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
 import { InstallWizardModal } from './InstallWizardModal';
-import { UpdateBadge } from './UpdateBadge';
+import { UpdateNotice } from './UpdateNotice';
 import { PlanUsageChip } from './PlanUsageMeter';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { buildReplyRewriteRequest, isReplyRewritePrompt, type ReplyRewriteMode } from '../../shared/reply-rewrite';
@@ -2469,6 +2469,7 @@ export const StudioApp: React.FC = () => {
             railExpanded ? 'flex-col gap-0.5 px-2' : 'flex-col items-center gap-1'
           }`}
         >
+          <UpdateNotice expanded={railExpanded} onNote={showToast} />
           <button
             type="button"
             onClick={() => {
@@ -2612,7 +2613,6 @@ export const StudioApp: React.FC = () => {
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 app-no-drag">
             <PlanUsageChip usage={planUsage} connected={planConnected} />
-            <UpdateBadge onNote={showToast} />
             {!state.settings.onboardingCompleted && (
               <button
                 type="button"

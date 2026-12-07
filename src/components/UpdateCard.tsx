@@ -53,7 +53,7 @@ export function UpdateCard() {
         {status?.state === 'current' && `Nimbus ${status.version} is the latest.`}
         {status?.state === 'available' && `Nimbus ${status.latest} is available (you have ${status.version}).`}
         {status?.state === 'downloading' && `Getting Nimbus ${status.latest} ready…`}
-        {status?.state === 'ready' && `Nimbus ${status.latest} is downloaded and checked. Restart to update.`}
+        {status?.state === 'ready' && `Nimbus ${status.latest} is downloaded and checked. Relaunch to update.`}
         {status?.state === 'error' && <span className="text-danger-text">Could not check: {status.error}</span>}
       </div>
       <div className="flex flex-wrap gap-1.5">
@@ -69,7 +69,7 @@ export function UpdateCard() {
               setBusy(null);
             }}
           >
-            {busy === 'install' ? 'Restarting…' : 'Restart to update'}
+            {busy === 'install' ? 'Relaunching…' : 'Relaunch to update'}
           </button>
         )}
         {status?.state === 'available' && status.file && (
