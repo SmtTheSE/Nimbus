@@ -666,7 +666,7 @@ export const WebInstallPage: React.FC = () => {
             </div>
             <p className="text-[19px] leading-[1.55] text-zinc-500 lg:pt-3">
               <span className="text-[#0a0a0a]">Nimbus turns your Antigravity sign-in into desktop bots.</span> They answer
-              mail, write documents, tidy files and drive your apps, and ask you before anything important goes out. No API
+              mail, write documents, tidy files and drive your apps, and can ask you before anything important goes out. No API
               keys, no extra bill.
             </p>
           </div>
@@ -1141,7 +1141,7 @@ export const WebInstallPage: React.FC = () => {
                 <RowList label="Always blocked" mono rows={[['~/.ssh', 'locked'], ['Keychain', 'locked'], ['Browser profiles', 'locked'], ['.env files', 'locked']]} />
               </Panel>
             </Card>
-            <Card title="You approve what matters" body="Set files, shell, mail, messages and screen control to Always, Ask or Never. Bots can never change these settings themselves.">
+            <Card title="You approve what matters" body="Set files, shell, mail, messages and screen control to Always, Ask or Never. Turn on full asking with one switch. Every decision is logged.">
               <Panel className="text-[13px]">
                 <div className="px-3.5 pt-3 text-[11.5px] text-zinc-400">Permissions</div>
                 {[
