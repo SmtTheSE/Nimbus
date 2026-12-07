@@ -32,6 +32,10 @@ export interface Release {
 export type UpdateStatus =
   | { state: 'current'; version: string; checkedAt: string }
   | { state: 'available'; version: string; latest: string; page: string; file: string | null; checkedAt: string }
+  /** Downloading and checking the new version in the background. */
+  | { state: 'downloading'; version: string; latest: string; page: string; checkedAt: string }
+  /** Downloaded, checked and unpacked: one restart puts it in place. */
+  | { state: 'ready'; version: string; latest: string; page: string; checkedAt: string }
   | { state: 'error'; version: string; error: string; checkedAt: string };
 
 export interface UpdateEnv {
@@ -64,6 +68,54 @@ export function installerName(platform: NodeJS.Platform, arch: string): string |
   if (platform === 'win32') return arch === 'x64' ? 'Nimbus-win-x64.exe' : null;
   return null;
 }
+
+/**
+ * The file a restart-to-update uses: the zip of the app on macOS (unpacked and swapped in place),
+ * the setup exe on Windows (run silently). Null where Nimbus cannot update itself.
+ */
+export function selfUpdateFileName(platform: NodeJS.Platform, arch: string): string | null {
+  if (platform === 'darwin') return arch === 'arm64' || arch === 'x64' ? `Nimbus-mac-${arch}.zip` : null;
+  if (platform === 'win32') return installerName(platform, arch);
+  return null;
+}
+
+/** The .app bundle a macOS executable runs from, or null (a dev run, or not inside a bundle). */
+export function appBundleOf(exePath: string): string | null {
+  const m = /^(.*\/[^/]+\.app)\/Contents\/MacOS\/[^/]+$/.exec(exePath);
+  if (!m || m[1].includes('/node_modules/')) return null;
+  return m[1];
+}
+
+/** One shell word, safe whatever the path holds. */
+export function shQuote(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * The macOS restart-to-update script: waits for Nimbus (pid) to quit, moves the running app aside,
+ * moves the checked new app into its place, and opens it. If the swap fails, the old app goes back,
+ * so Nimbus always opens again.
+ */
+export function macSwapScript(input: { pid: number; app: string; staged: string; backup: string }): string {
+  const app = shQuote(input.app);
+  const staged = shQuote(input.staged);
+  const backup = shQuote(input.backup);
+  return [
+    '#!/bin/sh',
+    `pid=${Math.floor(input.pid)}`,
+    'i=0',
+    'while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i+1)); done',
+    `rm -rf ${backup}`,
+    `if mv ${app} ${backup}; then`,
+    `  if mv ${staged} ${app}; then rm -rf ${backup}; else mv ${backup} ${app}; fi`,
+    'fi',
+    `open ${app}`,
+    '',
+  ].join('\n');
+}
+
+/** Windows: the setup exe installs silently over the current install, then starts Nimbus. */
+export const WINDOWS_SILENT_ARGS = ['/S', '--force-run'] as const;
 
 /** Reads a release from the GitHub API reply. Null when it is not a usable stable release. */
 export function parseRelease(json: unknown, prefix = DOWNLOAD_PREFIX): Release | null {
@@ -123,10 +175,10 @@ export async function checkForUpdate(current: string, env: UpdateEnv = {}): Prom
  * Downloads this platform's installer of the latest release into `dir` and returns its path, only
  * once its SHA-256 matches SHA256SUMS.txt. A file that does not match is deleted and refused.
  */
-export async function downloadInstaller(dir: string, env: UpdateEnv = {}): Promise<{ file: string; version: string }> {
+export async function downloadInstaller(dir: string, env: UpdateEnv = {}, fileName?: string | null): Promise<{ file: string; version: string }> {
   const f = env.fetch ?? fetch;
   const release = await fetchLatest(env);
-  const name = installerName(env.platform ?? process.platform, env.arch ?? process.arch);
+  const name = fileName === undefined ? installerName(env.platform ?? process.platform, env.arch ?? process.arch) : fileName;
   if (!name) throw new Error('There is no installer for this computer in the release.');
   const asset = release.assets.find((a) => a.name === name);
   const sums = release.assets.find((a) => a.name === SUMS_NAME);

@@ -43,6 +43,11 @@ export class RunLedger {
     this.save();
   }
 
+  /** How many jobs are running now. */
+  activeCount(): number {
+    return this.open.size;
+  }
+
   finish(threadId: string): void {
     if (this.open.delete(threadId)) this.save();
   }

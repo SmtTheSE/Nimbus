@@ -106,6 +106,8 @@ const SCENARIOS: Record<string, Scenario> = {
   ],
   quiet: [{ planner: { content: '[silent]' } }, { idle: true }],
   slow: [{ wait: 600 }, { planner: { content: 'Finally done: exported 1,240 rows.' } }, { idle: true }],
+  // Keeps running until cancelled, so a cancel always lands first, even on a slow runner
+  long: [{ hold: true }],
   sendmail: [
     { planner: { content: 'Drafted the reply to Bob.', tools: [{ name: 'run_command', args: {} }] } },
     {
@@ -486,7 +488,7 @@ test('messages sent while the bot is busy queue up in order instead of failing',
 test('stop cancels the running turn in Antigravity', async () => {
   const bot = makeBot();
   let cancel: (() => void) | undefined;
-  const p = turn(bot, 't12', 'long job #scenario:slow', { registerCancel: (fn) => (cancel = fn) });
+  const p = turn(bot, 't12', 'long job #scenario:long', { registerCancel: (fn) => (cancel = fn) });
   await waitFor(() => cancel);
   setTimeout(() => cancel!(), 100);
   const res = await p;

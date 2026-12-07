@@ -16,9 +16,9 @@ All files and SHA-256 checksums are on the [latest release](https://github.com/S
 
 Until the release job has Apple and Windows signing certificates, builds are not notarized or code-signed, so the first launch asks once. On macOS, right-click Nimbus in Applications and choose **Open** (or use System Settings > Privacy & Security > **Open Anyway**). On Windows, choose **More info**, then **Run anyway** in SmartScreen.
 
-To build the installers yourself: `npm ci && npm run dist` (macOS builds the dmg and zip, Windows builds the setup exe, into `release/`). To ship a new version, bump `version` in `package.json` and push to main: CI builds both and publishes them as the `v<version>` release, which the download links above and the landing page always point to ([release.yml](.github/workflows/release.yml)). Pushing a `v*` tag does the same. If the repository has the signing secrets below, the same job signs (and on macOS notarizes) with `electron-builder.signed.yml`; without them it builds as before, and says so in the log.
+To build the installers yourself: `npm ci && npm run dist` (macOS builds the dmg and zip, Windows builds the setup exe, into `release/`). To ship a new version, bump `version` in `package.json` and push to main: CI builds both and publishes them as the one **Nimbus 1** release (tag `v<version>`; older releases are removed, so there is only ever one), which the download links above, the landing page and the in-app updater always point to ([release.yml](.github/workflows/release.yml)). Pushing a `v*` tag does the same. If the repository has the signing secrets below, the same job signs (and on macOS notarizes) with `electron-builder.signed.yml`; without them it builds as before, and says so in the log.
 
-Installed apps check the latest release daily and in Studio's inspector (**Updates**): see [Channels, reach and updates](#channels-reach-and-updates).
+Installed apps update themselves: a new release downloads in the background, an **Update** card appears at the bottom of the sidebar, and **Relaunch** restarts into it. See [Channels, reach and updates](#channels-reach-and-updates).
 
 ---
 
@@ -104,7 +104,7 @@ The [landing page](https://smtthese.github.io/Nimbus/) describes the product we 
 | Drop a file on the bot | Done: Studio and the floating bot (first-pass UI) | |
 | Voice (mic in the composer) | Done: spoken replies (`os_speak`) and dictation with your computer's own (first-pass UI) | |
 | Read mail and messages freely, send only when you opt in | Done | |
-| Updates without a visit to GitHub | Done: checked against the release's checksums before anything is opened | |
+| Updates without a visit to GitHub | Done: downloaded in the background, checked against the release's checksums, then one click restarts into the new version | |
 
 **Plan**
 
@@ -305,9 +305,11 @@ The state lives in `autonomous.json` in the data folder (owner-only), not in `ni
 
 **Dictation.** The mic-wave button in the composer starts your computer's own dictation (macOS: Edit > Start Dictation, on-device where your Mac supports it). Windows has no way for an app to start Voice Typing, so the button says "Press Windows + H". Nimbus records nothing and sends no audio anywhere.
 
-**Updates.** Shortly after launch and then daily, Nimbus asks GitHub for the latest stable release and tells you when it is newer than the installed version (also under **Updates** in the inspector). **Download and open** downloads the installer for this platform, checks its SHA-256 against the release's `SHA256SUMS.txt`, and only then opens it; a file that doesn't match, a release without checksums or one with a different size is deleted and refused. Nothing installs silently: you finish in the normal installer. Until builds are notarized, macOS opens the disk image for you to drag the app over the old one. API: `checkForUpdate()` and `installUpdate()` (`nimbus:update:check` / `nimbus:update:install`).
+**Updates.** Shortly after launch and then every six hours, Nimbus asks GitHub for the latest stable release. When it is newer, Nimbus downloads it in the background and checks its SHA-256 against the release's `SHA256SUMS.txt`; a file that doesn't match, a release without checksums or one with a different size is deleted and refused. On macOS it downloads the app zip, unpacks it and reads back that it is Nimbus at the right version; on Windows it downloads the setup exe. Then an **Update** card with a **Relaunch** button appears at the bottom of the sidebar (also in the menu-bar menu and under **Updates** in the inspector), with a notification. **Relaunch** waits while a job is running, then saves, quits and puts the new version in place: on macOS a small script swaps the app folder and opens Nimbus again (the old app goes back if the swap fails); on Windows the setup runs silently over the current install and starts Nimbus. Where Nimbus can't replace itself (an app folder it can't write to, a dev run), the card offers **Download**, which downloads the checked installer and opens it instead. API: `checkForUpdate()`, `getUpdateStatus()`, `onUpdateStatus()`, `restartToUpdate()` and `installUpdate()` (`nimbus:update:*`).
 
 **Signing (needs your certificates).** The release workflow signs when these repository secrets exist, and builds unsigned otherwise: macOS `CSC_LINK` and `CSC_KEY_PASSWORD` (Developer ID Application certificate) plus `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD` and `APPLE_TEAM_ID` (notarization); Windows `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD`. A macOS certificate without the three Apple values builds ad-hoc and warns.
+
+**Permissions that survive updates (macOS).** macOS ties Accessibility, Screen Recording and the other permissions to the app's signature, and an ad-hoc signature changes with every build, so each update used to look like a new app. Without a Developer ID, every build is signed with one fixed Nimbus certificate instead ([scripts/stable-sign.cjs](scripts/stable-sign.cjs), an electron-builder `afterSign` hook): the app's designated requirement stays `identifier "io.github.smtthese.nimbus" and certificate leaf = H"…"`, so permissions granted once stay granted. Releases read it from the `NIMBUS_MAC_SIGN_P12` (base64 .p12) and `NIMBUS_MAC_SIGN_PASSWORD` secrets; local builds (`npm run install:app`, `npm run dist`) use a "Nimbus Code Signing" identity in the login keychain. Both must be the same certificate. Without one, builds stay ad-hoc and the log says so.
 
 **First-pass UI, for TK to restyle.** `WorkspaceCard`, `UpdateCard` (both inside `TeamworkPanel`), `DictateButton` (one line in `Composer`) and the file chips and drop target in `FloatingMascotApp`.
 
@@ -533,6 +535,7 @@ nimbus-orchestrator/
 │   ├── handoffs.ts             # Bot-to-bot hand-offs
 │   ├── workspace-check.ts      # Google Workspace coverage check
 │   ├── updates.ts              # GitHub Releases update check + verified download
+│   ├── self-update.ts          # Background download and restart-to-update
 │   ├── mcp-hub.ts              # Multi-MCP client hub + Smart Guard approval queue
 │   ├── orchestrator.ts         # 5-agent orchestrator + Quality Guardian QC
 │   ├── routines.ts             # Routine scheduler with run history
