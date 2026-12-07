@@ -314,10 +314,12 @@ The state lives in `autonomous.json` in the data folder (owner-only), not in `ni
 ## Key Features
 
 - **Cross-Platform Whole-OS Control MCP (`mcp-server/os-control-mcp.mjs`)**
-  - 27 native tools for **macOS** (AppleScript / System Events / Spotlight / `screencapture` / `zsh`) and **Windows** (PowerShell / Win32 API / `System.Drawing` / SendKeys):
+  - 37 native tools for **macOS** (AppleScript / System Events / Spotlight / `screencapture` / `zsh`) and **Windows** (PowerShell / Win32 API / `System.Drawing` / SendKeys):
     - System telemetry (`os_system_info`), running apps (`os_list_apps`, `os_open_app`, `os_quit_app`)
     - Window management (`os_list_windows`, `os_window_manage` — maximize, left/right split, center, quadrants)
     - Screenshots (`os_screenshot` with inline preview), clipboard (`os_clipboard_read` / `write`), notifications (`os_notify`), OS voice TTS (`os_speak`), volume (`os_volume_set`), Dark Mode (`os_dark_mode`)
+    - Device check-up (`os_device_check`: free space on every drive, battery charge and health, memory, the apps keeping the computer busy, days since restart, internet, and pending system updates, as plain findings worst first). The daily Initiative check runs it and offers a fix for anything it flags. Say "check my computer" for an instant answer.
+    - Music (`os_media`: play, pause, next, previous in Spotify or Music on macOS, media keys on Windows), screen brightness (`os_brightness`), and lock / screen off / sleep (`os_power`, never restart or shut down; it goes through the same take-over check as clicking and typing)
     - Browser active tab inspection (`os_browser_active_tab`), URL launcher (`os_open_url`), Spotlight / Windows file search (`os_search_files`)
     - Workspace-free file access anywhere on disk (`os_fs_list`, `os_fs_read`, `os_fs_write`, `os_fs_search`, `os_reveal_file`)
     - Deep automation (`os_run_automation_script`, `os_ui_type`, `os_shell_exec`)

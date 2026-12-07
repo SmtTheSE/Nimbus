@@ -21,6 +21,7 @@ import { MEMORY_LIMITS, memoryKind, readMemoryFile, writeMemoryFile } from './me
 import { ROADMAP_LIMIT, readRoadmapFile, writeRoadmapFile, stringifyRoadmap } from './roadmap-file.mjs';
 import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW } from './computer-use.mjs';
 import { findAxElements, performAxAction } from './mac-ax.mjs';
+import { parseDf, parsePmsetBatt, parseIoregBattery, parsePs, parseMemoryPressure, parseSoftwareUpdate, deviceFindings, deviceSummary } from './device-health.mjs';
 
 const execFileAsync = promisify(execFile);
 const IS_MAC = process.platform === 'darwin';
@@ -1413,6 +1414,194 @@ server.tool(
         audit(DATA_DIR, { source: 'mcp-server', tool: 'os_ax_action', decision: 'deny', code: 'computer-use', key: 'computer.control', target: app });
         return { content: [{ type: 'text', text: `Not done: ${controlRefusal(DATA_DIR, app) || `${app} holds passwords, so Nimbus never clicks in it.`}` }], isError: true };
       }
+      return errText(e);
+    }
+  }
+);
+
+// os_device_check: a whole-computer check-up in one call (read-only)
+server.tool(
+  'os_device_check',
+  'Check the whole computer at once (macOS & Windows): free disk space on every drive, battery charge and health, memory, the apps keeping it busy, how long since the last restart, internet connection, and (with includeUpdates) pending system updates. Returns plain findings, worst first, and a one-message summary. Use this for "check my computer", "why is my Mac slow", "is anything wrong with my laptop".',
+  {
+    includeUpdates: z.boolean().optional().describe('Also look for pending system updates (slower: up to ~30 seconds)'),
+  },
+  async ({ includeUpdates }) => {
+    try {
+      const settle = async (p, fallback = null) => {
+        try {
+          return await p;
+        } catch {
+          return fallback;
+        }
+      };
+      const report = {
+        memory: { totalGB: STATIC_TOTAL_MEM_GB, freeGB: Number((os.freemem() / 1024 ** 3).toFixed(1)) },
+        uptimeDays: Math.round((os.uptime() / 86400) * 10) / 10,
+      };
+      if (IS_MAC) {
+        const t = { timeout: 4000 };
+        const [df, batt, io, ps, mp, route, upd] = await Promise.all([
+          settle(runExec('df', ['-kP'], t)),
+          settle(runExec('pmset', ['-g', 'batt'], t)),
+          settle(runExec('ioreg', ['-rn', 'AppleSmartBattery'], t)),
+          settle(runExec('ps', ['-Aceo', 'pcpu,rss,comm', '-r'], t)),
+          settle(runExec('memory_pressure', ['-Q'], t)),
+          settle(runExec('route', ['-n', 'get', 'default'], t).then(() => true), false),
+          includeUpdates ? settle(runExec('softwareupdate', ['-l'], { timeout: 30000 })) : null,
+        ]);
+        report.disks = parseDf(df?.stdout);
+        const charge = parsePmsetBatt(batt?.stdout);
+        report.battery = charge ? { ...charge, ...(parseIoregBattery(io?.stdout) || {}) } : null;
+        report.memory.freePercent = parseMemoryPressure(mp?.stdout);
+        report.topProcesses = parsePs(ps?.stdout);
+        report.network = { online: route };
+        if (includeUpdates) report.updates = upd ? parseSoftwareUpdate(`${upd.stdout}\n${upd.stderr}`) : null;
+      } else if (IS_WIN) {
+        const ps = `
+          $disks = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object { @{ name = $_.DeviceID; mount = $_.DeviceID; totalGB = [math]::Round($_.Size / 1GB, 1); freeGB = [math]::Round($_.FreeSpace / 1GB, 1); main = ($_.DeviceID -eq $env:SystemDrive) } })
+          $b = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+          $full = (Get-CimInstance -Namespace root\\wmi -ClassName BatteryFullChargedCapacity -ErrorAction SilentlyContinue | Select-Object -First 1).FullChargedCapacity
+          $design = (Get-CimInstance -Namespace root\\wmi -ClassName BatteryStaticData -ErrorAction SilentlyContinue | Select-Object -First 1).DesignedCapacity
+          $cycles = (Get-CimInstance -Namespace root\\wmi -ClassName BatteryCycleCount -ErrorAction SilentlyContinue | Select-Object -First 1).CycleCount
+          $battery = if ($b) { @{ percent = [int]$b.EstimatedChargeRemaining; charging = ($b.BatteryStatus -in 2,6,7,8,9); healthPercent = if ($full -and $design) { [math]::Min(100, [math]::Round(100 * $full / $design)) } else { $null }; cycleCount = $cycles } } else { $null }
+          $cores = [Environment]::ProcessorCount
+          $s1 = @{}; Get-Process | ForEach-Object { $s1[$_.Id] = $_.CPU }
+          Start-Sleep -Milliseconds 500
+          $top = @(Get-Process | ForEach-Object { $prev = $s1[$_.Id]; $cpu = if ($prev -ne $null -and $_.CPU -ne $null) { [math]::Round(100 * ($_.CPU - $prev) / 0.5 / $cores, 1) } else { 0 }; @{ name = $_.ProcessName; cpu = $cpu; memMB = [math]::Round($_.WorkingSet64 / 1MB) } } | Sort-Object { $_.cpu }, { $_.memMB } -Descending | Select-Object -First 5)
+          $online = [bool](Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Select-Object -First 1)
+          @{ disks = $disks; battery = $battery; topProcesses = $top; online = $online } | ConvertTo-Json -Depth 4 -Compress
+        `;
+        const { stdout } = await runPowerShell(ps, { timeout: 15000 });
+        const win = stdout ? JSON.parse(stdout) : {};
+        report.disks = Array.isArray(win.disks) ? win.disks : win.disks ? [win.disks] : [];
+        report.battery = win.battery || null;
+        report.topProcesses = Array.isArray(win.topProcesses) ? win.topProcesses : win.topProcesses ? [win.topProcesses] : [];
+        report.network = { online: Boolean(win.online) };
+        if (includeUpdates) {
+          const upd = await settle(
+            runPowerShell(`$s = New-Object -ComObject Microsoft.Update.Session; @($s.CreateUpdateSearcher().Search('IsInstalled=0 and IsHidden=0').Updates | ForEach-Object { $_.Title }) | ConvertTo-Json -Compress`, { timeout: 45000 })
+          );
+          const titles = upd?.stdout ? JSON.parse(upd.stdout) : null;
+          report.updates = titles == null ? null : Array.isArray(titles) ? titles : [titles];
+        }
+      }
+      const findings = deviceFindings(report);
+      return okText({ summary: deviceSummary(findings), findings, report });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// os_media: play, pause and skip whatever is playing
+server.tool(
+  'os_media',
+  'Control music and media playback (macOS & Windows): play/pause, next or previous track. On macOS it drives Spotify or Music, whichever is running.',
+  {
+    action: z.enum(['play_pause', 'play', 'pause', 'next', 'previous']).describe('What to do'),
+  },
+  async ({ action }) => {
+    try {
+      if (IS_MAC) {
+        const verb = { play_pause: 'playpause', play: 'play', pause: 'pause', next: 'next track', previous: 'previous track' }[action];
+        const { stdout } = await runAppleScript(
+          `tell application "System Events" to set procs to name of every application process\n` +
+            `repeat with p in {"Spotify", "Music"}\n` +
+            `  if procs contains (p as string) then\n` +
+            `    using terms from application "Music"\n` +
+            `      tell application (p as string) to ${verb}\n` +
+            `    end using terms from\n` +
+            `    delay 0.3\n` +
+            `    try\n` +
+            `      tell application (p as string) to return (p as string) & "||" & (player state as string) & "||" & (name of current track)\n` +
+            `    on error\n` +
+            `      return (p as string) & "||" & "" & "||" & ""\n` +
+            `    end try\n` +
+            `  end if\n` +
+            `end repeat\n` +
+            `return ""`
+        );
+        if (!stdout) return okText({ status: 'nothing_playing', message: 'Neither Spotify nor Music is open.' });
+        const [app, state, track] = stdout.split('||');
+        return okText({ app, state: state || null, track: track || null });
+      }
+      if (IS_WIN) {
+        // Media keys: 179 play/pause, 176 next, 177 previous (play and pause share one key)
+        const key = { play_pause: 179, play: 179, pause: 179, next: 176, previous: 177 }[action];
+        await runPowerShell(`(New-Object -ComObject WScript.Shell).SendKeys([char]${key})`);
+        return okText({ status: 'sent', action });
+      }
+      return okText({ status: 'unsupported' });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// os_brightness: screen brightness
+server.tool(
+  'os_brightness',
+  'Change screen brightness (macOS & Windows laptops): set a level 0-100, or step it up or down.',
+  {
+    level: z.number().min(0).max(100).optional().describe('Brightness 0-100'),
+    change: z.enum(['up', 'down']).optional().describe('Step brightness up or down instead of setting a level'),
+    steps: z.number().int().min(1).max(16).optional().describe('How many steps for up/down (default 2)'),
+  },
+  async ({ level, change, steps }) => {
+    try {
+      if (typeof level !== 'number' && !change) return errText(new Error('Give a level or a change (up or down).'));
+      if (IS_MAC) {
+        // The brightness keys (key codes 144 up, 145 down); 16 steps cover the whole range
+        const press = (code, n) => `repeat ${n} times\n  key code ${code}\n  delay 0.02\nend repeat`;
+        const script =
+          typeof level === 'number'
+            ? `tell application "System Events"\n${press(145, 16)}\n${press(144, Math.round(level / 6.25))}\nend tell`
+            : `tell application "System Events"\n${press(change === 'up' ? 144 : 145, steps || 2)}\nend tell`;
+        await runAppleScript(script);
+        return okText({ status: 'set', level: typeof level === 'number' ? Math.round(level) : null, change: change || null });
+      }
+      if (IS_WIN) {
+        const ps = `
+          $cur = (Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1).CurrentBrightness
+          $target = ${typeof level === 'number' ? Math.round(level) : `[math]::Max(0, [math]::Min(100, $cur ${change === 'up' ? '+' : '-'} ${(steps || 2) * 6}))`}
+          (Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | Select-Object -First 1) | Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{ Timeout = 0; Brightness = [byte]$target } | Out-Null
+          @{ status = 'set'; level = $target } | ConvertTo-Json -Compress
+        `;
+        const { stdout } = await runPowerShell(ps);
+        return okText(stdout ? JSON.parse(stdout) : { status: 'set' });
+      }
+      return okText({ status: 'unsupported' });
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
+// os_power: lock the screen, turn the display off, or put the computer to sleep
+server.tool(
+  'os_power',
+  'Lock the screen, turn the display off, or put the computer to sleep (macOS & Windows). It never restarts or shuts down.',
+  {
+    action: z.enum(['lock', 'display_off', 'sleep']).describe('lock: lock the screen; display_off: turn the screen off; sleep: put the computer to sleep'),
+  },
+  async ({ action }) => {
+    try {
+      if (IS_MAC) {
+        if (action === 'lock') await runAppleScript('tell application "System Events" to keystroke "q" using {control down, command down}');
+        else if (action === 'display_off') await runExec('pmset', ['displaysleepnow']);
+        else await runExec('pmset', ['sleepnow']);
+        return okText({ status: 'done', action });
+      }
+      if (IS_WIN) {
+        if (action === 'lock') await runExec('rundll32.exe', ['user32.dll,LockWorkStation']);
+        else if (action === 'display_off') {
+          await runPowerShell(`Add-Type -Namespace Nimbus -Name Mon -MemberDefinition '[DllImport("user32.dll")] public static extern int SendMessage(int h, int m, int w, int l);'; [Nimbus.Mon]::SendMessage(0xFFFF, 0x0112, 0xF170, 2) | Out-Null`);
+        } else await runExec('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0']);
+        return okText({ status: 'done', action });
+      }
+      return okText({ status: 'unsupported' });
+    } catch (e) {
       return errText(e);
     }
   }

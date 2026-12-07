@@ -70,3 +70,31 @@ test('"open a pull request" and "close issue 9" go to the bot instead of launchi
   }
   assert.deepEqual(calls, []);
 });
+
+test('device check, music, lock and brightness run as quick commands with plain replies', async () => {
+  const summary = 'One thing needs a look:\n- Your main disk is almost full: 8 GB free of 460 GB.';
+  for (const prompt of ['check my computer', 'Check everything on my Mac', 'how is my laptop doing?', 'is something wrong with my pc', 'health check', '/qc']) {
+    const { calls, options } = setup({ text: '{}', parsed: { summary } });
+    assert.equal(await tryFastLocalCommand({ ...options, prompt }), summary, prompt);
+    assert.deepEqual(calls, [{ server: 'nimbus-os-control', tool: 'os_device_check', args: {} }], prompt);
+  }
+  const music = setup({ text: '{}', parsed: { app: 'Spotify', state: 'playing', track: 'Blue in Green' } });
+  assert.equal(await tryFastLocalCommand({ ...music.options, prompt: 'next song' }), 'Skipped to the next track: Blue in Green.');
+  assert.equal(await tryFastLocalCommand({ ...music.options, prompt: 'pause the music' }), 'Paused.');
+  assert.deepEqual(music.calls.map((c) => c.args), [{ action: 'next' }, { action: 'pause' }]);
+  const idle = setup({ text: '{}', parsed: { status: 'nothing_playing' } });
+  assert.equal(await tryFastLocalCommand({ ...idle.options, prompt: 'play music' }), 'Nothing is playing: Spotify and Music are both closed.');
+  const power = setup({ text: '{}', parsed: { status: 'done' } });
+  assert.equal(await tryFastLocalCommand({ ...power.options, prompt: 'lock my screen' }), 'Locked your screen.');
+  assert.equal(await tryFastLocalCommand({ ...power.options, prompt: 'put my mac to sleep' }), 'Putting the computer to sleep.');
+  assert.equal(await tryFastLocalCommand({ ...power.options, prompt: 'brightness 60%' }), 'Brightness set to 60%.');
+  assert.equal(await tryFastLocalCommand({ ...power.options, prompt: 'dim the screen' }), 'Dimmed the screen.');
+  assert.deepEqual(power.calls.map((c) => [c.tool, c.args]), [
+    ['os_power', { action: 'lock' }], ['os_power', { action: 'sleep' }], ['os_brightness', { level: 60 }], ['os_brightness', { change: 'down' }],
+  ]);
+  for (const prompt of ['skip', 'pause', 'next', 'check my computer science homework', 'lock the door']) {
+    const none = setup({ text: '{}', parsed: {} });
+    await tryFastLocalCommand({ ...none.options, prompt });
+    assert.ok(!none.calls.some((c) => ['os_media', 'os_power', 'os_device_check'].includes(c.tool)), `${prompt} is not a device command`);
+  }
+});

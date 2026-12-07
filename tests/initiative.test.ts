@@ -189,6 +189,8 @@ test('the scan asks about each connected app in plain terms', () => {
   assert.match(p, /GitHub: issues and pull requests that mention me/);
   assert.match(p, /task trackers: items assigned to me that are overdue/);
   assert.doesNotMatch(scanPrompt(3), /connected apps/);
+  assert.match(scanPrompt(3), /os_device_check/, 'the daily check looks at the computer too');
+  assert.doesNotMatch(scanPrompt(3, { since: 'noon' }), /os_device_check/, 'quick update checks skip it');
   assert.equal(briefText([{ title: 'x', why: 'Ann tagged you on issue 9.' }]), 'One thing needs you.\n\n- Ann tagged you on issue 9.');
   assert.equal(updateCheckDue(at(3, 9), at(3, 12), 0), false, '0 means daily only');
 });

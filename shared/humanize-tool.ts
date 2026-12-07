@@ -194,6 +194,12 @@ export function describeToolStep(toolName: string, args?: Record<string, unknown
       return app ? phrase(`Opening ${app}`, `Opened ${app}`) : phrase('Opening the app', 'Opened the app');
     case 'os_quit_app':
       return app ? phrase(`Closing ${app}`, `Closed ${app}`) : phrase('Closing the app', 'Closed the app');
+    case 'os_power': {
+      const act = firstString(a, ['action']);
+      if (act === 'sleep') return phrase('Putting the computer to sleep', 'Put the computer to sleep');
+      if (act === 'display_off') return phrase('Turning the screen off', 'Turned the screen off');
+      return phrase('Locking your screen', 'Locked your screen');
+    }
     case 'os_reminder_set':
       return phrase('Setting your reminder', 'Set your reminder');
     case 'os_list':
@@ -212,6 +218,8 @@ export function describeToolStep(toolName: string, args?: Record<string, unknown
     os_clipboard_read: ['Reading what you copied', 'Read what you copied'], os_clipboard_write: ['Copying your text', 'Copied your text'],
     os_notify: ['Sending a notification', 'Sent a notification'], os_volume_set: ['Adjusting the volume', 'Adjusted the volume'],
     os_dark_mode: ['Changing the appearance', 'Changed the appearance'],
+    os_device_check: ['Checking your computer', 'Checked your computer'], os_media: ['Controlling your music', 'Controlled your music'],
+    os_brightness: ['Adjusting the brightness', 'Adjusted the brightness'],
     os_browser_active_tab: ['Checking your open page', 'Checked your open page'], os_reveal_file: ['Showing your file', 'Showed your file'],
     os_run_automation_script: ['Working in an app', 'Finished in the app'], os_ui_type: ['Typing your text', 'Typed your text'],
     os_pointer: ['Using your mouse', 'Finished this step'],
