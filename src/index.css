@@ -1373,6 +1373,31 @@ dialog.nimbus-dialog::backdrop {
   }
 }
 
+/* Chat area (iMessage style): a curled tail on the bubble's bottom corner, drawn in the bubble's own
+   colour (a masked shape, so it matches every theme). Yours curls right; the bot's typing bubble left. */
+.nimbus-bubble-tail {
+  position: relative;
+}
+
+.nimbus-bubble-tail::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  right: -6px;
+  width: 16px;
+  height: 18px;
+  background: var(--bubble-user-bg);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 18'%3E%3Cpath d='M0 0 C1 9 4.5 15 16 18 C10 18.6 4.5 18.2 0 16 Z'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 18'%3E%3Cpath d='M0 0 C1 9 4.5 15 16 18 C10 18.6 4.5 18.2 0 16 Z'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
+  pointer-events: none;
+}
+
+.nimbus-bubble-tail--left::after {
+  right: auto;
+  left: -6px;
+  transform: scaleX(-1);
+}
+
 /* Composer (iMessage style): the send button gives a quick squeeze-and-bounce as the message leaves */
 @keyframes nimbus-send-pop {
   0% {

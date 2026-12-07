@@ -2515,7 +2515,7 @@ export const StudioApp: React.FC = () => {
                       {msg.handoff && <HandoffChip note={msg.handoff} />}
                       {displayContent && (
                         <div
-                          className="nimbus-density-transition max-w-[82%] whitespace-pre-wrap rounded-[18px] px-3.5 py-2"
+                          className="nimbus-density-transition nimbus-bubble-tail max-w-[82%] whitespace-pre-wrap rounded-[18px] px-3.5 py-2"
                           style={{
                             background: 'var(--bubble-user-bg)',
                             color: 'var(--bubble-user-fg)',
@@ -2817,7 +2817,7 @@ export const StudioApp: React.FC = () => {
                     <AttachmentCard key={i} file={f} />
                   ))}
                   <div
-                    className="nimbus-density-transition max-w-[82%] whitespace-pre-wrap rounded-[18px] px-3.5 py-2"
+                    className="nimbus-density-transition nimbus-bubble-tail max-w-[82%] whitespace-pre-wrap rounded-[18px] px-3.5 py-2"
                     style={{
                       background: 'var(--bubble-user-bg)',
                       color: 'var(--bubble-user-fg)',
@@ -2892,7 +2892,7 @@ export const StudioApp: React.FC = () => {
                       </div>
                     )}
                     {!alreadyRenderedInList && !steering && !smoothLiveText.trim() && visibleLiveSteers.length === 0 && (
-                      <div className="nimbus-typing-bubble" aria-hidden>
+                      <div className="nimbus-typing-bubble nimbus-bubble-tail nimbus-bubble-tail--left" aria-hidden>
                         <span />
                         <span />
                         <span />
