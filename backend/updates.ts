@@ -214,3 +214,19 @@ export async function downloadInstaller(dir: string, env: UpdateEnv = {}, fileNa
     fs.rmSync(tmp, { force: true });
   }
 }
+
+/** The designated requirement from `codesign -d -r-` output (null when there is none). */
+export function designatedRequirement(codesignOutput: string): string | null {
+  const m = /^designated => (.+)$/m.exec(String(codesignOutput || ''));
+  return m ? m[1].trim() : null;
+}
+
+/**
+ * Whether swapping to an update keeps macOS permissions (Accessibility, Screen Recording...). macOS ties
+ * each grant to the app's designated requirement: a certificate-signed app must update to one with the
+ * same requirement, or every grant silently stops matching. Unsigned (cdhash) apps have nothing to keep.
+ */
+export function keepsPermissions(current: string | null, next: string | null): boolean {
+  if (!current || !/certificate (?:root|leaf)(?:\[[^\]]*\])? = H"/.test(current)) return true;
+  return next === current;
+}

@@ -41,6 +41,7 @@ exports.default = async function stableSign(context) {
   if (process.env.CSC_LINK && !process.env.NIMBUS_SIGN_IDENTITY) return; // Developer ID signing already
   const keychain = (process.env.NIMBUS_SIGN_KEYCHAIN || '').trim() || null;
   const identity = findIdentity(keychain);
+  if (!identity && keychain) throw new Error('stable-sign: the signing keychain has no Nimbus certificate; refusing to ship an ad-hoc build');
   if (!identity) {
     console.log('  • stable-sign: no Nimbus signing certificate, keeping the ad-hoc signature (permissions reset on update)');
     return;

@@ -32,6 +32,6 @@ Nimbus is a personal assistant that lives on your desktop as a small cloud. You 
 - **Reports you can share.** Ask for research and get a hand-drawn report page with real sources, shareable with a private link.
 - **On your phone too.** Chat from your phone's browser on the same Wi-Fi, or through Telegram.
 - **Private by default.** Everything stays on your computer until you share it. Permissions for files, shell, mail, messages and computer control are each set to Always, Ask or Never.
-- **Updates itself.** New versions download in the background. When one is ready, an **Update** card appears at the bottom of the sidebar: click **Relaunch** and Nimbus restarts into it.
+- **Updates itself.** New versions download in the background. When one is ready, an **Update** card appears at the bottom of the sidebar: click **Relaunch** and Nimbus restarts into it. On a Mac, Accessibility and Screen Recording stay granted: an update signed differently is never put in place.
 
 Open source under the MIT license.

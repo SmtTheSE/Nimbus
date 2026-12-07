@@ -18,6 +18,8 @@ import {
   WINDOWS_SILENT_ARGS,
   appBundleOf,
   checkForUpdate,
+  designatedRequirement,
+  keepsPermissions,
   downloadInstaller,
   macSwapScript,
   selfUpdateFileName,
@@ -125,6 +127,14 @@ export class SelfUpdater extends EventEmitter {
     const read = async (key: string) => (await run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).stdout.trim();
     if ((await read('CFBundleIdentifier')) !== BUNDLE_ID) throw new Error('The downloaded app is not Nimbus. It was deleted.');
     if ((await read('CFBundleShortVersionString')) !== version) throw new Error(`The downloaded app is not version ${version}. It was deleted.`);
+    // Same signature as this app, or macOS would drop Accessibility and Screen Recording after the swap
+    const requirement = async (bundle: string) =>
+      designatedRequirement(await run('/usr/bin/codesign', ['-d', '-r-', bundle]).then((r) => `${r.stdout}\n${r.stderr}`, () => ''));
+    const current = this.swapTarget();
+    if (current && !keepsPermissions(await requirement(current), await requirement(app))) {
+      fs.rmSync(out, { recursive: true, force: true });
+      throw new Error('The downloaded app is signed differently, so macOS would ask for permissions again. It was not installed.');
+    }
     return app;
   }
 

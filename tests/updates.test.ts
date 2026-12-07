@@ -126,3 +126,17 @@ test('the installer is kept only when its SHA-256 matches the published checksum
   await refuse({ installer: good, size: good.length + 5 }, /incomplete/);
   await refuse({ installer: good, size: good.length - 5 }, /larger than the release says/);
 });
+
+test('an update must keep the signature macOS ties permissions to', async () => {
+  const { designatedRequirement, keepsPermissions } = await import('../backend/updates.ts');
+  const signed = 'identifier "io.github.smtthese.nimbus" and certificate root = H"6adee09600602cb533a0732bd0584b50e5d2ce77"';
+  assert.equal(designatedRequirement(`Executable=/x\ndesignated => ${signed}\n`), signed);
+  assert.equal(designatedRequirement('code object is not signed at all'), null);
+  assert.equal(keepsPermissions(signed, signed), true);
+  assert.equal(keepsPermissions(signed, 'cdhash H"9f34bda645c7cf83c00064201be7b58a67159f6c"'), false);
+  assert.equal(keepsPermissions(signed, null), false);
+  assert.equal(keepsPermissions(signed, signed.replace('6adee', '00000')), false);
+  // An unsigned app has no grants that survive anyway: any update may go in
+  assert.equal(keepsPermissions('cdhash H"df0edd74e8bc2e4769dbb32f9a55e40b168bbcee"', signed), true);
+  assert.equal(keepsPermissions(null, signed), true);
+});
