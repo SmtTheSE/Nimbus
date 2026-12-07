@@ -37,3 +37,13 @@ test('model-written progress keeps ordinary milestones and falls back for techni
     assert.equal(plainProgressLabel(text, false), 'Finished this step');
   }
 });
+
+test('a finished step uses the bot\'s own summary in the past tense, not a generic line', () => {
+  const args = { CommandLine: 'osascript -e "…"', toolSummary: 'Set the wallpaper on every display' };
+  assert.equal(describeToolStep('run_command', args, true), 'Setting the wallpaper on every display');
+  assert.equal(describeToolStep('run_command', args), 'Set the wallpaper on every display');
+  assert.equal(describeToolStep('run_command', { CommandLine: 'ls', toolSummary: 'Find and check the Downloads folder' }), 'Found and checked the Downloads folder');
+  assert.equal(describeToolStep('run_command', { CommandLine: 'osascript -e x', toolSummary: 'Organize the dock' }), 'Organized the dock');
+  // a summary with technical words still falls back to the tool's own plain line
+  assert.equal(describeToolStep('run_command', { CommandLine: 'osascript -e x', toolSummary: 'Run os_shell_exec on config.json' }), 'Finished in the app');
+});

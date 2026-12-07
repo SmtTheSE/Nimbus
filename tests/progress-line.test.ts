@@ -73,5 +73,5 @@ test("the bot's own step summary becomes the live line when it is plain, never w
   assert.equal(liveProgressLine({ steps: [step('Check MCP server schemas')] }), 'Sending your email', 'technical words fall back to what the step does');
   assert.equal(liveProgressLine({ steps: [step('gmail mutate send')] }), 'Sending your email');
   assert.equal(liveProgressLine({ steps: [step('Edit bot.ts and run tests')] }), 'Sending your email');
-  assert.equal(describeToolStep('run_command', { CommandLine: 'gmail mutate send', toolSummary: 'Send intro email to Haru' }, false), 'Sent your email', 'a finished step uses the plain past tense');
+  assert.equal(describeToolStep('run_command', { CommandLine: 'gmail mutate send', toolSummary: 'Send intro email to Haru' }, false), 'Sent intro email to Haru', 'a finished step keeps the bot\'s own words, in the past tense');
 });

@@ -1285,7 +1285,9 @@ export class NimbusOrchestrator extends EventEmitter {
       ag = trace.antigravity;
       // One quiet jargon rewrite if the drafted reply uses technical words the user didn't use first.
       if (!rewriteOnly && !ag?.approval && !ag?.question && !ag?.silent && finalReply) {
-        const jargon = findDisallowedJargon(finalReply, [prompt, ...(steered.message?.steers || []).map((note) => note.text)].join('\n'));
+        // Words the user has used anywhere in this chat are theirs too ("repo" in a coding chat is fine)
+        const earlier = (thread.messages || []).filter((m) => m.role === 'user').slice(-20).map((m) => String(m.content || ''));
+        const jargon = findDisallowedJargon(finalReply, [...earlier, prompt, ...(steered.message?.steers || []).map((note) => note.text)].join('\n'));
         if (jargon.length > 0) {
           const rewritten = await this._rewriteJargonOnce({
             reply: finalReply,

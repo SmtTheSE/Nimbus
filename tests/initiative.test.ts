@@ -178,6 +178,7 @@ test('between daily scans one bot checks for updates every few hours, in the day
   await ini.tick();
   assert.equal(asked.length, 3, 'one bot, not all of them');
   assert.match(asked[2].prompt, /new or changed since/);
+  assert.match(asked[2].prompt, /do not go through folders or files/, 'update checks stay quick');
   setClock(at(3, 22));
   await ini.tick();
   assert.equal(asked.length, 3, 'no checks at night');
