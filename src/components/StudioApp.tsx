@@ -44,6 +44,7 @@ import { createPortal } from 'react-dom';
 import {
   Plus,
   LayoutGrid,
+  LayoutList,
   FileText,
   FileSpreadsheet,
   File,
@@ -110,7 +111,7 @@ import type {
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
-import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
+import { setMascotLook, useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
 import { HandoffChip } from './HandoffChip';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
@@ -127,6 +128,7 @@ import { describeToolStep } from '../../shared/humanize-tool.ts';
 import { ImagePreview } from './ImagePreview';
 import { whyNotPasteable } from '../../shared/paste.ts';
 import { SourceList } from './SourceList';
+import { FinishedStepsChip } from './OrchestrationCard';
 import { sourcesOf } from '../../shared/sources.ts';
 import { ShareBotDialog } from './ShareBotDialog';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
@@ -467,6 +469,8 @@ export const StudioApp: React.FC = () => {
   const [showAllRecentBots, setShowAllRecentBots] = useState(false);
   const [botContextMenu, setBotContextMenu] = useState<{ botId: string; x: number; y: number } | null>(null);
   const botContextMenuRef = useRef<HTMLDivElement>(null);
+  const [renamingBot, setRenamingBot] = useState<{ id: string; value: string } | null>(null);
+  const [confirmDeleteBot, setConfirmDeleteBot] = useState<{ botId: string; x: number; y: number } | null>(null);
   const [botRunStartedAt, setBotRunStartedAt] = useState<Record<string, number>>({});
   const [runNowTick, setRunNowTick] = useState(() => Date.now());
   const [unreadBotIds, setUnreadBotIds] = useState<Set<string>>(() => new Set());
@@ -500,6 +504,22 @@ export const StudioApp: React.FC = () => {
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [botManagerBusy, setBotManagerBusy] = useState(false);
   const [manageMenuBotId, setManageMenuBotId] = useState<string | null>(null);
+  const [confirmRemoveBotId, setConfirmRemoveBotId] = useState<string | null>(null);
+  const [manageView, setManageView] = useState<'list' | 'grid'>(() => {
+    try {
+      return localStorage.getItem('nimbus.layout.manageView') === 'grid' ? 'grid' : 'list';
+    } catch {
+      return 'list';
+    }
+  });
+  const setPersistedManageView = (next: 'list' | 'grid') => {
+    setManageView(next);
+    try {
+      localStorage.setItem('nimbus.layout.manageView', next);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [shareBotId, setShareBotId] = useState<string | null>(null);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [botsInitialTab, setBotsInitialTab] = useState<BotsTab>('library');
@@ -812,6 +832,8 @@ export const StudioApp: React.FC = () => {
     if (!botContextMenu) return;
     const close = () => setBotContextMenu(null);
     const onDown = (e: MouseEvent) => {
+      // The ⋯ button toggles the menu itself; closing here too would reopen it on the same click
+      if ((e.target as Element | null)?.closest?.('[data-bot-menu-btn]')) return;
       if (botContextMenuRef.current && !botContextMenuRef.current.contains(e.target as Node)) {
         setBotContextMenu(null);
       }
@@ -1000,6 +1022,19 @@ export const StudioApp: React.FC = () => {
   const allMascotLooks = useAllMascotLooks();
   const activeLook = useMascotLook(activeBot?.id);
   const displayNameOf = (bot: { id: string; name: string }) => allMascotLooks[bot.id]?.name || bot.name;
+  const commitBotRename = async (bot: { id: string; name: string }) => {
+    const cur = renamingBot;
+    if (!cur || cur.id !== bot.id) return;
+    setRenamingBot(null);
+    const next = cur.value.trim();
+    if (!next || next === displayNameOf(bot)) return;
+    try {
+      if (allMascotLooks[bot.id]?.name) setMascotLook(bot.id, { name: next });
+      await window.nimbus?.updateProject(bot.id, { name: next });
+    } catch {
+      showToast('Could not rename this bot. Try again.');
+    }
+  };
   const allThreads: ThreadWithBranch[] = React.useMemo(() => {
     const real = ((state?.threads || []) as ThreadWithBranch[]);
     const realIds = new Set(real.map((t) => t.id));
@@ -2249,6 +2284,25 @@ export const StudioApp: React.FC = () => {
                   isDragTarget ? 'border-t-2 border-accent' : ''
                 } ${draggingPinnedId === bot.id ? 'opacity-50' : ''}`}
               >
+                {railExpanded && renamingBot?.id === bot.id ? (
+                  <div className="flex w-full items-center gap-2 rounded-xl bg-subtle px-1.5 py-1.5">
+                    <span className="shrink-0"><BotAvatar botId={bot.id} accent={bot.accent} status={st.status} active={active} size={32} ring={false} /></span>
+                    <input
+                      autoFocus
+                      aria-label={`Rename ${displayNameOf(bot)}`}
+                      value={renamingBot.value}
+                      maxLength={60}
+                      onChange={(e) => setRenamingBot({ id: bot.id, value: e.target.value })}
+                      onFocus={(e) => e.currentTarget.select()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') { e.preventDefault(); void commitBotRename(bot); }
+                        else if (e.key === 'Escape') { e.preventDefault(); setRenamingBot(null); }
+                      }}
+                      onBlur={() => void commitBotRename(bot)}
+                      className="min-w-0 flex-1 rounded-md border border-accent bg-surface px-1.5 py-0.5 text-[13px] font-medium text-fg focus:outline-none"
+                    />
+                  </div>
+                ) : (
                 <button
                   type="button"
                   data-bot-row-btn={bot.id}
@@ -2340,16 +2394,34 @@ export const StudioApp: React.FC = () => {
                     </span>
                   )}
                 </button>
+                )}
 
-                {isPinnedRow && railExpanded && !q && (
-                  <span
-                    aria-hidden
-                    data-pin-grip="true"
-                    title="Drag to reorder"
-                    className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-fg-faint opacity-0 transition-opacity duration-150 group-hover/bot:opacity-100 group-focus-within/bot:opacity-100"
+                {railExpanded && renamingBot?.id !== bot.id && (
+                  <button
+                    type="button"
+                    data-bot-menu-btn={bot.id}
+                    aria-label={`Actions for ${displayNameOf(bot)}`}
+                    aria-haspopup="menu"
+                    aria-expanded={botContextMenu?.botId === bot.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (botContextMenu?.botId === bot.id) { setBotContextMenu(null); return; }
+                      const r = e.currentTarget.getBoundingClientRect();
+                      const menuW = 160;
+                      const menuH = 140;
+                      setConfirmDeleteBot(null);
+                      setBotContextMenu({
+                        botId: bot.id,
+                        x: Math.max(8, Math.min(r.right - menuW, window.innerWidth - menuW - 8)),
+                        y: Math.max(8, Math.min(r.bottom + 4, window.innerHeight - menuH - 8)),
+                      });
+                    }}
+                    className={`absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                      botContextMenu?.botId === bot.id ? 'flex' : 'hidden group-hover/bot:flex group-focus-within/bot:flex'
+                    }`}
                   >
-                    <GripVertical className="h-3.5 w-3.5" />
-                  </span>
+                    <MoreHorizontal aria-hidden className="h-4 w-4" />
+                  </button>
                 )}
 
                 {active && (
@@ -2509,29 +2581,77 @@ export const StudioApp: React.FC = () => {
         </div>
       </aside>
 
-      {/* Right-click context menu for pinning/unpinning bots */}
+      {/* Bot actions menu (⋯ button or right-click), same look as the chat menu */}
       {botContextMenu && (() => {
-        const isPinned = pinnedIds.includes(botContextMenu.botId);
+        const menuBot = state.projects.find((p) => p.id === botContextMenu.botId);
+        if (!menuBot) return null;
+        const isPinned = pinnedIds.includes(menuBot.id);
+        const items = [
+          { label: 'Rename', danger: false, action: () => { setBotContextMenu(null); setRenamingBot({ id: menuBot.id, value: displayNameOf(menuBot) }); } },
+          { label: isPinned ? 'Unpin' : 'Pin', danger: false, action: () => { togglePin(menuBot.id); setBotContextMenu(null); } },
+          ...(state.projects.length > 1 && window.nimbus?.deleteProject
+            ? [{ label: 'Delete', danger: true, action: () => { setConfirmDeleteBot(botContextMenu); setBotContextMenu(null); } }]
+            : []),
+        ];
         return (
           <div
             ref={botContextMenuRef}
             role="menu"
-            aria-label="Bot actions"
+            aria-label={`Actions for ${displayNameOf(menuBot)}`}
             style={{ left: botContextMenu.x, top: botContextMenu.y }}
-            className="fixed z-50 min-w-[128px] rounded-xl border border-hairline bg-surface p-1 shadow-lg"
+            onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setBotContextMenu(null); } }}
+            className="fixed z-50 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg"
           >
-            <button
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                togglePin(botContextMenu.botId);
-                setBotContextMenu(null);
-              }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+            {items.map((item, i) => (
+              <button
+                key={item.label}
+                type="button"
+                role="menuitem"
+                autoFocus={i === 0}
+                onClick={item.action}
+                className={`w-full rounded-lg px-3 py-2 text-left text-sm transition hover:bg-hover focus-visible:bg-hover focus-visible:outline-none cursor-pointer ${item.danger ? 'text-danger-text' : 'text-fg'}`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        );
+      })()}
+
+      {confirmDeleteBot && (() => {
+        const delBot = state.projects.find((p) => p.id === confirmDeleteBot.botId);
+        if (!delBot) return null;
+        const name = displayNameOf(delBot);
+        return (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40" onMouseDown={(e) => { if (e.target === e.currentTarget) setConfirmDeleteBot(null); }}>
+            <div
+              role="alertdialog"
+              aria-modal="true"
+              aria-label={`Delete ${name}?`}
+              onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setConfirmDeleteBot(null); } }}
+              className="nimbus-rollout w-[320px] rounded-2xl border border-hairline bg-surface p-5 shadow-xl"
             >
-              <Pin aria-hidden className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
-              <span>{isPinned ? 'Unpin' : 'Pin'}</span>
-            </button>
+              <h2 className="text-[15px] font-semibold text-fg">Delete {name}?</h2>
+              <p className="mt-1.5 text-[13px] leading-relaxed text-fg-muted">This removes the bot and its chats. It can't be undone.</p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button type="button" autoFocus onClick={() => setConfirmDeleteBot(null)} className="rounded-full border border-hairline px-3.5 py-1.5 text-[13px] text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer">Cancel</button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setConfirmDeleteBot(null);
+                    try {
+                      await window.nimbus?.deleteProject(delBot.id);
+                      showToast(`Deleted ${name}`);
+                    } catch {
+                      showToast('Could not delete this bot. Try again.');
+                    }
+                  }}
+                  className="rounded-full bg-danger-tint px-3.5 py-1.5 text-[13px] font-medium text-danger-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                >
+                  Delete bot
+                </button>
+              </div>
+            </div>
           </div>
         );
       })()}
@@ -2930,6 +3050,7 @@ export const StudioApp: React.FC = () => {
                           );
                         })()}
                         {!replyStillWorking && <SourceList sources={sourcesOf(msg.orchestration)} />}
+                        {!replyStillWorking && <FinishedStepsChip trace={msg.orchestration} />}
                         {msg.orchestration?.antigravity?.approval && (
                           <ApprovalCard
                             approval={msg.orchestration.antigravity.approval}
@@ -3262,7 +3383,10 @@ export const StudioApp: React.FC = () => {
           }
         >
           {showLatestBtn && !isEmptyChat && (
-            <div className="pointer-events-none absolute -top-11 left-0 right-0 z-20 flex justify-center">
+            <div
+              data-latest-fade="true"
+              className="nimbus-chat-bottom-fade pointer-events-none absolute -top-16 left-0 right-0 z-20 flex h-16 items-end justify-center pb-2.5"
+            >
               <button
                 type="button"
                 onClick={() => {
@@ -3591,6 +3715,15 @@ export const StudioApp: React.FC = () => {
           await switchBot(botId);
           openPanel('brain');
         }}
+        onDeleteBot={async (botId) => {
+          const bot = state.projects.find((p) => p.id === botId);
+          try {
+            await window.nimbus?.deleteProject(botId);
+            showToast(`Removed ${bot ? displayNameOf(bot) : 'bot'}`);
+          } catch {
+            showToast('Could not remove this bot. Try again.');
+          }
+        }}
         onOpenAddMcp={() => setAddMcpOpen(true)}
         onImportMcp={handleImportMcp}
         onSetAntigravityMcp={handleSetAntigravityMcp}
@@ -3659,7 +3792,116 @@ export const StudioApp: React.FC = () => {
         )}
         renderManage={(openLibrary) => (
           <div>
-            <ul className="max-h-[54vh] space-y-1.5 overflow-y-auto pr-0.5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <span className="text-xs text-fg-muted">
+                {state.projects.length} {state.projects.length === 1 ? 'bot' : 'bots'}
+              </span>
+              <div
+                role="radiogroup"
+                aria-label="Bots view"
+                data-manage-view-toggle="true"
+                className="inline-flex items-center rounded-full border border-hairline bg-raised p-0.5"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={manageView === 'list'}
+                  onClick={() => setPersistedManageView('list')}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    manageView === 'list' ? 'bg-surface text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
+                  }`}
+                >
+                  <LayoutList aria-hidden className="h-3.5 w-3.5" />
+                  <span>List</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={manageView === 'grid'}
+                  onClick={() => setPersistedManageView('grid')}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    manageView === 'grid' ? 'bg-surface text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
+                  }`}
+                >
+                  <LayoutGrid aria-hidden className="h-3.5 w-3.5" />
+                  <span>Grid</span>
+                </button>
+              </div>
+            </div>
+
+            {manageView === 'grid' ? (
+              <div
+                data-manage-view="grid"
+                className="grid max-h-[54vh] grid-cols-2 gap-2.5 overflow-y-auto pr-0.5 sm:grid-cols-3"
+              >
+                {state.projects.map((bot) => {
+                  const st = botStatus(bot.id, state.threads, runningThreads);
+                  const isBotRunning = st.status === 'working';
+                  const isBotWaiting = st.status === 'waiting';
+                  const statusDotClass = isBotRunning
+                    ? 'bg-success'
+                    : isBotWaiting
+                      ? 'bg-warning'
+                      : 'bg-fg-faint';
+                  const statusLabel = isBotRunning
+                    ? formatRunningElapsed(botRunStartedAt[bot.id], runNowTick)
+                    : isBotWaiting
+                      ? 'Needs you'
+                      : 'Idle';
+                  const lastReply = latestBotReplyInfo(bot.id, state.threads)?.preview || plainJob(bot) || 'No messages yet';
+                  const isCurrent = bot.id === activeBot.id;
+
+                  return (
+                    <button
+                      key={bot.id}
+                      type="button"
+                      disabled={creatingThread || botManagerBusy}
+                      data-manage-grid-card={bot.id}
+                      onClick={async () => {
+                        setManageMenuBotId(null);
+                        setBotManagerBusy(true);
+                        try {
+                          await switchBot(bot.id);
+                          setLibraryOpen(false);
+                        } catch {
+                          showToast('Could not open this bot. Try again.');
+                        } finally {
+                          setBotManagerBusy(false);
+                        }
+                      }}
+                      className={`group flex flex-col items-start rounded-2xl border p-3 text-left transition hover:bg-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                        isCurrent ? 'border-accent/60 bg-subtle' : 'border-hairline bg-raised'
+                      }`}
+                    >
+                      <div className="flex w-full items-center gap-2.5">
+                        <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={36} idleLoop />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-medium text-fg">{displayNameOf(bot)}</div>
+                          <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px]">
+                            <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
+                            <span
+                              className={`truncate ${
+                                isBotRunning
+                                  ? 'font-medium text-success-text'
+                                  : isBotWaiting
+                                    ? 'font-medium text-warning-text'
+                                    : 'text-fg-muted'
+                              }`}
+                            >
+                              {statusLabel}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                      <p className="mt-2.5 line-clamp-2 w-full text-xs leading-relaxed text-fg-muted">
+                        {lastReply}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+            <ul data-manage-view="list" className="max-h-[54vh] space-y-1.5 overflow-y-auto pr-0.5">
               {state.projects.map((bot) => {
                 const st = botStatus(bot.id, state.threads, runningThreads);
                 const rawJob = (bot.description || bot.instructions || '').replace(/\s+/g, ' ').trim();
@@ -3702,7 +3944,7 @@ export const StudioApp: React.FC = () => {
                         aria-label={`More actions for ${displayNameOf(bot)}`}
                         aria-haspopup="menu"
                         aria-expanded={menuOpen}
-                        onClick={() => setManageMenuBotId((cur) => (cur === bot.id ? null : bot.id))}
+                        onClick={() => { setConfirmRemoveBotId(null); setManageMenuBotId((cur) => (cur === bot.id ? null : bot.id)); }}
                         className="flex h-8 w-8 items-center justify-center rounded-full text-fg-muted transition hover:bg-hover hover:text-fg disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                       >
                         <MoreHorizontal aria-hidden className="h-4 w-4 stroke-[1.75]" />
@@ -3768,6 +4010,11 @@ export const StudioApp: React.FC = () => {
                               type="button"
                               role="menuitem"
                               onClick={async () => {
+                                if (confirmRemoveBotId !== bot.id) {
+                                  setConfirmRemoveBotId(bot.id);
+                                  return;
+                                }
+                                setConfirmRemoveBotId(null);
                                 setManageMenuBotId(null);
                                 setBotManagerBusy(true);
                                 try {
@@ -3781,7 +4028,7 @@ export const StudioApp: React.FC = () => {
                               }}
                               className="flex w-full items-center rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-danger-text transition hover:bg-danger-tint cursor-pointer"
                             >
-                              Remove
+                              {confirmRemoveBotId === bot.id ? 'Confirm remove' : 'Remove'}
                             </button>
                           )}
                         </div>
@@ -3791,6 +4038,7 @@ export const StudioApp: React.FC = () => {
                 );
               })}
             </ul>
+            )}
             <div className="mt-4 flex justify-end border-t border-hairline pt-3.5">
               <button
                 type="button"

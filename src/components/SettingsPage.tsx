@@ -1,3 +1,4 @@
+import { MascotCustomizer } from './MascotCustomizer';
 /// <reference types="vite/client" />
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -126,6 +127,7 @@ interface Props {
   onOpenBotLibrary: () => void;
   onOpenBotMascot?: () => void;
   onConfigureBot: (botId: string) => Promise<void>;
+  onDeleteBot?: (botId: string) => Promise<void>;
   onOpenAddMcp: () => void;
   onImportMcp: (source: 'antigravity' | 'claude') => Promise<void>;
   onSetAntigravityMcp: (id: string, connected: boolean) => Promise<void>;
@@ -164,6 +166,7 @@ export const SettingsPage: React.FC<Props> = ({
   onOpenBotLibrary,
   onOpenBotMascot,
   onConfigureBot,
+  onDeleteBot,
   onOpenAddMcp,
   onImportMcp,
   onSetAntigravityMcp,
@@ -448,14 +451,8 @@ export const SettingsPage: React.FC<Props> = ({
                   await onConfigureBot(botId);
                   onClose();
                 }}
-                onCustomizeMascot={
-                  onOpenBotMascot
-                    ? () => {
-                        onClose();
-                        onOpenBotMascot();
-                      }
-                    : undefined
-                }
+                onCustomizeMascot={() => { setQuery(''); setSection('mascot'); }}
+                onDeleteBot={projects.length > 1 ? onDeleteBot : undefined}
               />
             )}
 
@@ -560,21 +557,8 @@ export const SettingsPage: React.FC<Props> = ({
 
             {!q && section === 'phone' && <PhoneRemotePanel />}
 
-            {!q && section === 'mascot' && (
-              <div className="rounded-2xl border border-hairline bg-raised px-4 py-3.5 flex items-center justify-between gap-3">
-                <span className="text-xs text-fg-muted">Mascot looks are edited from Bots</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    (onOpenBotMascot || onOpenBotLibrary)();
-                  }}
-                  className="shrink-0 rounded-full bg-accent px-4 py-1.5 text-xs font-semibold text-on-accent hover:opacity-90 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-                >
-                  Open Bots → Mascot
-                </button>
-              </div>
-            )}
+            {!q && section === 'mascot' && <MascotCustomizer key={activeProject.id} botId={activeProject.id} bots={projects} layout="wide" showBotPicker />}
+
           </div>
         </div>
       </div>
