@@ -32,16 +32,12 @@ export interface AccountPaneProps {
   provider: ProviderId;
   model: string;
   models: ModelOption[];
-  lsAddress: string;
-  csrfToken: string;
   ollamaBaseUrl: string;
   apiKeys: Record<string, string>;
   silentAntigravity: boolean;
   desktopNotifications: boolean;
   onProviderChange: (next: ProviderId) => void;
   onModelChange: (next: string) => void;
-  onLsAddressChange: (next: string) => void;
-  onCsrfTokenChange: (next: string) => void;
   onOllamaBaseUrlChange: (next: string) => void;
   onApiKeyChange: (provider: string, next: string) => void;
   onSilentAntigravityChange: (next: boolean) => void;
@@ -112,16 +108,12 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
   provider,
   model,
   models,
-  lsAddress,
-  csrfToken,
   ollamaBaseUrl,
   apiKeys,
   silentAntigravity,
   desktopNotifications,
   onProviderChange,
   onModelChange,
-  onLsAddressChange,
-  onCsrfTokenChange,
   onOllamaBaseUrlChange,
   onApiKeyChange,
   onSilentAntigravityChange,
@@ -132,7 +124,6 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
   onRunGuidedSetup,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [savedVisible, setSavedVisible] = useState(false);
 
   const menuRef = useRef<HTMLDivElement>(null);
@@ -438,48 +429,6 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
           />
         </SettingRow>
 
-        {/* Collapsed Advanced disclosure row */}
-        <div>
-          <button
-            type="button"
-            aria-expanded={advancedOpen}
-            onClick={() => setAdvancedOpen((v) => !v)}
-            className="flex min-h-12 w-full items-center justify-between gap-2 px-4 py-2 text-left text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
-          >
-            <span>Advanced</span>
-            {advancedOpen ? (
-              <ChevronDown className="h-4 w-4 stroke-[1.75]" />
-            ) : (
-              <ChevronRight className="h-4 w-4 stroke-[1.75]" />
-            )}
-          </button>
-
-          {advancedOpen && (
-            <div className="divide-y divide-hairline border-t border-hairline">
-              <SettingRow label="LS address">
-                <input
-                  aria-label="LS address"
-                  value={lsAddress}
-                  onChange={(e) => onLsAddressChange(e.target.value)}
-                  onBlur={() => void saveImmediately({ antigravityLsAddress: lsAddress.trim() })}
-                  placeholder="Auto-detected"
-                  className={compactMonoInputClass}
-                />
-              </SettingRow>
-              <SettingRow label="CSRF token">
-                <input
-                  type="password"
-                  aria-label="CSRF token"
-                  value={csrfToken}
-                  onChange={(e) => onCsrfTokenChange(e.target.value)}
-                  onBlur={() => void saveImmediately({ antigravityCsrfToken: csrfToken.trim() })}
-                  placeholder="Auto-detected"
-                  className={compactMonoInputClass}
-                />
-              </SettingRow>
-            </div>
-          )}
-        </div>
       </div>
     </div>
   );

@@ -32,7 +32,6 @@ import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
 import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
 import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
-import { launchAntigravityApp } from '../backend/antigravity-bot/ls-client.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
 import { ringAlarm } from '../backend/alarm-sound.ts';
@@ -958,8 +957,6 @@ function registerIpc(): void {
     const [{ catalog: modelCatalog, cliAgents }, antigravity, install] = await Promise.all([
       getDynamicModelCatalog(settings.ollamaBaseUrl),
       detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
-        lsAddress: settings.antigravityLsAddress,
-        csrfToken: settings.antigravityCsrfToken,
         engine: () => orchestrator.agBot.engineCheck(),
       }),
       getInstallStatus(),
@@ -1535,8 +1532,6 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:antigravity:status', () => {
     const settings = store.getState().settings;
     return detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
-      lsAddress: settings.antigravityLsAddress,
-      csrfToken: settings.antigravityCsrfToken,
       engine: () => orchestrator.agBot.engineCheck(),
     });
   });
@@ -1564,8 +1559,6 @@ function registerIpc(): void {
     }
     const settings = store.getState().settings;
     const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
-      lsAddress: settings.antigravityLsAddress,
-      csrfToken: settings.antigravityCsrfToken,
       engine: () => orchestrator.agBot.engineCheck(),
     });
     broadcast('nimbus:state:updated', store.getState());
@@ -1578,9 +1571,8 @@ function registerIpc(): void {
   });
 
   // "Connect Antigravity": start Nimbus's own engine, or sign in with Google through it. The
-  // Antigravity app is opened only when the user switched bots back to it (antigravityEngine 'app').
+  // Antigravity desktop app is never opened or connected to.
   ipcMain.handle('nimbus:antigravity:launch', async () => {
-    if (store.getState().settings.antigravityEngine === 'app') return { ok: await launchAntigravityApp() };
     const check = await orchestrator.agBot.engineCheck();
     if (check.ready) return { ok: true };
     if (!check.installed) return { ok: false, error: 'Antigravity is not installed.' };

@@ -483,10 +483,6 @@ export interface MascotState {
 export interface NimbusSettings {
   provider: ProviderId;
   model: string;
-  antigravityLsAddress?: string;
-  /** 'engine' (default): bots run on Nimbus's own Antigravity engine, the app never needs to be open. 'app': through the Antigravity app. */
-  antigravityEngine?: 'engine' | 'app';
-  antigravityCsrfToken?: string;
   apiKeys: Record<string, string>;
   ollamaBaseUrl: string;
   safetyMode: SafetyMode;

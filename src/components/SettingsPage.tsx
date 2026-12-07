@@ -154,8 +154,6 @@ export const SettingsPage: React.FC<Props> = ({
   const [silentAntigravity, setSilentAntigravity] = useState(settings.silentAntigravity !== false);
   const [desktopNotifications, setDesktopNotifications] = useState(settings.desktopNotifications === true);
   const [ollamaBaseUrl, setOllamaBaseUrl] = useState(settings.ollamaBaseUrl);
-  const [lsAddress, setLsAddress] = useState(settings.antigravityLsAddress || '');
-  const [csrfToken, setCsrfToken] = useState(settings.antigravityCsrfToken || '');
   const [apiKeys, setApiKeys] = useState<Record<string, string>>(settings.apiKeys || {});
   const [saving, setSaving] = useState(false);
 
@@ -178,8 +176,6 @@ export const SettingsPage: React.FC<Props> = ({
     setMascotVoice(settings.mascotVoice);
     setMascotPersona(settings.mascotPersona);
     setOllamaBaseUrl(settings.ollamaBaseUrl);
-    setLsAddress(settings.antigravityLsAddress || '');
-    setCsrfToken(settings.antigravityCsrfToken || '');
     setApiKeys(settings.apiKeys || {});
   }, [open, initialSection, settings]);
 
@@ -228,8 +224,6 @@ export const SettingsPage: React.FC<Props> = ({
         mascotVoice,
         mascotPersona,
         ollamaBaseUrl,
-        antigravityLsAddress: lsAddress.trim(),
-        antigravityCsrfToken: csrfToken.trim(),
         apiKeys,
         silentAntigravity,
         desktopNotifications,
@@ -333,16 +327,12 @@ export const SettingsPage: React.FC<Props> = ({
                 provider={provider}
                 model={model}
                 models={models}
-                lsAddress={lsAddress}
-                csrfToken={csrfToken}
                 ollamaBaseUrl={ollamaBaseUrl}
                 apiKeys={apiKeys}
                 silentAntigravity={silentAntigravity}
                 desktopNotifications={desktopNotifications}
                 onProviderChange={handleProviderChange}
                 onModelChange={setModel}
-                onLsAddressChange={setLsAddress}
-                onCsrfTokenChange={setCsrfToken}
                 onOllamaBaseUrlChange={setOllamaBaseUrl}
                 onApiKeyChange={(p, next) => setApiKeys({ ...apiKeys, [p]: next })}
                 onSilentAntigravityChange={setSilentAntigravity}

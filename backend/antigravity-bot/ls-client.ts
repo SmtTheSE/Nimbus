@@ -1,6 +1,5 @@
 import { mergeSources, sourcesInToolCall, sourcesInToolOutput, type WebSource } from '../../shared/sources.ts';
-import { followUpBody, modelRefsFrom, type ModelRef } from './model-switch.ts';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -9,21 +8,8 @@ import os from 'node:os';
 
 const execFileAsync = promisify(execFile);
 
-/** Where a language-server endpoint was found. */
-export type LsSource = 'settings' | 'env' | 'hub-daemon' | 'language-server-process' | 'manual' | (string & {});
-
-export interface LsEndpoint {
-  address: string;
-  csrfToken: string;
-  source?: LsSource;
-  pid?: number | null;
-  lsVersion?: string | null;
-}
-
-interface LsCandidate extends LsEndpoint {
-  source: LsSource;
-  mtime?: number;
-}
+/** Where the bot's Antigravity connection comes from: Nimbus's own engine (`agy acp`), or a test fake. */
+export type LsSource = 'engine' | 'manual' | (string & {});
 
 /**
  * Raw JSON from the language server. Its schema is internal and changes between Antigravity
@@ -54,8 +40,8 @@ export interface PermissionResponse {
 }
 
 /**
- * What a bot needs from Antigravity: the app's language server (AntigravityLsClient), Nimbus's own
- * engine (AcpEngine), or both behind HybridClient.
+ * What a bot needs from Antigravity. In the app this is always Nimbus's own engine (AcpEngine), which runs
+ * Antigravity's official headless agent (`agy acp`); tests use a fake (tests/helpers/ls-test-client.ts).
  */
 export interface BotClient {
   source: LsSource;
@@ -144,7 +130,6 @@ export interface TranscriptSummary {
 
 // NIMBUS_ANTIGRAVITY_HOME lets tests point the bot at a fake Antigravity data folder
 const agHome = () => process.env.NIMBUS_ANTIGRAVITY_HOME || path.join(os.homedir(), '.gemini', 'antigravity');
-const daemonDir = () => path.join(agHome(), 'daemon');
 const brainDir = () => path.join(agHome(), 'brain');
 /** Nimbus's own engine (`agy acp`) keeps its conversations here, in the same format. */
 export const engineHome = (): string =>
@@ -155,19 +140,6 @@ function brainOf(conversationId: string): string {
   if (existsSync(path.join(app, conversationId))) return app;
   const engine = path.join(engineHome(), 'brain');
   return existsSync(path.join(engine, conversationId)) ? engine : app;
-}
-
-const CONV_SVC = 'product.v1.ConversationService';
-const LS_SVC = 'exa.language_server_pb.LanguageServerService';
-
-function pidAlive(pid: number | null | undefined): boolean {
-  if (!pid) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException)?.code === 'EPERM';
-  }
 }
 
 /** Locate Antigravity's own headless CLI/hub binary (`~/.gemini/bin/agy`, or Windows install paths / PATH). */
@@ -199,306 +171,6 @@ export async function findHeadlessAgyBinary(): Promise<string | null> {
     }
   }
   return null;
-}
-
-/** Check whether a PID belongs to the headless `agy --hub` daemon rather than the GUI app. */
-async function isHeadlessHubPid(pid: number | null | undefined): Promise<boolean> {
-  if (!pid || process.platform === 'win32') return false;
-  try {
-    const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'command='], { timeout: 1500 });
-    return /\bagy\b/.test(stdout) && /--hub\b/.test(stdout);
-  } catch {
-    return false;
-  }
-}
-
-/** Candidates from the persistent hub daemon discovery files (`daemon/hub_<port>.json`).
- *  Prefers a headless `agy --hub` daemon over a GUI Antigravity window when both are live. */
-async function hubFileCandidates(): Promise<LsCandidate[]> {
-  const names = await fs.readdir(daemonDir()).catch((): string[] => []);
-  const out: (LsCandidate & { mtime: number; headless: boolean })[] = [];
-  for (const name of names) {
-    if (!/^hub_\d+\.json$/.test(name)) continue;
-    try {
-      const full = path.join(daemonDir(), name);
-      const json = JSON.parse(await fs.readFile(full, 'utf8')) as { httpPort?: number; csrfToken?: string; pid?: number; lsVersion?: string };
-      const stat = await fs.stat(full);
-      if (!json.httpPort || !json.csrfToken || !pidAlive(json.pid)) continue;
-      const headless = !process.env.NIMBUS_ANTIGRAVITY_HOME && (await isHeadlessHubPid(json.pid));
-      out.push({
-        source: 'hub-daemon',
-        address: `127.0.0.1:${json.httpPort}`,
-        csrfToken: json.csrfToken,
-        pid: json.pid,
-        lsVersion: json.lsVersion || null,
-        mtime: stat.mtimeMs,
-        headless,
-      });
-    } catch {
-      // ignore malformed file
-    }
-  }
-  return out.sort((a, b) => Number(b.headless) - Number(a.headless) || b.mtime - a.mtime);
-}
-
-/** Candidates from a running `language_server` launched by the Antigravity desktop app. */
-async function processCandidates(): Promise<LsCandidate[]> {
-  if (process.platform === 'win32') return [];
-  let stdout = '';
-  try {
-    ({ stdout } = await execFileAsync('ps', ['-axo', 'pid=,command='], { timeout: 3000, maxBuffer: 4 * 1024 * 1024 }));
-  } catch {
-    return [];
-  }
-  const out: LsCandidate[] = [];
-  for (const line of stdout.split('\n')) {
-    if (!/language_server/.test(line) || !/csrf_token/.test(line)) continue;
-    const pid = Number(line.trim().split(/\s+/)[0]);
-    const csrf = line.match(/-{1,2}csrf_token[= ](\S+)/)?.[1];
-    if (!csrf) continue;
-    const port = line.match(/-{1,2}http_server_port[= ](\d+)/)?.[1];
-    const ports = port && port !== '0' ? [Number(port)] : await listeningPorts(pid);
-    for (const p of ports) {
-      out.push({ source: 'language-server-process', address: `127.0.0.1:${p}`, csrfToken: csrf, pid, lsVersion: null, mtime: 0 });
-    }
-  }
-  return out;
-}
-
-async function listeningPorts(pid: number): Promise<number[]> {
-  try {
-    const { stdout } = await execFileAsync('lsof', ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN'], { timeout: 3000 });
-    const ports = new Set<number>();
-    for (const m of stdout.matchAll(/127\.0\.0\.1:(\d+)|\*:(\d+)|\[::1\]:(\d+)/g)) ports.add(Number(m[1] || m[2] || m[3]));
-    return [...ports];
-  } catch {
-    return [];
-  }
-}
-
-/**
- * A Connect HTTP+JSON client for the local Antigravity language server.
- * Every call here runs on the user's own signed-in Antigravity (Google AI Pro) plan quota.
- */
-export class AntigravityLsClient implements BotClient {
-  address: string;
-  csrfToken: string;
-  source: LsSource;
-  pid: number | null;
-  lsVersion: string | null;
-
-  constructor({ address, csrfToken, source = 'manual', pid = null, lsVersion = null }: LsEndpoint) {
-    this.address = address;
-    this.csrfToken = csrfToken;
-    this.source = source;
-    this.pid = pid;
-    this.lsVersion = lsVersion;
-  }
-
-  async call(service: string, method: string, body: object = {}, { timeoutMs = 15000 }: CallOptions = {}): Promise<LsJson> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(`http://${this.address}/${service}/${method}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Connect-Protocol-Version': '1',
-          'x-antigravity-csrf-token': this.csrfToken,
-        },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-      const text = await res.text();
-      if (!res.ok) {
-        const err: LsHttpError = new Error(`${method} HTTP ${res.status}: ${text.slice(0, 240)}`);
-        err.status = res.status;
-        throw err;
-      }
-      return text ? JSON.parse(text) : {};
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  ping(): Promise<LsJson> {
-    return this.call(CONV_SVC, 'ListConversations', { pageSize: 1, includeArchived: false }, { timeoutMs: 2500 });
-  }
-
-  createConversation({ title, model, tags, prompt }: { title?: string; model?: string; tags?: string[]; prompt?: string }): Promise<LsJson> {
-    return this.call(CONV_SVC, 'CreateConversation', {
-      ...(title ? { title } : {}),
-      ...(model ? { model } : {}),
-      ...(tags?.length ? { tags } : {}),
-      ...(prompt ? { prompt: [{ text: prompt }] } : {}),
-    });
-  }
-
-  async getConversation(conversationId: string): Promise<LsConversation> {
-    const raw = await this.call(CONV_SVC, 'GetConversation', { conversationId }, { timeoutMs: 5000 });
-    return raw?.conversation || raw;
-  }
-
-  updateConversation(conversationId: string, annotations: unknown): Promise<LsJson> {
-    return this.call(CONV_SVC, 'UpdateConversation', { conversationId, annotations });
-  }
-
-  listConversations({ tags, pageSize = 50, includeArchived = true }: { tags?: string[]; pageSize?: number; includeArchived?: boolean } = {}): Promise<LsJson> {
-    return this.call(CONV_SVC, 'ListConversations', { pageSize, includeArchived, ...(tags?.length ? { tags } : {}) });
-  }
-
-  private _modelRefs: Promise<Record<string, ModelRef>> | null = null;
-
-  /** The models this Antigravity can be told per message (read once; none when it can't say). */
-  modelRefs(): Promise<Record<string, ModelRef>> {
-    this._modelRefs ??= this.call(LS_SVC, 'GetCascadeModelConfigData', {}, { timeoutMs: 5000 })
-      .then(modelRefsFrom)
-      .catch(() => ({}));
-    return this._modelRefs;
-  }
-
-  /** True when a message can run on `model` inside an existing conversation. */
-  async canSetModel(model: string): Promise<boolean> {
-    return Boolean((await this.modelRefs())[model]);
-  }
-
-  /**
-   * A turn in an existing conversation (internal LS API: best-effort). `model` runs this one message
-   * on that model, the way Antigravity's own model picker does; unknown models are left to the default.
-   */
-  async sendFollowUp(conversationId: string, text: string, { permissions, model }: { permissions?: unknown; model?: string } = {}): Promise<LsJson> {
-    const ref = model ? (await this.modelRefs())[model] || null : null;
-    return this.call(LS_SVC, 'SendUserCascadeMessage', followUpBody(conversationId, text, { permissions, model: ref }), { timeoutMs: 20000 });
-  }
-
-  /** Live trajectory steps (includes steps waiting on a permission decision, which transcripts never record). */
-  async getSteps(conversationId: string, stepOffset = 0): Promise<LsJson[]> {
-    const raw = await this.call(LS_SVC, 'GetCascadeTrajectorySteps', { cascadeId: conversationId, stepOffset }, { timeoutMs: 8000 });
-    return raw?.steps || [];
-  }
-
-  /** Answer a permission prompt Antigravity is waiting on (Allow once / Allow for this conversation / Deny). */
-  respondToPermission({ conversationId, trajectoryId, stepIndex, allow, scope = 'PERMISSION_SCOPE_ONCE', denyInstruction }: PermissionResponse): Promise<LsJson> {
-    // The language server's request names the conversation `cascadeId` (verified live)
-    return this.call(LS_SVC, 'HandleCascadeUserInteraction', {
-      cascadeId: conversationId,
-      interaction: {
-        trajectoryId,
-        stepIndex,
-        permission: { allow: !!allow, scope, ...(denyInstruction && !allow ? { userDenyInstruction: denyInstruction } : {}) },
-      },
-    });
-  }
-
-  /** Stop a running turn (internal LS API: best-effort). */
-  cancel(conversationId: string): Promise<LsJson> {
-    return this.call(LS_SVC, 'CancelCascadeInvocation', { cascadeId: conversationId }, { timeoutMs: 5000 });
-  }
-
-  /**
-   * Turns off Antigravity's own desktop notifications and sounds ("Enable notifications for agent").
-   * Nimbus drives Antigravity in the background and shows its own status, so Antigravity
-   * must not pop up alerts that pull the user into its window. Only these two settings are sent;
-   * the language server merges them into the user's other settings.
-   */
-  quietNotifications(): Promise<LsJson> {
-    return this.call(LS_SVC, 'JetboxWriteState', { userConfig: { userSettings: QUIET_SETTINGS } }, { timeoutMs: 5000 });
-  }
-
-  /** Signed-in account / plan info (internal LS API: best-effort). */
-  getUserStatus(): Promise<LsJson> {
-    return this.call(LS_SVC, 'GetUserStatus', {}, { timeoutMs: 5000 });
-  }
-
-  /**
-   * Plan pools (5-hour and weekly remaining fraction per model group).
-   * A local read: it does not spend a model call. GetUserStatus is the fallback when this 503s.
-   */
-  retrieveUserQuotaSummary(): Promise<LsJson> {
-    return this.call(LS_SVC, 'RetrieveUserQuotaSummary', {}, { timeoutMs: 5000 });
-  }
-}
-
-/**
- * Finds a live Antigravity language server with zero configuration:
- *   1. explicit override (settings / env ANTIGRAVITY_LS_ADDRESS + ANTIGRAVITY_CSRF_TOKEN)
- *   2. persistent hub daemon files in ~/.gemini/antigravity/daemon/hub_*.json
- *   3. a running `language_server` process started by Antigravity.app
- * Returns the first candidate that answers ListConversations, or null.
- */
-/** The Antigravity settings Nimbus switches off: system notifications and sounds for agent events. */
-export const QUIET_SETTINGS = Object.freeze({ enableNotificationsForSpecialEvents: false, enableSoundsForSpecialEvents: false });
-
-const quieted = new Set<string>();
-/** Silences Antigravity once per language server (address + pid); never throws, never blocks discovery. */
-export function quietOnce(client: AntigravityLsClient): void {
-  const key = `${client.address}#${client.pid ?? ''}`;
-  if (quieted.has(key)) return;
-  quieted.add(key);
-  client.quietNotifications().catch(() => quieted.delete(key));
-}
-
-export async function discoverLanguageServer({ address = '', csrfToken = '' }: { address?: string; csrfToken?: string } = {}): Promise<AntigravityLsClient | null> {
-  const candidates: LsCandidate[] = [];
-  const envAddr = address || process.env.ANTIGRAVITY_LS_ADDRESS || '';
-  const envCsrf = csrfToken || process.env.ANTIGRAVITY_CSRF_TOKEN || '';
-  if (envAddr && envCsrf) candidates.push({ source: address ? 'settings' : 'env', address: envAddr, csrfToken: envCsrf });
-  candidates.push(...(await hubFileCandidates()));
-  if (!process.env.NIMBUS_ANTIGRAVITY_HOME) candidates.push(...(await processCandidates()));
-
-  const tried: string[] = [];
-  for (const c of candidates) {
-    const client = new AntigravityLsClient(c);
-    try {
-      await client.ping();
-      quietOnce(client);
-      return client;
-    } catch (err) {
-      tried.push(`${c.source}@${c.address}: ${(err as Error).message}`);
-    }
-  }
-  discoverLanguageServer.lastTried = tried;
-  return null;
-}
-/** What the last failed discovery tried, for error details. */
-discoverLanguageServer.lastTried = [] as string[];
-
-/**
- * Starts Antigravity silently so Nimbus can talk to its language server: hidden and in the background
- * (`open -g -j` on macOS, a hidden window on Windows). There is no `agy --hub` mode: `agy` with no
- * prompt starts its terminal UI, which exits at once without a terminal, so it is not tried.
- */
-export async function launchAntigravityApp(): Promise<boolean> {
-  if (process.platform === 'darwin') {
-    try {
-      await execFileAsync('open', ['-g', '-j', '-a', 'Antigravity'], { timeout: 8000 });
-      return true;
-    } catch {
-      return false;
-    }
-  }
-  if (process.platform === 'win32') {
-    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-    const winApps = [
-      path.join(localAppData, 'Programs', 'Antigravity', 'Antigravity.exe'),
-      path.join(localAppData, 'Antigravity', 'Antigravity.exe'),
-    ];
-    for (const appExe of winApps) {
-      try {
-        await fs.access(appExe);
-        const child = spawn(appExe, [], {
-          detached: true,
-          stdio: 'ignore',
-          windowsHide: true,
-        });
-        child.unref();
-        return true;
-      } catch {
-        // try next
-      }
-    }
-  }
-  return false;
 }
 
 export function transcriptPath(conversationId: string): string {

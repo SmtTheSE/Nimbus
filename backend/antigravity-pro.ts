@@ -8,7 +8,7 @@ import { NIMBUS_HUB_MCP_NAME, discoverAntigravityMcpOptions, pluginIsEnabled, ty
 
 import { readPluginLogo } from './connector-logo.ts';
 import { getDataDir } from './store.ts';
-import { discoverLanguageServer, findHeadlessAgyBinary } from './antigravity-bot/ls-client.ts';
+import { findHeadlessAgyBinary } from './antigravity-bot/ls-client.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -69,8 +69,6 @@ export interface AntigravityProStatus {
 }
 
 export interface LsOverrides {
-  lsAddress?: string;
-  csrfToken?: string;
   /** Nimbus's own engine (bots run on it, the app need not be open). */
   engine?: () => Promise<{ installed: boolean; ready: boolean; signedOut: boolean; error: string | null; version: string | null }>;
 }
@@ -222,13 +220,9 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
   }
   agyPath ||= await findHeadlessAgyBinary(); // ~/.gemini/bin/agy is usually not on PATH
 
-  // Nimbus's own engine first: when it runs, the app is not needed at all. The app's language
-  // server counts only when the engine can't run and the app happens to be open.
+  // Bots run only on Nimbus's own engine (Antigravity's official headless agent); the app is never used
   const engine = overrides.engine ? await overrides.engine().catch(() => null) : null;
-  const client = engine?.ready
-    ? null
-    : await discoverLanguageServer({ address: overrides.lsAddress || '', csrfToken: overrides.csrfToken || '' }).catch(() => null);
-  const conversationServiceReady = Boolean(engine?.ready || client);
+  const conversationServiceReady = Boolean(engine?.ready);
   const signedOut = Boolean(engine?.signedOut);
   const conversationServiceError = conversationServiceReady
     ? null
@@ -259,9 +253,9 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
     agyPath,
     conversationServiceReady,
     conversationServiceError,
-    lsAddress: engine?.ready ? 'agy acp' : client?.address || null,
-    lsSource: engine?.ready ? 'engine' : client?.source || null,
-    lsVersion: engine?.ready ? engine.version : client?.lsVersion || null,
+    lsAddress: engine?.ready ? 'agy acp' : null,
+    lsSource: engine?.ready ? 'engine' : null,
+    lsVersion: engine?.ready ? engine.version : null,
     mcpConfigPath: configPath,
     mcpRegistered,
     existingServers,

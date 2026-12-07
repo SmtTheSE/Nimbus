@@ -1,4 +1,5 @@
 import { test, before, after, beforeEach } from 'node:test';
+import { TestLsClient } from './helpers/ls-test-client.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -305,12 +306,12 @@ function makeBot(extra: Record<string, unknown> = {}): AntigravityBotClass {
   return new AntigravityBot({
     dataDir,
     timings: TIMINGS,
-    launchApp: async () => false,
+    connectClient: async () => new TestLsClient({ address: fake.address, csrfToken: fake.csrfToken }),
     readBackRunner: async (file, args) => {
       readBackCalls.push([file, ...args]);
       return readBackAnswer();
     },
-    getSettings: () => ({ antigravityLsAddress: fake.address, antigravityCsrfToken: fake.csrfToken, model: 'flash', ...extra }),
+    getSettings: () => ({ model: 'flash', ...extra }),
   });
 }
 
@@ -580,8 +581,6 @@ test('when Antigravity can\'t be reached and is not installed, the error says to
   const bot = new AntigravityBot({
     dataDir,
     timings: TIMINGS,
-    launchApp: async () => false,
-    getSettings: () => ({ antigravityLsAddress: '127.0.0.1:1', antigravityCsrfToken: 'x' }),
   });
   await assert.rejects(turn(bot, 't14', 'hello'), (err: KindError) => err.kind === 'not_installed' && /not installed/.test(err.message) && !/open Antigravity/i.test(err.message));
 });
@@ -725,8 +724,8 @@ test('an approval nobody answers expires as "no" — never as "yes"', async () =
   const bot = new AntigravityBot({
     dataDir,
     timings: { ...TIMINGS, approvalTtlMs: 100 },
-    launchApp: async () => false,
-    getSettings: () => ({ antigravityLsAddress: fake.address, antigravityCsrfToken: fake.csrfToken, model: 'flash' }),
+    connectClient: async () => new TestLsClient({ address: fake.address, csrfToken: fake.csrfToken }),
+    getSettings: () => ({ model: 'flash' }),
   });
   const landed: LandedEvent[] = [];
   bot.on('work-landed', (e) => landed.push(e));
@@ -867,8 +866,8 @@ test('captureSkill asks the bot in the same conversation and saves a valid skill
     dataDir,
     skillsDir,
     timings: TIMINGS,
-    launchApp: async () => false,
-    getSettings: () => ({ antigravityLsAddress: fake.address, antigravityCsrfToken: fake.csrfToken, model: 'flash' }),
+    connectClient: async () => new TestLsClient({ address: fake.address, csrfToken: fake.csrfToken }),
+    getSettings: () => ({ model: 'flash' }),
   });
   const first = await turn(bot, 's1', 'count my desktop #scenario:reply');
   fake.options.nextScenario = 'writeskill';
