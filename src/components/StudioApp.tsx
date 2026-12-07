@@ -2891,6 +2891,13 @@ export const StudioApp: React.FC = () => {
                         )}
                       </div>
                     )}
+                    {!alreadyRenderedInList && !steering && !smoothLiveText.trim() && visibleLiveSteers.length === 0 && (
+                      <div className="nimbus-typing-bubble" aria-hidden>
+                        <span />
+                        <span />
+                        <span />
+                      </div>
+                    )}
                     {steering && (
                       <div className="nimbus-steering-live" role="status" aria-live="polite">
                         <CornerDownRight className="h-3.5 w-3.5 shrink-0" aria-hidden />

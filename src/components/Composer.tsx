@@ -278,6 +278,14 @@ export function Composer({
   const [queueExpanded, setQueueExpanded] = useState(false);
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
   const [editingQueueText, setEditingQueueText] = useState('');
+  // iMessage-style squeeze on the send button each time a message leaves
+  const [sendPop, setSendPop] = useState(false);
+  useEffect(() => {
+    if (!sendShakeCount) return;
+    setSendPop(true);
+    const t = window.setTimeout(() => setSendPop(false), 360);
+    return () => window.clearTimeout(t);
+  }, [sendShakeCount]);
 
   useEffect(() => {
     window.nimbus?.listSkills?.().then((list) => Array.isArray(list) && setSkills(list)).catch(() => {});
@@ -794,6 +802,7 @@ export function Composer({
                     disabled={!canQueueWhileRunning}
                     aria-label="Queue message"
                     title="Add to queue"
+                    data-pop={sendPop ? 'true' : undefined}
                     className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center nimbus-pill-send rounded-full bg-accent text-on-accent nimbus-density-transition disabled:opacity-45 cursor-pointer disabled:cursor-default ${focus}`}
                   >
                     <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
@@ -817,7 +826,8 @@ export function Composer({
                   disabled={!canSendIdle}
                   aria-label="Send"
                   title="Send message"
-                  className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center nimbus-pill-send rounded-full bg-accent text-on-accent nimbus-density-transition disabled:opacity-45 cursor-pointer disabled:cursor-default ${focus}`}
+                  data-pop={sendPop ? 'true' : undefined}
+                    className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center nimbus-pill-send rounded-full bg-accent text-on-accent nimbus-density-transition disabled:opacity-45 cursor-pointer disabled:cursor-default ${focus}`}
                 >
                   <ArrowUp aria-hidden className="h-[var(--d-icon)] w-[var(--d-icon)] stroke-[1.75]" />
                 </button>
