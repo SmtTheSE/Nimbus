@@ -115,6 +115,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   getConnectorCatalog: () => ipcRenderer.invoke('nimbus:connectors:catalog'),
   connectConnector: (id: string) => ipcRenderer.invoke('nimbus:connectors:connect', id),
   disconnectConnector: (id: string) => ipcRenderer.invoke('nimbus:connectors:disconnect', id),
+  signInConnector: (id: string) => ipcRenderer.invoke('nimbus:connectors:signIn', id),
   onConnectorsUpdated: (cb: () => void) => subscribe('nimbus:connectors:updated', cb),
 
   // MCP Hub

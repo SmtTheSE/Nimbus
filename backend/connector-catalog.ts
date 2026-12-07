@@ -10,6 +10,7 @@ import {
   type AntigravityMcpRoots,
 } from './antigravity-mcp.ts';
 import { pickLogoField, resolveConnectorLogo } from './connector-logo.ts';
+import { pluginAuthState, type PluginAuthProvider } from '../shared/plugin-auth.ts';
 
 async function json(file: string): Promise<Record<string, any> | null> {
   try { return JSON.parse(await fs.readFile(file, 'utf8')); } catch { return null; }
@@ -49,6 +50,11 @@ export class ConnectorCatalog {
   private readonly queue: LogoJob[] = [];
   private active = 0;
   private mutations: Promise<unknown> = Promise.resolve();
+  /**
+   * Antigravity plugins' sign-in state from the running engine (null: not known). Plugins such as Google
+   * Slides sign in through the engine, not MCP, so this is how a connected but signed-out one shows.
+   */
+  pluginAuth: (() => Promise<PluginAuthProvider[] | null>) | null = null;
 
   constructor(
     store: Pick<NimbusStore, 'getState' | 'upsertMcpServer' | 'dataDir'>,
@@ -65,10 +71,11 @@ export class ConnectorCatalog {
   }
 
   async get(): Promise<ConnectorCatalogEntry[]> {
-    const [catalog, config, dirs, globals] = await Promise.all([
+    const [catalog, config, dirs, globals, auth] = await Promise.all([
       readCatalog(this.roots), json(path.join(this.roots.configDir, 'config.json')),
       fs.readdir(path.join(this.roots.configDir, 'plugins'), { withFileTypes: true }).catch(() => []),
       readGlobalMcpServers(this.roots),
+      this.pluginAuth ? this.pluginAuth().catch(() => null) : null,
     ]);
     const installed = new Set(dirs.filter((d) => d.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(d.name)).map((d) => d.name));
     const entries = new Map(catalog.filter(({ plugin }) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(plugin.name || '')).map((entry) => [entry.plugin.name!, entry]));
@@ -84,6 +91,7 @@ export class ConnectorCatalog {
       const keywords = (plugin.keywords || manifest?.keywords || []).filter((word: unknown): word is string => typeof word === 'string');
       const enabled = installed.has(pluginId) && pluginIsEnabled(config?.plugins?.[pluginId], manifest);
       let status: ConnectorCatalogEntry['status'] = !installed.has(pluginId) ? 'available' : enabled ? 'connected' : 'off';
+      if (enabled && auth && pluginAuthState(auth, pluginId) === 'needs-sign-in') status = 'needs-sign-in';
       for (const [serverName, raw] of servers) {
         const hubId = agyHubId(pluginId, serverName);
         represented.add(hubId);

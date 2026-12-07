@@ -164,6 +164,8 @@ export interface AntigravityTurnInfo {
   sources?: { url: string; site: string }[];
   /** A site the user must sign in to themselves before the bot goes on (shared/sign-in.ts). */
   signIn?: { site: string; url: string; host: string; why: string } | null;
+  /** Antigravity plugins the reply pointed at (shown as connector cards). */
+  plugins?: string[];
   /** Why this model answered: the router's route and a short reason. */
   routing?: { route: string; reason: string; escalated: boolean; switched: boolean } | null;
 }
@@ -719,7 +721,9 @@ export interface NimbusBridge {
   cancelRecording?: () => Promise<{ active: boolean; title: string; startedAt: string | null; stepCount: number }>;
   draftSkillFromThread?: (threadId: string, opts?: { title?: string; save?: boolean }) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
   getConnectorCatalog?: () => Promise<ConnectorCatalogEntry[]>;
-  connectConnector?: (id: string) => Promise<{ ok: boolean; error?: string; needsRestart?: boolean }>;
+  connectConnector?: (id: string) => Promise<{ ok: boolean; error?: string; needsRestart?: boolean; reloaded?: boolean }>;
+  /** Opens an Antigravity plugin's sign-in page (Google...) in the browser; the user signs in there. */
+  signInConnector?: (id: string) => Promise<{ ok: boolean; error?: string }>;
   disconnectConnector?: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onConnectorsUpdated?: (cb: () => void) => () => void; // event 'nimbus:connectors:updated'
   getMcpSnapshot: () => Promise<McpSnapshot>;

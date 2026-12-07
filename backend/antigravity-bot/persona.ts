@@ -1,4 +1,5 @@
 import { CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE } from '../../shared/voice.ts';
+import { pluginAuthNote } from '../../shared/plugin-auth.ts';
 import { NEXT_STEPS_RULE } from '../../shared/next-steps.ts';
 import { SIGN_IN_RULE } from '../../shared/sign-in.ts';
 import { SILENT_TOKEN } from './ls-client.ts';
@@ -25,6 +26,8 @@ export interface PersonaOptions {
   platform?: NodeJS.Platform | string;
   /** Autonomous mode: the bot finishes without asking back (the default). */
   autonomous?: boolean;
+  /** Antigravity plugins by sign-in state, from the engine (shared/plugin-auth.ts). */
+  plugins?: { ready: string[]; signedOut: string[] } | null;
 }
 
 /**
@@ -77,17 +80,19 @@ export function buildPersonaPreamble({
   handoffRoles = {},
   platform = process.platform,
   autonomous = false,
+  plugins = null,
 }: PersonaOptions): string {
   const osName = platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : platform;
   const tools = integrations.length
     ? `Connected tools you can use directly: ${integrations.join(', ')}. Prefer these connected apps over clicking through a browser; they are more reliable.`
-    : 'Use your connected Antigravity plugins (gmail, gcalendar, gdrive, gdocs, gsheets) and MCP servers (nimbus-os-control for whole-OS control) whenever they help. Prefer connected apps over clicking through a browser.';
+    : 'Use your connected Antigravity plugins (such as gmail, gcalendar, gdrive, gdocs, gsheets, gslides) and MCP servers (nimbus-os-control for whole-OS control) whenever they help. Prefer connected apps over clicking through a browser.';
 
   return [
     `You are ${botName}, the user's helpful desktop companion. You work for them on their ${osName} computer through Antigravity. Finish the job and report the result plainly.`,
     persona ? `Personality: ${persona}` : '',
     instructions ? `Your job and standing instructions from the user:\n${instructions}` : '',
     tools,
+    pluginAuthNote(plugins),
     "For anything on the user's own computer (files and folders anywhere, apps, windows, screenshots, clipboard, notifications, shell), use the nimbus-os-control MCP tools (os_fs_list, os_fs_read, os_fs_write, os_fs_search, os_list_apps, os_screenshot, os_shell_exec, ...). Your built-in terminal is sandboxed and cannot see most of the user's folders.",
     aboutMeFile
       ? [

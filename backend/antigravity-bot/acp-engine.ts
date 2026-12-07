@@ -486,7 +486,7 @@ export class AcpEngine {
 
   // ---- account and plan (the engine's own language server, once a conversation has started it) ----
 
-  private async _lsCall(method: string): Promise<LsJson> {
+  private async _lsCall(method: string, body: object = {}): Promise<LsJson> {
     this.httpPort ??= await this._findHttpPort();
     if (!this.httpPort) {
       // The language server starts with the first conversation: open an empty one (no model call)
@@ -509,7 +509,7 @@ export class AcpEngine {
       const res = await fetch(`http://127.0.0.1:${this.httpPort}/${LS_SVC}/${method}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
-        body: '{}',
+        body: JSON.stringify(body),
         signal: controller.signal,
       });
       const text = await res.text();
@@ -542,6 +542,33 @@ export class AcpEngine {
 
   retrieveUserQuotaSummary(): Promise<LsJson> {
     return this._lsCall('RetrieveUserQuotaSummary');
+  }
+
+  /** Each Antigravity plugin's sign-in providers and whether they are signed in (read only). */
+  listPluginAuthProviders(): Promise<LsJson> {
+    return this._lsCall('ListPluginAuthProviders');
+  }
+
+  /**
+   * Starts an OAuth sign-in for a plugin and returns the provider's page; the engine listens for the
+   * redirect and keeps the token. The user signs in on that page in their own browser.
+   */
+  startPluginSignIn(plugin: string, provider: string): Promise<LsJson> {
+    return this._lsCall('StartPluginAuthSignIn', { plugin, provider, mode: 'PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT' });
+  }
+
+  /**
+   * Starts the engine again so it loads plugins connected since it started (their commands and sign-in).
+   * Conversations are kept on disk and load back on their next message. Only call this while no run is going.
+   */
+  async reload(): Promise<void> {
+    const warm = this.keepWarm;
+    await this.stop();
+    this.stopped = false;
+    this.crashes = 0;
+    this.retryAt = 0;
+    this.sessions.clear();
+    if (warm) await this.warm();
   }
 }
 

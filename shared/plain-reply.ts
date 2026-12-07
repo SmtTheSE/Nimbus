@@ -6,6 +6,7 @@
  */
 
 import { stripNextSteps } from './next-steps.ts';
+import { stripPluginCards } from './plugin-auth.ts';
 import { stripSignIn } from './sign-in.ts';
 import { stripCuteOpener } from './voice.ts';
 
@@ -46,6 +47,8 @@ export function plainReply(text: string): string {
   text = stripNextSteps(text);
   // A sign-in request is shown as a card (shared/sign-in.ts)
   text = stripSignIn(text);
+  // Antigravity's connector cards are shown as Nimbus cards (shared/plugin-auth.ts)
+  text = stripPluginCards(text);
   const slots: string[] = [];
 
   // Protect code blocks, inline code, and URLs first so their symbols stay intact.

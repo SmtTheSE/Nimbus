@@ -1275,6 +1275,7 @@ export class NimbusOrchestrator extends EventEmitter {
           ...(agyRes.next?.length && !agyRes.silent ? { next: agyRes.next } : {}),
           ...(agyRes.sources?.length && !agyRes.silent ? { sources: agyRes.sources } : {}),
           ...(agyRes.signIn && !agyRes.silent ? { signIn: agyRes.signIn } : {}),
+          ...(agyRes.plugins?.length && !agyRes.silent ? { plugins: agyRes.plugins } : {}),
         };
         if (agyRes.signIn && !agyRes.silent) this._startSignInPause(thread.id, agyRes.signIn.site);
       } else {

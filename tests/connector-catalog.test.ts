@@ -186,3 +186,24 @@ test('custom MCP actions reuse hub connect/disconnect and map live errors and si
     assert.equal(sections.get('agy:partner'), 'Partners');
   } finally { await f.fake.close(); }
 });
+
+test('a connected Antigravity plugin that is signed out shows as needing sign-in', async () => {
+  const f = await fixture();
+  try {
+    await f.plugin('gslides');
+    await f.plugin('gmail');
+    await f.plugin('gdocs');
+    const catalog = new ConnectorCatalog(f.store, f.hub, () => {}, f.roots);
+    catalog.pluginAuth = async () => [
+      { plugin: 'gslides', provider: 'google', type: 'oauth2', connected: false, optional: false, identity: '' },
+      { plugin: 'gmail', provider: 'google', type: 'oauth2', connected: true, optional: false, identity: 'me@example.com' },
+    ];
+    const byId = new Map((await catalog.get()).map((r) => [r.id, r]));
+    assert.equal(byId.get('agy:gslides')?.status, 'needs-sign-in');
+    assert.equal(byId.get('agy:gmail')?.status, 'connected');
+    assert.equal(byId.get('agy:gdocs')?.status, 'connected');
+    // The engine not answering never hides connectors or blocks the list
+    catalog.pluginAuth = async () => { throw new Error('engine down'); };
+    assert.equal(new Map((await catalog.get()).map((r) => [r.id, r])).get('agy:gslides')?.status, 'connected');
+  } finally { await f.fake.close(); }
+});

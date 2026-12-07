@@ -1,6 +1,8 @@
 import { ApprovalCard } from './ApprovalCard';
 import { OfferChoices } from './OfferChoices';
 import { SignInCard } from './SignInCard';
+import { PluginCard } from './PluginCard';
+import { PLUGIN_ID_RE } from '../../shared/plugin-auth.ts';
 import { signInOf } from '../../shared/sign-in.ts';
 import { ThemePicker } from './ThemePicker';
 import { ThreadHistory } from './ThreadHistory';
@@ -3085,6 +3087,18 @@ export const StudioApp: React.FC = () => {
                             />
                           ) : null;
                         })()}
+                        {(msg.orchestration?.antigravity?.plugins || [])
+                          .filter((p) => PLUGIN_ID_RE.test(p))
+                          .slice(0, 3)
+                          .map((p) => (
+                            <PluginCard
+                              key={p}
+                              plugin={p}
+                              active={idx === messages.length - 1}
+                              disabled={isRunning}
+                              onAnswer={(text) => void sendPrompt(text)}
+                            />
+                          ))}
                       </div>
                       {!replyStillWorking && <div
                         role="toolbar"

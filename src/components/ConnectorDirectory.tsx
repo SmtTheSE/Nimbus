@@ -43,8 +43,9 @@ export interface CatalogEntry {
 
 interface ConnectorCatalogBridge {
   getConnectorCatalog?: () => Promise<CatalogEntry[]>;
-  connectConnector?: (id: string) => Promise<{ ok: boolean; error?: string; needsRestart?: boolean }>;
+  connectConnector?: (id: string) => Promise<{ ok: boolean; error?: string; needsRestart?: boolean; reloaded?: boolean }>;
   disconnectConnector?: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  signInConnector?: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onConnectorsUpdated?: (cb: () => void) => () => void;
   openExternal?: (url: string) => Promise<unknown> | void;
 }
@@ -358,7 +359,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
         if (!res.ok) {
           showToast({ text: res.error || `Could not connect ${entry.name}`, tone: 'danger' });
         } else {
-          if (res.needsRestart) showToast({ text: 'Restart Antigravity to finish' });
+          if (res.reloaded === false) showToast({ text: `Bots can use ${entry.name} once the current job ends` });
           await fetchCatalog();
         }
         return;
@@ -371,6 +372,18 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
       const rawId = entry.id.replace(/^agy:/, '');
       await onSetAntigravityMcp(rawId, true);
       showToast({ text: 'Restart Antigravity to finish' });
+    } finally {
+      setConnectingId(null);
+    }
+  };
+
+  // Antigravity plugins (Google Slides, Gmail...) sign in on the provider's own page in the browser
+  const handleSignIn = async (entry: CatalogEntry) => {
+    setConnectingId(entry.id);
+    try {
+      const res = await bridge?.signInConnector?.(entry.id);
+      if (!res?.ok) showToast({ text: res?.error || `Could not open sign-in for ${entry.name}`, tone: 'danger' });
+      else showToast({ text: `Finish signing in to ${entry.name} in your browser` });
     } finally {
       setConnectingId(null);
     }
@@ -494,6 +507,20 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
         )}
 
         {srv && <McpServerSignIn server={srv} dense />}
+
+        {!srv && entry.source === 'antigravity' && entry.status === 'needs-sign-in' && bridge?.signInConnector && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => {
+              setOpenPopover(null);
+              void handleSignIn(entry);
+            }}
+            className="w-full rounded-xl border border-hairline bg-raised px-2.5 py-1.5 text-xs font-medium text-fg transition hover:bg-hover disabled:opacity-50 cursor-pointer"
+          >
+            Sign in
+          </button>
+        )}
 
         <div className="flex flex-col gap-0.5">
           {!isAvailable && (

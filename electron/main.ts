@@ -38,6 +38,7 @@ import { ringAlarm } from '../backend/alarm-sound.ts';
 import { ListStore } from '../backend/lists.ts';
 import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
 import { parseSchedule } from '../shared/schedule.ts';
+import { PLUGIN_ID_RE, pluginAuthState } from '../shared/plugin-auth.ts';
 import { downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
 import { SelfUpdater } from '../backend/self-update.ts';
 import { dictationPlan } from '../shared/dictation.ts';
@@ -952,12 +953,69 @@ function summonMascotHud(toggle = false): void {
   });
 }
 
+let engineReload: Promise<boolean> | null = null;
+/** Starts the bots' engine again once no bot is working (tries for up to an hour). True: done now. */
+function reloadEngineWhenIdle(): Promise<boolean> {
+  if (engineReload) return engineReload;
+  const attempt = (): Promise<boolean> => orchestrator.agBot.reloadEngine().catch(() => false);
+  engineReload = attempt().then((done) => {
+    if (!done) {
+      let tries = 0;
+      const timer = setInterval(() => {
+        if (++tries > 120) { clearInterval(timer); return; }
+        void attempt().then((ok) => {
+          if (!ok) return;
+          clearInterval(timer);
+          broadcast('nimbus:connectors:updated', undefined);
+        });
+      }, 30_000);
+      timer.unref?.();
+    }
+    if (done) broadcast('nimbus:connectors:updated', undefined);
+    return done;
+  }).finally(() => { engineReload = null; });
+  return engineReload;
+}
+
+const signInWatches = new Set<string>();
+/** After a plugin sign-in page opens: refresh Connectors when it signs in (checks for 10 minutes). */
+function watchPluginSignIn(plugin: string): void {
+  if (signInWatches.has(plugin)) return;
+  signInWatches.add(plugin);
+  let tries = 0;
+  const timer = setInterval(() => {
+    void orchestrator.agBot.pluginAuth(true).then((auth) => {
+      const done = auth && pluginAuthState(auth, plugin) !== 'needs-sign-in';
+      if (!done && ++tries < 200) return;
+      clearInterval(timer);
+      signInWatches.delete(plugin);
+      if (done) broadcast('nimbus:connectors:updated', undefined);
+    });
+  }, 3000);
+  timer.unref?.();
+}
+
 function registerIpc(): void {
   const connectorCatalog = import('../backend/connector-catalog.ts').then(({ ConnectorCatalog }) =>
     new ConnectorCatalog(store, mcpHub, () => broadcast('nimbus:connectors:updated', undefined)));
   ipcMain.handle('nimbus:connectors:catalog', async () => (await connectorCatalog).get());
-  ipcMain.handle('nimbus:connectors:connect', async (_e: IpcMainInvokeEvent, id: unknown) =>
-    (await connectorCatalog).setConnected(typeof id === 'string' ? id : '', true));
+  void connectorCatalog.then((catalog) => { catalog.pluginAuth = () => orchestrator.agBot.pluginAuth(); });
+  ipcMain.handle('nimbus:connectors:connect', async (_e: IpcMainInvokeEvent, id: unknown) => {
+    const res = await (await connectorCatalog).setConnected(typeof id === 'string' ? id : '', true);
+    // A plugin with commands only (Google Slides, Gmail...) loads when the engine starts: Nimbus starts
+    // its own engine again (when no bot is working) instead of asking the user to restart anything.
+    if (res.ok && res.needsRestart) return { ok: true, reloaded: await reloadEngineWhenIdle() };
+    return res;
+  });
+  ipcMain.handle('nimbus:connectors:signIn', async (_e: IpcMainInvokeEvent, id: unknown) => {
+    const plugin = typeof id === 'string' && id.startsWith('agy:') ? id.slice(4) : '';
+    if (!PLUGIN_ID_RE.test(plugin)) return { ok: false, error: 'Unknown connector.' };
+    const res = await orchestrator.agBot.startPluginSignIn(plugin);
+    if (!res.ok) return res;
+    await shell.openExternal(res.url);
+    watchPluginSignIn(plugin);
+    return { ok: true };
+  });
   ipcMain.handle('nimbus:connectors:disconnect', async (_e: IpcMainInvokeEvent, id: unknown) => {
     const { ok, error } = await (await connectorCatalog).setConnected(typeof id === 'string' ? id : '', false);
     return { ok, ...(error ? { error } : {}) };

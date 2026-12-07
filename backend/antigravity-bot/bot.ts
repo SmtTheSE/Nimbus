@@ -18,6 +18,7 @@ import {
   isSilentReply,
 } from './ls-client.ts';
 import { AcpEngine } from './acp-engine.ts';
+import { parsePluginAuth, pluginAuthState, pluginSummary, pluginAuthUrl, signInTarget, splitPluginCards, type PluginAuthProvider } from '../../shared/plugin-auth.ts';
 import { isSignInError } from './acp-protocol.ts';
 import type {
   BotClient,
@@ -276,6 +277,8 @@ export interface TurnResult {
   sources: WebSource[];
   /** A site the user must sign in to before the bot can go on (shared/sign-in.ts). */
   signIn?: SignInRequest | null;
+  /** Antigravity plugins the engine pointed at with a `<plugin-card>` tag (shared/plugin-auth.ts). */
+  plugins?: string[];
 }
 
 export interface TurnRouting {
@@ -443,6 +446,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private _writing: Promise<void> = Promise.resolve();
   private _chains: Map<string, Promise<unknown>>;
   private _active: Set<string>;
+  private _pluginAuthCache: { at: number; value: PluginAuthProvider[] | null } = { at: 0, value: null };
   private _inboxTimer: NodeJS.Timeout | null;
   private _inboxBusy: boolean;
   private _connecting: Promise<BotClient> | null;
@@ -650,6 +654,54 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     if (!engine) return false;
     await engine.signIn();
     this.client = null;
+    return true;
+  }
+
+  /** Antigravity plugins' sign-in providers (null when the engine is not up or not here). Cached for 15 s. */
+  async pluginAuth(fresh = false): Promise<PluginAuthProvider[] | null> {
+    const now = Date.now();
+    if (!fresh && now - this._pluginAuthCache.at < 15_000) return this._pluginAuthCache.value;
+    const engine = this.engine || (this._engineMade ? await this.ensureEngine() : null);
+    let value: PluginAuthProvider[] | null = null;
+    if (engine?.running) value = await engine.listPluginAuthProviders().then(parsePluginAuth, () => null);
+    this._pluginAuthCache = { at: now, value };
+    return value;
+  }
+
+  /**
+   * Starts Google (or other OAuth) sign-in for an Antigravity plugin and returns the page to open in the
+   * user's browser. The engine keeps the token; Nimbus never sees it.
+   */
+  async startPluginSignIn(plugin: string): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+    const engine = await this.ensureEngine();
+    if (!engine) return { ok: false, error: 'Antigravity is not installed on this computer.' };
+    try {
+      await engine.ensure();
+      const providers = parsePluginAuth(await engine.listPluginAuthProviders());
+      const target = signInTarget(providers, plugin);
+      if (!target) {
+        return pluginAuthState(providers, plugin) === 'needs-sign-in'
+          ? { ok: false, error: 'This connector needs a key. Add it in Antigravity under Plugins.' }
+          : { ok: false, error: 'Already signed in.' };
+      }
+      const url = pluginAuthUrl((await engine.startPluginSignIn(target.plugin, target.provider))?.authUrl);
+      if (!url) return { ok: false, error: 'Antigravity did not give a sign-in page.' };
+      this._pluginAuthCache.at = 0;
+      return { ok: true, url };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  }
+
+  /**
+   * Starts the engine again so it loads newly connected plugins. Waits for no one: returns false while a
+   * bot is working, and the caller tries again later.
+   */
+  async reloadEngine(): Promise<boolean> {
+    if (this._active.size || !this.engine?.running) return false;
+    await this.engine.reload();
+    this.client = null;
+    this._pluginAuthCache.at = 0;
     return true;
   }
 
@@ -898,6 +950,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           handoffTargets,
           handoffRoles,
           autonomous: isAutonomous(this.dataDir),
+          plugins: await this.pluginAuth().then((auth) => (auth ? pluginSummary(auth) : null), () => null),
         });
         // Create empty, record it, then send the opening message: the very first command is already gated
         const created = await client.createConversation({
@@ -1005,7 +1058,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         sess.editedCommand = null;
       }
       const { text: withoutNext, next: offered } = splitNextSteps(stripChecklist(result.reply));
-      const { text: answer, signIn } = splitSignIn(withoutNext);
+      const { text: withoutCards, plugins } = splitPluginCards(withoutNext);
+      const { text: answer, signIn } = splitSignIn(withoutCards);
       // Waiting on a sign-in: the card is the next step, not suggestions
       const next = signIn ? [] : offered;
       const spoken = plainReply(await this._checkReply(threadKey, answer, result, started));
@@ -1023,6 +1077,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         checklist: result.checklist,
         next: [] as string[],
         sources: result.sources || [],
+        plugins,
       };
       if (cancelled) {
         this._save();
