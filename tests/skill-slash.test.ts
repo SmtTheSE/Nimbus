@@ -33,7 +33,7 @@ test('matchSlashSuggestions lists saved skills and /fanout as the user types /',
   const all = matchSlashSuggestions('/', SKILLS);
   assert.deepEqual(
     all.map((s) => s.command),
-    ['/weekly-invoice-report', '/triage-inbox', '/fanout'],
+    ['/weekly-invoice-report', '/triage-inbox', '/fanout', '/follow-ups', '/watch-pr', '/unwatch-pr', '/pr-watches', '/pr-brief'],
   );
 
   const filtered = matchSlashSuggestions('/week', SKILLS);
@@ -45,4 +45,10 @@ test('matchSlashSuggestions lists saved skills and /fanout as the user types /',
   assert.equal(fan[0].command, '/fanout');
 
   assert.deepEqual(matchSlashSuggestions('/weekly-invoice-report extra', SKILLS), []);
+});
+
+test('follow-up commands are discoverable and cannot be shadowed by skills', () => {
+  const saved = [{ name: 'nimbus-pr-brief', description: 'Not a built-in' }];
+  assert.deepEqual(matchSlashSuggestions('/pr-brief', saved).map(({ command, kind }) => [command, kind]), [['/pr-brief', 'command']]);
+  assert.equal(parseSlashSkill('/pr-brief example', saved), null);
 });

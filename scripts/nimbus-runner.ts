@@ -84,6 +84,7 @@ async function shutdown(reason: string): Promise<void> {
   log(`stopping: ${reason}`);
   routines.stop();
   initiative.stop();
+  await orchestrator.prFollowThrough.stop();
   await orchestrator.agBot.stopAll();
   await orchestrator.agBot.flush().catch(() => {});
   await gateway.stop().catch(() => {});
@@ -102,6 +103,7 @@ if (once) {
   routines._recoverInterrupted();
   routines._tick();
   await initiative.tick().catch((err: Error) => log(`initiative: ${err.message}`));
+  await orchestrator.prFollowThrough.tick().catch((err: Error) => log(`PR watches: ${err.message}`));
   await orchestrator.agBot.checkInbox().catch((err: Error) => log(`inbox: ${err.message}`));
   // let started routine runs finish
   while (routines._runningIds.size) await new Promise((r) => setTimeout(r, 1000));
@@ -111,6 +113,7 @@ if (once) {
   routines.start();
   routines._tick(); // catch up on anything due while nothing was running
   initiative.start();
+  orchestrator.prFollowThrough.start();
   initiative.tick().catch((err: Error) => log(`initiative: ${err.message}`));
   orchestrator.agBot.startInbox();
   log(`running (pid ${process.pid}, data ${dataDir})`);

@@ -169,10 +169,10 @@ export class RemoteCore extends EventEmitter {
   constructor(deps: RemoteDeps) {
     super();
     this.deps = deps;
-    deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; assistantMsg?: { content?: string; orchestration?: { antigravity?: { approval?: unknown } } } }) => {
+    deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; watchUpdate?: boolean; assistantMsg?: { content?: string; orchestration?: { antigravity?: { approval?: unknown } } } }) => {
       if (ev.type !== 'proactive_message' || !ev.threadId || !ev.assistantMsg?.content) return;
-      this.jobDone(ev.threadId); // a reply that finished in the background has landed
-      this.push(ev.threadId, ev.assistantMsg.content, Boolean(ev.assistantMsg.orchestration?.antigravity?.approval) || this.heldStep(ev.threadId) !== null);
+      if (!ev.watchUpdate) this.jobDone(ev.threadId); // a watch is independent of the active chat turn
+      this.push(ev.threadId, ev.assistantMsg.content, !ev.watchUpdate && (Boolean(ev.assistantMsg.orchestration?.antigravity?.approval) || this.heldStep(ev.threadId) !== null));
     });
     // The live line ("Reading recorder.ts", "Searching the web for …"), the same one Studio shows
     deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; trace?: { checklist?: ProgressItem[]; steps?: ProgressStep[] }; userMsg?: { content?: string } | null }) => {

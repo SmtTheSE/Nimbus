@@ -2070,6 +2070,9 @@ app.whenReady().then(async () => {
     const dockIcon = nativeImage.createFromPath(APP_ICON_PATH);
     if (!app.isPackaged && !dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
   }
+  // The runner may have just saved a watch outcome. Take over before loading shared state.
+  runnerLock = await takeOverLock(getDataDir(), 'app');
+  if (!runnerLock.ok) console.warn('[nimbus] could not take the runner lock; holder:', runnerLock.holder);
   await store.load();
   if (store.recovery) {
     // Say so plainly: the damaged file was set aside, never overwritten, so it can still be recovered
@@ -2110,22 +2113,20 @@ app.whenReady().then(async () => {
     repairBackgroundRunner().catch((err) => console.warn('[nimbus] background runner repair skipped:', (err as Error).message));
   }
 
-  // One host runs routines and the bot inbox: take over from the background runner if it is active
-  runnerLock = await takeOverLock(getDataDir(), 'app');
-  if (!runnerLock.ok) console.warn('[nimbus] could not take the runner lock; holder:', runnerLock.holder);
-
   // Boot local HTTP+SSE Gateway & 24/7 Routine Scheduler
   gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
   phoneRemote.start().catch((err) => console.warn('[remote] start warning:', (err as Error).message));
   orchestrator.handoffs.reconcile(); // hand-offs cut off when the last host stopped
   routines.start();
   initiative.start();
+  if (runnerLock.ok) orchestrator.prFollowThrough.start();
 
   // After sleep: catch up on due routines, the daily scan and results that landed meanwhile
   powerMonitor.on('resume', () => {
     setTimeout(() => {
       routines._tick();
       initiative.tick().catch(() => {});
+      if (runnerLock?.ok) orchestrator.prFollowThrough.tick().catch(() => {});
       orchestrator.agBot.checkInbox().catch(() => {});
     }, 5000);
   });
@@ -2247,6 +2248,7 @@ function saveAndStop(): Promise<void> {
       { name: 'shortcuts', run: () => globalShortcut.unregisterAll() },
       { name: 'routines', run: () => routines.stop() },
       { name: 'initiative', run: () => initiative.stop() },
+      { name: 'PR watches', run: () => orchestrator.prFollowThrough.stop() },
       { name: 'bots', run: () => orchestrator.agBot.stopAll() },
       { name: 'bot state', run: () => orchestrator.agBot.flush() },
       { name: 'chats', run: () => store.saveNow() },

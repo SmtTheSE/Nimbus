@@ -12,6 +12,7 @@ import type { MailCost } from './mail-source.ts';
 import type { SteerKind } from '../shared/classify-steer.ts';
 import type { InitiativeSettings, InitiativeState, Offer } from './initiative.ts';
 import type { Handoff, HandoffNote, HandoffSettings, LeadJob } from './handoffs.ts';
+import type { PrWatch } from './pr-follow-through.ts';
 
 export type SafetyMode = 'auto' | 'smart' | 'strict';
 
@@ -253,6 +254,8 @@ export interface AppState {
   handoffs?: Handoff[];
   /** Lead-run sibling groups, newest last (the last 100). */
   jobs?: LeadJob[];
+  /** Read-only GitHub CI follow-through jobs, persisted with their originating chat. */
+  prWatches?: PrWatch[];
   /** Last time the user used Studio or the mascot; routines pause when the user is away. */
   lastUserActivityAt?: string;
 }
