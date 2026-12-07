@@ -1,3 +1,4 @@
+import { DetailRow, Switch as RowSwitch } from './settings/ui';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Clock, Play, Trash2, FlaskConical, ChevronDown, ChevronRight, Copy, Check, Eye, EyeOff, X, Pencil, Pause, RefreshCw } from 'lucide-react';
 import type { Routine, RoutineRun, RoutineRunStatus } from '../types';
@@ -71,9 +72,7 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
 function useCopied(): [string, (key: string, text: string) => void] {
   const [copied, setCopied] = useState('');
   const copy = useCallback((key: string, text: string) => {
-    navigator.clipboard?.writeText(text).catch(() => {});
-    setCopied(key);
-    window.setTimeout(() => setCopied((c) => (c === key ? '' : c)), 1600);
+    void navigator.clipboard?.writeText(text).then(() => { setCopied(key); window.setTimeout(() => setCopied(c => c === key ? '' : c), 1600); }).catch(() => setCopied(''));
   }, []);
   return [copied, copy];
 }
@@ -113,6 +112,7 @@ function newKey(): string {
 
 interface DialogProps {
   routine: Routine | null;
+  initialEditing?: boolean;
   baseUrl?: string | null;
   onClose: () => void;
   onRun: (id: string) => void;
@@ -123,7 +123,7 @@ interface DialogProps {
 }
 
 /** Everything about one routine: when it runs, what it does, how a webhook reaches it, and its runs. */
-export function RoutineDetailDialog({ routine: r, baseUrl, onClose, onRun, onTest, onToggle, onRemove, onUpdate }: DialogProps) {
+export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUrl, onClose, onRun, onTest, onToggle, onRemove, onUpdate }: DialogProps) {
   const { ref, handleCancel, handleKeyDown, handleBackdropClick } = useModalRef(Boolean(r), onClose);
   const [copied, copy] = useCopied();
   const [showAll, setShowAll] = useState(false);
@@ -136,14 +136,17 @@ export function RoutineDetailDialog({ routine: r, baseUrl, onClose, onRun, onTes
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
+  const [resolvedBaseUrl, setResolvedBaseUrl] = useState<string | null>(null);
+  useEffect(() => { if (!r || baseUrl) return; let live = true; window.nimbus?.getBootstrap().then(data => { if (live) setResolvedBaseUrl(data.gateway?.baseUrl || null); }).catch(() => {}); return () => { live = false; }; }, [r?.id, baseUrl]);
   const id = r?.id;
   useEffect(() => {
     setShowAll(false);
     setShowRuns(false);
-    setEditing(false);
+    setEditing(initialEditing);
+    if (initialEditing && r) { setName(r.name); setPrompt(r.prompt); }
     setChangeSchedule(false);
     setError('');
-  }, [id]);
+  }, [id, initialEditing]);
 
   const startEdit = () => {
     if (!r) return;
@@ -173,7 +176,7 @@ export function RoutineDetailDialog({ routine: r, baseUrl, onClose, onRun, onTes
   };
 
   const webhook = r?.schedule.kind === 'webhook' ? r.schedule : null;
-  const postUrl = r && webhook ? `${(baseUrl || 'http://127.0.0.1:<port>').replace(/\/$/, '')}/api/webhooks/${r.id}` : '';
+  const postUrl = r && webhook ? `${(baseUrl || resolvedBaseUrl || 'http://127.0.0.1:<port>').replace(/\/$/, '')}/api/webhooks/${r.id}` : '';
   const key = webhook?.secret || '';
   const instructions = r ? (r.skill ? `Runs the skill "${r.skill}".` : r.prompt) : '';
   const long = instructions.length > 90 || instructions.includes('\n');
@@ -397,38 +400,27 @@ export function RoutineDetailDialog({ routine: r, baseUrl, onClose, onRun, onTes
 interface RowProps {
   routine: Routine;
   onOpen: (id: string) => void;
-  onToggle: (id: string, enabled: boolean) => void;
+  onToggle: (id: string, enabled: boolean) => void | Promise<void>;
+  disabled?: boolean;
+  onRun?: (id: string) => void;
+  onTest?: (id: string) => void;
+  onEdit?: (routine: Routine) => void;
+  onRemove?: (routine: Routine) => void;
 }
 
-/** One routine in the list: clock with a status dot, name, when it runs, and an on/off switch. */
-export function RoutineRow({ routine: r, onOpen, onToggle }: RowProps) {
-  const on = isOn(r);
-  const subtitle = r.pausedReason ? `Paused · ${describeSchedule(r.schedule)}` : statusWord(r) === 'Done' ? 'Done' : describeSchedule(r.schedule);
-  return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => onOpen(r.id)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          onOpen(r.id);
-        }
-      }}
-      className="flex items-center gap-2.5 rounded-xl px-2 py-2 transition hover:bg-hover/70 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-    >
-      <span className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-subtle ${on ? 'text-fg' : 'text-fg-faint'}`}>
-        <Clock size={14} aria-hidden />
-        <span
-          className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-surface ${needsLook(r) ? 'bg-warning' : on ? 'bg-success' : 'bg-fg-faint'}`}
-          aria-hidden
-        />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className={`block truncate text-[12.5px] font-medium ${on ? 'text-fg' : 'text-fg-muted'}`}>{r.name}</span>
-        <span className={`block truncate text-[11px] ${r.pausedReason ? 'text-warning-text' : 'text-fg-muted'}`}>{subtitle}</span>
-      </span>
-      <Switch on={on} label={on ? `Pause ${r.name}` : `Turn on ${r.name}`} onChange={(next) => onToggle(r.id, next)} />
-    </div>
-  );
+/** Shared row in Settings and the inspector; full run history and schedule editing stay in Details. */
+export function RoutineRow({ routine: r, onOpen, onToggle, disabled = false, onRun, onTest, onEdit, onRemove }: RowProps) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [copied, copy] = useCopied();
+  const webhook = r.schedule.kind === 'webhook' ? r.schedule : null;
+  const perform = async (action: () => void) => { setPending(true); setError(''); try { await action(); } catch { setError('Could not complete that action. Try again.'); } finally { setPending(false); } };
+  const subtitle = `${statusWord(r) === 'Done' ? 'Done · ' : ''}${describeSchedule(r.schedule)} · ${r.lastStatus === 'failed' ? 'Last run failed' : r.lastRunAt ? `Last run ${when(r.lastRunAt)}` : 'Never run'}`;
+  return <DetailRow label={r.name} status={r.pausedReason ? `Paused · ${describeSchedule(r.schedule)}` : subtitle} statusTone={needsLook(r) ? 'warning' : 'muted'} open={open} onToggle={() => setOpen(v => !v)} title={r.name} leading={<Clock className="h-4 w-4 shrink-0 text-fg-muted" aria-hidden />} trailing={<RowSwitch label={`Turn on ${r.name}`} checked={isOn(r)} disabled={disabled || pending || r.schedule.kind === 'manual'} onChange={async enabled => { setPending(true); setError(''); try { await onToggle(r.id, enabled); } catch { setError('Could not change this routine. Try again.'); } finally { setPending(false); } }} />}>
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-xs"><dt className="text-fg-muted">Does</dt><dd className="whitespace-pre-wrap break-words text-fg">{r.skill ? `Runs ${r.skill}` : r.prompt}</dd><dt className="text-fg-muted">When</dt><dd className="text-fg">{describeSchedule(r.schedule)}</dd><dt className="text-fg-muted">Last run</dt><dd className="text-fg">{r.lastRunAt ? when(r.lastRunAt) : 'Never run'}</dd>{r.pausedReason && <><dt className="text-fg-muted">Paused</dt><dd className="text-warning-text">{r.pausedReason}</dd></>}</dl>
+    {webhook?.secret && <Field label="Webhook key" value={webhook.secret} secret copied={copied === 'key'} onCopy={() => copy('key', webhook.secret || '')} />}
+    {error && <p role="alert" className="text-xs text-danger-text">{error}</p>}
+    <div className="flex flex-wrap gap-2">{onRun && <button disabled={disabled || pending} onClick={() => void perform(() => onRun(r.id))} className={`${iconBtn} text-xs`}>Run now</button>}{onTest && <button disabled={disabled || pending} onClick={() => void perform(() => onTest(r.id))} className={`${iconBtn} text-xs`}>Test</button>}{onEdit && <button disabled={disabled || pending} onClick={() => onEdit(r)} className={`${iconBtn} text-xs`}>Edit</button>}{onRemove && <button disabled={disabled || pending} onClick={() => void perform(() => onRemove(r))} className={`${iconBtn} text-xs text-danger-text`}>Delete</button>}<button disabled={disabled} onClick={() => onOpen(r.id)} className={`${iconBtn} text-xs`}>Details and runs</button></div>
+  </DetailRow>;
 }

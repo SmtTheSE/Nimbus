@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ChevronDown, GitBranch, MessageSquare, MoreHorizontal, PanelLeftClose, Pin, Search, SquarePen, X } from 'lucide-react';
 import type { Thread } from '../types';
 import type { ThreadWithBranch } from '../lib/turnControls';
-import { searchThreads, threadGroup, threadPreview, threadTitle, updateThreadMeta, type ThreadMetadata } from '../threadMeta';
+import { findThreadMatchSnippet, searchThreads, threadGroup, threadPreview, threadTitle, updateThreadMeta, type ThreadMetadata } from '../threadMeta';
 import { showToast } from './Toast';
 
 interface Props {
@@ -351,7 +351,31 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                           </span>
                         )}
                       </span>
-                      {!isBranch && <span className="nimbus-comfortable-only block truncate text-xs text-fg-muted">{stripPreviewMarkdown(threadPreview(thread))}</span>}
+                      {(() => {
+                        const snippet = query.trim() ? findThreadMatchSnippet(thread, query, meta) : null;
+                        if (snippet) {
+                          return (
+                            <span
+                              data-search-snippet="true"
+                              className="block truncate text-xs text-fg-muted"
+                            >
+                              {snippet.before}
+                              <mark className="rounded bg-accent-tint px-0.5 font-medium text-fg">
+                                {snippet.match}
+                              </mark>
+                              {snippet.after}
+                            </span>
+                          );
+                        }
+                        if (!isBranch) {
+                          return (
+                            <span className="nimbus-comfortable-only block truncate text-xs text-fg-muted">
+                              {stripPreviewMarkdown(threadPreview(thread))}
+                            </span>
+                          );
+                        }
+                        return null;
+                      })()}
                     </button>
                     <div
                       data-thread-actions={thread.id}

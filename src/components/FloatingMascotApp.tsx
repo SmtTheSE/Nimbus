@@ -366,26 +366,36 @@ export const FloatingMascotApp: React.FC = () => {
       setAnchor(next);
       saveAnchor(next);
     }
-    const placed = computePlacement(next, rect, popW, popH);
-    setPlacement((cur) => cur.left === placed.left && cur.top === placed.top && cur.side === placed.side ? cur : placed);
-    // Apply before measuring the portalled menu, including the initial pre-paint layout pass.
+    let placed = computePlacement(next, rect, popW, popH);
+    const menu = botMenuRef.current;
+    if (menu && hud) {
+      menu.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
+      const width = menu.offsetWidth;
+      const above = placed.top - bounds.top - 6;
+      const leftRoom = placed.left - bounds.left - 6;
+      const rightRoom = bounds.right - placed.left - popW - 6;
+      const beside = above < Math.min(160, menu.scrollHeight) && (leftRoom >= width || rightRoom >= width);
+      if (beside) {
+        menu.style.maxHeight = `${bounds.bottom - bounds.top}px`;
+        menu.style.left = `${leftRoom >= width ? placed.left - 6 - width : placed.left + popW + 6}px`;
+        menu.style.top = `${clampPopup(placed.top, bounds.top, bounds.bottom - menu.offsetHeight)}px`;
+      } else {
+        // Reserve a scrollable menu above the whole bar, never above just its bottom-aligned pill.
+        const reserve = Math.min(160, Math.max(0, (bounds.bottom - bounds.top) / 2 - 6));
+        if (above < reserve) {
+          hud.style.maxHeight = `${Math.max(0, bounds.bottom - bounds.top - reserve - 6)}px`;
+          placed = computePlacement(next, rect, popW, hud.offsetHeight);
+          placed.top = Math.max(bounds.top + reserve + 6, placed.top);
+        }
+        menu.style.maxHeight = `${Math.max(0, placed.top - bounds.top - 6)}px`;
+        menu.style.left = `${clampPopup(placed.left, bounds.left, bounds.right - width)}px`;
+        menu.style.top = `${placed.top - 6 - menu.offsetHeight}px`;
+      }
+    }
+    setPlacement(cur => cur.left === placed.left && cur.top === placed.top && cur.side === placed.side ? cur : placed);
     if (hud) {
       hud.style.left = `${placed.left}px`;
       hud.style.top = `${placed.top}px`;
-    }
-    const menu = botMenuRef.current;
-    const pill = botPillRef.current;
-    if (menu && pill) {
-      const trigger = pill.getBoundingClientRect();
-      menu.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
-      const below = Math.max(0, bounds.bottom - trigger.bottom - 6);
-      const above = Math.max(0, trigger.top - bounds.top - 6);
-      const desired = menu.scrollHeight;
-      const upward = below < desired && above > below;
-      menu.style.maxHeight = `${upward ? above : below}px`;
-      const height = menu.offsetHeight;
-      menu.style.left = `${clampPopup(trigger.left, bounds.left, bounds.right - menu.offsetWidth)}px`;
-      menu.style.top = `${clampPopup(upward ? trigger.top - 6 - height : trigger.bottom + 6, bounds.top, bounds.bottom - height)}px`;
     }
   };
 

@@ -633,6 +633,16 @@ body.mode-studio {
   animation: nimbus-snow-drop 400ms ease-in forwards;
 }
 
+/* Soft bottom fade behind the "Latest" jump button (Section 62A item 10a) — theme tokens only */
+.nimbus-chat-bottom-fade {
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--bg-canvas) 82%, transparent) 55%,
+    var(--bg-canvas) 100%
+  );
+}
+
 /* Redirect steer header above a replaced reply (Round 31) */
 .nimbus-steer-redirect {
   display: flex;

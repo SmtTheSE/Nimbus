@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import type { MascotMood, OrchestrationTrace } from '../types';
+import { Check, ChevronRight, X } from 'lucide-react';
+import type { MascotMood, OrchestrationTrace, TraceStep } from '../types';
 import type { MascotLook } from '../mascot/looks';
 import { describeToolStep, isBareCloudAck } from '../../shared/humanize-tool';
 import { liveProgressLine } from '../../shared/progress-line';
@@ -115,6 +116,89 @@ export const LiveThinkingStatus: React.FC<{
       )}
       {elapsedLabel && (
         <span className="text-[12px] font-mono tabular-nums text-fg-faint shrink-0">{elapsedLabel}</span>
+      )}
+    </div>
+  );
+};
+
+function formatTotalDuration(steps: TraceStep[]): string {
+  const totalMs = steps.reduce((sum, s) => sum + (Number.isFinite(s.durationMs) && s.durationMs > 0 ? s.durationMs : 0), 0);
+  if (totalMs <= 0) return '';
+  if (totalMs < 1000) return '<1s';
+  const sec = Math.round(totalMs / 1000);
+  if (sec < 60) return `${sec}s`;
+  const m = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return rem ? `${m}m ${rem}s` : `${m}m`;
+}
+
+function plainFailureReason(step: TraceStep): string {
+  const raw = (step.outputPreview || '').replace(/\s+/g, ' ').trim();
+  if (raw) {
+    const firstLine = raw.split(/\r?\n/)[0].trim();
+    return firstLine.length > 90 ? `${firstLine.slice(0, 89)}…` : firstLine;
+  }
+  return step.status === 'denied' ? 'Not approved' : 'Could not finish this step';
+}
+
+/**
+ * Section 62A item 2: Quiet "N steps · Xs ›" chip under finished assistant replies
+ * that have trace.steps. Collapsed by default; expands to plain-word steps with ✓ / ✕ + reason.
+ * Never rendered when a reply has no steps.
+ */
+export const FinishedStepsChip: React.FC<{ trace?: OrchestrationTrace | null }> = ({ trace }) => {
+  const [open, setOpen] = useState(false);
+  const steps = trace?.steps || [];
+  if (steps.length === 0) return null;
+
+  const duration = formatTotalDuration(steps);
+  const countLabel = steps.length === 1 ? '1 step' : `${steps.length} steps`;
+  const chipLabel = duration ? `${countLabel} · ${duration}` : countLabel;
+
+  return (
+    <div className="mt-1.5" data-what-it-did="true">
+      <button
+        type="button"
+        aria-expanded={open}
+        data-what-it-did-chip="true"
+        onClick={() => setOpen((v) => !v)}
+        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[12px] font-medium text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+      >
+        <span>{chipLabel}</span>
+        <ChevronRight
+          aria-hidden
+          className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
+        />
+      </button>
+      {open && (
+        <ul
+          data-what-it-did-list="true"
+          aria-label="Steps taken"
+          className="mt-1.5 space-y-1 rounded-xl border border-hairline bg-surface px-3 py-2 text-[12.5px] leading-snug text-fg"
+        >
+          {steps.map((step, idx) => {
+            const failed = step.status === 'error' || step.status === 'denied';
+            const text = step.label?.trim() || humanizeToolAction(step.toolName, false, step.args);
+            const reason = failed ? plainFailureReason(step) : '';
+            return (
+              <li key={step.id || idx} className="flex items-start gap-2">
+                {failed ? (
+                  <X aria-label="Failed" className="mt-0.5 h-3.5 w-3.5 shrink-0 stroke-[2.25] text-danger-text" />
+                ) : (
+                  <Check aria-label="Done" className="mt-0.5 h-3.5 w-3.5 shrink-0 stroke-[2.25] text-success-text" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <span className={failed ? 'text-fg' : 'text-fg-muted'}>{text}</span>
+                  {reason && (
+                    <span className="mt-0.5 block text-[11.5px] text-danger-text">
+                      {reason}
+                    </span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );

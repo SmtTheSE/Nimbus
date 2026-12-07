@@ -1,3 +1,4 @@
+import { RoutineRow, RoutineDetailDialog } from '../RoutineCard';
 import React, { useEffect, useRef, useState } from 'react';
 import { FlaskConical, FolderOpen, Pencil, Play, Plus, Trash2 } from 'lucide-react';
 import type { BackgroundRunnerStatus, Routine } from '../../types';
@@ -88,7 +89,7 @@ export function RoutinesPane(props: RoutinesPaneProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [deleting, setDeleting] = useState<Routine | null>(null);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => { if (expanded) nameInput.current?.focus(); }, [expanded, editing]);
@@ -170,34 +171,8 @@ export function RoutinesPane(props: RoutinesPaneProps) {
       </div>}
       <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => { setExpanded(false); setEditing(null); setError(''); }} className={`${controlClass} text-fg-muted`}>Cancel</button><span title={reason || undefined} tabIndex={reason ? 0 : undefined}><button type="submit" disabled={busy || !!reason} className={`${controlClass} bg-accent text-on-accent hover:bg-accent/90`}>{busy ? 'Saving…' : 'Save'}</button></span></div>
     </form>}
-    {routines.length > 0 ? <div className={groupClass}>{routines.map((routine) => {
-      const failed = routine.lastStatus === 'failed';
-      const status = routine.pausedReason ? `Paused · ${scheduleLabel(routine.schedule)}` : `${scheduleLabel(routine.schedule)} · ${failed ? 'Last run failed' : lastRun(routine)}`;
-      const act = (action: 'run' | 'test') => void perform(() => {
-        if (action === 'run') return props.onRunRoutine(routine.id);
-        const test = props.onTestRoutine || window.nimbus?.testRoutine;
-        if (!test) throw new Error('Routine testing is unavailable. Reopen Nimbus and try again.');
-        return test(routine.id);
-      });
-      return <DetailRow key={routine.id} label={routine.name} status={status} statusTone={routine.pausedReason ? 'warning' : failed ? 'danger' : 'muted'}
-        open={openId === routine.id} onToggle={() => setOpenId(openId === routine.id ? null : routine.id)}
-        trailing={<Switch label={`Turn on ${routine.name}`} checked={routine.enabled && !routine.pausedReason} disabled={busy || routine.schedule.kind === 'manual'} onChange={(enabled) => void perform(() => props.onToggleRoutine(routine.id, enabled))} />}>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
-          <dt className="text-fg-muted">Does</dt><dd className="whitespace-pre-wrap break-words text-fg">{routine.prompt || '—'}</dd>
-          <dt className="text-fg-muted">When</dt><dd className="text-fg">{scheduleLabel(routine.schedule)}</dd>
-          <dt className="text-fg-muted">Last run</dt><dd className={failed ? 'text-danger-text' : 'text-fg'}>{failed ? `Failed · ${lastRun(routine)}` : lastRun(routine)}</dd>
-          {routine.pausedReason && <><dt className="text-fg-muted">Paused</dt><dd className="text-warning-text">{routine.pausedReason}</dd></>}
-        </dl>
-        <div className="flex flex-wrap gap-2">
-          {([{ id: 'run', label: 'Run now', Icon: Play }, { id: 'test', label: 'Test', Icon: FlaskConical }, { id: 'edit', label: 'Edit', Icon: Pencil }, { id: 'delete', label: 'Delete', Icon: Trash2 }] as const).map(({ id, label, Icon }) =>
-            <button key={id} type="button" disabled={busy} onClick={() => {
-              if (id === 'edit') start(routine);
-              else if (id === 'delete') { setDeleting(routine); setExpanded(false); }
-              else act(id);
-            }} className={`${controlClass} inline-flex items-center gap-1.5 border border-hairline ${id === 'delete' ? 'text-danger-text' : 'text-fg'} hover:bg-hover`}><Icon aria-hidden size={13} />{label}</button>)}
-        </div>
-      </DetailRow>;
-    })}</div> : !expanded && <div className="flex flex-col items-center gap-3 py-10 text-center">
+    <RoutineDetailDialog routine={routines.find(r => r.id === detailsId) || null} onClose={() => setDetailsId(null)} onRun={id => void perform(() => props.onRunRoutine(id))} onTest={id => void perform(async () => { const test = props.onTestRoutine || window.nimbus?.testRoutine; if (!test) throw new Error('Testing is unavailable.'); await test(id); })} onToggle={(id, enabled) => void perform(() => props.onToggleRoutine(id, enabled))} onRemove={id => { setDeleting(routines.find(r => r.id === id) || null); }} onUpdate={async (id, patch) => { const update = props.onUpdateRoutine || window.nimbus?.updateRoutine; if (!update) throw new Error('Editing is unavailable.'); await update(id, patch); }} />
+    {routines.length > 0 ? <div className={groupClass}>{routines.map(routine => <RoutineRow key={routine.id} routine={routine} disabled={busy} onOpen={setDetailsId} onToggle={(id, enabled) => props.onToggleRoutine(id, enabled)} onRun={id => void perform(() => props.onRunRoutine(id))} onTest={id => void perform(async () => { const test = props.onTestRoutine || window.nimbus?.testRoutine; if (!test) throw new Error('Testing is unavailable.'); await test(id); })} onEdit={start} onRemove={r => { setDeleting(r); setExpanded(false); }} />)}</div> : !expanded && <div className="flex flex-col items-center gap-3 py-10 text-center">
       <CloudMascotAvatar mood="idle" size={48} /><div><h3 className="text-sm font-medium text-fg">No routines yet</h3><p className="mt-1 text-xs text-fg-muted">Have Nimbus check, sweep or summarize on a schedule.</p></div>{newButton}
     </div>}
   </div>;

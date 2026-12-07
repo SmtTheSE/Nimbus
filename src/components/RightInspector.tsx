@@ -1,3 +1,4 @@
+import { MadeByBotsShelf } from './MadeByBotsShelf';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
@@ -12,6 +13,7 @@ import {
   Users,
   Shield,
   Radio,
+  Activity,
   StickyNote,
   Pin,
   Plus,
@@ -39,12 +41,13 @@ import { SkillsPanel } from './SkillsPanel';
 import { ApprovalGateToggle } from './ApprovalGateToggle';
 import { PermissionsPanel } from './PermissionsPanel';
 import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
-import { TeamworkPanel } from './TeamworkPanel';
+import { TeamworkPanel, BotActivityPanel } from './TeamworkPanel';
+import { MemoryPanel } from './MemoryPanel';
 
 export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain';
 
 type VisibleTab = 'mcp' | 'agents' | 'explorer';
-type BotRowId = 'skills' | 'teamwork' | 'routines' | 'safety' | 'gateway';
+type BotRowId = 'skills' | 'teamwork' | 'memory' | 'activity' | 'routines' | 'safety' | 'gateway';
 type FilesRowId = 'notes' | 'pinned';
 type SettingsSectionId =
   | 'account'
@@ -184,6 +187,7 @@ export const RightInspector: React.FC<Props> = ({
     panelTarget === 'skills' || panelTarget === 'routines' ? panelTarget : null
   );
   const [showNewRoutine, setShowNewRoutine] = useState(false);
+  const [routineEditing, setRoutineEditing] = useState(false);
   const [openRoutineId, setOpenRoutineId] = useState<string | null>(null);
   const [skillCount, setSkillCount] = useState<number | null>(null);
   const [handoffEnabled, setHandoffEnabled] = useState<boolean | null>(null);
@@ -233,7 +237,9 @@ export const RightInspector: React.FC<Props> = ({
   // Files tab state
   const [currentDir, setCurrentDir] = useState('~');
   const [dirItems, setDirItems] = useState<{ name: string; path: string; type: string; size: number }[]>([]);
-  const [openFile, setOpenFile] = useState<{ filePath: string; content: string; dirty: boolean } | null>(null);
+  const [openFile, setOpenFile] = useState<{ filePath: string; content: string; dirty: boolean; loadedLines: number; totalLines: number } | null>(null);
+  const fileRequest = useRef(0);
+  const [filePaging, setFilePaging] = useState(false);
   const [fsStatus, setFsStatus] = useState('');
   const [fsLoading, setFsLoading] = useState(false);
   const [openFilesRow, setOpenFilesRow] = useState<FilesRowId | null>(() => (activeTab === 'brain' ? 'notes' : null));
@@ -291,18 +297,35 @@ export const RightInspector: React.FC<Props> = ({
   }, [activeTab]);
 
   const openFileItem = async (filePath: string) => {
-    setFsStatus('Opening…');
-    const res = await onCallTool('nimbus-os-control', 'os_fs_read', { filePath, startLine: 1, endLine: 400 });
-    if (res?.parsed?.content !== undefined) {
-      setOpenFile({ filePath: res.parsed.filePath, content: res.parsed.content, dirty: false });
-      setFsStatus(`${res.parsed.totalLines} lines`);
-    } else {
-      setFsStatus(res?.text || 'Read failed');
-    }
+    if (openFile?.dirty && !window.confirm('Discard unsaved changes and open another file?')) return;
+    const request = ++fileRequest.current;
+    setFilePaging(true); setFsStatus('Opening…');
+    try {
+      const res = await onCallTool('nimbus-os-control', 'os_fs_read', { filePath, startLine: 1, endLine: 400 });
+      if (request !== fileRequest.current) return;
+      if (res?.parsed?.content !== undefined) {
+        setOpenFile({ filePath: res.parsed.filePath, content: res.parsed.content, dirty: false, loadedLines: res.parsed.range?.[1] ?? Math.min(400, res.parsed.totalLines), totalLines: res.parsed.totalLines });
+        setFsStatus('');
+      } else setFsStatus(res?.text || 'Could not read this file.');
+    } catch { if (request === fileRequest.current) setFsStatus('Could not read this file. Try again.'); }
+    finally { if (request === fileRequest.current) setFilePaging(false); }
+  };
+  const loadMoreFile = async () => {
+    if (!openFile || filePaging) return;
+    const file = openFile; const request = fileRequest.current;
+    setFilePaging(true); setFsStatus('');
+    try {
+      const res = await onCallTool('nimbus-os-control', 'os_fs_read', { filePath: file.filePath, startLine: file.loadedLines + 1, endLine: file.loadedLines + 400 });
+      if (request !== fileRequest.current) return;
+      const page = res?.parsed;
+      if (typeof page?.content !== 'string' || !page.range || page.range[1] <= file.loadedLines) throw new Error();
+      setOpenFile(cur => cur?.filePath === file.filePath ? { ...cur, content: cur.content + '\n' + page.content, loadedLines: page.range[1], totalLines: page.totalLines } : cur);
+    } catch { if (request === fileRequest.current) setFsStatus('Could not load more lines. Try again.'); }
+    finally { if (request === fileRequest.current) setFilePaging(false); }
   };
 
   const saveOpenFile = async () => {
-    if (!openFile) return;
+    if (!openFile || openFile.loadedLines < openFile.totalLines || filePaging) return;
     setFsStatus('Saving…');
     const res = await onCallTool('nimbus-os-control', 'os_fs_write', {
       filePath: openFile.filePath,
@@ -310,7 +333,7 @@ export const RightInspector: React.FC<Props> = ({
     });
     if (res?.denied) setFsStatus('Blocked by Smart Guard');
     else if (!res?.isError) {
-      setOpenFile({ ...openFile, dirty: false });
+      setOpenFile(cur => cur?.filePath === openFile.filePath && cur.content === openFile.content ? { ...cur, dirty: false } : cur);
       setFsStatus('Saved');
     } else setFsStatus(res?.text || 'Save error');
   };
@@ -539,6 +562,7 @@ export const RightInspector: React.FC<Props> = ({
                   )}
                 </div>
 
+                {(['memory', 'activity'] as const).map(row => <div key={row}><button type="button" aria-expanded={openBotRow === row} onClick={() => toggleBotRow(row)} className="w-full flex items-center justify-between gap-2 py-2.5 px-1 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"><span className="flex items-center gap-2.5 min-w-0 text-[13px] font-medium text-fg">{row === 'memory' ? <StickyNote className="w-3.5 h-3.5 text-fg-muted shrink-0" /> : <Activity className="w-3.5 h-3.5 text-fg-muted shrink-0" />}{row === 'memory' ? 'Memory' : 'Activity'}</span><ChevronRight className={`h-3.5 w-3.5 ${openBotRow === row ? 'rotate-90' : ''}`} /></button>{openBotRow === row && <div className="pb-3">{row === 'memory' ? <MemoryPanel projectId={project.id} botName={project.name} /> : <BotActivityPanel projectId={project.id} />}</div>}</div>)}
                 {/* Routines */}
                 <div>
                   <button
@@ -566,7 +590,7 @@ export const RightInspector: React.FC<Props> = ({
                       {routines.length > 0 ? (
                         <div className="-mx-1 space-y-0.5">
                           {routines.map((r) => (
-                            <RoutineRow key={r.id} routine={r} onOpen={setOpenRoutineId} onToggle={(id, enabled) => onToggleRoutine(id, enabled)} />
+                            <RoutineRow key={r.id} routine={r} onOpen={id => { setRoutineEditing(false); setOpenRoutineId(id); }} onToggle={(id, enabled) => onToggleRoutine(id, enabled)} onRun={onRunRoutine} onTest={id => window.nimbus?.testRoutine(id)} onEdit={routine => { setRoutineEditing(true); setOpenRoutineId(routine.id); }} onRemove={async routine => { if (window.confirm(`Delete “${routine.name}” and its run history?`)) await onRemoveRoutine(routine.id); }} />
                           ))}
                         </div>
                       ) : (
@@ -767,6 +791,7 @@ export const RightInspector: React.FC<Props> = ({
 
           {(activeTab === 'explorer' || activeTab === 'brain') && (
             <div className="space-y-4">
+              <MadeByBotsShelf onOpenFile={path => { void openFileItem(path); }} />
               {/* Folder browser */}
               <div className="space-y-3">
                 <div className="text-[11.5px] text-fg-muted">
@@ -804,7 +829,7 @@ export const RightInspector: React.FC<Props> = ({
                 {openFile ? (
                   <div className="rounded-2xl border border-hairline bg-surface overflow-hidden">
                     <div className="flex items-center justify-between gap-2 border-b border-hairline px-3 py-2 bg-raised">
-                      <span className="font-mono text-[10.5px] text-fg-muted truncate">{openFile.filePath}</span>
+                      <span className="font-mono text-[10.5px] text-fg-muted truncate">{openFile.filePath}</span><span className="shrink-0 text-[10px] text-fg-muted">{openFile.loadedLines} / {openFile.totalLines} lines</span>
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
@@ -815,6 +840,8 @@ export const RightInspector: React.FC<Props> = ({
                         </button>
                         <button
                           type="button"
+                          disabled={filePaging || openFile.loadedLines < openFile.totalLines}
+                          title={openFile.loadedLines < openFile.totalLines ? 'Load the whole file before saving, so unread lines are kept.' : 'Save file'}
                           onClick={saveOpenFile}
                           className="inline-flex items-center gap-1 rounded-full bg-accent px-2.5 py-0.5 text-[10px] font-semibold text-on-accent cursor-pointer"
                         >
@@ -822,7 +849,7 @@ export const RightInspector: React.FC<Props> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setOpenFile(null)}
+                          onClick={() => { if (openFile.dirty && !window.confirm('Discard unsaved changes?')) return; fileRequest.current++; setFilePaging(false); setOpenFile(null); }}
                           className="rounded-full border border-hairline bg-surface px-2 py-0.5 text-[10px] text-fg-muted cursor-pointer"
                         >
                           Close
@@ -830,12 +857,14 @@ export const RightInspector: React.FC<Props> = ({
                       </div>
                     </div>
                     <textarea
+                      disabled={filePaging}
                       value={openFile.content}
                       onChange={(e) => setOpenFile({ ...openFile, content: e.target.value, dirty: true })}
                       rows={18}
                       spellCheck={false}
                       className="w-full bg-transparent p-3 font-mono text-[11px] leading-relaxed text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
                     />
+                    {openFile.loadedLines < openFile.totalLines && <button disabled={filePaging} onClick={() => void loadMoreFile()} className="w-full border-t border-hairline p-3 text-xs text-fg hover:bg-hover disabled:opacity-50">{filePaging ? 'Loading…' : `Load more (${Math.min(400, openFile.totalLines - openFile.loadedLines)} lines)`}</button>}
                   </div>
                 ) : fsLoading ? (
                   <Skeleton lines={4} label="Loading files" />
@@ -1035,6 +1064,7 @@ export const RightInspector: React.FC<Props> = ({
       </aside>
       <RoutineDetailDialog
         routine={routines.find((r) => r.id === openRoutineId) || null}
+        initialEditing={routineEditing}
         baseUrl={gateway?.baseUrl}
         onClose={() => setOpenRoutineId(null)}
         onRun={onRunRoutine}

@@ -21,91 +21,6 @@ function preview(text: string, empty: string): string {
   return line.length > 32 ? `${line.slice(0, 32).replace(/\s+\S*$/, '')}…` : line;
 }
 
-/** Edits one memory file: the shared "about me" one (no projectId) or one bot's own. */
-function MemoryEditor({ projectId, label, hint, limit }: { projectId?: string; label: string; hint: string; limit: number }) {
-  const id = useId();
-  const [saved, setSaved] = useState('');
-  const [hash, setHash] = useState('');
-  const [newer, setNewer] = useState<string | null>(null); // a bot's version that landed while editing
-  const [text, setText] = useState('');
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  const [error, setError] = useState('');
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    window.nimbus
-      ?.getMemory(projectId)
-      .then((m) => {
-        if (!live) return;
-        setSaved(m.text);
-        setHash(m.hash);
-        setText(m.text);
-        setNewer(null);
-      })
-      .catch((err: Error) => live && setError(err.message));
-    return () => {
-      live = false;
-    };
-  }, [projectId]);
-
-  const save = async () => {
-    setStatus('saving');
-    setError('');
-    try {
-      const m = await window.nimbus!.setMemory(text, hash, projectId);
-      setHash(m.hash);
-      if (!m.ok) {
-        // Keep the user's edit; show what changed so they can merge, then Save again to replace it
-        setSaved(m.text);
-        setNewer(m.text);
-        setError('A bot changed this while you were editing. Its version is below; merge it in, then Save again.');
-        setStatus('idle');
-        return;
-      }
-      setSaved(m.text);
-      setNewer(null);
-      setStatus('saved');
-    } catch (err) {
-      setError((err as Error).message);
-      setStatus('idle');
-    }
-  };
-
-  return (
-    <DetailRow label={label} status={newer !== null ? 'Changed by a bot' : preview(saved, 'Empty')} statusTone={newer !== null ? 'warning' : 'muted'} open={open} onToggle={() => setOpen(!open)}>
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-[10.5px] font-normal text-fg-faint">
-        {hint}
-      </label>
-      <textarea
-        id={id}
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          setStatus('idle');
-        }}
-        rows={5}
-        maxLength={limit}
-        placeholder="Nothing yet. Say “remember …” in any thread, or write it here."
-        className="w-full rounded-xl border border-hairline bg-raised p-2.5 text-[12px] leading-relaxed text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-      />
-      {newer !== null && (
-        <pre className="max-h-32 overflow-auto whitespace-pre-wrap rounded-xl border border-hairline bg-surface p-2 text-[11px] text-fg-muted">{newer || '(now empty)'}</pre>
-      )}
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[10.5px] text-fg-faint" aria-live="polite">
-          {error ? <span className="text-danger-text">{error}</span> : status === 'saved' ? 'Saved' : `${text.length.toLocaleString()} / ${limit.toLocaleString()}`}
-        </span>
-        <button type="button" className={PRIMARY} disabled={text === saved || status === 'saving'} onClick={save}>
-          {status === 'saving' ? 'Saving…' : 'Save'}
-        </button>
-      </div>
-    </div>
-    </DetailRow>
-  );
-}
-
 function HandoffSettingsRow() {
   const [settings, setSettings] = useState<HandoffSettings | null>(null);
   const [error, setError] = useState('');
@@ -386,23 +301,11 @@ function RoadmapCard({ projectId }: { projectId: string }) {
   );
 }
 
-/** Memory every bot shares, this bot's own memory, hand-offs, Initiative offers, and Workspace coverage. */
-export function TeamworkPanel({ projectId, botName }: { projectId?: string; botName: string }) {
-  if (!window.nimbus?.getMemory) return null; // older main process
-  return (
-    <div className="space-y-2.5">
-      <AutonomousCard />
-      {projectId && <RoadmapCard projectId={projectId} />}
-      {projectId && <OfferList projectId={projectId} />}
-      <div className={GROUP}>
-        <MemoryEditor label="About me" hint="Every bot reads this. Name, time zone, tone, people you work with." limit={LIMITS.about} />
-        {projectId && <MemoryEditor key={projectId} projectId={projectId} label={`Notes for ${botName}`} hint="Rules for this bot's job." limit={LIMITS.bot} />}
-      </div>
-      <div className={GROUP}>
-        <HandoffSettingsRow />
-      </div>
-      <WorkspaceCard projectId={projectId} />
-      <UpdateCard />
-    </div>
-  );
+/** Planning and hand-offs only. */
+export function TeamworkPanel({ projectId }: { projectId?: string; botName: string }) {
+  return <div className="space-y-2.5">{projectId && <RoadmapCard projectId={projectId} />}<div className={GROUP}><HandoffSettingsRow /></div></div>;
+}
+/** Existing activity controls stay available outside Teamwork. */
+export function BotActivityPanel({ projectId }: { projectId?: string }) {
+  return <div className="space-y-2.5"><AutonomousCard />{projectId && <OfferList projectId={projectId} />}<WorkspaceCard projectId={projectId} /><UpdateCard /></div>;
 }
