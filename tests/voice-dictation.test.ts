@@ -373,7 +373,7 @@ test('the engine is the shipped macOS helper, Windows PowerShell speech, or noth
   assert.deepEqual(win.args.slice(0, 5), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand']);
   assert.equal(Buffer.from(win.args[5], 'base64').toString('utf16le'), WIN_DICTATION_SCRIPT);
   assert.deepEqual(win.env, { NIMBUS_DICTATION_LOCALE: 'de-DE' });
-  assert.equal(windowsDictationHelper(undefined, undefined).cmd, 'powershell.exe');
+  assert.equal(windowsDictationHelper(undefined, '').cmd, 'powershell.exe');
   assert.equal(encodePowerShell('A'), 'QQA=');
 });
 
