@@ -104,7 +104,7 @@ export function startDrivingOverlay(opts: DrivingOverlayOptions): () => void {
     win.setIgnoreMouseEvents(true);
     if (opts.hideFromCapture !== false) win.setContentProtection(true);
     win.setAlwaysOnTop(true, 'screen-saver');
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(PAGE)}`);
     return win;
   };

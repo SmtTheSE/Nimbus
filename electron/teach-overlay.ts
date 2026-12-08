@@ -123,7 +123,7 @@ export function createTeachOverlay(opts: TeachOverlayOptions): TeachOverlayContr
     });
     win.setContentProtection(true);
     win.setAlwaysOnTop(true, 'floating', 2);
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(HUD_PAGE)}`);
     return win;
   };

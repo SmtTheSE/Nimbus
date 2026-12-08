@@ -773,7 +773,7 @@ function createMascotWindow(): BrowserWindow {
   });
 
   if (process.platform === 'darwin') {
-    mascotWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    mascotWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
     mascotWindow.setAlwaysOnTop(true, 'floating', 1);
   } else {
     mascotWindow.setAlwaysOnTop(true, 'screen-saver');
