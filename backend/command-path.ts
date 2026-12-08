@@ -114,6 +114,22 @@ export function toolPath(env: NodeJS.ProcessEnv = process.env): string {
   return mergePath([env.PATH || env.Path, loginShellPath(), nvmBinDir(), commonToolDirs().join(sep)]);
 }
 
+/**
+ * The whole environment with PATH replaced by toolPath(), for programs that start tools of their
+ * own (the Antigravity engine runs `npx` for its Chrome browser tools). Keeps one PATH key, under the
+ * name the environment already uses (Windows spells it `Path`).
+ */
+export function toolEnv(env: NodeJS.ProcessEnv = process.env, pathValue: string = toolPath(env)): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  let key = 'PATH';
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toUpperCase() === 'PATH') key = k;
+    else out[k] = v;
+  }
+  out[key] = pathValue;
+  return out;
+}
+
 function isExecutable(file: string, platform: NodeJS.Platform): boolean {
   try {
     const st = fs.statSync(file);

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { commonToolDirs, findCommand, isMissingProgramError, mergePath, missingProgramMessage, resolveLaunch } from '../backend/command-path.ts';
+import { commonToolDirs, findCommand, isMissingProgramError, mergePath, missingProgramMessage, resolveLaunch, toolEnv } from '../backend/command-path.ts';
 import { McpHub } from '../backend/mcp-hub.ts';
 
 const posix = process.platform !== 'win32';
@@ -95,4 +95,15 @@ test('hub: a program that is not installed says so instead of "spawn … ENOENT"
   assert.equal(res.ok, false);
   assert.match(res.error || '', /^Dart and Flutter needs definitely-not-installed-nimbus-tool, which isn't installed on this computer/);
   assert.doesNotMatch(res.error || '', /ENOENT/);
+});
+
+test('toolEnv swaps in the full PATH and keeps one PATH key', () => {
+  const mac = toolEnv({ PATH: '/usr/bin:/bin', HOME: '/Users/a' }, '/opt/homebrew/bin:/usr/bin:/bin');
+  assert.equal(mac.PATH, '/opt/homebrew/bin:/usr/bin:/bin');
+  assert.equal(mac.HOME, '/Users/a');
+  const win = toolEnv({ Path: 'C:\\Windows', USERPROFILE: 'C:\\Users\\a' }, 'C:\\Program Files\\nodejs;C:\\Windows');
+  assert.equal(win.Path, 'C:\\Program Files\\nodejs;C:\\Windows');
+  assert.equal(Object.keys(win).filter((k) => k.toUpperCase() === 'PATH').length, 1);
+  const none = toolEnv({ HOME: '/h' }, '/usr/bin');
+  assert.equal(none.PATH, '/usr/bin');
 });

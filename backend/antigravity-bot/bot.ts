@@ -18,6 +18,7 @@ import {
   isSilentReply,
 } from './ls-client.ts';
 import { AcpEngine } from './acp-engine.ts';
+import { toolEnv } from '../command-path.ts';
 import { parsePluginAuth, pluginAuthState, pluginSummary, pluginAuthUrl, signInTarget, splitPluginCards, type PluginAuthProvider } from '../../shared/plugin-auth.ts';
 import { isSignInError } from './acp-protocol.ts';
 import type {
@@ -192,7 +193,9 @@ export async function defaultEngine(log: BotLogger): Promise<AcpEngine | null> {
   if (process.env.NIMBUS_ANTIGRAVITY_HOME) return null;
   const command = await findHeadlessAgyBinary();
   if (!command) return null;
-  return new AcpEngine({ command, cliHome: engineHome(), log: (level, message, data) => log[level](message, data) });
+  // The engine starts tools of its own (its Chrome browser tools run through `npx`), so it needs
+  // the person's full PATH, not the short one an app opened from the Dock or Start menu gets.
+  return new AcpEngine({ command, cliHome: engineHome(), env: toolEnv(), log: (level, message, data) => log[level](message, data) });
 }
 
 export interface ConnectionSnapshot {
