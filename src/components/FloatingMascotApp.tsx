@@ -26,8 +26,7 @@ import {
   type ThreadRunState,
 } from '../lib/threadSessions';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
-import { DictateButton } from './DictateButton';
-import { appendTranscript } from '../../shared/prompt-voice.ts';
+import { DictateButton, type VoicePhase } from './DictateButton';
 import { matchSlashSuggestions, type SlashSuggestion } from '../../shared/skill-slash.ts';
 import { LiveThinkingStatus, OrchestrationCard, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
 import { describeToolStep, isBareCloudAck } from '../../shared/humanize-tool';
@@ -209,6 +208,8 @@ export const FloatingMascotApp: React.FC = () => {
   const [whisperText, setWhisperText] = useState('');
   const [botMenuOpen, setBotMenuOpen] = useState(false);
   const [botQuery, setBotQuery] = useState('');
+  // Voice input in the quick prompt: the box is read-only while the live draft streams in.
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle');
   const [botMenuIndex, setBotMenuIndex] = useState(0);
   const [skills, setSkills] = useState<BotSkill[]>([]);
   const [slashDismissed, setSlashDismissed] = useState(false);
@@ -1306,9 +1307,10 @@ export const FloatingMascotApp: React.FC = () => {
               ref={inputRef}
               rows={1}
               value={command}
+              readOnly={voicePhase !== 'idle'}
               onChange={(e) => setCommand(e.target.value)}
               onKeyDown={onInputKeyDown}
-              placeholder={`Ask ${botName} anything…`}
+              placeholder={voicePhase !== 'idle' ? 'Listening…' : `Ask ${botName} anything…`}
               aria-label={`Ask ${botName} anything`}
               className="min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-fg placeholder:text-fg-muted focus:outline-none max-h-[96px] overflow-y-auto"
             />
@@ -1319,7 +1321,8 @@ export const FloatingMascotApp: React.FC = () => {
                 <DictateButton
                   inputRef={inputRef}
                   compact
-                  onTranscript={(spoken) => setCommand((cur) => appendTranscript(cur, spoken))}
+                  onPhaseChange={setVoicePhase}
+                  onText={setCommand}
                   className="h-7 w-7 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition motion-reduce:transition-none active:scale-95 shrink-0"
                 />
               )}

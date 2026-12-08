@@ -17,6 +17,7 @@ import {
   desktopCapturer,
   session,
   net,
+  webContents,
 } from 'electron';
 import { runShutdown } from '../shared/shutdown.ts';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
@@ -44,6 +45,7 @@ import { SelfUpdater } from '../backend/self-update.ts';
 import { dictationPlan } from '../shared/dictation.ts';
 import { MAX_PROMPT_AUDIO_BYTES } from '../shared/prompt-voice.ts';
 import { transcribeWavLocally } from '../backend/local-speech.ts';
+import { DictationHub, resolveDictationHelper } from '../backend/dictation.ts';
 import { clampCloudWindowPos, cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
 import { antigravityAsk } from '../backend/ask.ts';
 import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
@@ -561,7 +563,7 @@ async function transcribeTeachAudioBuffer(bytes: Buffer, rawMime: string): Promi
     }
   }
   if (rawMime === 'audio/wav') {
-    const local = await transcribeWavLocally(bytes);
+    const local = await transcribeWavLocally(bytes, { dataDir: getDataDir() });
     if (local.ok) return local.text.trim();
   }
   return '';
@@ -1174,32 +1176,42 @@ function registerIpc(): void {
     return true;
   });
 
-  ipcMain.handle('nimbus:voice:transcribe', async (_e: IpcMainInvokeEvent, input: { audioBase64?: unknown; mimeType?: unknown }) => {
-    if (typeof input?.audioBase64 !== 'string' || !input.audioBase64.trim()) {
-      return { ok: false, error: 'No audio was captured.' };
+  // Live dictation into the prompt box (Studio composer and the floating mascot): the page streams
+  // 16 kHz PCM while you talk, gets the live draft back, and finishing returns the final transcript.
+  const dictation = new DictationHub({
+    resolveHelper: () => resolveDictationHelper({ dataDir: getDataDir() }),
+    hasKey: () => phoneRemote.voice.hasKey(),
+    transcribeWithKey: (wav) => phoneRemote.voice.transcribeAudio(wav, 'audio/wav'),
+    send: (owner, ev) => {
+      const wc = webContents.fromId(owner);
+      if (wc && !wc.isDestroyed()) wc.send('nimbus:voice:event', ev);
+    },
+  });
+  const dictationOwners = new Set<number>();
+  ipcMain.handle('nimbus:voice:start', async (e: IpcMainInvokeEvent) => {
+    const wc = e.sender;
+    if (!dictationOwners.has(wc.id)) {
+      dictationOwners.add(wc.id);
+      const id = wc.id;
+      // A window that closes or reloads mid-sentence must not keep the speech engine running.
+      wc.once('destroyed', () => {
+        dictationOwners.delete(id);
+        dictation.cancelOwner(id);
+      });
+      wc.on('did-start-loading', () => dictation.cancelOwner(id));
     }
-    const bytes = Buffer.from(input.audioBase64, 'base64');
-    if (!bytes.length || bytes.length > MAX_PROMPT_AUDIO_BYTES) {
-      return { ok: false, error: 'Recording is empty or too long.' };
-    }
-    const rawMime = typeof input.mimeType === 'string' ? input.mimeType.split(';')[0].trim() : 'audio/wav';
-    if (phoneRemote.voice.hasKey()) {
-      try {
-        const text = await phoneRemote.voice.transcribeAudio(bytes, rawMime || 'audio/wav');
-        return { ok: true, text };
-      } catch (err) {
-        // If Gemini fails (e.g. quota or offline) and we have WAV audio, fall back to local on-device recognition.
-        if (rawMime === 'audio/wav') {
-          const local = await transcribeWavLocally(bytes);
-          if (local.ok) return local;
-        }
-        return { ok: false, error: (err as Error).message || 'Could not transcribe audio.' };
-      }
-    }
-    if (rawMime === 'audio/wav') {
-      return transcribeWavLocally(bytes);
-    }
-    return { ok: false, needsKey: true, error: 'Add a free Google AI Studio key in Settings, Phone, Voice to transcribe voice prompts.' };
+    return dictation.start(wc.id);
+  });
+  ipcMain.on('nimbus:voice:audio', (_e, id: unknown, chunk: unknown) => {
+    if (typeof id !== 'string') return;
+    if (chunk instanceof Uint8Array) dictation.audio(id, chunk);
+    else if (chunk instanceof ArrayBuffer) dictation.audio(id, new Uint8Array(chunk));
+  });
+  ipcMain.handle('nimbus:voice:finish', (_e: IpcMainInvokeEvent, id: unknown) =>
+    typeof id === 'string' ? dictation.finish(id) : { ok: false, code: 'canceled', message: '' },
+  );
+  ipcMain.handle('nimbus:voice:cancel', (_e: IpcMainInvokeEvent, id: unknown) => {
+    if (typeof id === 'string') dictation.cancel(id);
   });
 
   // Google Workspace coverage: the free local check, or (opt-in, one fast-model turn) through Antigravity

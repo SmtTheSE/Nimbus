@@ -1,7 +1,6 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Folder, Gauge, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
-import { DictateButton } from './DictateButton';
-import { appendTranscript } from '../../shared/prompt-voice.ts';
+import { DictateButton, type VoicePhase } from './DictateButton';
 import type { BotSkill, FileAttachment, TeachSessionStatus } from '../types';
 import type { QueuedMessage } from '../lib/turnControls';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
@@ -303,8 +302,8 @@ export function Composer({
   const fileRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
   const queueEditRef = useRef<HTMLInputElement>(null);
-  const [voicePhase, setVoicePhase] = useState<'idle' | 'recording' | 'transcribing'>('idle');
-  const prevVoicePhaseRef = useRef<'idle' | 'recording' | 'transcribing'>('idle');
+  const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle');
+  const prevVoicePhaseRef = useRef<VoicePhase>('idle');
   const isVoiceActive = voicePhase !== 'idle';
   const [skills, setSkills] = useState<Pick<BotSkill, 'name' | 'description'>[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -656,7 +655,7 @@ export function Composer({
         }}
         className={`nimbus-composer-form nimbus-composer-pill nimbus-density-transition relative w-full border transition-[border-color,box-shadow] ${
           isVoiceActive
-            ? 'flex flex-col justify-center border-accent ring-2 ring-accent-tint'
+            ? 'border-accent ring-2 ring-accent-tint'
             : dragging
               ? 'border-accent ring-2 ring-accent-tint'
               : 'border-hairline'
@@ -715,7 +714,7 @@ export function Composer({
             event.target.value = '';
           }}
         />
-        {!isVoiceActive && files.length > 0 && <ul aria-label="Attachments" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
+        {files.length > 0 && <ul aria-label="Attachments" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
           {files.map((file, index) => <li key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1.5 rounded-full border border-hairline bg-surface py-1 pl-2.5 pr-1 text-xs text-fg">
             <Paperclip aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" /><span className="max-w-44 truncate" title={file.name}>{file.name}</span>
             <button type="button" aria-label={`Remove ${file.name}`} onClick={() => onRemoveFile(index)} className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg ${focus}`}><X aria-hidden className="h-3.5 w-3.5" /></button>
@@ -723,47 +722,47 @@ export function Composer({
         </ul>}
         {!isVoiceActive && dragging && <p role="status" className="mb-2 px-2 text-sm text-accent-text">Drop files to attach</p>}
         <div className="nimbus-composer-body">
-            {!isVoiceActive && (
-              <div className="nimbus-composer-left flex min-w-0 items-center gap-1.5">
-                <AttachMenu
-                  driveConnected={driveConnected}
-                  onPickFiles={() => fileRef.current?.click()}
-                  onTakeScreenshot={() => {
-                    if (onTakeScreenshot) {
-                      onTakeScreenshot();
-                    } else {
-                      onChange('Take a screenshot of my screen.');
-                      requestAnimationFrame(() => inputRef.current?.focus());
-                    }
-                  }}
-                  onAddFolder={() => {
-                    if (onAttachFolder) {
-                      onAttachFolder();
-                    } else {
-                      folderRef.current?.click();
-                    }
-                  }}
-                  onFromGoogleDrive={() => {
-                    onChange('Find and open a file from my Google Drive: ');
+          {/* Stays in place while you talk (so the box does not jump), but cannot be used until you finish. */}
+            <div className={`nimbus-composer-left flex min-w-0 items-center gap-1.5 ${isVoiceActive ? 'pointer-events-none opacity-40' : ''}`} aria-hidden={isVoiceActive || undefined}>
+              <AttachMenu
+                driveConnected={driveConnected}
+                onPickFiles={() => fileRef.current?.click()}
+                onTakeScreenshot={() => {
+                  if (onTakeScreenshot) {
+                    onTakeScreenshot();
+                  } else {
+                    onChange('Take a screenshot of my screen.');
                     requestAnimationFrame(() => inputRef.current?.focus());
-                  }}
-                  speed={model}
-                  speedOptions={running || modelBusy ? [] : models}
-                  onSpeedChange={onModelChange}
-                  onTeachTask={onTeachTask}
-                  teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
-                  onUseSkill={() => {
-                    setSlashDismissed(false);
-                    onChange('/');
-                    requestAnimationFrame(() => inputRef.current?.focus());
-                  }}
-                />
-              </div>
-            )}
+                  }
+                }}
+                onAddFolder={() => {
+                  if (onAttachFolder) {
+                    onAttachFolder();
+                  } else {
+                    folderRef.current?.click();
+                  }
+                }}
+                onFromGoogleDrive={() => {
+                  onChange('Find and open a file from my Google Drive: ');
+                  requestAnimationFrame(() => inputRef.current?.focus());
+                }}
+                speed={model}
+                speedOptions={running || modelBusy ? [] : models}
+                onSpeedChange={onModelChange}
+                onTeachTask={onTeachTask}
+                teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
+                onUseSkill={() => {
+                  setSlashDismissed(false);
+                  onChange('/');
+                  requestAnimationFrame(() => inputRef.current?.focus());
+                }}
+              />
+            </div>
           <textarea
             ref={inputRef}
             rows={1}
             value={value}
+            readOnly={isVoiceActive}
             onChange={(event) => onChange(event.target.value)}
             onPaste={(event) => {
               // A screenshot or copied picture: attach it. Text (even with a picture alongside) pastes as text.
@@ -773,7 +772,7 @@ export function Composer({
               onPasteFiles(files);
             }}
             aria-label={running ? 'Add a message' : `Message ${botName}`}
-            placeholder={running ? 'Add a message…' : 'Send a message'}
+            placeholder={isVoiceActive ? 'Listening…' : running ? 'Add a message…' : 'Send a message'}
             title={
               running
                 ? 'Enter to queue · Shift+Enter for a new line'
@@ -822,7 +821,7 @@ export function Composer({
                 }
               }
             }}
-            className={`nimbus-composer-input nimbus-density-transition min-h-7 max-h-40 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none ${isVoiceActive ? 'hidden' : 'block'}`}
+            className={`nimbus-composer-input nimbus-density-transition min-h-7 max-h-40 min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[var(--d-text)] leading-[var(--d-leading)] text-fg placeholder:text-fg-muted focus:outline-none block`}
           />
           {!isVoiceActive && !running && canStop && (
             <div
@@ -843,12 +842,12 @@ export function Composer({
               </button>
             </div>
           )}
-            <div className={`nimbus-composer-right relative flex items-center gap-1.5 ${isVoiceActive ? 'w-full' : 'shrink-0'}`}>
+            <div className="nimbus-composer-right relative flex shrink-0 items-center gap-1.5">
               <DictateButton
                 inputRef={inputRef}
-                fullWidth
+                composer
                 onPhaseChange={setVoicePhase}
-                onTranscript={(spoken) => onChange(appendTranscript(value, spoken))}
+                onText={onChange}
                 className={`${iconButton} nimbus-pill-btn text-fg-muted hover:text-fg`}
               />
               {!isVoiceActive && (running ? (

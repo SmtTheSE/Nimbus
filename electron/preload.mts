@@ -166,7 +166,12 @@ contextBridge.exposeInMainWorld('nimbus', {
   onUpdateStatus: (cb: (payload: Payload) => void) => subscribe('nimbus:update:status', cb),
   startDictation: () => ipcRenderer.invoke('nimbus:dictation:start'),
   askMicPermission: () => ipcRenderer.invoke('nimbus:voice:askMic'),
-  transcribeVoice: (input: { audioBase64: string; mimeType?: string }) => ipcRenderer.invoke('nimbus:voice:transcribe', input),
+  /** Live dictation: start, stream 16 kHz PCM, then finish for the final transcript (or cancel). */
+  voiceStart: () => ipcRenderer.invoke('nimbus:voice:start'),
+  voiceAudio: (id: string, pcm: Uint8Array) => ipcRenderer.send('nimbus:voice:audio', id, pcm),
+  voiceFinish: (id: string) => ipcRenderer.invoke('nimbus:voice:finish', id),
+  voiceCancel: (id: string) => ipcRenderer.invoke('nimbus:voice:cancel', id),
+  onVoiceEvent: (cb: (payload: Payload) => void) => subscribe('nimbus:voice:event', cb),
   /** The real path of a dropped or picked file (File.path was removed in Electron 32). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
   savePasted: (type: string, bytes: Uint8Array) => ipcRenderer.invoke('nimbus:files:savePasted', type, bytes),

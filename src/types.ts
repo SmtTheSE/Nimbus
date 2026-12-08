@@ -24,6 +24,11 @@ export type {
   TeachParameter,
   TranscriptSegment,
 } from '../shared/teach-types.ts';
+/** What the main process sends about a running live dictation. */
+export type VoiceDictationEvent =
+  | { id: string; type: 'partial'; text: string }
+  | { id: string; type: 'error'; code: string; message: string };
+
 export type SafetyMode = 'smart' | 'auto' | 'strict';
 export type ProviderId =
   | 'cli-agy'
@@ -776,8 +781,15 @@ export interface NimbusBridge {
   startDictation: () => Promise<{ started: boolean; hint?: string }>;
   /** Requests native microphone permission (macOS) before recording voice in the prompt box. */
   askMicPermission?: () => Promise<boolean>;
-  /** Transcribes a recorded prompt-box voice clip using the configured Gemini key. */
-  transcribeVoice?: (input: { audioBase64: string; mimeType?: string }) => Promise<{ ok: boolean; text?: string; needsKey?: boolean; error?: string }>;
+  /** Live dictation: starts the speech engine; `live` is false when only the Gemini key can transcribe. */
+  voiceStart?: () => Promise<{ ok: true; id: string; live: boolean } | { ok: false; code: string; message: string }>;
+  /** Streams 16 kHz mono 16-bit PCM to the running dictation. */
+  voiceAudio?: (id: string, pcm: Uint8Array) => void;
+  /** Ends the audio and resolves with the final transcript. */
+  voiceFinish?: (id: string) => Promise<{ ok: true; text: string } | { ok: false; code: string; message: string }>;
+  voiceCancel?: (id: string) => Promise<void>;
+  /** Live draft (`partial`) and early stops (`error`) for the running dictation. */
+  onVoiceEvent?: (cb: (ev: VoiceDictationEvent) => void) => () => void;
   setMascotIgnoreMouse: (ignore: boolean) => void;  moveMascotBy: (dx: number, dy: number) => void;
   /** Main process follows the cursor until mascotDragEnd; resolves whether the cloud moved. */
   mascotDragStart?: () => void;

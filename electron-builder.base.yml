@@ -17,6 +17,9 @@ files:
   - assets/*.png
   - "!**/*.map"
   - "!dist-node/tests/**"
+  - "!dist-node/bin/*.sha256"
+  # Source of the macOS dictation helper, so Nimbus can rebuild it if the shipped copy is missing.
+  - native/*.swift
   # The offline voice engine ships per platform/arch below, not every build's copy in every app.
   - "!vendor/whisper/**"
 # No asar: Antigravity's hook, the Antigravity MCP entry and the background runner run Nimbus's

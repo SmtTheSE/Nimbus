@@ -94,5 +94,12 @@ for (const appRoot of targets) {
   const tasksPath = roadmapMod.resolveTasksModule(path.dirname(roadmap));
   assert.ok(fs.existsSync(tasksPath), `roadmap-file could not resolve shared/tasks from ${appRoot}`);
 
+  // macOS voice: the live dictation helper must ship inside the app, ready to run.
+  if (appRoot.includes('.app/Contents/Resources')) {
+    const helper = path.join(appRoot, 'dist-node/bin/nimbus-dictation');
+    assert.ok(fs.existsSync(helper), `missing dist-node/bin/nimbus-dictation (macOS voice) in ${appRoot}`);
+    fs.accessSync(helper, fs.constants.X_OK);
+  }
+
   console.log(`PASS: packaged app ok (${REQUIRED_PACKAGES.length} deps + MCP sdk stdio + roadmap tasks) at ${appRoot}`);
 }
