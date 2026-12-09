@@ -90,7 +90,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Messages queue while the bot is busy; reconnects if Antigravity restarts; bot log at `logs/antigravity-bot.log` |
 | Done | Scenario test suite against a fake Antigravity server, run in CI on every push (no plan tokens used) |
 | Done | Approval gate enforced inside Antigravity: a PreToolUse hook (opt-in: Studio toggle or `npm run approval-gate -- on`) holds the bot's email sends, calendar invites, Drive sharing, git push, publishing and bulk deletes; Antigravity's own permission pauses become Allow once / Always allow / Deny cards; unanswered approvals expire as "no" |
-| Done | Skills: "Save this thread as a skill" has the bot write the corrected workflow as a SKILL.md in Antigravity's own skills folder (`~/.gemini/config/skills/nimbus-*`); one click turns a skill into a routine |
+| Done | Skills: save a corrected workflow as a skill, then create a routine pinned to that skill version. Test the routine and review its result before turning it on. |
 | Done | Routine run history (running / done / nothing new / needs your OK / failed with a reason), Test button, own thread per routine, pause after 7 days away or 3 failures in a row |
 | Done | Model routing: each turn goes to the Gemini model that fits it (Hydrogen for quick tasks, Neon for reasoning, code and writing, the Orchestrator for long jobs), a correction moves the thread one step up, and a labeled eval set in CI keeps the router honest |
 | Done | Live progress that says what is really happening: before the first step the line follows your request ("Finding cheap flights to Bangkok"), then each real step ("Reading recorder.ts", "Searching the web for ...", "Running the tests", "Opening Safari"), then the bot's own milestones; the same line in Studio, the cloud, each working bot in the bot list, the phone page and Telegram (`shared/progress-line.ts`). On Telegram a job with no checklist gets its live message only after about 8 seconds, so a quick reply stays one message. File names only, never folders, secret-looking files or command lines |
@@ -130,7 +130,7 @@ The [landing page](https://nimbusbot.tech/) describes the product we are buildin
 | Clicks, types and exports in apps with no API, with "you can take over" | Done: pointer clicks and scrolling, a "Nimbus is driving" overlay and a take-over key; not yet run end to end on a clean machine | 2 |
 | Nothing deleted for good without asking: old files go to the Trash | Done for `os_shell_exec` and Antigravity's own shell tool | |
 | Writes are checked: files, events and messages really exist afterwards | Done: files, clipboard, calendar events, Gmail, Messages and Apple Mail are read back after each turn | |
-| Routines every morning, every Friday, or when a file shows up | Done: interval, daily, weekday, weekly, folder and mail triggers. Studio's picker has the time and folder kinds; mail triggers are set through the API for now | |
+| Routines every morning, every Friday, or when a file shows up | Done: interval, daily, weekday, weekly, folder and Gmail triggers are available in Studio. | |
 | Spots work before you ask (due dates, unanswered threads, renewals) and offers to handle it | Done: daily scan, offers with Do it / Not now in Studio (first-pass UI), mute per bot | |
 | Bots pass work along (@Inbox Bot) and every handoff shows in the thread | Done | |
 | Remembers how you like it, across every thread | Done: a shared "about me" memory plus each bot's own | |
@@ -163,6 +163,7 @@ A routine is a saved prompt that runs on its own, in its own thread, with a run 
 | Once, at a moment | `{ "kind": "once", "at": "2026-12-24T09:00:00.000Z", "remind": true }` | `remind: true` is a reminder: Nimbus says the prompt itself, with no model and no tokens. `false` runs the bot once. Switched off after it goes off |
 | A file lands in a folder | `{ "kind": "folder", "dir": "~/Downloads", "extensions": ["pdf"] }` | Top level of the folder only; `extensions` empty means any file |
 | Matching mail arrives | `{ "kind": "mail", "query": "from:billing@example.com subject:invoice", "everyMinutes": 15 }` | `query` is Gmail search syntax; `everyMinutes` defaults to 15, minimum 5 |
+| A webhook arrives | `{ "kind": "webhook", "event": "pull_request" }` | Configure the event in Studio, then use the local gateway URL and the routine key. |
 | A web page changes | `{ "kind": "page", "url": "https://shop.example.com/kettle", "when": { "kind": "below", "amount": 500 }, "everyMinutes": 60 }` | `when`: `changes`, `below` / `above` with `amount`, `appears` / `disappears` with `text`. `everyMinutes` defaults to 60, minimum 15 |
 
 How each one behaves:
@@ -221,7 +222,13 @@ Anything that doesn't read clearly as one of these, like "what is love" or a pho
 
 **Initiative.** Once a day each bot that isn't muted gets one read-only turn on the fast model: look at recent mail, the next 7 days of calendar, recent files and every connected app (GitHub mentions, issues and reviews; overdue Jira or Linear items; chat mentions; failed payments) for things that need you, and reply in a fixed JSON form. Between daily scans, the team lead (or the first bot) checks the connected apps for anything new every few hours, from 08:00 to 21:00. Each finding becomes an offer ("Want me to…?"), posted in that bot's Updates chat with Yes, do it and Not now buttons. Nothing runs until you say yes; yes runs the job in that same chat.
 
-**PR follow-through.** Give your Antigravity bot an outcome instead of asking it to check repeatedly: `Tell me when https://github.com/OWNER/REPO/pull/123 is green` (or `/watch-pr <PR URL>`). Nimbus owns the follow-up without spending Antigravity turns. It watches the latest commit, reports a failure once per commit, keeps checking after a rerun or push, then posts the verified result in the same chat. It reports CI checks, not review approval or merge readiness. Watches resume after a restart and run with the background runner when it is enabled. This needs a signed-in GitHub CLI (`gh auth login`); it never edits, reruns, or merges a PR. Use `/pr-watches` and `/unwatch-pr <PR URL>` in the same chat. A watch expires after seven days.
+**Work in Studio.** Open **Work** in the inspector to see active PR watches and the latest run from each routine. Open a result to jump to its chat message. A background run stays in progress until a result arrives. When Nimbus restarts without a confirmed outcome, check whether the action already happened before running it again.
+
+**Test a skill routine.** Creating a routine from a skill copies the saved version and leaves the schedule off. Open the routine, provide an optional safe sample, and test it. Tests perform real work under your current permissions. Open the result in Work, check the output, then turn on the schedule. Changes to the routine's instructions or schedule require a new test.
+
+**Webhook delivery IDs.** Send `X-GitHub-Delivery` or `X-Nimbus-Delivery` to get a 202 when Nimbus saves the run record, before the bot finishes. Retries with the same authenticated ID skip a second run for seven days. A different event received while the routine is busy returns 409 and can be redelivered after the active run ends.
+
+**PR follow-through.** Start a read-only watch from **Work → Watch a pull request** or tell your bot `Tell me when https://github.com/OWNER/REPO/pull/123 is green` (or `/watch-pr <PR URL>`). Nimbus owns the follow-up without spending Antigravity turns. It watches the latest commit, reports a failure once per commit, keeps checking after a rerun or push, then posts the verified result in the same chat. It reports CI checks, not review approval or merge readiness. Watches resume after a restart and run with the background runner when it is enabled. This needs a signed-in GitHub CLI (`gh auth login`); it never edits, reruns, or merges a PR. Use `/pr-watches` and `/unwatch-pr <PR URL>` in the same chat. A watch expires after seven days.
 
 **PR readiness watch.** Say `Tell me when https://github.com/OWNER/REPO/pull/123 is ready to merge` or use `/watch-pr-ready <PR URL>`. Unlike the CI-only watch, it waits for a non-draft PR, at least one successful check with no failing or pending checks, explicit approval, and GitHub reporting a clean, mergeable state. It stays quiet while waiting, shows the current blocker in `/pr-watches`, and posts the commit in the same chat when ready. It resumes on restart and stops when the PR closes, merges, or the seven-day watch expires. No model call, no GitHub writes, and no auto-merge. The status is a snapshot: open GitHub to make the actual merge decision.
 
@@ -309,7 +316,7 @@ Each handoff is saved before the receiving bot starts, with a key from the messa
 
 Messages that are part of a handoff carry `handoff: { id, event, from, to, otherThreadId }`, with `event` one of `sent`, `received`, `reply`, `waiting`, `failed`, `refused`. A thread that received a handoff has `handoffId`. `setActive(undefined, threadId)` opens a thread and selects its bot.
 
-**First-pass UI, for TK to restyle.** `HandoffChip` (the pill on handoff messages that opens the other thread) and `TeamworkPanel` in the inspector (Autonomous toggle and Stop, the goal and roadmap card, open offers with Do it / Not now, the two memory editors, the hand-off switch, depth and parallel cap) are new components in the existing styles. TK's files only got the mount points. Mail triggers still have no screen in Studio: set them through `createRoutine` with a `mail` schedule.
+**Teamwork in Studio.** Open the handoff chip in a chat to see the other bot's thread. The Teamwork panel has the goal and roadmap, open offers, memory editors and handoff limits.
 
 
 ## Autonomous mode, lead runs and the roadmap

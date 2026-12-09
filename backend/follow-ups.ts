@@ -1,5 +1,6 @@
 import { watchStatus } from './pr-follow-through.ts';
 import type { AppState } from './store.ts';
+import { isOpenRoutineRun, routineNeedsAttention } from '../shared/routine-run.ts';
 
 type State = Pick<AppState, 'prWatches' | 'handoffs' | 'jobs' | 'routines'>;
 type Entry = { label: string; attention: boolean };
@@ -42,13 +43,18 @@ export function followUpsReply(prompt: string, state: State, threadId: string, n
   for (const routine of state.routines) {
     const lastRun = routine.history?.[0];
     if (routine.threadId !== threadId && lastRun?.threadId !== threadId) continue;
-    if (!routine.enabled && !routine.pausedReason) continue;
-    const status = !routine.enabled ? 'paused'
-      : routine.lastStatus === 'needs_approval' ? 'last run needs approval'
-        : routine.lastStatus === 'failed' ? 'last run failed'
-          : lastRun?.status === 'running' ? 'running' : 'scheduled';
+    const recentStatus = lastRun?.status ?? routine.lastStatus;
+    if (!routine.enabled && !routine.pausedReason && !isOpenRoutineRun(recentStatus) && !routineNeedsAttention(recentStatus)) continue;
+    const status = routine.pausedReason && !isOpenRoutineRun(recentStatus) && recentStatus !== 'interrupted' ? 'paused'
+      : recentStatus === 'needs_approval' ? 'last run needs approval'
+      : recentStatus === 'needs_input' ? 'waiting for your answer'
+        : recentStatus === 'failed' ? 'last run failed'
+          : recentStatus === 'interrupted' ? 'outcome unknown'
+            : recentStatus === 'running' ? 'running'
+              : recentStatus === 'background' ? 'working in the background'
+                : routine.pausedReason ? 'paused' : 'scheduled';
     entries.push({
-      attention: status === 'paused' || status === 'last run failed' || status === 'last run needs approval',
+      attention: status === 'paused' || routineNeedsAttention(recentStatus),
       label: `Routine: ${literalLabel(routine.name, 'scheduled work')} (${status})`,
     });
   }

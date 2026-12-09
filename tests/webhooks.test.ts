@@ -4,10 +4,11 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { describeSchedule, isClockDue, parseSchedule, ScheduleError } from '../shared/schedule.ts';
 import { RoutineScheduler, verifyWebhookSignature, webhookContext, withWebhookKey } from '../backend/routines.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
+import { NimbusStore } from '../backend/store.ts';
 
 test('webhook schedule parses, validates secret length, and describes cleanly', () => {
   const s1 = parseSchedule({ kind: 'webhook', event: 'push', secret: 'supersecret123' });
@@ -20,6 +21,65 @@ test('webhook schedule parses, validates secret length, and describes cleanly', 
   assert.equal(describeSchedule(s2), 'When webhook fires');
 
   assert.throws(() => parseSchedule({ kind: 'webhook', secret: 'short' }), ScheduleError);
+});
+
+test('webhooks acknowledge before the agent finishes and deduplicate across restarts', { timeout: 5000 }, async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-webhook-delivery-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new NimbusStore(dir);
+  await store.load();
+  let dispatches = 0;
+  let finishAgent!: () => void;
+  const agent = new Promise<void>((resolve) => { finishAgent = resolve; });
+  const orch = {
+    runPrompt: async () => {
+      dispatches++;
+      if (dispatches === 1) await agent;
+      return { ok: true };
+    },
+  };
+  const first = new RoutineScheduler(store, orch, { approvalGateOn: () => true });
+  const secret = 'test-delivery-webhook-key';
+  const routine = first.create({ name: 'Review requests', prompt: 'Summarize the PR', enabled: true, schedule: { kind: 'webhook', event: 'pull_request', secret } });
+  const request = { rawBody: '{}', payload: {}, headers: { 'x-webhook-secret': secret, 'x-github-event': 'pull_request', 'x-github-delivery': 'delivery-1' } };
+  const responses = await Promise.all([first.triggerWebhook(routine.id, request), first.triggerWebhook(routine.id, request)]);
+  assert.equal(dispatches, 1);
+  assert.equal(responses.filter((response) => 'skipped' in response && response.skipped).length, 1);
+  assert.equal(responses.filter((response) => 'accepted' in response && response.accepted).length, 1);
+  assert.equal(routine.history?.[0].status, 'running', 'acceptance does not claim completion');
+  const finished = once(first, 'run');
+  finishAgent();
+  await finished;
+  await store.saveNow();
+
+  const nextStore = new NimbusStore(dir);
+  await nextStore.load();
+  const restarted = new RoutineScheduler(nextStore, orch, { approvalGateOn: () => true });
+  const repeated = await restarted.triggerWebhook(routine.id, request);
+  assert.ok(repeated.ok && 'skipped' in repeated && repeated.skipped);
+  const wrongSecret = await restarted.triggerWebhook(routine.id, { ...request, headers: { ...request.headers, 'x-webhook-secret': 'invalid' } });
+  assert.equal(wrongSecret.ok, false, 'duplicate detection still requires authentication');
+  await restarted.triggerWebhook(routine.id, { ...request, headers: { ...request.headers, 'x-github-delivery': 'delivery-2' } });
+  assert.equal(dispatches, 2);
+  await nextStore.saveNow();
+});
+
+test('overlapping webhook submissions both fail when the delivery record cannot be saved', async () => {
+  const state = { activeProjectId: 'p1', lastUserActivityAt: '', threads: [] };
+  const store = {
+    getState: () => state,
+    scheduleSave() {},
+    async saveNow() { throw new Error('test disk failure'); },
+  };
+  const scheduler = new RoutineScheduler(store, {
+    runPrompt: async () => assert.fail('an uncommitted delivery must never reach the engine'),
+  }, { approvalGateOn: () => true });
+  const secret = 'save-failure-test-key';
+  const routine = scheduler.create({ schedule: { kind: 'webhook', event: '', secret }, enabled: true });
+  const request = { rawBody: '{}', payload: {}, headers: { 'x-webhook-secret': secret, 'x-nimbus-delivery': 'delivery-1' } };
+  const results = await Promise.all([scheduler.triggerWebhook(routine.id, request), scheduler.triggerWebhook(routine.id, request)]);
+  assert.ok(results.every((result) => !result.ok && result.status === 503));
+  assert.equal(routine.webhookDeliveries, undefined);
 });
 
 test('verifyWebhookSignature checks HMAC-SHA256 and shared secret in constant time', () => {

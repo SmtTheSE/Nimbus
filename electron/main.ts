@@ -34,7 +34,7 @@ import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNi
 import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
 import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
-import { RoutineScheduler, routinePromptForSkill } from '../backend/routines.ts';
+import { RoutineScheduler } from '../backend/routines.ts';
 import { ringAlarm } from '../backend/alarm-sound.ts';
 import { ListStore } from '../backend/lists.ts';
 import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
@@ -437,7 +437,9 @@ routines.on('updated', (list: Array<{ history?: Array<{ status: string }> }>) =>
     powerSaveBlocker.stop(routineBlocker);
     routineBlocker = null;
   }
+  broadcast('nimbus:state:updated', store.getState());
 });
+orchestrator.on('work:updated', () => broadcast('nimbus:state:updated', store.getState()));
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists });
 const teachRecorder = new TeachSessionManager({
   dataDir: store.dataDir,
@@ -1086,10 +1088,19 @@ function registerIpc(): void {
     return res;
   });
 
-  ipcMain.handle('nimbus:routines:test', async (_e: IpcMainInvokeEvent, id: string) => {
-    const res = await routines.runNow(id, 'test');
+  ipcMain.handle('nimbus:routines:test', async (_e: IpcMainInvokeEvent, id: string, sample?: unknown) => {
+    const input = typeof sample === 'string' ? sample.trim().slice(0, 4000) : '';
+    const res = await routines.runNow(id, 'test', input ? `Sample for this test run:\n${input}` : '');
     broadcast('nimbus:state:updated', store.getState());
     return res;
+  });
+
+  ipcMain.handle('nimbus:pr-watch:create', async (_e: IpcMainInvokeEvent, { threadId, url, readiness }: { threadId: string; url: string; readiness: boolean }) => {
+    if (!store.getState().threads.some((thread) => thread.id === threadId)) throw new Error('Open a chat to link the watch.');
+    if (typeof url !== 'string' || /[\r\n]/.test(url)) throw new Error('Enter the URL of one GitHub pull request.');
+    const reply = await orchestrator.prFollowThrough.fromChat(`/${readiness ? 'watch-pr-ready' : 'watch-pr'} ${url}`, threadId);
+    broadcast('nimbus:state:updated', store.getState());
+    return reply || '';
   });
 
   // Skills: workflows the bot learned, stored where Antigravity discovers skills
@@ -1416,16 +1427,26 @@ function registerIpc(): void {
       return { ok: false, error: (err as Error).message };
     }
   });
-  ipcMain.handle('nimbus:skills:promote', (_e: IpcMainInvokeEvent, { name, title, projectId, schedule: raw }: PromoteSkillPayload) => {
+  ipcMain.handle('nimbus:skills:promote', async (_e: IpcMainInvokeEvent, { name, title, projectId, schedule: raw }: PromoteSkillPayload) => {
     const schedule = parseSchedule(raw);
+    const skills = orchestrator.agBot.skills;
+    const skill = await skills.get(name);
+    if (!skill) throw new Error('The skill is no longer available.');
+    const versions = await skills.listVersions(skill.name);
+    const current = versions.find((version) => version.body === skill.body && version.description === skill.description);
+    const pinnedSkill = current ?? {
+      id: `saved-${Date.parse(skill.updatedAt)}`, version: 0, name: skill.name, description: skill.description,
+      body: skill.body, createdAt: skill.updatedAt, note: 'Snapshot of the saved skill', meta: await skills.getMeta(skill.name),
+    };
     const r = routines.create({
-      name: title || name.replace(/^nimbus-/, '').replace(/-/g, ' '),
-      prompt: routinePromptForSkill(name),
+      name: title || skill.name.replace(/^nimbus-/, '').replace(/-/g, ' '),
+      prompt: 'Use the saved instructions. Report the result and how you checked it.',
       projectId,
       schedule,
-      skill: name,
-      enabled: schedule.kind !== 'manual',
+      skill: skill.name,
+      pinnedSkill,
     });
+    await store.saveNow();
     broadcast('nimbus:state:updated', store.getState());
     return r;
   });
@@ -2159,8 +2180,9 @@ function botNameFor(threadId: string): string {
 
 /** Whether a finished turn really finished, rather than waiting on you or still going in the background. */
 function turnFinished(msg: unknown): boolean {
-  const ag = (msg as { orchestration?: { antigravity?: { pending?: boolean; approval?: unknown; question?: unknown } } } | null)?.orchestration?.antigravity;
-  return Boolean(msg) && !ag?.pending && !ag?.approval && !ag?.question;
+  const trace = (msg as { orchestration?: { cancelled?: boolean; antigravity?: { pending?: boolean; approval?: unknown; question?: unknown; signIn?: unknown; failed?: boolean } } } | null)?.orchestration;
+  const ag = trace?.antigravity;
+  return Boolean(msg) && !trace?.cancelled && !ag?.pending && !ag?.approval && !ag?.question && !ag?.signIn && !ag?.failed;
 }
 
 orchestrator.on('orchestrator:event', (ev: OrchestratorEvent) => {

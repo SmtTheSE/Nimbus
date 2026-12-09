@@ -123,9 +123,16 @@ export function SkillsPanel({ activeThreadId, projectId, onTeachTask, onEditSkil
 
   const promote = async (name: string) => {
     if (!window.nimbus || !schedule) return;
-    await window.nimbus.promoteSkill({ name, projectId, schedule });
-    setPromoting(null);
-    setMessage({ ok: true, text: `Routine created from ${name}` });
+    setBusy(true);
+    try {
+      await window.nimbus.promoteSkill({ name, projectId, schedule });
+      setPromoting(null);
+      setMessage({ ok: true, text: 'Routine saved. Open Routines to test it before turning on the schedule.' });
+    } catch (error) {
+      setMessage({ ok: false, text: error instanceof Error ? error.message : 'Could not save the routine.' });
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -188,7 +195,7 @@ export function SkillsPanel({ activeThreadId, projectId, onTeachTask, onEditSkil
             <div className="line-clamp-2 text-[11px] leading-snug text-fg-muted">{s.description}</div>
             {promoting === s.name && (
               <div className="space-y-2 pt-2 border-t border-hairline">
-                <SchedulePicker onChange={setSchedule} />
+                <SchedulePicker allowReminders={false} onChange={setSchedule} />
                 <button
                   type="button"
                   disabled={!schedule}

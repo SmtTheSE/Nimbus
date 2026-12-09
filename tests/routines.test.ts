@@ -47,11 +47,11 @@ function setup({ results = [], lastUserActivityAt = new Date().toISOString(), se
     },
   };
   const sched = new RoutineScheduler(store, orchestrator, { now: () => clock });
-  return { sched, state, calls, advance: (ms: number) => (clock += ms), settle: () => new Promise((r) => setTimeout(r, 10)) };
+  return { sched, state, calls, orchestrator, store, now: () => clock, advance: (ms: number) => (clock += ms), settle: () => new Promise((r) => setTimeout(r, 10)) };
 }
 
 test('each run is recorded with an outcome the user can read', async () => {
-  const { sched } = setup({
+  const { sched, orchestrator } = setup({
     results: [
       { ok: true, trace: { antigravity: { tokens: { input: 100, output: 20 } } } },
       { ok: true, trace: { antigravity: { silent: true, tokens: { input: 50, output: 1 } } } },
@@ -60,11 +60,16 @@ test('each run is recorded with an outcome the user can read', async () => {
     ],
   });
   const r = sched.create({ name: 'Inbox sweep', prompt: 'Use your nimbus-inbox-sweep skill.' });
-  for (let i = 0; i < 4; i++) await sched.runNow(r.id, 'studio');
+  for (let i = 0; i < 3; i++) await sched.runNow(r.id, 'studio');
+  const approval = r.history![0];
+  assert.equal(approval.status, 'needs_approval');
+  assert.equal(approval.finishedAt, null);
+  assert.match(approval.reason, /Send an email/);
+  orchestrator.routineResult!(approval.id, { ok: true, threadId: r.threadId! });
+  await sched.runNow(r.id, 'studio');
   const statuses = r.history!.map((h) => h.status);
-  assert.deepEqual(statuses, ['failed', 'needs_approval', 'quiet', 'succeeded'], 'newest first');
+  assert.deepEqual(statuses, ['failed', 'succeeded', 'quiet', 'succeeded'], 'newest first');
   assert.match(r.history![0].reason, /quota/);
-  assert.match(r.history![1].reason, /Send an email/);
   assert.equal(r.history![3].tokens, 120);
   assert.equal(r.lastStatus, 'failed');
 });
@@ -114,13 +119,94 @@ test('after 3 failures in a row a routine pauses itself with the reason', async 
   assert.match(r.pausedReason!, /Paused after 3 failed runs in a row.*not running/);
 });
 
-test('runs interrupted by a crash are marked failed on the next start', async () => {
+test('an unconfirmed run after a crash pauses the routine for review', async () => {
   const { sched } = setup();
   const r = sched.create({ name: 'x', prompt: 'x' });
   // A partial record, as left on disk by a crash mid-run.
   r.history = [{ id: 'run_1', status: 'running', startedAt: '2026-12-02T08:00:00Z' } as RoutineRun];
   sched.start();
   sched.stop();
-  assert.equal(r.history![0].status, 'failed');
+  assert.equal(r.history![0].status, 'interrupted');
+  assert.equal(r.lastStatus, 'interrupted');
   assert.match(r.history![0].reason, /Interrupted/);
+});
+
+test('a pending run survives restart and keeps its slot until matching evidence arrives', async () => {
+  const { sched, store, calls, orchestrator, now, advance } = setup({
+    results: [{ ok: true, pending: true, trace: { runId: 'initial', antigravity: { tokens: { input: 2, output: 3 } } } }],
+  });
+  const routine = sched.create({ name: 'Folder report', prompt: 'Check new files', schedule: { kind: 'every', minutes: 1 }, enabled: true });
+  await sched.runNow(routine.id);
+  const run = routine.history![0];
+  assert.equal(run.id, calls[0].routineRunId);
+  assert.equal(run.status, 'background');
+  assert.equal(run.finishedAt, null);
+
+  const restarted = new RoutineScheduler(store, orchestrator, { now });
+  restarted._recoverInterrupted();
+  advance(61_000);
+  restarted._tick();
+  assert.equal(calls.length, 1);
+  assert.equal((await restarted.runNow(routine.id)).ok, false);
+  orchestrator.routineResult!(run.id, { ok: true, threadId: 'wrong chat' });
+  assert.equal(run.status, 'background');
+
+  const question = { ok: true, threadId: routine.threadId!, trace: { runId: 'question', antigravity: { question: true, tokens: { input: 4 } } } };
+  orchestrator.routineResult!(run.id, question);
+  orchestrator.routineResult!(run.id, question);
+  assert.equal(run.status, 'needs_input');
+  assert.equal(run.finishedAt, null);
+  assert.equal(run.tokens, 9);
+
+  const receipt = { ok: true, threadId: routine.threadId!, assistantMsg: { id: 'receipt' }, trace: { runId: 'finish', antigravity: { tokens: { output: 2 } } } };
+  orchestrator.routineResult!(run.id, receipt);
+  orchestrator.routineResult!(run.id, receipt);
+  assert.equal(run.status, 'succeeded');
+  assert.equal(run.resultMessageId, 'receipt');
+  assert.equal(run.finishedAt, new Date(now()).toISOString());
+  assert.equal(run.tokens, 11);
+  assert.equal(routine.runCount, 1);
+  assert.equal(routine.history!.length, 1);
+});
+
+test('a routine cannot dispatch work while its run record cannot be persisted', async () => {
+  const { sched, store, calls } = setup();
+  store.saveNow = async () => { throw new Error('disk unavailable'); };
+  const routine = sched.create({ name: 'Send report', prompt: 'Send the report' });
+  await assert.rejects(sched.runNow(routine.id), /disk unavailable/);
+  assert.equal(calls.length, 0);
+  assert.equal(routine.history![0].status, 'failed');
+});
+
+test('a promoted skill starts off, runs its saved snapshot, and requires a new test after edits', async () => {
+  const { sched, calls, advance, settle } = setup({
+    results: [{ ok: true, assistantMsg: { id: 'tested-result' } }],
+  });
+  const routine = sched.create({
+    name: 'Invoice summary',
+    prompt: 'Return a CSV with vendor and amount.',
+    schedule: { kind: 'every', minutes: 60 },
+    enabled: true,
+    skill: 'nimbus-invoices',
+    pinnedSkill: {
+      id: 'v001', version: 1, name: 'nimbus-invoices', createdAt: '2026-12-02T08:00:00Z',
+      note: 'Initial version', description: 'Summarize a folder of incoming invoices', body: 'Compare invoice totals against the CSV.',
+    },
+  });
+  assert.equal(routine.enabled, false);
+  assert.throws(() => sched.update(routine.id, { enabled: true }), /successful test/);
+  await sched.runNow(routine.id, 'test', 'Use fixture-invoice.pdf for this test.');
+  assert.match(calls[0].prompt, /fixture-invoice\.pdf/);
+  assert.match(calls[0].prompt, /Compare invoice totals against the CSV\./);
+  assert.equal(routine.history![0].resultMessageId, 'tested-result');
+  assert.equal(sched.update(routine.id, { enabled: true })?.enabled, true);
+  sched._tick();
+  assert.equal(calls.length, 1, 'enabling the routine does not repeat the test');
+  advance(60 * 60_000);
+  sched._tick();
+  await settle();
+  assert.equal(calls.length, 2, 'the pinned skill runs at the first scheduled time');
+  sched.update(routine.id, { prompt: 'Add an invoice date column.' });
+  assert.equal(routine.enabled, false);
+  assert.throws(() => sched.update(routine.id, { enabled: true }), /successful test/);
 });

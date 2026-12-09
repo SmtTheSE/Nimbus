@@ -1,5 +1,7 @@
 import { PrFollowThrough } from './pr-follow-through.ts';
 import { followUpsReply } from './follow-ups.ts';
+import type { RoutineRunPromptResult } from './routines.ts';
+import { isOpenRoutineRun } from '../shared/routine-run.ts';
 import { EventEmitter } from 'node:events';
 import { nameFromReply, namingReply } from '../shared/intro.ts';
 import crypto from 'node:crypto';
@@ -140,10 +142,16 @@ export interface AntigravityTraceInfo {
   silent?: boolean;
   routing?: TurnRouting | null;
   landed?: boolean;
+  transcriptStep?: number;
+  cancelled?: boolean;
+  failed?: boolean;
+  signIn?: Awaited<ReturnType<AntigravityBot['runTurn']>>['signIn'];
 }
 
 export interface OrchestrationTrace {
   runId: string;
+  routineRunId?: string;
+  cancelled?: boolean;
   source: string;
   provider: string;
   model?: string;
@@ -207,6 +215,7 @@ export interface RunPromptOptions {
   threadId?: string | null;
   projectId?: string | null;
   source?: string;
+  routineRunId?: string;
   /** Set when another bot handed this prompt over; stored on the prompt's message. */
   handoff?: HandoffNote;
   /** For Shorter / More detail rewrites: replace this assistant message in place instead of adding a new turn. */
@@ -222,7 +231,7 @@ export interface CancelRunResult {
 
 export type RunPromptResult =
   | { ok: true; threadId: string; userMsg: Message | null; assistantMsg: Message | null; trace: OrchestrationTrace; pending?: boolean }
-  | { ok: false; error: string; threadId: string; userMsg: Message | null; assistantMsg: Message | null; trace: OrchestrationTrace };
+  | { ok: false; error: string; outcomeUnknown?: boolean; threadId: string; userMsg: Message | null; assistantMsg: Message | null; trace: OrchestrationTrace };
 
 /** Result of a traced MCP tool call (MCP Hub callTool result, or a synthesized error). */
 export interface ToolCallResult extends FastToolResult {
@@ -338,6 +347,7 @@ function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[
 }
 
 export class NimbusOrchestrator extends EventEmitter {
+  routineResult?: (runId: string, result: RoutineRunPromptResult) => void;
   store: NimbusStore;
   mcpHub: McpHub;
   activeRuns: Map<string, OrchestrationTrace>;
@@ -372,7 +382,7 @@ export class NimbusOrchestrator extends EventEmitter {
       if (store.getState().settings.desktopNotifications) {
         this.emit('bot:notify', { threadId, title: 'PR watch update', body: 'Open Nimbus to see the latest CI result.' });
       }
-    });
+    }, { updated: () => this.emit('work:updated') });
     this.runLedger = new RunLedger(path.join(store.dataDir, 'runs-in-flight.json'));
     this.activeRuns = new Map();
     this._cancelByThread = new Map();
@@ -389,6 +399,7 @@ export class NimbusOrchestrator extends EventEmitter {
       dataDir: store.dataDir,
       getSettings: () => this.store.getState().settings,
       ...botOptions,
+      deliverRoutineResult: (event) => this._onRoutineWorkLanded(event),
     });
     this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
     this.reports = new ReportStore(store.dataDir);
@@ -630,7 +641,7 @@ export class NimbusOrchestrator extends EventEmitter {
     return { ok: true, threadId: thread.id, assistantMsg };
   }
 
-  async runPrompt({ prompt, threadId, projectId, source = 'studio', handoff, replaceMessageId, rewriteMode }: RunPromptOptions): Promise<RunPromptResult> {
+  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, handoff, replaceMessageId, rewriteMode }: RunPromptOptions): Promise<RunPromptResult> {
     const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
     const resolvedThread =
@@ -648,6 +659,15 @@ export class NimbusOrchestrator extends EventEmitter {
 
     const settings = state.settings;
     if (this._runsMap().has(thread.id)) throw new Error('A reply is already running in this chat. Add a note or queue your message.');
+    const openRoutine = (state.routines ?? []).map((routine) => routine.history?.[0])
+      .find((run) => run?.threadId === thread.id && isOpenRoutineRun(run.status) && run.id !== routineRunId);
+    const userTurn = USER_SOURCES.has(source) || source === 'remote';
+    const followUpsCommand = userTurn && /^\/follow-ups(?:\s|$)/i.test(prompt.trim());
+    const resumingRoutine = Boolean(openRoutine && userTurn && !rewriteOnly && !followUpsCommand &&
+      (openRoutine.status === 'needs_approval' || openRoutine.status === 'needs_input'));
+    if (openRoutine && !resumingRoutine && !followUpsCommand) throw new Error('This routine is still working. Use /follow-ups to see its status.');
+    if (resumingRoutine && settings.provider !== 'antigravity-pro') throw new Error('Select Antigravity to continue the waiting routine.');
+    if (resumingRoutine) routineRunId = openRoutine?.id;
     if (source === 'studio' || source === 'mascot') {
       state.lastUserActivityAt = new Date().toISOString(); // routines pause when the user is away
       // The user took over the computer earlier; a new message from them hands the controls back
@@ -680,6 +700,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
     const trace: OrchestrationTrace = {
       runId,
+      ...(routineRunId ? { routineRunId } : {}),
       source: rewriteOnly ? 'reply-rewrite' : source,
       provider: settings.provider,
       model: settings.model,
@@ -712,7 +733,7 @@ export class NimbusOrchestrator extends EventEmitter {
     });
 
     // "@Inbox Bot …": the mentioned bot takes this message in a thread of its own; this bot does not run
-    const handedOff = !rewriteOnly && USER_SOURCES.has(source) && userMsg ? this.handoffs.fromUser({ threadId: thread.id, projectId: project.id, prompt, messageId: userMsg.id }) : null;
+    const handedOff = !resumingRoutine && !rewriteOnly && USER_SOURCES.has(source) && userMsg ? this.handoffs.fromUser({ threadId: thread.id, projectId: project.id, prompt, messageId: userMsg.id }) : null;
     if (handedOff) {
       trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
       this._finishRun(thread.id, trace);
@@ -723,7 +744,7 @@ export class NimbusOrchestrator extends EventEmitter {
     }
 
     // These explicit user commands read or update Nimbus-owned follow-ups without a model.
-    const followUp = !rewriteOnly && userMsg && (USER_SOURCES.has(source) || source === 'remote')
+    const followUp = !resumingRoutine && !rewriteOnly && userMsg && userTurn
       ? followUpsReply(prompt, state, thread.id) ?? await this.prFollowThrough?.fromChat(prompt, thread.id).catch(() => 'I couldn’t save the PR watch change. Try again.')
       : null;
     if (followUp) {
@@ -736,7 +757,7 @@ export class NimbusOrchestrator extends EventEmitter {
     }
 
     // A new bot asked "Want to give me a name?": a name, "keep it" or "yes" is answered here, no model turn
-    const naming = !rewriteOnly && USER_SOURCES.has(source) && userMsg ? this._namingAnswer(thread, project, prompt, userMsg.id) : null;
+    const naming = !resumingRoutine && !rewriteOnly && USER_SOURCES.has(source) && userMsg ? this._namingAnswer(thread, project, prompt, userMsg.id) : null;
     if (naming) {
       trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
       this._finishRun(thread.id, trace);
@@ -748,8 +769,8 @@ export class NimbusOrchestrator extends EventEmitter {
 
     // "tell me when <url> drops below $500", "remind me at 5pm to ...": Nimbus sets it up itself, no model turn
     // "what's 15% of 240", "5 km in miles", "time in Tokyo", "days until Christmas": answered at once, no model turn
-    const quick = !rewriteOnly && USER_SOURCES.has(source) && userMsg ? quickAnswer(prompt) : null;
-    const watched = quick ?? (!rewriteOnly && USER_SOURCES.has(source) && userMsg && this.routineFromChat ? await this.routineFromChat({ prompt, projectId: project.id, threadId: thread.id }).catch(() => null) : null);
+    const quick = !resumingRoutine && !rewriteOnly && USER_SOURCES.has(source) && userMsg ? quickAnswer(prompt) : null;
+    const watched = quick ?? (!resumingRoutine && !rewriteOnly && USER_SOURCES.has(source) && userMsg && this.routineFromChat ? await this.routineFromChat({ prompt, projectId: project.id, threadId: thread.id }).catch(() => null) : null);
     if (watched) {
       trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
       this._finishRun(thread.id, trace);
@@ -760,6 +781,7 @@ export class NimbusOrchestrator extends EventEmitter {
     }
 
     const leadRun =
+      !resumingRoutine &&
       !rewriteOnly &&
       USER_SOURCES.has(source) &&
       shouldStartLeadRun({
@@ -784,7 +806,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
     const collect = leadRun || source === 'collect' || this.leadGoals.has(thread.id);
 
-    const execute = (): Promise<RunPromptResult> => this._runTurn({ prompt, thread, project, source, settings, trace, startedAt, userMsg, collect, rewriteOnly, steered, replaceMessageId, rewriteMode });
+    const execute = (): Promise<RunPromptResult> => this._runTurn({ prompt, thread, project, source, settings, trace, startedAt, userMsg, collect, rewriteOnly, steered, replaceMessageId, rewriteMode, resumingRoutine });
 
     if (leadRun) {
       this.leadThreads.add(thread.id);
@@ -813,6 +835,7 @@ export class NimbusOrchestrator extends EventEmitter {
     steered,
     replaceMessageId,
     rewriteMode,
+    resumingRoutine,
   }: {
     prompt: string;
     thread: OrchestratorThread;
@@ -827,6 +850,7 @@ export class NimbusOrchestrator extends EventEmitter {
     steered: SteeredRun;
     replaceMessageId?: RunPromptOptions['replaceMessageId'];
     rewriteMode?: RunPromptOptions['rewriteMode'];
+    resumingRoutine: boolean;
   }): Promise<RunPromptResult> {
     let activeSkillName: string | null = null;
     try {
@@ -834,7 +858,7 @@ export class NimbusOrchestrator extends EventEmitter {
       const availableTools: HubTool[] = rewriteOnly ? [] : this.mcpHub.getAllTools(allowedServers);
 
       // 1. Sub-100ms Local Natural-Language Daily & Coding Router (never touches slow cloud!)
-      const instantReply = rewriteOnly ? null : await tryFastLocalCommand({
+      const instantReply = resumingRoutine || rewriteOnly ? null : await tryFastLocalCommand({
         prompt,
         store: this.store,
         mcpHub: this.mcpHub,
@@ -859,7 +883,7 @@ export class NimbusOrchestrator extends EventEmitter {
       };
 
       // Resolve `/skill-name [args]` or auto-match taught skills against the user's request
-      const slashSkill = !rewriteOnly && instantReply === null && prompt.trimStart().startsWith('/')
+      const slashSkill = !resumingRoutine && !rewriteOnly && instantReply === null && prompt.trimStart().startsWith('/')
         ? parseSlashSkill(prompt, (await this.agBot?.skills?.list?.().catch(() => [])) || [])
         : null;
       const lastAssistantMsg = [...(thread.messages || [])].reverse().find((m) => m.role === 'assistant');
@@ -897,7 +921,7 @@ export class NimbusOrchestrator extends EventEmitter {
           parameters: inferred,
           status: 'running',
         };
-      } else if (!rewriteOnly && instantReply === null && !prompt.trimStart().startsWith('/') && USER_SOURCES.has(source)) {
+      } else if (!resumingRoutine && !rewriteOnly && instantReply === null && !prompt.trimStart().startsWith('/') && USER_SOURCES.has(source)) {
         const detailedSkills = (await this.agBot?.skills?.listDetailed?.().catch(() => [])) || [];
         const autoMatch = matchSkillForPrompt(prompt, detailedSkills);
         const skipBecauseJustFailed = Boolean(autoMatch && lastReplay?.offerFix && lastReplay.skillName === autoMatch.skill.name);
@@ -923,18 +947,18 @@ export class NimbusOrchestrator extends EventEmitter {
       }
 
       // A reminder in words Nimbus could not read itself: the bot sets it with its tool, never by waiting
-      if (!rewriteOnly && !activeSkillName && USER_SOURCES.has(source) && asksForReminder(prompt)) effectivePrompt = `${prompt}\n\n${REMINDER_TOOL_NOTE}`;
+      if (!resumingRoutine && !rewriteOnly && !activeSkillName && USER_SOURCES.has(source) && asksForReminder(prompt)) effectivePrompt = `${prompt}\n\n${REMINDER_TOOL_NOTE}`;
       // A report: the bot writes the sketch-style block for Nimbus to draw and share, never a website it deploys
-      if (!rewriteOnly && !activeSkillName && USER_SOURCES.has(source)) {
+      if (!resumingRoutine && !rewriteOnly && !activeSkillName && USER_SOURCES.has(source)) {
         const before = [...(thread.messages || [])].reverse().find((m) => m.role === 'assistant' && m.id !== userMsg?.id);
         if (wantsVisualReport(prompt, String(before?.content || ''))) effectivePrompt = `${effectivePrompt}\n\n${REPORT_TURN_NOTE}`;
       }
-      const bareFanout = instantReply === null && !slashSkill && /^\/fanout\s*$/i.test(prompt.trim());
-      const fanoutCmd = instantReply === null && !slashSkill && !bareFanout ? parseFanoutCommand(prompt) : null;
+      const bareFanout = !resumingRoutine && instantReply === null && !slashSkill && /^\/fanout\s*$/i.test(prompt.trim());
+      const fanoutCmd = !resumingRoutine && instantReply === null && !slashSkill && !bareFanout ? parseFanoutCommand(prompt) : null;
 
       // A job the person typed for an app that is not connected (Gmail, Sheets, Slack…): say so with a
       // connect link. Hand-offs and routines run as they are; their own errors say what failed.
-      const missing = !rewriteOnly && instantReply === null && !bareFanout && !fanoutCmd && USER_SOURCES.has(source)
+      const missing = !resumingRoutine && !rewriteOnly && instantReply === null && !bareFanout && !fanoutCmd && USER_SOURCES.has(source)
         ? await this._connectedNames(project).then((names) => findMissingConnector(effectivePrompt, names)).catch(() => null)
         : null;
 
@@ -1168,6 +1192,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
         const agyRes = await this.agBot.runTurn({
           threadKey: thread.id,
+          routineRunId: trace.routineRunId,
           prompt: effectivePrompt,
           botName: project.name || 'Nimbus',
           persona: settings.mascotPersona || '',
@@ -1271,6 +1296,8 @@ export class NimbusOrchestrator extends EventEmitter {
           question: Boolean(agyRes.question),
           approval: agyRes.approval || null,
           silent: Boolean(agyRes.silent),
+          cancelled: agyRes.cancelled,
+          failed: agyRes.failed,
           routing: agyRes.routing || null,
           ...(agyRes.next?.length && !agyRes.silent ? { next: agyRes.next } : {}),
           ...(agyRes.sources?.length && !agyRes.silent ? { sources: agyRes.sources } : {}),
@@ -1311,7 +1338,7 @@ export class NimbusOrchestrator extends EventEmitter {
       finalReply = parsedHandoffs.text || (requests.length ? 'Passing this on.' : finalReply);
       ag = trace.antigravity;
       // One quiet jargon rewrite if the drafted reply uses technical words the user didn't use first.
-      if (!rewriteOnly && !ag?.approval && !ag?.question && !ag?.silent && finalReply) {
+      if (!trace.routineRunId && !rewriteOnly && !ag?.approval && !ag?.question && !ag?.silent && finalReply) {
         // Words the user has used anywhere in this chat are theirs too ("repo" in a coding chat is fine)
         const earlier = (thread.messages || []).filter((m) => m.role === 'user').slice(-20).map((m) => String(m.content || ''));
         const jargon = findDisallowedJargon(finalReply, [...earlier, prompt, ...(steered.message?.steers || []).map((note) => note.text)].join('\n'));
@@ -1335,6 +1362,7 @@ export class NimbusOrchestrator extends EventEmitter {
       } while (true);
       steered.accepting = false;
       finalReply = [steered.prefix, finalReply].filter(Boolean).join('\n\n');
+      if (steered.stopped) trace.cancelled = true;
       const replaced =
         rewriteOnly && replaceMessageId && typeof this.store.replaceMessageContent === 'function'
           ? this.store.replaceMessageContent(thread.id, replaceMessageId, finalReply, rewriteMode)
@@ -1407,6 +1435,8 @@ export class NimbusOrchestrator extends EventEmitter {
       // The user answered a handed-off thread's approval or question here: the asking thread gets the result
       if (!rewriteOnly && source !== 'handoff' && !ag?.pending && !ag?.approval && !ag?.question) this.handoffs.landed(thread.id, finalReply);
 
+      const result: RunPromptResult = { ok: true, threadId: thread.id, userMsg, assistantMsg, trace, ...(trace.antigravity?.pending ? { pending: true } : {}) };
+      await this._saveRoutineOutcome(result);
       this._finishRun(thread.id, trace);
 
       const shortPreview = finalReply.replace(/[#`*]/g, '').split('\n').find((l) => l.trim()) || 'Done';
@@ -1432,8 +1462,9 @@ export class NimbusOrchestrator extends EventEmitter {
 
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       // pending: the bot keeps working and its reply lands later (as a proactive message)
-      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace, ...(left?.pending ? { pending: true } : {}) };
+      return result;
     } catch (err) {
+      if (steered.stopped) trace.cancelled = true;
       const errorMessage = (err as Error | undefined)?.message || String(err);
       trace.qc = {
         status: 'error',
@@ -1457,6 +1488,11 @@ export class NimbusOrchestrator extends EventEmitter {
         content,
         orchestration: trace,
       });
+      const result: RunPromptResult = {
+        ok: false, error: errorMessage, outcomeUnknown: err instanceof BotError && err.kind === 'dispatch_unknown',
+        threadId: thread.id, userMsg, assistantMsg, trace,
+      };
+      await this._saveRoutineOutcome(result);
       this._finishRun(thread.id, trace);
       this.setMascotState({
         mood: 'error',
@@ -1482,7 +1518,7 @@ export class NimbusOrchestrator extends EventEmitter {
         })?.catch(() => {});
         this.store.scheduleSave();
       }
-      return { ok: false, error: errorMessage, threadId: thread.id, userMsg, assistantMsg, trace };
+      return result;
     }
   }
 
@@ -1557,6 +1593,70 @@ export class NimbusOrchestrator extends EventEmitter {
       this.setMascotState({ mood: 'success', statusText: 'Done', lastReplyPreview: preview.slice(0, 140) });
     }
     if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180), done: true }); // approvals notify on their own
+  }
+
+  private async _saveRoutineOutcome(result: RunPromptResult): Promise<void> {
+    const id = result.trace.routineRunId;
+    if (!id || !this.routineResult) return;
+    this.routineResult(id, result);
+    // The engine already received the request. A write failure can be retried locally without
+    // reporting that the operation failed or sending the request to the engine again.
+    await this.store.saveNow().catch((err: Error) => {
+      console.error('[routine] could not save result:', err.message);
+      this.store.scheduleSave();
+    });
+  }
+
+  async _onRoutineWorkLanded(event: WorkLandedEvent): Promise<void> {
+    const { threadKey, routineRunId, conversationId, transcriptStep, approval, question, signIn, silent, failed, tokens, checklist } = event;
+    const state = this.store.getState();
+    const thread = state.threads.find((candidate) => candidate.id === threadKey);
+    if (!thread || !routineRunId || transcriptStep === undefined) return;
+
+    const latestReceipt = thread.messages.findLast((message) => {
+      const trace = message.orchestration as OrchestrationTrace | undefined;
+      return trace?.routineRunId === routineRunId && trace.antigravity?.landed &&
+        trace.antigravity.conversationId === conversationId;
+    });
+    const lastStep = (latestReceipt?.orchestration as OrchestrationTrace | undefined)?.antigravity?.transcriptStep ?? -1;
+    if (lastStep >= transcriptStep) {
+      // The previous attempt may have appended the result and then failed to write it.
+      await this.store.saveNow();
+      return;
+    }
+    const run = (state.routines ?? []).map((routine) => routine.history?.[0])
+      .find((candidate) => candidate?.id === routineRunId && candidate.threadId === threadKey);
+    if (!run || !(isOpenRoutineRun(run.status) || run.status === 'interrupted')) return;
+
+    const waiting = Boolean(approval || question || signIn);
+    const { text, requests } = extractHandoffs(event.text);
+    const content = silent ? 'Checked: nothing needs your attention.'
+      : this._publishReports(text, thread.projectId, thread.id) || (requests.length && !waiting && !failed ? 'Passing this on.' : 'The routine could not confirm an outcome.');
+    const trace: OrchestrationTrace = {
+      runId: crypto.randomUUID(),
+      routineRunId,
+      source: 'routine',
+      provider: 'antigravity-pro',
+      startedAt: new Date().toISOString(),
+      agentsUsed: ['nimbus-core'],
+      steps: [],
+      checklist: checklist?.map((item) => ({ ...item, content: plainProgressLabel(item.content, item.status !== 'completed') })),
+      screenshots: [],
+      qc: { status: failed ? 'error' : 'warn', score: 0, checks: [], durationMs: 0 },
+      antigravity: { conversationId, tokens, pending: false, landed: true, transcriptStep, approval: approval ?? null, question, signIn, silent, failed },
+    };
+    const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content, proactive: true, orchestration: trace });
+    this.routineResult?.(routineRunId, { ok: !failed, proactive: true, threadId: thread.id, assistantMsg, trace });
+    await this.store.saveNow();
+    if (signIn) this._startSignInPause(thread.id, signIn.site);
+    if (!waiting && !failed && assistantMsg && requests.length) {
+      this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id });
+    }
+    this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
+    if (!silent && !approval) {
+      const body = content.replace(/[#`*_>]/g, '').split('\n').find((line) => line.trim()) || content;
+      this.emit('bot:notify', { threadId: thread.id, title: event.botName || 'Nimbus', body: body.slice(0, 180), done: !waiting && !failed });
+    }
   }
 
   /** Stores the report blocks in a reply and puts "Open report" links in their place. Never breaks a reply. */

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { EVERY_DAY, MANUAL, WEEKDAYS, parseClock, type Schedule, type Weekday } from '../../shared/schedule.ts';
+import { EVERY_DAY, MAIL_DEFAULT_MINUTES, MANUAL, WEEKDAYS, parseClock, type Schedule, type Weekday } from '../../shared/schedule.ts';
 import { readAmount, watchableUrl, type PageCondition } from '../../shared/page-watch.ts';
 
-type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'once' | 'folder' | 'webhook' | 'page';
+type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'once' | 'folder' | 'mail' | 'webhook' | 'page';
 type PageWhen = PageCondition['kind'];
 
 const PAGE_WHEN: { value: PageWhen; label: string }[] = [
@@ -22,6 +22,7 @@ const MODES: { value: Mode; label: string; title: string }[] = [
   { value: 'weekly', label: 'A day', title: 'Once a week on a chosen day' },
   { value: 'once', label: 'Once', title: 'One time, at a date and time (or just a reminder, with no tokens)' },
   { value: 'folder', label: 'Folder', title: 'When a file lands in a folder' },
+  { value: 'mail', label: 'Gmail', title: 'When a new email matches a search' },
   { value: 'webhook', label: 'Webhook', title: 'When a webhook fires (GitHub, Linear, custom JSON)' },
   { value: 'page', label: 'Page', title: 'When a web page changes, a price drops, or a text appears (Nimbus reads it, no tokens)' },
   { value: 'every15', label: '15m', title: 'Every 15 minutes' },
@@ -46,6 +47,7 @@ interface Draft {
   day: Weekday;
   dir: string;
   extensions: string;
+  mailQuery: string;
   webhookEvent: string;
   webhookSecret: string;
   pageUrl: string;
@@ -100,6 +102,10 @@ function baseSchedule(d: Draft): Schedule | null {
       if (secret && secret.length < 8) return null;
       return secret ? { kind: 'webhook', event, secret } : { kind: 'webhook', event };
     }
+    case 'mail': {
+      const query = d.mailQuery.trim();
+      return query ? { kind: 'mail', query, everyMinutes: MAIL_DEFAULT_MINUTES } : null;
+    }
     case 'once': {
       // datetime-local is local time; the schedule keeps the instant
       const ms = new Date(d.onceAt).getTime();
@@ -127,9 +133,9 @@ const inputCls =
   'rounded-full border border-hairline bg-input px-3 py-1.5 text-xs text-fg placeholder:text-fg-faint transition hover:border-fg-faint/60 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint disabled:opacity-45 disabled:cursor-not-allowed';
 
 /** Picks when a routine runs. Reports null while the choice is incomplete. */
-export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMode?: Mode; onChange: (s: Schedule | null) => void }) {
-  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', webhookEvent: '', webhookSecret: '', pageUrl: '', pageWhen: 'changes', pageValue: '', pageEvery: 60, onceAt: nextHour(), remind: true, repeatRemind: false });
-  useEffect(() => onChange(toSchedule(d)), [d, onChange]);
+export function SchedulePicker({ initialMode = 'daily', allowReminders = true, onChange }: { initialMode?: Mode; allowReminders?: boolean; onChange: (s: Schedule | null) => void }) {
+  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', mailQuery: '', webhookEvent: '', webhookSecret: '', pageUrl: '', pageWhen: 'changes', pageValue: '', pageEvery: 60, onceAt: nextHour(), remind: allowReminders, repeatRemind: false });
+  useEffect(() => { onChange(toSchedule(d)); }, [d, onChange]);
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }));
   const timed = d.mode === 'daily' || d.mode === 'weekdays' || d.mode === 'weekly';
 
@@ -207,7 +213,7 @@ export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMod
       )}
 
       {/* A repeating schedule can be a reminder too */}
-      {(timed || d.mode.startsWith('every')) && (
+      {allowReminders && (timed || d.mode.startsWith('every')) && (
         <label className="flex cursor-pointer items-center gap-1.5 pl-1 text-[11px] text-fg-muted">
           <input type="checkbox" checked={d.repeatRemind} onChange={(e) => set({ repeatRemind: e.target.checked })} className="cursor-pointer accent-accent" />
           Just remind me each time (no bot run, no tokens)
@@ -224,12 +230,21 @@ export function SchedulePicker({ initialMode = 'daily', onChange }: { initialMod
             onChange={(e) => set({ onceAt: e.target.value })}
             className={`${inputCls} cursor-pointer`}
           />
-          <label className="flex cursor-pointer items-center gap-1.5 pl-1 text-[11px] text-fg-muted">
+          {allowReminders && <label className="flex cursor-pointer items-center gap-1.5 pl-1 text-[11px] text-fg-muted">
             <input type="checkbox" checked={d.remind} onChange={(e) => set({ remind: e.target.checked })} className="cursor-pointer accent-accent" />
             Just remind me (Nimbus says the text; no bot run, no tokens)
-          </label>
+          </label>}
           {d.onceAt && !(new Date(d.onceAt).getTime() > Date.now()) && <div className="pl-1 text-[10.5px] text-warning-text">Pick a moment that is still ahead.</div>}
         </div>
+      )}
+
+      {d.mode === 'mail' && (
+        <label className="block space-y-1">
+          <span className="text-[11px] font-medium text-fg-muted">Gmail search</span>
+          <input type="text" className={`w-full ${inputCls}`} value={d.mailQuery} maxLength={300}
+            onChange={(event) => set({ mailQuery: event.target.value })} placeholder="from:billing@example.com subject:invoice" />
+          <span className="block text-[11px] text-fg-muted">Checks every {MAIL_DEFAULT_MINUTES} minutes. Requires the approval gate.</span>
+        </label>
       )}
 
       {/* Folder & file extensions inputs */}

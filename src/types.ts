@@ -247,6 +247,7 @@ export interface AntigravityBotStatus {
 }
 
 export interface ThreadMessage {
+  prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
   id: string;
   role: 'user' | 'assistant';
   content: string;
@@ -545,6 +546,8 @@ export interface Routine {
   createdAt: string;
   /** Skill this routine runs, if it was made from one. */
   skill?: string;
+  pinnedSkill?: import('../shared/teach-types.ts').SkillVersionEntry;
+  skillTestRequired?: boolean;
   threadId?: string | null;
   /** Set when the routine paused itself (user away, repeated failures). */
   pausedReason?: string | null;
@@ -558,7 +561,8 @@ export interface Routine {
   };
 }
 
-export type RoutineRunStatus = 'running' | 'succeeded' | 'quiet' | 'needs_approval' | 'failed';
+export type { RoutineRunStatus } from '../shared/routine-run.ts';
+import type { RoutineRunStatus } from '../shared/routine-run.ts';
 
 export interface RoutineRun {
   id: string;
@@ -569,6 +573,7 @@ export interface RoutineRun {
   reason: string;
   tokens: number;
   threadId?: string;
+  resultMessageId?: string;
 }
 
 export interface ApprovalGateStatus {
@@ -618,6 +623,7 @@ export interface NimbusState {
   /** "Want me to…?" offers from Initiative (backend/initiative.ts). */
   offers?: Offer[];
   routines?: Routine[];
+  prWatches?: import('../shared/pr-watch.ts').PrWatch[];
   activeProjectId: string;
   activeThreadId: string;
 }
@@ -694,7 +700,8 @@ export interface NimbusBridge {
   updateRoutine: (id: string, patch: Partial<Routine>) => Promise<Routine>;
   removeRoutine: (id: string) => Promise<boolean>;
   runRoutine: (id: string) => Promise<any>;
-  testRoutine: (id: string) => Promise<any>;
+  testRoutine: (id: string, sample?: string) => Promise<{ ok?: boolean; error?: string }>;
+  watchPullRequest: (payload: { threadId: string; url: string; readiness: boolean }) => Promise<string>;
   getBackgroundRunner: () => Promise<BackgroundRunnerStatus>;
   getApprovalGate: () => Promise<ApprovalGateStatus>;
   getDevicePermissions: () => Promise<DevicePermissions>;

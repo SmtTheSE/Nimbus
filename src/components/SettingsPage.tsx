@@ -492,9 +492,9 @@ export const SettingsPage: React.FC<Props> = ({
                   if (!window.nimbus) throw new Error('Routine editing is unavailable. Reopen Nimbus and try again.');
                   return window.nimbus.updateRoutine(id, patch);
                 }}
-                onTestRoutine={(id) => {
+                onTestRoutine={(id, sample) => {
                   if (!window.nimbus) throw new Error('Routine testing is unavailable. Reopen Nimbus and try again.');
-                  return window.nimbus.testRoutine(id);
+                  return window.nimbus.testRoutine(id, sample);
                 }}
                 onToggleRoutine={onToggleRoutine}
                 onRunRoutine={onRunRoutine}

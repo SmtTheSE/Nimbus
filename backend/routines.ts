@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { AppState, Routine, RoutineRun, RoutineRunSource, Thread } from './store.ts';
+import { isOpenRoutineRun, type RoutineRunStatus } from '../shared/routine-run.ts';
+import { buildSkillReplayPrompt, extractPromptParams } from '../shared/skill-match.ts';
 import { isClockDue, isReminder, MANUAL } from '../shared/schedule.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import { FolderMissingError, lookAtFolder } from './folder-watch.ts';
@@ -18,6 +20,7 @@ export type { Routine, RoutineRun, RoutineRunSource } from './store.ts';
 export interface RoutineStore {
   getState(): RoutineStoreState;
   scheduleSave(): void;
+  saveNow?(): Promise<void>;
   createThread?(projectId: string, title: string, options?: { activate?: boolean }): Pick<Thread, 'id'> | null | undefined;
 }
 
@@ -32,6 +35,7 @@ export interface RoutineRunPromptInput {
   projectId: string;
   threadId: string | undefined;
   source: 'routine' | 'routine-test';
+  routineRunId: string;
 }
 
 /** What the scheduler reads from an orchestrator run result. */
@@ -39,20 +43,30 @@ export interface RoutineRunPromptResult {
   ok?: boolean;
   error?: string;
   threadId?: string;
-  assistantMsg?: { content?: string } | null;
+  pending?: boolean;
+  proactive?: boolean;
+  outcomeUnknown?: boolean;
+  assistantMsg?: { id?: string; content?: string } | null;
   trace?: {
+    runId?: string;
+    cancelled?: boolean;
     qc?: unknown;
     antigravity?: {
       tokens?: { input?: number; output?: number };
       approval?: { description?: string; target?: string } | null;
       silent?: boolean;
       pending?: boolean;
+      question?: boolean;
+      signIn?: unknown;
+      cancelled?: boolean;
+      failed?: boolean;
     } | null;
   } | null;
 }
 
 export interface RoutineOrchestrator {
   runPrompt(input: RoutineRunPromptInput): Promise<RoutineRunPromptResult>;
+  routineResult?: (runId: string, result: RoutineRunPromptResult) => void;
   /** Says `text` in the bot's thread and notifies, with no model turn (reminders). */
   remind?(input: { text: string; projectId: string; threadId: string | undefined; title: string; alarm?: { routineId: string } }): Promise<RoutineRunPromptResult> | RoutineRunPromptResult;
 }
@@ -86,6 +100,7 @@ export interface CreateRoutineInput {
   schedule?: Schedule;
   enabled?: boolean;
   skill?: string;
+  pinnedSkill?: Routine['pinnedSkill'];
   /** The chat a reminder goes off in (the one it was asked in); otherwise the routine gets its own. */
   threadId?: string | null;
 }
@@ -96,11 +111,25 @@ export type RoutinePatch = Partial<Pick<Routine, 'name' | 'prompt' | 'projectId'
 export interface RoutineRunEvent {
   routine: Routine;
   run: RoutineRun;
+  proactive?: boolean;
 }
 
 const HISTORY_LIMIT = 30;
 const DEFAULT_PAUSE_AFTER_DAYS = 7;
 const MAX_FAILURES_IN_A_ROW = 3;
+const WEBHOOK_DELIVERY_MAX_AGE = 7 * 86400_000;
+const WEBHOOK_DELIVERY_LIMIT = 1024;
+
+function outcome(result: RoutineRunPromptResult): { status: RoutineRunStatus; reason: string } {
+  const turn = result.trace?.antigravity;
+  if (result.outcomeUnknown) return { status: 'interrupted', reason: result.error || 'Check what already happened before running this again.' };
+  if (result.trace?.cancelled || turn?.cancelled) return { status: 'stopped', reason: 'Stopped.' };
+  if (!result.ok || turn?.failed) return { status: 'failed', reason: result.assistantMsg?.content || result.error || 'The run failed.' };
+  if (turn?.approval) return { status: 'needs_approval', reason: turn.approval.description || turn.approval.target || 'Waiting for your OK.' };
+  if (turn?.question || turn?.signIn) return { status: 'needs_input', reason: turn.signIn ? 'Sign in to continue.' : 'Waiting for your answer.' };
+  if (turn?.pending || result.pending) return { status: 'background', reason: 'Still working in the background.' };
+  return { status: turn?.silent ? 'quiet' : 'succeeded', reason: '' };
+}
 
 /**
  * Routine scheduler: runs saved routines (often "use your <skill> skill") on their schedule
@@ -109,7 +138,7 @@ const MAX_FAILURES_IN_A_ROW = 3;
  *   running · succeeded · quiet (checked, nothing to report) · needs_approval · failed (with reason)
  *
  * Reliability rules:
- *  - A routine never runs twice at once; runs interrupted by a crash are marked failed on start.
+ *  - A routine never runs twice at once; after a crash an unconfirmed run is paused for review.
  *  - Scheduled runs pause when the user has been away for `routinePauseAfterDays` (default 7):
  *    nobody is reading the results and they spend plan tokens. Test runs always work.
  *  - After 3 failures in a row a routine pauses itself with the last reason, instead of failing forever.
@@ -148,6 +177,7 @@ export function bearerMatches(secret: string, headers?: Record<string, string | 
 
 export type WebhookTriggerResult =
   | { ok: true; skipped?: false; result: RoutineRunPromptResult }
+  | { ok: true; accepted: true; skipped?: false; runId: string }
   | { ok: true; skipped: true; reason: string }
   | { ok: false; status: number; error: string };
 
@@ -236,6 +266,7 @@ export class RoutineScheduler extends EventEmitter {
   _checkingPage: Set<string>;
   _timer: ReturnType<typeof setInterval> | null;
   _runningIds: Set<string>;
+  private readonly webhookAdmissions = new Map<string, Promise<WebhookTriggerResult>>();
 
   constructor(store: RoutineStore, orchestrator: RoutineOrchestrator, { now = () => Date.now(), tickMs = 30000, settleMs = 5000, mail, approvalGateOn = () => false, pages = (url) => fetchPage(url) }: RoutineSchedulerOptions = {}) {
     super();
@@ -251,6 +282,7 @@ export class RoutineScheduler extends EventEmitter {
     this._checkingPage = new Set<string>();
     this._timer = null;
     this._runningIds = new Set<string>();
+    orchestrator.routineResult = (runId, result) => this.recordResult(runId, result);
   }
 
   start(): void {
@@ -284,7 +316,8 @@ export class RoutineScheduler extends EventEmitter {
     return this.list().find((r) => r.id === id) || null;
   }
 
-  create({ name, prompt, projectId, schedule = MANUAL, enabled = false, skill = '', threadId = null }: CreateRoutineInput): Routine {
+  create({ name, prompt, projectId, schedule = MANUAL, enabled = false, skill = '', pinnedSkill, threadId = null }: CreateRoutineInput): Routine {
+    if (pinnedSkill && isReminder(schedule)) throw new Error('Choose a schedule that runs the skill.');
     const state = this.store.getState();
     if (!Array.isArray(state.routines)) state.routines = [];
     const routine: Routine = {
@@ -293,9 +326,10 @@ export class RoutineScheduler extends EventEmitter {
       prompt: (prompt || '').trim(),
       projectId: projectId || state.activeProjectId,
       schedule: withWebhookKey(schedule),
-      enabled: Boolean(enabled),
-      enabledAt: enabled ? new Date(this.now()).toISOString() : null,
+      enabled: !pinnedSkill && Boolean(enabled),
+      enabledAt: !pinnedSkill && enabled ? new Date(this.now()).toISOString() : null,
       skill: skill || '',
+      ...(pinnedSkill ? { pinnedSkill, skillTestRequired: true } : {}),
       threadId,
       pausedReason: null,
       lastRunAt: null,
@@ -312,10 +346,22 @@ export class RoutineScheduler extends EventEmitter {
   update(id: string, patch: RoutinePatch = {}): Routine | null {
     const r = this.get(id);
     if (!r) return null;
+    if (r.pinnedSkill && patch.schedule && isReminder(patch.schedule)) throw new Error('Choose a schedule that runs the skill.');
+    const changesWork = (patch.prompt !== undefined && patch.prompt !== r.prompt) ||
+      (patch.projectId !== undefined && patch.projectId !== r.projectId) ||
+      (patch.schedule !== undefined && JSON.stringify(patch.schedule) !== JSON.stringify(r.schedule));
+    if (r.pinnedSkill && changesWork && this.isBusy(r)) throw new Error('Wait for the current run to finish before editing this routine.');
+    if (r.pinnedSkill && patch.enabled === true && (r.skillTestRequired || changesWork)) {
+      throw new Error('Run a successful test and review its result before turning this skill routine on.');
+    }
     const allowed: Array<keyof RoutinePatch> = ['name', 'prompt', 'projectId', 'schedule', 'enabled', 'pausedReason', 'skill'];
     const previousSchedule = r.schedule;
     for (const k of allowed) if (k in patch) (r as unknown as Record<string, unknown>)[k] = patch[k];
     if (patch.schedule) r.schedule = withWebhookKey(r.schedule, previousSchedule);
+    if (r.pinnedSkill && changesWork) {
+      r.enabled = false;
+      r.skillTestRequired = true;
+    }
     // Switching it on (or resuming it) or changing when it runs starts the schedule from now
     if (patch.enabled === true || patch.schedule) {
       r.pausedReason = null;
@@ -338,65 +384,94 @@ export class RoutineScheduler extends EventEmitter {
     return true;
   }
 
-  /** Runs a routine now. `source` 'test' is a dry run the user started; it never counts toward auto-pause. */
+  private isBusy(routine: Routine): boolean {
+    return this._runningIds.has(routine.id) || isOpenRoutineRun(routine.history?.[0]?.status);
+  }
+
+  private recordResult(runId: string, result: RoutineRunPromptResult): void {
+    for (const routine of this.list()) {
+      // Only the latest run can be in flight. Late or duplicate delivery cannot rewrite a newer run.
+      const run = routine.history?.[0];
+      if (!run || run.id !== runId || !(isOpenRoutineRun(run.status) || run.status === 'interrupted')) continue;
+      if (result.threadId && run.threadId && result.threadId !== run.threadId) return;
+      const turnId = result.trace?.runId;
+      if (turnId && run.lastTurnId === turnId) return;
+      run.lastTurnId = turnId ?? run.lastTurnId;
+      Object.assign(run, outcome(result));
+      const tokens = result.trace?.antigravity?.tokens;
+      run.tokens += (tokens?.input || 0) + (tokens?.output || 0);
+      run.resultMessageId = result.assistantMsg?.id ?? run.resultMessageId;
+      if (!isOpenRoutineRun(run.status)) {
+        run.finishedAt = new Date(this.now()).toISOString();
+        routine.lastRunAt = run.finishedAt;
+        if (run.status === 'interrupted' && run.source !== 'test' && routine.enabled) routine.pausedReason = run.reason;
+        if (run.source !== 'test' && run.status === 'failed' && this._failuresInARow(routine) >= MAX_FAILURES_IN_A_ROW) {
+          routine.pausedReason = `Paused after ${MAX_FAILURES_IN_A_ROW} failed runs in a row. Last error: ${run.reason}`;
+        }
+        if (routine.pinnedSkill && run.source === 'test' && run.status === 'succeeded' && run.resultMessageId) {
+          routine.skillTestRequired = false;
+        }
+      }
+      routine.lastStatus = run.status;
+      this._changed();
+      this.emit('run', { routine, run, proactive: result.proactive });
+      return;
+    }
+  }
+
+  /** A test performs real work with the current permissions. Its result never counts toward auto-pause. */
   /** `context` is what triggered the run (new files, new mail), appended to the routine's prompt. */
-  async runNow(id: string, source: RoutineRunSource = 'routine', context = ''): Promise<RoutineRunPromptResult> {
+  async runNow(id: string, source: RoutineRunSource = 'routine', context = '', receipt?: { key: string; saved: (runId: string) => void }): Promise<RoutineRunPromptResult> {
     const routine = this.get(id);
     if (!routine) throw new Error(`Routine "${id}" not found`);
-    if (this._runningIds.has(id)) return { ok: false, error: 'This routine is already running.' };
+    if (this.isBusy(routine)) return { ok: false, error: 'This routine is already running. Open its chat for the latest status.' };
 
     this._runningIds.add(id);
-    const run: RoutineRun = { id: `run_${crypto.randomBytes(3).toString('hex')}`, source, status: 'running', startedAt: new Date(this.now()).toISOString(), finishedAt: null, reason: '', tokens: 0 };
+    const run: RoutineRun = { id: crypto.randomUUID(), source, status: 'running', startedAt: new Date(this.now()).toISOString(), finishedAt: null, reason: '', tokens: 0 };
     routine.history = [run, ...(routine.history || [])].slice(0, HISTORY_LIMIT);
-    this._changed();
+    const earlierDeliveries = routine.webhookDeliveries;
+    let durable = false;
     try {
       const threadId = this._threadFor(routine);
+      run.threadId = threadId;
+      routine.lastRunAt = run.startedAt;
+      routine.lastStatus = run.status;
+      routine.runCount = (routine.runCount || 0) + 1;
+      if (source === 'schedule' && routine.schedule.kind === 'once') routine.enabled = false;
+      if (receipt) routine.webhookDeliveries = [...this.recentDeliveries(routine), { key: receipt.key, at: this.now() }];
+      this._changed();
+      // The record and the trigger cursor must survive a crash before the agent can act.
+      await this.store.saveNow?.();
+      durable = true;
+      receipt?.saved(run.id);
       // Run by hand, a page watch still says which page and what it waits for
       if (!context && routine.schedule.kind === 'page') context = `This is a check by hand of ${routine.schedule.url} (waiting until: ${describeCondition(routine.schedule.when)}). Read the page and tell me where it stands now.`;
       const once = routine.schedule.kind === 'once' ? routine.schedule : null;
       if (once && source === 'schedule') context = [lateNote(once.at, this.now()), context].filter(Boolean).join('\n\n');
-      const prompt = context ? `${routine.prompt}\n\n${context}` : routine.prompt;
+      const inputs = context ? `${routine.prompt}\n\n${context}` : routine.prompt;
+      const skill = routine.pinnedSkill;
+      const params = skill ? extractPromptParams(inputs, skill.meta?.parameters ?? []) : null;
+      const prompt = skill && params
+        ? buildSkillReplayPrompt({
+            skillName: skill.name, description: skill.description, body: skill.body, meta: skill.meta,
+            userPrompt: inputs, matchedBy: 'slash', inferredParams: params.inferred, missingParams: params.missing,
+          })
+        : inputs;
       const ringing = alarmKindOf(routine.name);
       const said = once ? reminderText(routine.prompt, once.at, source === 'schedule' ? this.now() : Date.parse(once.at)) : `Reminder: ${routine.prompt}`;
       const res =
         isReminder(routine.schedule) && this.orchestrator.remind
           ? await this.orchestrator.remind({ text: said, projectId: routine.projectId, threadId, title: ringing ? alarmTitle(ringing) : 'Reminder', ...(ringing ? { alarm: { routineId: routine.id } } : {}) })
-          : await this.orchestrator.runPrompt({ prompt, projectId: routine.projectId, threadId, source: source === 'test' ? 'routine-test' : 'routine' });
-      const agy = res?.trace?.antigravity || null;
-      run.threadId = res?.threadId || threadId;
-      run.tokens = agy ? (agy.tokens?.input || 0) + (agy.tokens?.output || 0) : 0;
-      if (!res?.ok) {
-        run.status = 'failed';
-        run.reason = res?.error || 'The run failed.';
-      } else if (agy?.approval) {
-        run.status = 'needs_approval';
-        run.reason = agy.approval.description || agy.approval.target || 'Waiting for your OK';
-      } else if (agy?.silent) {
-        run.status = 'quiet';
-      } else if (agy?.pending) {
-        run.status = 'succeeded';
-        run.reason = 'Still finishing in the background; the result will land in the routine thread.';
-      } else {
-        run.status = 'succeeded';
-      }
+          : await this.orchestrator.runPrompt({ prompt, projectId: routine.projectId, threadId, source: source === 'test' ? 'routine-test' : 'routine', routineRunId: run.id });
+      run.threadId ??= res?.threadId;
+      this.recordResult(run.id, res);
       return res;
     } catch (err) {
-      run.status = 'failed';
-      run.reason = (err as Error | undefined)?.message || String(err);
+      if (!durable && receipt) routine.webhookDeliveries = earlierDeliveries;
+      this.recordResult(run.id, { ok: false, error: err instanceof Error ? err.message : String(err) });
       throw err;
     } finally {
-      run.finishedAt = new Date(this.now()).toISOString();
-      routine.lastRunAt = run.finishedAt;
-      routine.lastStatus = run.status;
-      routine.runCount = (routine.runCount || 0) + 1;
-      // A one-time routine is done once it has gone off on its own
-      if (source === 'schedule' && routine.schedule.kind === 'once') routine.enabled = false;
-      if (source !== 'test' && run.status === 'failed' && this._failuresInARow(routine) >= MAX_FAILURES_IN_A_ROW) {
-        routine.pausedReason = `Paused after ${MAX_FAILURES_IN_A_ROW} failed runs in a row. Last error: ${run.reason}`;
-      }
       this._runningIds.delete(id);
-      this._changed();
-      this.emit('run', { routine, run });
     }
   }
 
@@ -415,7 +490,8 @@ export class RoutineScheduler extends EventEmitter {
     const now = this.now();
     const away = this.awayReason();
     for (const r of this.list()) {
-      if (!r.enabled || r.pausedReason || this._runningIds.has(r.id)) continue;
+      this._checkMissingRoutineChat(r, now);
+      if (!r.enabled || r.pausedReason || this.isBusy(r)) continue;
       if (r.schedule.kind === 'mail') {
         if (this._checkingMail.has(r.id) || (r.mailWatch && now < r.mailWatch.nextCheckAt)) continue;
         if (away) {
@@ -460,8 +536,9 @@ export class RoutineScheduler extends EventEmitter {
       case 'once':
         return isClockDue(s, Date.parse(r.lastRunAt ?? '') || 0, now) ? { context: '' } : null;
       case 'every': {
-        // A repeating reminder first goes off one interval after it was set, not at once
-        const since = Math.max(Date.parse(r.lastRunAt ?? '') || 0, s.remind ? Date.parse(r.enabledAt ?? r.createdAt) || 0 : 0);
+        // Enabling a tested skill starts its schedule. The test already covered the immediate run.
+        const sinceEnabled = s.remind || r.pinnedSkill ? Date.parse(r.enabledAt ?? r.createdAt) || 0 : 0;
+        const since = Math.max(Date.parse(r.lastRunAt ?? '') || 0, sinceEnabled);
         return isClockDue(s, since, now) ? { context: '' } : null;
       }
       case 'weekly': {
@@ -690,12 +767,28 @@ export class RoutineScheduler extends EventEmitter {
     const r = this.get(id);
     if (!r) return { ok: false, status: 404, error: `Routine "${id}" not found.` };
     if (r.schedule.kind !== 'webhook') return { ok: false, status: 400, error: `Routine "${r.name}" is not a webhook routine.` };
-    if (!r.enabled) return { ok: false, status: 409, error: `Routine "${r.name}" is switched off.` };
-    if (r.pausedReason) return { ok: false, status: 409, error: r.pausedReason };
+    const schedule = r.schedule;
 
     if (r.schedule.secret && !input.trusted && !verifyWebhookSignature(r.schedule.secret, input.rawBody, input.headers)) {
       return { ok: false, status: 401, error: 'Invalid webhook signature or secret.' };
     }
+    const githubDelivery = headerValue(input.headers, 'x-github-delivery');
+    const deliveryId = githubDelivery || headerValue(input.headers, 'x-nimbus-delivery');
+    if (deliveryId && !/^[a-z0-9._:-]{1,128}$/i.test(deliveryId)) {
+      return { ok: false, status: 400, error: 'Invalid webhook delivery ID.' };
+    }
+    const deliveryKey = deliveryId ? crypto.createHash('sha256').update(githubDelivery ? 'github:' : 'nimbus:').update(deliveryId).digest('hex') : undefined;
+    const admissionKey = deliveryKey ? `${id}:${deliveryKey}` : '';
+    const duplicate: WebhookTriggerResult = { ok: true, skipped: true, reason: 'This webhook delivery was already accepted.' };
+    const replay = () => {
+      const admission = this.webhookAdmissions.get(admissionKey);
+      if (admission) return admission.then((result) => result.ok ? duplicate : result);
+      if (deliveryKey && this.recentDeliveries(r).some((entry) => entry.key === deliveryKey)) return duplicate;
+    };
+    const previous = replay();
+    if (previous) return previous;
+    if (!r.enabled) return { ok: false, status: 409, error: `Routine "${r.name}" is switched off.` };
+    if (r.pausedReason) return { ok: false, status: 409, error: r.pausedReason };
 
     const away = this.awayReason();
     if (away) {
@@ -709,6 +802,11 @@ export class RoutineScheduler extends EventEmitter {
       this._changed();
       return { ok: false, status: 403, error: r.pausedReason };
     }
+    const concurrent = replay();
+    if (concurrent) return concurrent;
+    if (this.get(id) !== r || r.schedule !== schedule || !r.enabled || r.pausedReason) {
+      return { ok: false, status: 409, error: 'The routine changed before the webhook was accepted.' };
+    }
 
     const meta = detectWebhookMeta(input.payload, input.headers, { event: input.event, source: input.source });
     if (r.schedule.event) {
@@ -718,13 +816,40 @@ export class RoutineScheduler extends EventEmitter {
       }
     }
 
-    if (this._runningIds.has(id)) {
+    if (this.isBusy(r)) {
       return { ok: false, status: 409, error: 'This routine is already running.' };
+    }
+    if (deliveryKey && this.recentDeliveries(r).length >= WEBHOOK_DELIVERY_LIMIT) {
+      return { ok: false, status: 429, error: 'This routine reached its webhook delivery limit. Try again later.' };
     }
 
     const context = webhookContext({ source: meta.source, event: meta.event, payload: input.payload });
-    const result = await this.runNow(id, 'webhook', context);
-    return { ok: true, result };
+    if (!deliveryKey) return { ok: true, result: await this.runNow(id, 'webhook', context) };
+
+    // Acknowledge a keyed delivery after the local transaction, independently of the model's latency.
+    const admission = new Promise<WebhookTriggerResult>((resolve) => {
+      void this.runNow(id, 'webhook', context, {
+        key: deliveryKey,
+        saved: (runId) => resolve({ ok: true, accepted: true, runId }),
+      }).then(
+        (result) => resolve({ ok: false, status: 409, error: result.error || 'The webhook could not start.' }),
+        (err) => {
+          console.warn('[routine] webhook run failed:', err instanceof Error ? err.message : String(err));
+          resolve({ ok: false, status: 503, error: 'The webhook could not be saved.' });
+        },
+      );
+    });
+    this.webhookAdmissions.set(admissionKey, admission);
+    try {
+      return await admission;
+    } finally {
+      this.webhookAdmissions.delete(admissionKey);
+    }
+  }
+
+  private recentDeliveries(routine: Routine): NonNullable<Routine['webhookDeliveries']> {
+    const cutoff = this.now() - WEBHOOK_DELIVERY_MAX_AGE;
+    return (routine.webhookDeliveries ?? []).filter((delivery) => delivery.at > cutoff);
   }
 
   _threadFor(routine: Routine): string | undefined {
@@ -750,10 +875,9 @@ export class RoutineScheduler extends EventEmitter {
     let changed = false;
     for (const r of this.list()) {
       for (const run of r.history || []) {
-        if (run.status === 'running' && !this._runningIds.has(r.id)) {
-          run.status = 'failed';
-          run.reason = 'Interrupted: Nimbus was closed or restarted during the run.';
-          run.finishedAt ||= new Date(this.now()).toISOString();
+        const legacyPending = run.status === 'succeeded' && run.reason === 'Still finishing in the background; the result will land in the routine thread.';
+        if (legacyPending || (run.status === 'running' && !this._runningIds.has(r.id))) {
+          this._interrupt(r, run);
           changed = true;
         }
       }
@@ -761,15 +885,33 @@ export class RoutineScheduler extends EventEmitter {
     if (changed) this._changed();
   }
 
+  private _checkMissingRoutineChat(routine: Routine, now: number): void {
+    const run = routine.history?.[0];
+    if (!run || !isOpenRoutineRun(run.status) || this._runningIds.has(routine.id)) return;
+    const lostChat = run.threadId && !this.store.getState().threads.some((thread) => thread.id === run.threadId);
+    // The inbox stops looking at transcripts older than seven days.
+    const expired = now - Date.parse(run.startedAt) >= 7 * 86400_000;
+    if (lostChat || expired) {
+      this._interrupt(routine, run);
+      this._changed();
+    }
+  }
+
+  private _interrupt(routine: Routine, run: RoutineRun): void {
+    run.status = 'interrupted';
+    run.reason = 'Interrupted. Check what already happened before running this again.';
+    run.finishedAt = new Date(this.now()).toISOString();
+    if (routine.history?.[0] === run) {
+      routine.lastStatus = run.status;
+      routine.lastRunAt ||= run.startedAt;
+      if (routine.enabled) routine.pausedReason = run.reason;
+    }
+  }
+
   _changed(): void {
     this.store.scheduleSave();
     this.emit('updated', this.list());
   }
-}
-
-/** The prompt a routine made from a skill runs. Quiet when there is nothing to report. */
-export function routinePromptForSkill(name: string): string {
-  return `Use your "${name}" skill now. Report what you did and anything that needs my attention. If nothing needs my attention, reply with exactly [silent].`;
 }
 
 /** Strips anything that could close or open the <mail> fence from a header value. */

@@ -466,6 +466,7 @@ export class NimbusGatewayServer {
           trusted: this._hasValidToken(req),
         });
         if (!out.ok) return this._sendJson(res, out.status, { ok: false, error: out.error });
+        if ('accepted' in out) return this._sendJson(res, 202, out);
         if (out.skipped) return this._sendJson(res, 202, { ok: true, skipped: true, reason: out.reason });
         return this._sendJson(res, 200, {
           ok: out.result.ok,

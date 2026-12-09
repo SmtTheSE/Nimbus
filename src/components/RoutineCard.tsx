@@ -2,17 +2,10 @@ import { DetailRow, Switch as RowSwitch } from './settings/ui';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Clock, Play, Trash2, FlaskConical, ChevronDown, ChevronRight, Copy, Check, Eye, EyeOff, X, Pencil, Pause, RefreshCw } from 'lucide-react';
 import type { Routine, RoutineRun, RoutineRunStatus } from '../types';
+import { isOpenRoutineRun, ROUTINE_STATUS_LABELS, routineNeedsAttention } from '../../shared/routine-run.ts';
 import { describeSchedule, type Schedule } from '../../shared/schedule.ts';
 import { useModalRef } from './Modals';
 import { SchedulePicker } from './SchedulePicker';
-
-const STATUS: Record<RoutineRunStatus, { label: string; cls: string }> = {
-  running: { label: 'Running', cls: 'bg-accent-tint text-accent-text' },
-  succeeded: { label: 'Done', cls: 'bg-success-tint text-success-text' },
-  quiet: { label: 'Nothing new', cls: 'bg-subtle text-fg-muted' },
-  needs_approval: { label: 'Needs your OK', cls: 'bg-warning-tint text-warning-text' },
-  failed: { label: 'Failed', cls: 'bg-danger-tint text-danger-text' },
-};
 
 const when = (iso: string | null) => {
   if (!iso) return '';
@@ -21,17 +14,20 @@ const when = (iso: string | null) => {
   return sameDay ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
-function StatusBadge({ status }: { status: RoutineRunStatus | string | null }) {
-  const s = STATUS[status as RoutineRunStatus];
-  if (!s) return null;
-  return <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${s.cls}`}>{s.label}</span>;
+export function RoutineStatusBadge({ status }: { status: RoutineRunStatus | string | null }) {
+  const label = ROUTINE_STATUS_LABELS[status as RoutineRunStatus];
+  if (!label) return null;
+  const tone = status === 'succeeded' ? 'bg-success-tint text-success-text'
+    : routineNeedsAttention(status) ? 'bg-warning-tint text-warning-text'
+      : isOpenRoutineRun(status) ? 'bg-accent-tint text-accent-text' : 'bg-subtle text-fg-muted';
+  return <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${tone}`}>{label}</span>;
 }
 
 function RunRow({ run }: { run: RoutineRun }) {
   return (
     <div className="flex flex-col gap-0.5 border-t border-hairline pt-1 first:border-t-0 first:pt-0">
       <div className="flex items-center gap-1.5 text-[10.5px] text-fg-muted">
-        <StatusBadge status={run.status} />
+        <RoutineStatusBadge status={run.status} />
         <span>{when(run.startedAt)}</span>
         {run.source === 'test' && <span className="text-fg-faint">· test</span>}
         {run.tokens > 0 && <span className="text-fg-faint">· {run.tokens.toLocaleString()} tokens</span>}
@@ -42,11 +38,13 @@ function RunRow({ run }: { run: RoutineRun }) {
 }
 
 const isOn = (r: Routine) => r.enabled && !r.pausedReason;
-const needsLook = (r: Routine) => Boolean(r.pausedReason) || r.lastStatus === 'failed' || r.lastStatus === 'needs_approval';
+const needsLook = (r: Routine) => Boolean(r.pausedReason) || routineNeedsAttention(r.lastStatus);
 
 function statusWord(r: Routine): string {
+  if (isOpenRoutineRun(r.lastStatus)) return ROUTINE_STATUS_LABELS[r.lastStatus as RoutineRunStatus];
+  if (r.skillTestRequired) return 'Test required';
   if (r.pausedReason) return 'Paused';
-  if (r.schedule.kind === 'once' && !r.enabled && r.lastRunAt) return 'Done';
+  if (r.schedule.kind === 'once' && !r.enabled && r.lastStatus) return ROUTINE_STATUS_LABELS[r.lastStatus as RoutineRunStatus] ?? 'Off';
   return r.enabled ? 'Active' : 'Paused';
 }
 
@@ -116,7 +114,7 @@ interface DialogProps {
   baseUrl?: string | null;
   onClose: () => void;
   onRun: (id: string) => void;
-  onTest: (id: string) => void;
+  onTest: (id: string, sample?: string) => Promise<unknown> | void;
   onToggle: (id: string, enabled: boolean) => void;
   onRemove: (id: string) => void;
   onUpdate: (id: string, patch: Partial<Pick<Routine, 'name' | 'prompt' | 'schedule'>>) => Promise<void> | void;
@@ -135,6 +133,8 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [sample, setSample] = useState('');
+  const [startingTest, setStartingTest] = useState(false);
 
   const [resolvedBaseUrl, setResolvedBaseUrl] = useState<string | null>(null);
   useEffect(() => { if (!r || baseUrl) return; let live = true; window.nimbus?.getBootstrap().then(data => { if (live) setResolvedBaseUrl(data.gateway?.baseUrl || null); }).catch(() => {}); return () => { live = false; }; }, [r?.id, baseUrl]);
@@ -146,6 +146,7 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
     if (initialEditing && r) { setName(r.name); setPrompt(r.prompt); }
     setChangeSchedule(false);
     setError('');
+    setSample('');
   }, [id, initialEditing]);
 
   const startEdit = () => {
@@ -159,12 +160,12 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
   };
 
   const save = async () => {
-    if (!r || !name.trim() || (!r.skill && !prompt.trim())) return;
+    if (!r || !name.trim() || ((!r.skill || r.pinnedSkill) && !prompt.trim())) return;
     setSaving(true);
     setError('');
     try {
       const patch: Partial<Pick<Routine, 'name' | 'prompt' | 'schedule'>> = { name: name.trim() };
-      if (!r.skill) patch.prompt = prompt.trim();
+      if (!r.skill || r.pinnedSkill) patch.prompt = prompt.trim();
       if (changeSchedule && schedule) patch.schedule = schedule;
       await onUpdate(r.id, patch);
       setEditing(false);
@@ -178,9 +179,24 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
   const webhook = r?.schedule.kind === 'webhook' ? r.schedule : null;
   const postUrl = r && webhook ? `${(baseUrl || resolvedBaseUrl || 'http://127.0.0.1:<port>').replace(/\/$/, '')}/api/webhooks/${r.id}` : '';
   const key = webhook?.secret || '';
-  const instructions = r ? (r.skill ? `Runs the skill "${r.skill}".` : r.prompt) : '';
+  const instructions = r?.pinnedSkill ? r.prompt : r?.skill ? `Runs the skill "${r.skill}".` : r?.prompt || '';
   const long = instructions.length > 90 || instructions.includes('\n');
   const history = r?.history || [];
+  const runBusy = isOpenRoutineRun(history[0]?.status);
+  const test = async () => {
+    if (!r) return;
+    setError('');
+    setStartingTest(true);
+    setShowRuns(true);
+    try {
+      const result = await onTest(r.id, sample.trim()) as { ok?: boolean; error?: string } | undefined;
+      if (result?.ok === false) setError(result.error || 'The test could not finish. Open the run for details.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start the test.');
+    } finally {
+      setStartingTest(false);
+    }
+  };
 
   return (
     <dialog
@@ -215,6 +231,7 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
           {r.pausedReason && (
             <div className="mt-3 rounded-xl bg-warning-tint px-3 py-2 text-[12px] leading-snug text-warning-text">{r.pausedReason}</div>
           )}
+          {error && !editing && <p role="alert" className="mt-3 text-xs text-danger-text">{error}</p>}
 
           {editing ? (
             <div className="mt-4 space-y-2.5">
@@ -226,7 +243,7 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
                   className="w-full rounded-xl border border-hairline bg-input px-3 py-2 text-[12.5px] text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
                 />
               </label>
-              {!r.skill && (
+              {(!r.skill || r.pinnedSkill) && (
                 <label className="block space-y-1">
                   <span className="text-[11.5px] font-medium text-fg-muted">Instructions</span>
                   <textarea
@@ -247,7 +264,7 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
                   {changeSchedule ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
                   {changeSchedule ? 'Keep the current schedule' : `Change when it runs (now: ${describeSchedule(r.schedule)})`}
                 </button>
-                {changeSchedule && <SchedulePicker initialMode="daily" onChange={setSchedule} />}
+                {changeSchedule && <SchedulePicker initialMode="daily" allowReminders={!r.pinnedSkill} onChange={setSchedule} />}
               </div>
               {error && <div className="rounded-xl bg-danger-tint px-3 py-2 text-[12px] text-danger-text">{error}</div>}
               <div className="flex justify-end gap-2 pt-1">
@@ -256,7 +273,7 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
                 </button>
                 <button
                   type="button"
-                  disabled={saving || !name.trim() || (!r.skill && !prompt.trim()) || (changeSchedule && !schedule)}
+                  disabled={saving || !name.trim() || ((!r.skill || Boolean(r.pinnedSkill)) && !prompt.trim()) || (changeSchedule && !schedule)}
                   onClick={() => void save()}
                   className="rounded-full bg-fg px-3.5 py-1.5 text-[12px] font-semibold text-canvas transition hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
@@ -337,6 +354,28 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
                 </div>
               )}
 
+              {r.pinnedSkill && (
+                <div className="space-y-2 rounded-xl border border-hairline p-3">
+                  <p className="text-xs font-medium text-fg">
+                    Saved skill{r.pinnedSkill.version > 0 ? ` · Version ${r.pinnedSkill.version}` : ''}
+                  </p>
+                  <p className="text-xs leading-relaxed text-fg-muted">
+                    Test with a safe sample. A test performs real work using your current permissions.
+                    {r.skillTestRequired ? ' Review its result before turning on the schedule.' : ''}
+                  </p>
+                  <label className="block space-y-1">
+                    <span className="text-xs text-fg-muted">Sample input (optional)</span>
+                    <textarea rows={2} value={sample} disabled={runBusy || startingTest} maxLength={4000}
+                      onChange={(event) => setSample(event.target.value)}
+                      placeholder="For example, use the invoices in my sample folder"
+                      className="w-full rounded-xl border border-hairline bg-input px-3 py-2 text-xs text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" />
+                  </label>
+                  <button type="button" disabled={runBusy || startingTest} className={iconBtn} onClick={() => void test()}>
+                    <FlaskConical size={14} aria-hidden /> {startingTest || runBusy ? 'Run in progress' : 'Test skill'}
+                  </button>
+                </div>
+              )}
+
               {history.length > 0 && (
                 <div>
                   <button type="button" aria-expanded={showRuns} onClick={() => setShowRuns(!showRuns)} className="flex items-center gap-1 text-[11.5px] font-medium text-fg-muted hover:text-fg cursor-pointer">
@@ -354,12 +393,12 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
               )}
 
               <div className="flex items-center gap-1 border-t border-hairline pt-3">
-                <button type="button" title="Run now" aria-label="Run now" onClick={() => onRun(r.id)} className={iconBtn}>
+                <button type="button" title="Run now" aria-label="Run now" disabled={runBusy} onClick={() => onRun(r.id)} className={iconBtn}>
                   <Play size={14} aria-hidden />
                 </button>
-                <button type="button" title="Test run (does not count toward auto-pause)" aria-label="Test run" onClick={() => onTest(r.id)} className={iconBtn}>
+                {!r.pinnedSkill && <button type="button" title="Test run" aria-label="Test run" disabled={runBusy || startingTest} onClick={() => void test()} className={iconBtn}>
                   <FlaskConical size={14} aria-hidden />
-                </button>
+                </button>}
                 <div className="flex-1" />
                 <button
                   type="button"
@@ -374,11 +413,12 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
                 </button>
                 <button
                   type="button"
+                  disabled={Boolean(!isOn(r) && (r.skillTestRequired || r.schedule.kind === 'manual'))}
                   onClick={() => onToggle(r.id, !isOn(r))}
                   className="inline-flex items-center gap-1 rounded-full border-[0.8px] border-hairline px-3 py-1.5 text-[12px] font-medium text-fg transition hover:bg-hover cursor-pointer"
                 >
                   {isOn(r) ? <Pause size={13} aria-hidden /> : <Play size={13} aria-hidden />}
-                  {isOn(r) ? 'Pause' : 'Resume'}
+                  {isOn(r) ? 'Pause' : 'Turn on'}
                 </button>
                 <button
                   type="button"
@@ -416,11 +456,11 @@ export function RoutineRow({ routine: r, onOpen, onToggle, disabled = false, onR
   const [copied, copy] = useCopied();
   const webhook = r.schedule.kind === 'webhook' ? r.schedule : null;
   const perform = async (action: () => void) => { setPending(true); setError(''); try { await action(); } catch { setError('Could not complete that action. Try again.'); } finally { setPending(false); } };
-  const subtitle = `${statusWord(r) === 'Done' ? 'Done · ' : ''}${describeSchedule(r.schedule)} · ${r.lastStatus === 'failed' ? 'Last run failed' : r.lastRunAt ? `Last run ${when(r.lastRunAt)}` : 'Never run'}`;
-  return <DetailRow label={r.name} status={r.pausedReason ? `Paused · ${describeSchedule(r.schedule)}` : subtitle} statusTone={needsLook(r) ? 'warning' : 'muted'} open={open} onToggle={() => setOpen(v => !v)} title={r.name} leading={<Clock className="h-4 w-4 shrink-0 text-fg-muted" aria-hidden />} trailing={<RowSwitch label={`Turn on ${r.name}`} checked={isOn(r)} disabled={disabled || pending || r.schedule.kind === 'manual'} onChange={async enabled => { setPending(true); setError(''); try { await onToggle(r.id, enabled); } catch { setError('Could not change this routine. Try again.'); } finally { setPending(false); } }} />}>
+  const subtitle = `${statusWord(r)} · ${describeSchedule(r.schedule)}`;
+  return <DetailRow label={r.name} status={subtitle} statusTone={needsLook(r) || r.skillTestRequired ? 'warning' : 'muted'} open={open} onToggle={() => setOpen(v => !v)} title={r.name} leading={<Clock className="h-4 w-4 shrink-0 text-fg-muted" aria-hidden />} trailing={<RowSwitch label={`Turn on ${r.name}`} checked={isOn(r)} disabled={disabled || pending || r.schedule.kind === 'manual' || (!isOn(r) && r.skillTestRequired)} onChange={async enabled => { setPending(true); setError(''); try { await onToggle(r.id, enabled); } catch { setError('Could not change this routine. Try again.'); } finally { setPending(false); } }} />}>
     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 text-xs"><dt className="text-fg-muted">Does</dt><dd className="whitespace-pre-wrap break-words text-fg">{r.skill ? `Runs ${r.skill}` : r.prompt}</dd><dt className="text-fg-muted">When</dt><dd className="text-fg">{describeSchedule(r.schedule)}</dd><dt className="text-fg-muted">Last run</dt><dd className="text-fg">{r.lastRunAt ? when(r.lastRunAt) : 'Never run'}</dd>{r.pausedReason && <><dt className="text-fg-muted">Paused</dt><dd className="text-warning-text">{r.pausedReason}</dd></>}</dl>
     {webhook?.secret && <Field label="Webhook key" value={webhook.secret} secret copied={copied === 'key'} onCopy={() => copy('key', webhook.secret || '')} />}
     {error && <p role="alert" className="text-xs text-danger-text">{error}</p>}
-    <div className="flex flex-wrap gap-2">{onRun && <button disabled={disabled || pending} onClick={() => void perform(() => onRun(r.id))} className={`${iconBtn} text-xs`}>Run now</button>}{onTest && <button disabled={disabled || pending} onClick={() => void perform(() => onTest(r.id))} className={`${iconBtn} text-xs`}>Test</button>}{onEdit && <button disabled={disabled || pending} onClick={() => onEdit(r)} className={`${iconBtn} text-xs`}>Edit</button>}{onRemove && <button disabled={disabled || pending} onClick={() => void perform(() => onRemove(r))} className={`${iconBtn} text-xs text-danger-text`}>Delete</button>}<button disabled={disabled} onClick={() => onOpen(r.id)} className={`${iconBtn} text-xs`}>Details and runs</button></div>
+    <div className="flex flex-wrap gap-2">{onRun && <button disabled={disabled || pending} onClick={() => void perform(() => onRun(r.id))} className={`${iconBtn} text-xs`}>Run now</button>}{onTest && <button disabled={disabled || pending} onClick={() => r.pinnedSkill ? onOpen(r.id) : void perform(() => onTest(r.id))} className={`${iconBtn} text-xs`}>Test</button>}{onEdit && <button disabled={disabled || pending} onClick={() => onEdit(r)} className={`${iconBtn} text-xs`}>Edit</button>}{onRemove && <button disabled={disabled || pending} onClick={() => void perform(() => onRemove(r))} className={`${iconBtn} text-xs text-danger-text`}>Delete</button>}<button disabled={disabled} onClick={() => onOpen(r.id)} className={`${iconBtn} text-xs`}>Details and runs</button></div>
   </DetailRow>;
 }

@@ -75,7 +75,7 @@ export interface RoutinesPaneProps {
   onUpdateRoutine?: (id: string, patch: Partial<Routine>) => Promise<unknown>;
   onToggleRoutine: (id: string, enabled: boolean) => Promise<void>;
   onRunRoutine: (id: string) => Promise<void>;
-  onTestRoutine?: (id: string) => Promise<unknown>;
+  onTestRoutine?: (id: string, sample?: string) => Promise<unknown>;
   onRemoveRoutine: (id: string) => void | Promise<unknown>;
 }
 
@@ -171,7 +171,7 @@ export function RoutinesPane(props: RoutinesPaneProps) {
       </div>}
       <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => { setExpanded(false); setEditing(null); setError(''); }} className={`${controlClass} text-fg-muted`}>Cancel</button><span title={reason || undefined} tabIndex={reason ? 0 : undefined}><button type="submit" disabled={busy || !!reason} className={`${controlClass} bg-accent text-on-accent hover:bg-accent/90`}>{busy ? 'Saving…' : 'Save'}</button></span></div>
     </form>}
-    <RoutineDetailDialog routine={routines.find(r => r.id === detailsId) || null} onClose={() => setDetailsId(null)} onRun={id => void perform(() => props.onRunRoutine(id))} onTest={id => void perform(async () => { const test = props.onTestRoutine || window.nimbus?.testRoutine; if (!test) throw new Error('Testing is unavailable.'); await test(id); })} onToggle={(id, enabled) => void perform(() => props.onToggleRoutine(id, enabled))} onRemove={id => { setDeleting(routines.find(r => r.id === id) || null); }} onUpdate={async (id, patch) => { const update = props.onUpdateRoutine || window.nimbus?.updateRoutine; if (!update) throw new Error('Editing is unavailable.'); await update(id, patch); }} />
+    <RoutineDetailDialog routine={routines.find(r => r.id === detailsId) || null} onClose={() => setDetailsId(null)} onRun={id => void perform(() => props.onRunRoutine(id))} onTest={async (id, sample) => { const test = props.onTestRoutine || window.nimbus?.testRoutine; if (!test) throw new Error('Testing is unavailable.'); return test(id, sample); }} onToggle={(id, enabled) => void perform(() => props.onToggleRoutine(id, enabled))} onRemove={id => { setDeleting(routines.find(r => r.id === id) || null); }} onUpdate={async (id, patch) => { const update = props.onUpdateRoutine || window.nimbus?.updateRoutine; if (!update) throw new Error('Editing is unavailable.'); await update(id, patch); }} />
     {routines.length > 0 ? <div className={groupClass}>{routines.map(routine => <RoutineRow key={routine.id} routine={routine} disabled={busy} onOpen={setDetailsId} onToggle={(id, enabled) => props.onToggleRoutine(id, enabled)} onRun={id => void perform(() => props.onRunRoutine(id))} onTest={id => void perform(async () => { const test = props.onTestRoutine || window.nimbus?.testRoutine; if (!test) throw new Error('Testing is unavailable.'); await test(id); })} onEdit={start} onRemove={r => { setDeleting(r); setExpanded(false); }} />)}</div> : !expanded && <div className="flex flex-col items-center gap-3 py-10 text-center">
       <CloudMascotAvatar mood="idle" size={48} /><div><h3 className="text-sm font-medium text-fg">No routines yet</h3><p className="mt-1 text-xs text-fg-muted">Have Nimbus check, sweep or summarize on a schedule.</p></div>{newButton}
     </div>}

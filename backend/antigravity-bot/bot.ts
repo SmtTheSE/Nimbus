@@ -113,7 +113,7 @@ export type MemoryTarget = { kind: 'about-me' } | { kind: 'bot'; botName: string
 const hashOf = hashText;
 
 /** Everything a BotError can be: a transcript error kind or one of the bot's own. */
-export type BotErrorKind = ErrorKind | 'not_running' | 'engine_down' | 'not_installed' | 'no_reply' | 'timeout';
+export type BotErrorKind = ErrorKind | 'not_running' | 'engine_down' | 'not_installed' | 'no_reply' | 'timeout' | 'dispatch_unknown';
 
 /** The app settings the bot reads (a slice of the app's settings object). */
 export interface BotSettings {
@@ -133,6 +133,7 @@ export interface UsageDay extends TokenCounts {
 /** One thread's persistent Antigravity conversation (persisted in antigravity-bot.json). */
 export interface BotSession {
   conversationId: string;
+  routineRunId?: string;
   /** SPEED_RULES version this conversation has been given (fresh conversations get them in the persona). */
   speedRules?: number;
   model: string;
@@ -173,6 +174,7 @@ export interface BotState {
 }
 
 export interface AntigravityBotOptions {
+  deliverRoutineResult?: (event: WorkLandedEvent) => Promise<void>;
   dataDir: string;
   getSettings?: () => BotSettings;
   timings?: Partial<BotTimings>;
@@ -227,6 +229,7 @@ export interface BotStatus extends ConnectionSnapshot {
 
 export interface TurnOptions {
   threadKey: string;
+  routineRunId?: string;
   prompt: string;
   botName?: string;
   persona?: string;
@@ -264,6 +267,7 @@ export interface TurnResult {
   tokens: TokenCounts;
   model: string | null;
   cancelled: boolean;
+  failed?: boolean;
   /** The work goes on in the background; the inbox delivers the result as `work-landed`. */
   pending: boolean;
   question: PendingQuestion | null;
@@ -341,6 +345,12 @@ export interface WorkLandedEvent {
   text: string;
   tokens: TokenCounts;
   approval?: Approval;
+  question?: boolean;
+  failed?: boolean;
+  silent?: boolean;
+  signIn?: SignInRequest | null;
+  routineRunId?: string;
+  transcriptStep?: number;
   checklist?: ChecklistItem[];
 }
 
@@ -372,6 +382,14 @@ export class BotError extends Error {
   }
 }
 
+function unknownRoutineDispatch(error: unknown): BotError {
+  return new BotError(
+    'dispatch_unknown',
+    FRIENDLY.dispatch_unknown,
+    error instanceof Error ? error.message : String(error),
+  );
+}
+
 export const FRIENDLY: Record<BotErrorKind, string> = {
   quota: 'Your usage limit has been reached. Please try again after it resets.',
   auth: 'Please sign in to Antigravity (Settings > Account > Sign in with Google), then try again.',
@@ -384,6 +402,7 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
   not_installed: 'Antigravity is not installed. Install it from antigravity.google and sign in once; it does not need to stay open.',
   no_reply: 'No answer came back. Check Antigravity for a question waiting for you.',
   timeout: "Still working on it. I'll message you here when it's done.",
+  dispatch_unknown: 'I could not confirm whether the routine started. Check for any changes before running it again.',
 };
 
 /** The bot's standing permissions, as a short note after the prep reminder ('' when it has none). */
@@ -453,14 +472,16 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private _inboxTimer: NodeJS.Timeout | null;
   private _inboxBusy: boolean;
   private _connecting: Promise<BotClient> | null;
+  private readonly deliverRoutineResult?: AntigravityBotOptions['deliverRoutineResult'];
   private _exhausted: { at: number; models: string[] } = { at: 0, models: [] };
   /** Quota summary is a local read. Share one fetch between the chip and Settings. */
   private _planUsageCache: { at: number; value: PlanUsage | null } = { at: 0, value: null };
 
-  constructor({ dataDir, getSettings = () => ({}), timings = {}, connectClient, skillsDir, readBackRunner = execRunner, makeEngine = defaultEngine }: AntigravityBotOptions) {
+  constructor({ dataDir, getSettings = () => ({}), timings = {}, connectClient, skillsDir, readBackRunner = execRunner, makeEngine = defaultEngine, deliverRoutineResult }: AntigravityBotOptions) {
     super();
     this.makeEngine = makeEngine;
     this.readBackRunner = readBackRunner;
+    this.deliverRoutineResult = deliverRoutineResult;
     this.skills = new SkillStore(skillsDir);
     this.dataDir = dataDir;
     this.getSettings = getSettings;
@@ -811,6 +832,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
 
   async _runTurn({
     threadKey,
+    routineRunId,
     prompt,
     botName = 'Nimbus',
     persona = '',
@@ -894,9 +916,10 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       });
       const rollover = plan.kind === 'fresh' && plan.why === 'context-full';
       if (session?.conversationId && plan.kind === 'continue') {
-        if (JSON.stringify(session.scope || null) !== JSON.stringify(scope)) {
+        if (JSON.stringify(session.scope || null) !== JSON.stringify(scope) || session.routineRunId !== routineRunId) {
           session.scope = scope;
-          await this.flush(); // the hook reads the scope from disk before the next command runs
+          session.routineRunId = routineRunId;
+          await this.flush();
         }
         const before = await readTranscript(session.conversationId);
         try {
@@ -931,6 +954,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           session.model = modelTier;
           if (decision?.escalated) session.escalations = (session.escalations || 0) + 1;
         } catch (err) {
+          // A submission can fail after the engine receives it. Reissuing a routine could repeat a write.
+          if (routineRunId) throw unknownRoutineDispatch(err);
           this.log.warn('follow-up failed; starting a fresh conversation', { threadKey, error: (err as Error).message });
         }
       }
@@ -969,6 +994,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         await client.updateConversation(conversationId, { archived: true }).catch(() => {});
         session = {
           conversationId,
+          routineRunId,
           model: modelTier,
           botName,
           createdAt: new Date().toISOString(),
@@ -991,7 +1017,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           const file = previous?.conversationId ? await writeHandover(this.dataDir, threadKey, previous.conversationId, title || botName).catch(() => null) : null;
           handover = [ROLLOVER_NOTE, historyContext, file ? handoverPointer(file) : ''].filter(Boolean).join('\n');
         }
-        await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext: handover, prompt, prep: loaded.prep }), { model: modelTier });
+        try {
+          await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext: handover, prompt, prep: loaded.prep }), { model: modelTier });
+        } catch (err) {
+          throw routineRunId ? unknownRoutineDispatch(err) : err;
+        }
       }
       // Both are set on every path that reaches here (reused session or a fresh one)
       const sess: BotSession = session as BotSession;
@@ -1026,7 +1056,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       const tokens = { ...result.tokens };
 
       // Transient failure that outlasted Antigravity's own retries: nudge it once to carry on
-      if (!cancelled && result.error && !result.reply && ['overloaded', 'network'].includes(result.error.kind)) {
+      if (!routineRunId && !cancelled && result.error && !result.reply && ['overloaded', 'network'].includes(result.error.kind)) {
         this.log.warn('transient model error; retrying once', { threadKey, error: result.error.message });
         await sleep(this.timings.retryDelayMs);
         client = await this.connect({ autoLaunch: false });
@@ -1072,6 +1102,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         tokens,
         model: modelTier,
         cancelled,
+        failed: Boolean(result.error),
         pending: false,
         question: null,
         approval: null,
@@ -1083,6 +1114,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         plugins,
       };
       if (cancelled) {
+        sess.routineRunId = undefined;
         this._save();
         return { ...base, text: spoken || 'Stopped.' };
       }
@@ -1115,6 +1147,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         const interim = spoken ? `${spoken}\n\n${still}` : still;
         return { ...base, text: interim, pending: true };
       }
+      if (!signIn && (spoken || result.silent)) sess.routineRunId = undefined;
       if (!spoken && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
       if (!spoken) throw new BotError('no_reply', FRIENDLY.no_reply);
       if (!result.error) void this._logWork(botName, prompt, spoken);
@@ -1528,21 +1561,18 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           if (!found || this._active.has(threadKey) || this._chains.has(threadKey)) continue;
           if (await this._answerByRule(sess.conversationId, found)) continue;
           const approval = this._holdApproval(threadKey, sess, found);
-          sess.deliveredStep = t.maxStep;
-          sess.inboxMtime = mtime;
-          this._save();
           const lead = t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply) ? stripChecklist(t.reply) : '';
           const checklist = foldChecklist(t.plannerTexts, sess.checklist || []);
+          try {
+            await this.deliverInboxResult(sess, { threadKey, text: formatApproval(lead, approval), approval, tokens: t.tokens, checklist }, t.maxStep);
+          } catch (err) {
+            sess.pendingApproval = null;
+            throw err;
+          }
+          sess.deliveredStep = t.maxStep;
+          sess.inboxMtime = mtime;
           sess.checklist = checklist;
-          this.emit('work-landed', {
-            threadKey,
-            conversationId: sess.conversationId,
-            botName: sess.botName,
-            text: formatApproval(lead, approval),
-            approval,
-            tokens: t.tokens,
-            checklist,
-          });
+          this._save();
           continue;
         }
         if (!conv && Date.now() - mtime < this.timings.inboxQuietMs) continue; // no run state: wait for the file to go quiet
@@ -1560,38 +1590,52 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           if (t.waitingOnBackground && !t.pendingQuestion) continue;
         }
 
-        sess.inboxMtime = mtime;
-        sess.deliveredStep = t.maxStep;
-        this._recordUsage(threadKey, t.tokens);
-        if (t.contextTokens) sess.contextTokens = t.contextTokens;
         const checklist = foldChecklist(t.plannerTexts, sess.checklist || []);
-        sess.checklist = checklist;
+        const question = Boolean(t.pendingQuestion);
+        const failed = Boolean(t.error) && !question;
+        const silent = Boolean(t.reply && t.replyStep > t.lastUserStep && isSilentReply(t.reply)) && !failed && !question;
         let text = '';
+        let signIn: SignInRequest | null = null;
         if (t.pendingQuestion) {
-          sess.pendingQuestion = t.pendingQuestion;
           text = plainReply(formatQuestions(stripChecklist(t.reply), t.pendingQuestion.questions));
         } else if (t.error && !t.reply) {
           text = FRIENDLY[t.error.kind] || FRIENDLY.model;
         } else if (t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply)) {
           // Background work is checked like a live turn: it may have written files or sent things too
           const since = sess.updatedAt ? Date.parse(sess.updatedAt) - 60_000 : Date.now() - maxAge;
-          text = plainReply(await this._checkReply(threadKey, stripChecklist(t.reply), t, since));
+          const checked = await this._checkReply(threadKey, stripChecklist(t.reply), t, since);
+          const reply = splitSignIn(checked);
+          signIn = reply.signIn;
+          text = plainReply(reply.text);
         }
+        if (this._active.has(threadKey) || this._chains.has(threadKey)) continue;
+        if (text || (sess.routineRunId && (silent || failed || signIn))) {
+          await this.deliverInboxResult(sess, { threadKey, text, tokens: t.tokens, checklist, question, failed, silent, signIn }, t.maxStep);
+          if (!question && !signIn) sess.routineRunId = undefined;
+          this.log.info('work landed', { threadKey, conversationId: sess.conversationId, step: t.maxStep });
+        }
+        sess.pendingQuestion = t.pendingQuestion;
+        sess.inboxMtime = mtime;
+        sess.deliveredStep = t.maxStep;
+        this._recordUsage(threadKey, t.tokens);
+        if (t.contextTokens) sess.contextTokens = t.contextTokens;
+        sess.checklist = checklist;
         this._save();
-        if (!text) continue;
-        this.log.info('work landed', { threadKey, conversationId: sess.conversationId, step: t.maxStep });
-        this.emit('work-landed', {
-          threadKey,
-          conversationId: sess.conversationId,
-          botName: sess.botName,
-          text,
-          tokens: t.tokens,
-          checklist,
-        });
       }
     } finally {
       this._inboxBusy = false;
     }
+  }
+
+  private async deliverInboxResult(
+    session: BotSession,
+    result: Omit<WorkLandedEvent, 'conversationId' | 'botName' | 'routineRunId' | 'transcriptStep'>,
+    transcriptStep: number,
+  ): Promise<void> {
+    const event = { ...result, conversationId: session.conversationId, botName: session.botName, routineRunId: session.routineRunId, transcriptStep };
+    // A routine's result and its run status are saved together before advancing the engine cursor.
+    if (session.routineRunId && this.deliverRoutineResult) await this.deliverRoutineResult(event);
+    else this.emit('work-landed', event);
   }
 
   /**

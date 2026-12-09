@@ -7,7 +7,7 @@ import os from 'node:os';
 import { spawn } from 'node:child_process';
 import { startFakeAntigravity } from './helpers/fake-antigravity.ts';
 import type { FakeAntigravity, HookVerdict, Scenario } from './helpers/fake-antigravity.ts';
-import type { AntigravityBot as AntigravityBotClass } from '../backend/antigravity-bot/bot.ts';
+import type { AntigravityBot as AntigravityBotClass, WorkLandedEvent } from '../backend/antigravity-bot/bot.ts';
 import { projectRoot } from '../shared/paths.ts';
 
 // The TypeScript source, run with process.execPath (Node strips types), so tests need no build.
@@ -477,6 +477,18 @@ test('if a follow-up cannot be delivered, the bot starts a fresh conversation in
   assert.match(second.text, /Recovered/);
 });
 
+test('an uncertain routine submission is never retried as a new conversation', async () => {
+  const bot = makeBot();
+  await turn(bot, 'routine-unknown', 'one #scenario:reply');
+  const before = fake.callsTo('CreateConversation').length;
+  fake.options.failFollowUp = true;
+  await assert.rejects(
+    turn(bot, 'routine-unknown', 'two #scenario:recover', { routineRunId: 'second-routine' }),
+    (error: KindError) => error.kind === 'dispatch_unknown',
+  );
+  assert.equal(fake.callsTo('CreateConversation').length, before);
+});
+
 test('messages sent while the bot is busy queue up in order instead of failing', async () => {
   const bot = makeBot();
   const [a, b] = await Promise.all([turn(bot, 't11', 'first #scenario:slow'), turn(bot, 't11', 'second #scenario:recover')]);
@@ -740,6 +752,39 @@ test('an approval nobody answers expires as "no" — never as "yes"', async () =
   assert.equal(answer.allow, false);
   assert.match(answer.userDenyInstruction, /within 30 minutes/);
   assert.ok(!fake.ran.some((c) => c.includes('bob@example.com') && c.includes('a7')));
+});
+
+test('the routine inbox retries failed delivery without losing its run identity', async () => {
+  const landed: WorkLandedEvent[] = [];
+  let attempts = 0;
+  const make = () => new AntigravityBot({
+    dataDir,
+    timings: TIMINGS,
+    connectClient: async () => new TestLsClient({ address: fake.address, csrfToken: fake.csrfToken }),
+    getSettings: () => ({ model: 'flash' }),
+    deliverRoutineResult: async (event) => {
+      attempts++;
+      if (attempts === 1) throw new Error('could not save result');
+      landed.push(event);
+    },
+  });
+  const first = make();
+  const initial = await turn(first, 'routine-late', 'handle this #scenario:background', { routineRunId: 'routine-late-run', turnTimeoutMs: 250 });
+  assert.equal(initial.pending, true);
+  first.stopInbox();
+  await first.flush();
+  const second = make();
+  await waitFor(async () => {
+    await second.checkInbox().catch(() => {});
+    return landed[0];
+  });
+  await second.checkInbox();
+  await second.flush();
+  assert.equal(attempts, 2);
+  assert.equal(landed.length, 1);
+  assert.equal(landed[0].routineRunId, 'routine-late-run');
+  assert.equal(landed[0].conversationId, initial.conversationId);
+  assert.ok(Number.isInteger(landed[0].transcriptStep));
 });
 
 // ---- edit before send: the user's text goes out, the original never does ----

@@ -95,6 +95,7 @@ export interface RemoteRoutine {
 interface RoutineRunEvent {
   routine: RemoteRoutine;
   run: { status: string; reason?: string; threadId?: string };
+  proactive?: boolean;
 }
 
 /** A file going to the phone with a reply. */
@@ -171,6 +172,8 @@ export class RemoteCore extends EventEmitter {
     this.deps = deps;
     deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; watchUpdate?: boolean; assistantMsg?: { content?: string; orchestration?: { antigravity?: { approval?: unknown } } } }) => {
       if (ev.type !== 'proactive_message' || !ev.threadId || !ev.assistantMsg?.content) return;
+      const antigravity = ev.assistantMsg.orchestration?.antigravity;
+      if (antigravity && 'silent' in antigravity && antigravity.silent) return;
       if (!ev.watchUpdate) this.jobDone(ev.threadId); // a watch is independent of the active chat turn
       this.push(ev.threadId, ev.assistantMsg.content, !ev.watchUpdate && (Boolean(ev.assistantMsg.orchestration?.antigravity?.approval) || this.heldStep(ev.threadId) !== null));
     });
@@ -520,7 +523,8 @@ export class RemoteCore extends EventEmitter {
   }
 
   /** A phone task ran: its result goes to the phone in full; a quiet run (nothing new) sends nothing. */
-  private taskRan({ routine, run }: RoutineRunEvent) {
+  private taskRan({ routine, run, proactive }: RoutineRunEvent) {
+    if (proactive) return; // Delivered by the proactive chat event after the result is saved.
     // A reminder reaches the phone wherever it was set, under the bot's name, as it was said
     if (isReminder(routine.schedule)) {
       if (run.status !== 'succeeded') return;
@@ -535,7 +539,7 @@ export class RemoteCore extends EventEmitter {
     if (!this.taskIds().includes(routine.id)) return;
     const threadId = run.threadId || routine.threadId || '';
     const name = `Task: ${routine.name}`;
-    if (run.status === 'quiet') return;
+    if (run.status === 'quiet' || run.status === 'background') return;
     if (run.status === 'failed') {
       this.emit('push', { threadId: '', botName: name, text: `Did not finish: ${run.reason || 'unknown error'}`, askApproval: false, full: true } satisfies RemotePush);
       return;
@@ -544,8 +548,6 @@ export class RemoteCore extends EventEmitter {
       this.emit('push', { threadId, botName: name, text: `Waiting for your OK:\n${run.reason || 'A step'}`, askApproval: true, full: true } satisfies RemotePush);
       return;
     }
-    // Still finishing in the background: its reply lands later and is pushed then
-    if (/background/i.test(run.reason || '')) return;
     const reply = this.deps.store.getState().threads.find((t) => t.id === threadId)?.messages.filter((m) => m.role === 'assistant').at(-1)?.content;
     if (reply) this.push(threadId, reply, false);
   }

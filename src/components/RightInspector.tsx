@@ -31,6 +31,7 @@ import type {
   McpSnapshot,
   Project,
   Routine,
+  Thread,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { useMascotLook } from '../mascot/looks';
@@ -43,10 +44,12 @@ import { PermissionsPanel } from './PermissionsPanel';
 import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
 import { TeamworkPanel, BotActivityPanel } from './TeamworkPanel';
 import { MemoryPanel } from './MemoryPanel';
+import { WorkPanel } from './WorkPanel';
+import type { PrWatch } from '../../shared/pr-watch.ts';
 
-export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain';
+export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain' | 'work';
 
-type VisibleTab = 'mcp' | 'agents' | 'explorer';
+type VisibleTab = Exclude<InspectorTab, 'brain'>;
 type BotRowId = 'skills' | 'teamwork' | 'memory' | 'activity' | 'routines' | 'safety' | 'gateway';
 type FilesRowId = 'notes' | 'pinned';
 type SettingsSectionId =
@@ -62,6 +65,7 @@ type SettingsSectionId =
 const VISIBLE_TABS: { id: VisibleTab; label: string }[] = [
   { id: 'mcp', label: 'Apps' },
   { id: 'agents', label: 'Bot' },
+  { id: 'work', label: 'Work' },
   { id: 'explorer', label: 'Files' },
 ];
 
@@ -73,6 +77,10 @@ interface Props {
   cliAgents: CliAgentInfo[];
   gateway: GatewayInfo | null;
   routines: Routine[];
+  prWatches: PrWatch[];
+  workThreads: Thread[];
+  onOpenWorkChat: (threadId: string, messageId?: string) => void;
+  onWatchPullRequest: (url: string, readiness: boolean) => Promise<string>;
   mascotState: MascotState;
   mcp: McpSnapshot;
   antigravity: AntigravityStatus | null;
@@ -119,6 +127,10 @@ export const RightInspector: React.FC<Props> = ({
   onClose,
   gateway,
   routines,
+  prWatches,
+  workThreads,
+  onOpenWorkChat,
+  onWatchPullRequest,
   mascotState,
   mcp,
   antigravity,
@@ -157,6 +169,7 @@ export const RightInspector: React.FC<Props> = ({
     mcp: null,
     agents: null,
     explorer: null,
+    work: null,
   });
 
   const visibleTab: VisibleTab = activeTab === 'brain' ? 'explorer' : activeTab;
@@ -460,6 +473,7 @@ export const RightInspector: React.FC<Props> = ({
         </div>
 
         <div className={`flex-1 min-h-0 overflow-y-auto ${activeTab === 'mcp' ? 'px-4 py-4' : 'px-4 py-3.5'}`}>
+          {activeTab === 'work' && <WorkPanel routines={routines} watches={prWatches} threads={workThreads} onOpenChat={onOpenWorkChat} onWatchPullRequest={onWatchPullRequest} />}
           {activeTab === 'mcp' && (
             <InspectorMcpView
               mcp={mcp}
@@ -1068,7 +1082,7 @@ export const RightInspector: React.FC<Props> = ({
         baseUrl={gateway?.baseUrl}
         onClose={() => setOpenRoutineId(null)}
         onRun={onRunRoutine}
-        onTest={(id) => window.nimbus?.testRoutine(id)}
+        onTest={(id, sample) => window.nimbus?.testRoutine(id, sample)}
         onToggle={(id, enabled) => onToggleRoutine(id, enabled)}
         onRemove={onRemoveRoutine}
         onUpdate={async (id, patch) => {

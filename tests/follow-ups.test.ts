@@ -8,6 +8,8 @@ import { followUpsReply } from '../backend/follow-ups.ts';
 import { NimbusStore, type AppState } from '../backend/store.ts';
 import { NimbusOrchestrator } from '../backend/orchestrator.ts';
 import type { Handoff } from '../backend/handoffs.ts';
+import { RoutineScheduler } from '../backend/routines.ts';
+import type { TurnResult } from '../backend/antigravity-bot/bot.ts';
 
 test('follow-ups prioritize blockers, dedupe grouped work and omit unrelated chats', () => {
   const now = 1_000;
@@ -43,4 +45,50 @@ test('phone and Studio follow-up command use no Antigravity turn', async (t) => 
     assert.match(result.assistantMsg?.content || '', /no open follow-ups/);
   }
   assert.equal(runTurn.mock.callCount(), 0);
+});
+
+test('an inbox result and the linked routine history survive a restart together', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'nimbus-routine-result-'));
+  const store = new NimbusStore(dir);
+  await store.load();
+  t.after(async () => { await store.saveNow(); await rm(dir, { recursive: true, force: true }); });
+  store.getState().settings.provider = 'antigravity-pro';
+  const hub = Object.assign(new EventEmitter(), { getAllTools: () => [] });
+  const orchestrator = new NimbusOrchestrator(store, hub as never);
+  const scheduler = new RoutineScheduler(store, orchestrator);
+  const tokens = { input: 1, output: 2, cacheRead: 0 };
+  const pending: TurnResult = {
+    text: 'Still working.', conversationId: 'routine-conversation', reused: false, tokens,
+    model: null, cancelled: false, pending: true, question: null, approval: null,
+    silent: false, checklist: [], next: [], sources: [],
+  };
+  const provider = t.mock.method(orchestrator.agBot, 'runTurn', async () => pending);
+  const routine = scheduler.create({ name: 'Invoice summary', prompt: 'Summarize the invoice folder.' });
+  await scheduler.runNow(routine.id);
+  const run = routine.history![0];
+  assert.equal(run.status, 'background');
+  assert.equal(provider.mock.calls[0].arguments[0]?.routineRunId, run.id);
+
+  const secondStore = new NimbusStore(dir);
+  await secondStore.load();
+  const afterRestart = new NimbusOrchestrator(secondStore, hub as never);
+  const restarted = new RoutineScheduler(secondStore, afterRestart);
+  restarted._recoverInterrupted();
+  let messages = 0;
+  afterRestart.on('orchestrator:event', (event) => { if (event.type === 'proactive_message') messages++; });
+  const event = {
+    threadKey: routine.threadId!, routineRunId: run.id, conversationId: pending.conversationId,
+    transcriptStep: 4, botName: 'Nimbus', text: 'Summarized 3 invoices.', tokens,
+  };
+  await afterRestart._onRoutineWorkLanded(event);
+  await afterRestart._onRoutineWorkLanded(event);
+  assert.equal(messages, 1);
+
+  const recovered = new NimbusStore(dir);
+  await recovered.load();
+  const savedRun = recovered.getState().routines.find((candidate) => candidate.id === routine.id)!.history![0];
+  const savedThread = recovered.getState().threads.find((thread) => thread.id === routine.threadId)!;
+  assert.equal(savedRun.status, 'succeeded');
+  assert.equal(savedRun.tokens, 6, 'initial and final usage are counted once each');
+  assert.equal(savedThread.messages.filter((message) => message.id === savedRun.resultMessageId && message.content === event.text).length, 1);
 });

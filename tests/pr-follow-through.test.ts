@@ -82,6 +82,9 @@ test('after a failed check, a new host resumes and delivers the green receipt on
   assert.deepEqual(finalStore.getState().prWatches, []);
   const receipts = finalStore.getState().threads.find((x) => x.id === thread.id)!.messages.filter((m) => m.proactive && m.content.includes(url));
   assert.deepEqual(receipts.map((m) => m.content), notes);
+  assert.equal(receipts[0].prWatch?.finished, false);
+  assert.equal(receipts[1].prWatch?.finished, true);
+  assert.equal(receipts[1].prWatch?.url, url);
   const third = new PrFollowThrough(finalStore, () => assert.fail('duplicate receipt'), {
     now: () => clock + 10 * minute, check: async () => assert.fail('completed watch must not poll'),
   });

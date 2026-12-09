@@ -140,6 +140,7 @@ export interface Message {
   proactive?: true;
   /** This message sends, receives or reports a handoff between bots. */
   handoff?: HandoffNote;
+  prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
   /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
   previousContent?: string;
   rewriteMode?: 'shorter' | 'detail';
@@ -155,6 +156,7 @@ export interface MessageInput {
   attachments?: unknown[];
   proactive?: boolean;
   handoff?: HandoffNote;
+  prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
 }
 
 export interface Thread {
@@ -170,7 +172,8 @@ export interface Thread {
   forkedFromMessageId?: string;
 }
 
-export type RoutineRunStatus = 'running' | 'succeeded' | 'quiet' | 'needs_approval' | 'failed';
+export type { RoutineRunStatus } from '../shared/routine-run.ts';
+import type { RoutineRunStatus } from '../shared/routine-run.ts';
 export type RoutineRunSource = 'routine' | 'test' | 'schedule' | 'gateway' | (string & {});
 
 export interface RoutineRun {
@@ -182,6 +185,9 @@ export interface RoutineRun {
   reason: string;
   tokens: number;
   threadId?: string;
+  resultMessageId?: string;
+  /** The latest orchestration turn folded into this result. */
+  lastTurnId?: string;
 }
 
 export interface Routine {
@@ -199,7 +205,13 @@ export interface Routine {
   mailWatch?: MailWatch;
   /** Page routines: what the page looked like at the last check, and when the next one is due. */
   pageWatch?: PageWatch;
+  /** Accepted webhook delivery identifiers are kept independently of the visible run history. */
+  webhookDeliveries?: Array<{ key: string; at: number }>;
   skill?: string;
+  /** A copy of the skill the user tested. Later edits to SKILL.md cannot change this routine. */
+  pinnedSkill?: import('../shared/teach-types.ts').SkillVersionEntry;
+  /** A successful test of the current instructions must precede activation. */
+  skillTestRequired?: boolean;
   threadId?: string | null;
   pausedReason?: string | null;
   lastRunAt: string | null;
@@ -727,6 +739,7 @@ export class NimbusStore {
       ...(message.attachments ? { attachments: message.attachments } : {}),
       ...(message.proactive ? { proactive: true } : {}),
       ...(message.handoff ? { handoff: message.handoff } : {}),
+      ...(message.prWatch ? { prWatch: message.prWatch } : {}),
     };
     thread.messages.push(msg);
     thread.updatedAt = msg.createdAt;

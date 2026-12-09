@@ -1228,6 +1228,22 @@ export const StudioApp: React.FC = () => {
     setActiveStubThreadId(null);
     setState(await window.nimbus.setActive(thread.projectId, thread.id));
   };
+  const workResult = useRef<{ threadId: string; messageId: string } | null>(null);
+  const openWorkChat = async (threadId: string, messageId?: string) => {
+    const thread = state?.threads.find((candidate) => candidate.id === threadId);
+    if (!thread) {
+      showToast('This chat is no longer available.');
+      return;
+    }
+    try {
+      workResult.current = messageId ? { threadId, messageId } : null;
+      await selectChat(thread);
+      setDrawerTab(null);
+    } catch {
+      workResult.current = null;
+      showToast('Could not open the chat. Try again.');
+    }
+  };
   const scheduleDelete = (thread: Thread) => {
     if (stubThreads.some((t) => t.id === thread.id)) {
       setStubThreads((prev) => prev.filter((t) => t.id !== thread.id));
@@ -1349,10 +1365,25 @@ export const StudioApp: React.FC = () => {
 
   // Opening a chat always jumps to the bottom and resumes following.
   useEffect(() => {
+    if (workResult.current && workResult.current.threadId === activeThread?.id) return;
     stickToBottomRef.current = true;
     setShowLatestBtn(false);
     requestAnimationFrame(() => scrollToBottom('auto'));
   }, [activeThread?.id, scrollToBottom]);
+
+  useEffect(() => {
+    const result = workResult.current;
+    if (!result || result.threadId !== activeThread?.id || drawerTab) return;
+    workResult.current = null;
+    const target = document.getElementById(`message-${result.messageId}`);
+    if (!target) {
+      scrollToBottom();
+      return;
+    }
+    stickToBottomRef.current = false;
+    target.scrollIntoView({ block: 'start' });
+    target.focus({ preventScroll: true });
+  }, [activeThread?.id, drawerTab, scrollToBottom]);
 
   // Follow new turns smoothly only when user is near the bottom.
   useEffect(() => {
@@ -2094,6 +2125,7 @@ export const StudioApp: React.FC = () => {
     { id: 'mascot', label: 'Customize mascot', detail: botDisplayName, run: () => { setMascotPopoverBotId(activeBot.id); } },
     { id: 'skills', label: 'Open Skills', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('skills'); } },
     { id: 'routines', label: 'Open Routines', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('routines'); } },
+    { id: 'work', label: 'Open Work', detail: 'Panel', run: () => openPanel('work') },
     { id: 'mcp', label: 'Connected apps', detail: 'Panel', run: () => openPanel('mcp') },
     { id: 'settings', label: 'Open Settings', detail: 'Panel', run: () => setSettingsOpen(true) },
   ];
@@ -2906,7 +2938,7 @@ export const StudioApp: React.FC = () => {
               const marginTop = !prev ? 0 : msg.role === 'user' ? 'var(--d-turn-gap, 22px)' : prev.role === 'user' ? 'var(--d-intra-turn-gap, 12px)' : 'calc(var(--d-intra-turn-gap, 12px) * .75)';
 
               return (
-                <div key={msg.id} className="nimbus-density-transition" style={{ marginTop }}>
+                <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1} className="nimbus-density-transition" style={{ marginTop }}>
                   {showDivider && (
                     <div className="my-3 text-center text-[12.5px] text-fg-muted">
                       {formatTimeDivider(msg.createdAt)}
@@ -3641,6 +3673,10 @@ export const StudioApp: React.FC = () => {
           cliAgents={cliAgents}
           gateway={gateway}
           routines={(state.routines || []).filter((r) => !pendingRoutineIds.has(r.id))}
+          prWatches={state.prWatches ?? []}
+          workThreads={state.threads}
+          onOpenWorkChat={(threadId, messageId) => void openWorkChat(threadId, messageId)}
+          onWatchPullRequest={(url, readiness) => window.nimbus!.watchPullRequest({ url, readiness, threadId: state.activeThreadId })}
           activeThreadId={activeThread?.id}
           mascotState={mascotState}
           mcp={{ ...mcp, servers: mcp.servers.filter((s) => !pendingServerIds.has(s.id)) }}

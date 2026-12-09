@@ -1,3 +1,5 @@
+import { READINESS_STATUS, watchStatus, type PrWatch, type CheckStatus, type FailureDetails, type Readiness } from '../shared/pr-watch.ts';
+export { watchStatus, type PrWatch } from '../shared/pr-watch.ts';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -12,37 +14,9 @@ const PR = /^https:\/\/github\.com\/([\w-]+)\/([\w.-]+)\/pull\/([1-9]\d{0,11})\/
 const NATURAL = /^(?:tell me|let me know) when (https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/[1-9]\d{0,11}\/?) (is green|passes CI|has green CI|is ready to merge|is ready for me to merge)[.!]?$/i;
 const COMMAND = /^\/(watch-pr|watch-pr-ready|unwatch-pr|pr-watches|pr-brief)(?:\s|$)/i;
 
-export interface PrWatch {
-  id: string;
-  threadId: string;
-  url: string;
-  expiresAt: number;
-  nextAt: number;
-  errors: number;
-  /** Missing on older watches; those still track CI only. */
-  mode?: 'readiness';
-  failedHead?: string;
-  lastCheck?: { at: number; head: string; status: CheckStatus; failingChecks: FailureDetails; readiness?: Readiness };
-}
-
-type CheckStatus = 'pending' | 'failed' | 'green';
-type FailureDetails = { count: number; names: string[] };
 type Observation =
   | { status: 'closed' | 'merged' }
   | { status: CheckStatus; head: string; failingChecks?: FailureDetails };
-
-type Readiness = 'ready' | 'draft' | 'draft_unknown' | 'ci' | 'no_successful_check' | 'approval' | 'changes_requested' | 'conflict' | 'merge_state';
-const READINESS_STATUS: Record<Readiness, string> = {
-  ready: 'GitHub reports ready to merge',
-  draft: 'still a draft',
-  draft_unknown: 'waiting for GitHub to confirm whether it is a draft',
-  ci: 'waiting for CI to finish successfully',
-  no_successful_check: 'no successful CI check reported',
-  approval: 'waiting for GitHub to report approval',
-  changes_requested: 'review changes requested',
-  conflict: 'has merge conflicts',
-  merge_state: 'waiting for GitHub to report a clean merge state',
-};
 
 const FAILING = new Set(['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STALE', 'STARTUP_FAILURE']);
 
@@ -51,18 +25,6 @@ function safeCheckLabel(label: unknown): string {
   return typeof label === 'string'
     ? Array.from(label.slice(0, 240).replace(/[^\p{L}\p{M}\p{N} _/.-]/gu, ' ').replace(/\s+/g, ' ').trim()).slice(0, 80).join('')
     : '';
-}
-
-export function watchStatus(watch: PrWatch, now = Date.now()): string {
-  if (watch.expiresAt <= now) return 'watch expired; awaiting cleanup';
-  if (watch.errors) return 'GitHub unavailable; retrying';
-  if (!watch.lastCheck) return 'waiting for first check';
-  if (watch.mode === 'readiness' && watch.lastCheck.readiness) return READINESS_STATUS[watch.lastCheck.readiness];
-  const check = watch.lastCheck;
-  const head = check.head.slice(0, 12);
-  return check.status === 'failed'
-    ? `CI failing at ${head}`
-    : check.status === 'green' ? `checks green at ${head}` : `waiting for checks at ${head}`;
 }
 
 function buildPrBrief(watch: PrWatch, now: number): string {
@@ -178,12 +140,14 @@ export class PrFollowThrough {
   private timer?: ReturnType<typeof setInterval>;
   private readonly controller = new AbortController();
   private running?: Promise<void>;
+  private readonly updated?: () => void;
 
-  constructor(store: Store, deliver: (threadId: string, message: Message) => void, { check = inspect, now = Date.now } = {}) {
+  constructor(store: Store, deliver: (threadId: string, message: Message) => void, { check = inspect, now = Date.now, updated }: { check?: typeof inspect; now?: () => number; updated?: () => void } = {}) {
     this.store = store;
     this.deliver = deliver;
     this.check = check;
     this.now = now;
+    this.updated = updated;
   }
 
   start(): void {
@@ -250,10 +214,14 @@ export class PrFollowThrough {
 
   private async poll(): Promise<void> {
     const state = this.store.getState();
-    const due = (state.prWatches ?? []).filter((watch) => watch.nextAt <= this.now() || watch.expiresAt <= this.now());
+    const at = this.now();
+    const before = (state.prWatches ?? []).map((watch) => `${watch.id} ${watchStatus(watch, at)}`);
+    const due = (state.prWatches ?? []).filter((watch) => watch.nextAt <= at || watch.expiresAt <= at);
     // Bound network load even when a laptop wakes after days away.
     const batch = due.sort((a, b) => Math.min(a.nextAt, a.expiresAt) - Math.min(b.nextAt, b.expiresAt)).slice(0, 4);
     await Promise.all(batch.map((watch) => this.pollOne(watch)));
+    const after = (state.prWatches ?? []).map((watch) => `${watch.id} ${watchStatus(watch, at)}`);
+    if (before.length !== after.length || before.some((value, index) => value !== after[index])) this.updated?.();
   }
 
   private async pollOne(watch: PrWatch): Promise<void> {
@@ -315,12 +283,15 @@ export class PrFollowThrough {
     if (!state.threads.some((t) => t.id === watch.threadId)) done = true;
     if (done) state.prWatches = state.prWatches?.filter((w) => w !== watch);
     // The chat receipt and job transition go into the same atomic store snapshot.
-    if (detail) await this.post(watch, detail);
+    if (detail) await this.post(watch, detail, done);
     else await this.store.saveNow();
   }
 
-  private async post(watch: PrWatch, detail: string): Promise<void> {
-    const message = this.store.appendMessage(watch.threadId, { role: 'assistant', content: `${detail}\n\n${watch.url}`, proactive: true });
+  private async post(watch: PrWatch, detail: string, finished = false): Promise<void> {
+    const message = this.store.appendMessage(watch.threadId, {
+      role: 'assistant', content: `${detail}\n\n${watch.url}`, proactive: true,
+      prWatch: { watchId: watch.id, url: watch.url, finished },
+    });
     await this.store.saveNow();
     if (message && !this.controller.signal.aborted) this.deliver(watch.threadId, message);
   }
