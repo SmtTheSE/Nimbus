@@ -47,7 +47,7 @@ import { MAX_PROMPT_AUDIO_BYTES } from '../shared/prompt-voice.ts';
 import { transcribeWavLocally } from '../backend/local-speech.ts';
 import { DictationHub, resolveDictationHelper } from '../backend/dictation.ts';
 import { clampCloudWindowPos, cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
-import { activationAction, type StudioState } from '../shared/app-activation.ts';
+import { REPIN_AFTER_MS, UNPIN_SETTLE_MS, activationAction, shouldRepinCloud, shouldUnpinCloud, type StudioState } from '../shared/app-activation.ts';
 import { antigravityAsk } from '../backend/ask.ts';
 import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
 import { defaultMailSource } from '../backend/mail-source.ts';
@@ -776,11 +776,8 @@ function createMascotWindow(): BrowserWindow {
   });
 
   if (process.platform === 'darwin') {
-    // On every desktop, but not in full-screen Spaces. A normal app (one with a Dock icon) that owns a window
-    // in every full-screen Space keeps macOS from leaving its own full-screen Space: ⌘-Tab to another app
-    // gave that app the keyboard while the screen stayed on Nimbus. Only background apps (no Dock icon) can
-    // float over full screen, and Nimbus is a real app.
-    mascotWindow.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
+    pinCloudToAllDesktops(mascotWindow);
+    cloudUnpinned = false;
     mascotWindow.setAlwaysOnTop(true, 'floating', 1);
   } else {
     mascotWindow.setAlwaysOnTop(true, 'screen-saver');
@@ -2406,12 +2403,23 @@ app.on('did-become-active', () => {
       cloudUnderPointer: Boolean(mascotWindow && !mascotWindow.isDestroyed() && mascotWindow.isVisible() && !mascotPageIgnores),
     });
     if (action === 'nothing') return;
-    // Ordering Studio to the front while Nimbus is active makes macOS switch to Studio's Space
-    if (process.platform === 'darwin') app.focus({ steal: true });
-    const shown = createStudioWindow();
-    if (shown.isMinimized()) shown.restore();
-    shown.moveTop();
-    shown.focus();
+    const bringStudioForward = () => {
+      if (isQuitting) return;
+      if (process.platform === 'darwin') app.focus({ steal: true });
+      const shown = createStudioWindow();
+      if (shown.isMinimized()) shown.restore();
+      shown.moveTop();
+      shown.focus();
+    };
+    const cloud = mascotWindow && !mascotWindow.isDestroyed() ? mascotWindow : null;
+    if (process.platform === 'darwin' && cloud && w && shouldUnpinCloud({ action, studioFullScreen: w.isFullScreen(), cloudShown: cloud.isVisible(), cloudUnpinned })) {
+      // A cloud pinned to every Space keeps macOS from switching to Studio's full-screen Space
+      cloudUnpinned = true;
+      cloud.setVisibleOnAllWorkspaces(false, { skipTransformProcessType: true });
+      setTimeout(bringStudioForward, UNPIN_SETTLE_MS);
+      return;
+    }
+    bringStudioForward();
   }, 120);
 });
 
@@ -2422,6 +2430,14 @@ app.on('did-become-active', () => {
 let appActive = false;
 app.on('did-resign-active', () => {
   appActive = false;
+  // Back in the background for a moment: put the cloud on every desktop again (shared/app-activation.ts)
+  if (cloudUnpinned) {
+    setTimeout(() => {
+      if (!shouldRepinCloud({ cloudUnpinned, appActive })) return;
+      cloudUnpinned = false;
+      if (mascotWindow && !mascotWindow.isDestroyed()) pinCloudToAllDesktops(mascotWindow);
+    }, REPIN_AFTER_MS).unref?.();
+  }
 });
 app.on('did-become-active', () => {
   appActive = true;
@@ -2452,6 +2468,18 @@ function stepAsideKeepingCloud(): void {
 let mascotPressedAt = 0;
 /** When ⌘I (or the menu) last called up the cloud's prompt: that activation belongs to the cloud. */
 let mascotSummonedAt = 0;
+/** The cloud is unpinned from every Space while ⌘-Tab brings back a full-screen Studio (shared/app-activation.ts). */
+let cloudUnpinned = false;
+
+/**
+ * On every desktop, but not in full-screen Spaces. A normal app (one with a Dock icon) that owns a window in
+ * every full-screen Space keeps macOS from leaving its own full-screen Space: ⌘-Tab to another app gave that
+ * app the keyboard while the screen stayed on Nimbus. Only background apps (no Dock icon) can float over
+ * full screen, and Nimbus is a real app.
+ */
+function pinCloudToAllDesktops(win: BrowserWindow): void {
+  if (process.platform === 'darwin') win.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
+}
 function cloudJustClicked(): boolean {
   if (!mascotWindow || mascotWindow.isDestroyed() || !mascotWindow.isVisible()) return false;
   if (Date.now() - mascotPressedAt < 1000) return true;
