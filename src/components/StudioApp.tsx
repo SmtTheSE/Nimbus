@@ -7,6 +7,8 @@ import { signInOf } from '../../shared/sign-in.ts';
 import { ThemePicker } from './ThemePicker';
 import { ThreadHistory } from './ThreadHistory';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
+import { FindPlacesDialog } from './FindPlacesDialog';
+import { placeSearchFromPrompt, type PlaceSearchInput } from '../../shared/places.ts';
 import { Composer } from './Composer';
 import { AppIconSync } from './AppIconSync';
 import { ToastStack, dismissToast, showToast as pushToast } from './Toast';
@@ -453,6 +455,8 @@ export const StudioApp: React.FC = () => {
   const [drawerWidth, setDrawerWidth] = useState<number>(() => loadSavedDrawerWidth());
   const [creatingThread, setCreatingThread] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [findPlaces, setFindPlaces] = useState<{ initial: PlaceSearchInput; searchOnOpen: boolean } | null>(null);
+  const openFindPlaces = () => setFindPlaces({ initial: { query: '', area: '' }, searchOnOpen: false });
   const [panelTarget, setPanelTarget] = useState<'skills' | 'routines' | null>(null);
   const metadata = useThreadMeta();
   const [historyPinned, setHistoryPinned] = useState(() => {
@@ -2102,6 +2106,7 @@ export const StudioApp: React.FC = () => {
   const isEmptyChat = messages.length === 0 && !optimisticUserText && !isRunning;
   const commands: PaletteCommand[] = [
     { id: 'new', label: 'New chat', detail: 'Ctrl+Shift+O', disabled: creatingThread, run: createChat },
+    { id: 'places', label: 'Find places', detail: 'Google Maps', run: openFindPlaces },
     ...state.projects.map((bot) => ({ id: `bot:${bot.id}`, label: `Switch bot: ${displayNameOf(bot)}`, detail: 'Bot', disabled: creatingThread, run: () => switchBot(bot.id) })),
     { id: 'theme', label: 'Change theme', detail: 'System / Light / Dark', run: () => { themePickerRef.current?.querySelector<HTMLButtonElement>('[data-theme-trigger]')?.click(); } },
     { id: 'mascot', label: 'Customize mascot', detail: botDisplayName, run: () => { setMascotPopoverBotId(activeBot.id); } },
@@ -3582,6 +3587,7 @@ export const StudioApp: React.FC = () => {
               onRemoveFile={(index) => setPendingFiles((files) => files.filter((_, i) => i !== index))}
               driveConnected={driveConnected}
               onTakeScreenshot={handleTakeScreenshot}
+              onFindPlaces={openFindPlaces}
               running={isRunning}
               canStop={Boolean(activeThread?.id && backgroundThreads.has(activeThread.id))}
               backgroundStatusText={(() => {
@@ -3597,6 +3603,14 @@ export const StudioApp: React.FC = () => {
               }}
               dragging={isDraggingFile}
               onSend={() => {
+                if (!pendingFiles.length) {
+                  const request = placeSearchFromPrompt(promptInput.trim());
+                  if (request) {
+                    setFindPlaces({ initial: request, searchOnOpen: true });
+                    setPromptInput('');
+                    return;
+                  }
+                }
                 setSendShakeCount((c) => c + 1);
                 void sendPrompt();
               }}
@@ -3722,6 +3736,14 @@ export const StudioApp: React.FC = () => {
       )}
       </div>
 
+      {findPlaces && !settingsOpen && <FindPlacesDialog
+        {...findPlaces}
+        onClose={() => setFindPlaces(null)}
+        onOpenSettings={(draft) => {
+          setFindPlaces({ initial: draft, searchOnOpen: false });
+          openSettings('mcp');
+        }}
+      />}
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}

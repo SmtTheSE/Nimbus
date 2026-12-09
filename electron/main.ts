@@ -18,6 +18,7 @@ import {
   session,
   net,
   webContents,
+  safeStorage,
 } from 'electron';
 import { runShutdown } from '../shared/shutdown.ts';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
@@ -25,8 +26,11 @@ import os from 'node:os';
 import { ReportSharing } from '../backend/report-share.ts';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { NimbusStore } from '../backend/store.ts';
+import { writeDurable } from '../backend/durable-file.ts';
+import { findPlaces } from '../backend/maps-places.ts';
+import type { MapsKeyStatus, PlaceSearchResult } from '../shared/places.ts';
 import { McpHub } from '../backend/mcp-hub.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
@@ -403,6 +407,44 @@ function noteAutonomousDefault(when: string): void {
 }
 
 const store = new NimbusStore();
+const mapsKeyFile = path.join(store.dataDir, 'maps-credentials', 'token.json');
+
+function mapsStorageAvailable(): boolean {
+  return safeStorage.isEncryptionAvailable() &&
+    (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text');
+}
+
+async function readMapsKey(): Promise<string | null> {
+  const value = await readFile(mapsKeyFile, 'utf8').catch((err: NodeJS.ErrnoException) => {
+    if (err.code === 'ENOENT') return '';
+    throw err;
+  });
+  if (!value) return null;
+  return safeStorage.decryptString(Buffer.from(value, 'base64'));
+}
+
+async function mapsKeyStatus(): Promise<MapsKeyStatus> {
+  if (!mapsStorageAvailable()) return { available: false, configured: false };
+  try {
+    return { available: true, configured: Boolean(await readMapsKey()) };
+  } catch {
+    return { available: true, configured: false, error: 'The saved Maps key could not be read. Save a new key to reconnect.' };
+  }
+}
+
+function requirePlacesStudio(event: IpcMainInvokeEvent): void {
+  const frame = event.senderFrame;
+  if (frame && studioWindow?.webContents === event.sender && frame === event.sender.mainFrame) {
+    const current = new URL(frame.url);
+    const expected = IS_DEV ? new URL(`${DEV_URL}/`) : pathToFileURL(DIST_INDEX);
+    const studioMode = current.searchParams.get('mode') === 'studio';
+    current.search = '';
+    current.hash = '';
+    if (studioMode && current.href === expected.href) return;
+  }
+  throw new Error('Open Find Places in Nimbus Studio.');
+}
+
 // First launch: the bot acts without asking until the person turns the guard on (Settings > Permissions).
 // Written before anything else runs, and the outcome is logged so a miss can be traced.
 noteAutonomousDefault('startup');
@@ -1005,6 +1047,36 @@ function watchPluginSignIn(plugin: string): void {
 }
 
 function registerIpc(): void {
+  let mapsSearchRunning = false;
+  ipcMain.handle('nimbus:maps:status', async (event: IpcMainInvokeEvent) => {
+    requirePlacesStudio(event);
+    return mapsKeyStatus();
+  });
+  ipcMain.handle('nimbus:maps:key', async (event: IpcMainInvokeEvent, input: unknown): Promise<MapsKeyStatus> => {
+    requirePlacesStudio(event);
+    if (!mapsStorageAvailable()) throw new Error('System credential storage is unavailable.');
+    const key = typeof input === 'string' ? input.trim() : '';
+    if (input !== null && !/^[A-Za-z0-9_-]{20,200}$/.test(key)) {
+      throw new Error('Enter a Google Maps API key.');
+    }
+    const value = key ? safeStorage.encryptString(key).toString('base64') : '';
+    await writeDurable(mapsKeyFile, value, { backup: false });
+    return mapsKeyStatus();
+  });
+  ipcMain.handle('nimbus:maps:search', async (event: IpcMainInvokeEvent, input: unknown): Promise<PlaceSearchResult> => {
+    requirePlacesStudio(event);
+    if (mapsSearchRunning) return { ok: false, error: 'A Maps search is already running.' };
+    if (!mapsStorageAvailable()) return { ok: false, error: 'System credential storage is unavailable.' };
+    mapsSearchRunning = true;
+    try {
+      const key = await readMapsKey();
+      return await findPlaces(input, key);
+    } catch {
+      return { ok: false, error: 'The saved Maps key could not be read. Reconnect Google Maps in Connected apps.' };
+    } finally {
+      mapsSearchRunning = false;
+    }
+  });
   const connectorCatalog = import('../backend/connector-catalog.ts').then(({ ConnectorCatalog }) =>
     new ConnectorCatalog(store, mcpHub, () => broadcast('nimbus:connectors:updated', undefined)));
   ipcMain.handle('nimbus:connectors:catalog', async () => (await connectorCatalog).get());

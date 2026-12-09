@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Folder, Gauge, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Folder, Gauge, MapPin, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton, type VoicePhase } from './DictateButton';
 import type { BotSkill, FileAttachment, TeachSessionStatus } from '../types';
 import type { QueuedMessage } from '../lib/turnControls';
@@ -42,6 +42,7 @@ interface Props {
   onModelChange?: (id: string) => void;
   driveConnected?: boolean;
   onTakeScreenshot?: () => void;
+  onFindPlaces?: () => void;
   onAttachFolder?: () => void;
   seasonalEffects?: boolean;
   sendShakeCount?: number;
@@ -65,6 +66,7 @@ interface AttachMenuProps {
   onAddFolder: () => void;
   onFromGoogleDrive: () => void;
   onUseSkill: () => void;
+  onFindPlaces?: () => void;
   onTeachTask?: () => void;
   teachingActive?: boolean;
   speed?: string;
@@ -79,6 +81,7 @@ function AttachMenu({
   onAddFolder,
   onFromGoogleDrive,
   onUseSkill,
+  onFindPlaces,
   onTeachTask,
   teachingActive = false,
   speed,
@@ -114,6 +117,7 @@ function AttachMenu({
       list.push({ id: 'teach', label: teachingActive ? 'Stop teaching' : 'Teach a task', icon: teachingActive ? Square : MonitorPlay, action: onTeachTask });
     }
     list.push({ id: 'skill', label: 'Use a skill', icon: Sparkles, chevron: true, action: onUseSkill });
+    if (onFindPlaces) list.push({ id: 'places', label: 'Find places', icon: MapPin, action: onFindPlaces });
     // Only the plain speed tiers are offered, never engine or model names.
     const tiers = speedOptions.filter((o) => ['auto', 'fast', 'max'].includes(o.id));
     if (onSpeedChange && tiers.length > 0) {
@@ -127,7 +131,7 @@ function AttachMenu({
       list.push({ id: 'speed', label: `Reply speed: ${names[speed || 'auto'] || 'Auto'}`, icon: Gauge, chevron: true, keepOpen: true, action: () => { setView('speed'); setActiveIndex(1); } });
     }
     return list;
-  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill, onTeachTask, teachingActive, view, speed, speedOptions, onSpeedChange]);
+  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill, onFindPlaces, onTeachTask, teachingActive, view, speed, speedOptions, onSpeedChange]);
 
   useEffect(() => {
     if (!open) return;
@@ -289,6 +293,7 @@ export function Composer({
   onModelChange,
   driveConnected = false,
   onTakeScreenshot,
+  onFindPlaces,
   onAttachFolder,
   seasonalEffects = false,
   sendShakeCount = 0,
@@ -749,6 +754,7 @@ export function Composer({
                 speed={model}
                 speedOptions={running || modelBusy ? [] : models}
                 onSpeedChange={onModelChange}
+                onFindPlaces={onFindPlaces}
                 onTeachTask={onTeachTask}
                 teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
                 onUseSkill={() => {
