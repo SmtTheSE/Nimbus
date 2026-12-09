@@ -76,6 +76,7 @@ const SETTING_ROWS: { section: SettingsSection; label: string; words?: string }[
   { section: 'account', label: 'Plan usage', words: 'quota limit credits' },
   { section: 'account', label: 'Model', words: 'fast max auto smart' },
   { section: 'account', label: 'Ask about highlighted text', words: 'selection shortcut hotkey paste back rewrite explain' },
+  { section: 'account', label: 'Show me where to click', words: 'show me shortcut hotkey guide point screen help' },
   { section: 'account', label: 'While you were away', words: 'away recap catch up back summary' },
   { section: 'account', label: 'Runs on', words: 'engine provider gemini claude openai ollama local' },
   { section: 'account', label: 'Your own key', words: 'api key openai anthropic' },

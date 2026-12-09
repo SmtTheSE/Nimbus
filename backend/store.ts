@@ -47,6 +47,8 @@ export interface Settings {
   desktopNotifications?: boolean;
   /** Highlight text in any app and press this to ask about it (default CommandOrControl+Shift+E; '' = off). */
   selectionShortcut?: string;
+  /** Opens the ask bar ready for "show me …"; '' turns it off. */
+  showMeShortcut?: string;
   /** ⌘I reads the app, window and page in front as removable chips (default true). */
   hudContext?: boolean;
   /** Show a "while you were away" card when you come back after a while (default true). */

@@ -9,6 +9,7 @@ import {
   ChevronDown,
   Search,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import type { BotSkill, FileAttachment, MascotMood, MascotState, McpSnapshot, NimbusState, PendingApproval, Project } from '../types';
@@ -36,8 +37,7 @@ import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { usePinnedBotIds } from '../layoutPrefs';
 import { usePresence } from '../lib/motion';
 import { HudContextBar, PasteBackRow } from './HudContextBar';
-import { ShowMeCard } from './ShowMeCard';
-import type { ShowMeState } from '../../shared/show-me.ts';
+import { showMePrompt } from '../../shared/show-me.ts';
 import { ALL_PARTS, SELECTION_ACTIONS, buildContextPrompt, hasContext, pastableText, type ContextParts, type DesktopContext, type SelectionActionId } from '../../shared/desktop-context.ts';
 
 type PlacementSide = 'above' | 'below' | 'left' | 'right';
@@ -249,9 +249,8 @@ export const FloatingMascotApp: React.FC = () => {
   const replyText = (activeThreadId && (activeRun?.streamText.slice(-260) || replyTextByThread[activeThreadId])) || '';
   /** What was in front when ⌘I or the selection hotkey opened the bar (one prompt's worth). */
   const [deskCtx, setDeskCtx] = useState<DesktopContext | null>(null);
-  /** The bot is pointing at the screen: the step card sits beside the cloud. */
-  const [guide, setGuide] = useState<ShowMeState | null>(null);
-  useEffect(() => window.nimbus?.onShowMe?.((s) => setGuide(s ?? null)), []);
+  /** Opened with the Show me key: what you type is sent as "show me …", and the bot points on screen. */
+  const [showMeMode, setShowMeMode] = useState(false);
   const [ctxParts, setCtxParts] = useState<ContextParts>(ALL_PARTS);
   /** A reply to text from another app can be pasted back there. */
   const [pasteFor, setPasteFor] = useState<{ threadId: string; app: string; since: number } | null>(null);
@@ -505,9 +504,10 @@ export const FloatingMascotApp: React.FC = () => {
         setHudOpen(true);
         setInteractive(true);
       }),
-      api.onMascotCommandToggle(({ open, context }) => {
+      api.onMascotCommandToggle(({ open, context, mode }) => {
         const next = typeof open === 'boolean' ? open : !hudOpenRef.current;
         setHudOpen(next);
+        setShowMeMode(next && mode === 'showme');
         if (next) {
           setDeskCtx(context ?? null);
           setCtxParts(ALL_PARTS);
@@ -629,11 +629,13 @@ export const FloatingMascotApp: React.FC = () => {
     );
     if ((!trimmed && attached.length === 0 && !action) || targetBusy || !window.nimbus) return;
     const ctx = deskCtx && hasContext(deskCtx, ctxParts) ? deskCtx : null;
-    const asked = ctx ? buildContextPrompt(trimmed, ctx, ctxParts, action) : trimmed;
+    const wanted = showMeMode && !action ? showMePrompt(trimmed) : trimmed;
+    const asked = ctx ? buildContextPrompt(wanted, ctx, ctxParts, action) : wanted;
     const prompt = `${attachedFilesLine(attached)}${asked || 'Inspect the attached file(s).'}`.trim();
     const actionLabel = action ? SELECTION_ACTIONS.find((a) => a.id === action)?.label : '';
-    const label = [actionLabel, trimmed].filter(Boolean).join(': ') || attached.map((f) => f.name).join(', ');
+    const label = [actionLabel, wanted].filter(Boolean).join(': ') || attached.map((f) => f.name).join(', ');
     setDeskCtx(null);
+    setShowMeMode(false);
     setPasteFor(ctx?.app && ctx.selectedText && ctxParts.selection && targetThreadId ? { threadId: targetThreadId, app: ctx.app, since: Date.now() } : null);
     setCommand('', targetDraftKey);
     setFiles([], targetDraftKey);
@@ -1107,8 +1109,7 @@ export const FloatingMascotApp: React.FC = () => {
   };
 
   const isWorkingMood = busy;
-  const showWhisper = !isDragging && !hudOpen && !guide && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
-  const showGuide = Boolean(guide) && !isDragging && !hudOpen;
+  const showWhisper = !isDragging && !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
 
   // K2: re-measure and report cloud rect after anchor or whisper layout changes commit
   useEffect(() => {
@@ -1144,6 +1145,7 @@ export const FloatingMascotApp: React.FC = () => {
   const showBelowBar =
     files.length > 0 ||
     Boolean(deskCtx) ||
+    showMeMode ||
     Boolean(pasteReply) ||
     slashSuggestions.length > 0 ||
     approvals.length > 0 ||
@@ -1347,7 +1349,7 @@ export const FloatingMascotApp: React.FC = () => {
               readOnly={voicePhase !== 'idle'}
               onChange={(e) => setCommand(e.target.value)}
               onKeyDown={onInputKeyDown}
-              placeholder={voicePhase !== 'idle' ? 'Listening…' : deskCtx?.selectedText && ctxParts.selection ? 'Ask about the selected text…' : `Ask ${botName} anything…`}
+              placeholder={voicePhase !== 'idle' ? 'Listening…' : showMeMode ? 'What should I show you? e.g. how to turn on Night Shift' : deskCtx?.selectedText && ctxParts.selection ? 'Ask about the selected text…' : `Ask ${botName} anything…`}
               aria-label={`Ask ${botName} anything`}
               className="min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-fg placeholder:text-fg-muted focus:outline-none max-h-[96px] overflow-y-auto"
             />
@@ -1391,6 +1393,23 @@ export const FloatingMascotApp: React.FC = () => {
           {/* Areas below the spotlight bar */}
           {showBelowBar && (
             <div className="border-t border-hairline px-3 py-2.5 space-y-2.5 rounded-b-[24px]">
+              {/* Opened with the Show me key */}
+              {showMeMode && (
+                <div className="nimbus-enter-rise flex items-center gap-2 rounded-xl border border-hairline bg-surface px-2.5 py-1.5 text-[11.5px] text-fg-muted">
+                  <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-fg px-2 text-[10.5px] font-semibold text-canvas">Show me</span>
+                  <span className="min-w-0 flex-1 truncate">{botName} points on your screen; you do the clicking.</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowMeMode(false)}
+                    aria-label="Ask normally instead"
+                    title="Ask normally instead"
+                    className="grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full text-fg-faint transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+
               {/* What was on screen when the bar opened */}
               {deskCtx && (
                 <HudContextBar
@@ -1562,17 +1581,6 @@ export const FloatingMascotApp: React.FC = () => {
             </div>
           )}
         </div>
-      )}
-
-      {/* Step card while the bot shows something on screen */}
-      {showGuide && guide && (
-        <ShowMeCard
-          state={guide}
-          style={whisperStyle}
-          onControl={(a) => {
-            void window.nimbus?.showMeControl?.(a);
-          }}
-        />
       )}
 
       {/* Floating Whisper Pill when HUD is closed (live thinking or fresh reply) */}

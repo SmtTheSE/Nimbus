@@ -1,6 +1,6 @@
 {
   "name": "nimbus-orchestrator",
-  "version": "1.11.2",
+  "version": "1.11.3",
   "license": "MIT",
   "description": "Open-source Antigravity-compatible macOS & Windows Whole-Control MCP, Workspace-Free Project Threads IDE, Multi-Agent Orchestrator & Floating Cloud Mascot",
   "keywords": [
@@ -14,7 +14,7 @@
     "desktop-mascot",
     "ai-ide"
   ],
-  "main": "dist-node/electron/main.js",
+  "main": "dist-node/electron/entry.js",
   "type": "module",
   "bin": {
     "nimbus-os-mcp": "./mcp-server/os-control-mcp.mjs",

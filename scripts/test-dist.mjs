@@ -19,7 +19,9 @@ const distNode = path.join(root, 'dist-node');
 assert.ok(fs.existsSync(distNode), 'dist-node/ not found — run `npm run build:node` first');
 
 const requiredFiles = [
+  'electron/entry.js',
   'electron/main.js',
+  'electron/show-me-helper.js',
   'electron/preload.mjs',
   'electron/tray-icon.js',
   'mcp-server/tool-risk.mjs',

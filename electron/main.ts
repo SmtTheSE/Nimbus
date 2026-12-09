@@ -85,7 +85,7 @@ import { getDataDir } from '../backend/store.ts';
 import type { SettingsPatch } from '../backend/store.ts';
 import { startDrivingOverlay } from './driving-overlay.ts';
 import { createShowMe } from './show-me-overlay.ts';
-import { plainCloudSvg } from '../shared/show-me.ts';
+import { DEFAULT_SHOW_ME_SHORTCUT, plainCloudSvg } from '../shared/show-me.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { badgeLabel, doneAlert } from '../shared/done-badge.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
@@ -112,6 +112,8 @@ export interface HotkeyStatus {
   studioShortcut: HotkeyBinding;
   /** Highlight text in any app, press this: the ⌘I bar opens with that text. Empty accelerator: off. */
   selectionShortcut?: HotkeyBinding;
+  /** Opens the ask bar ready for "show me …". Empty accelerator: off. */
+  showMeShortcut?: HotkeyBinding;
 }
 
 export interface PermissionsStatus {
@@ -339,6 +341,17 @@ function registerGlobalShortcuts(): HotkeyStatus {
   }
   const selectionShortcut = { accelerator: selectionAccel, registered: selectionReg };
 
+  const showMeAccel = settings.showMeShortcut ?? DEFAULT_SHOW_ME_SHORTCUT;
+  let showMeReg = false;
+  try {
+    if (showMeAccel && ![mascotAccel, studioAccel, selectionAccel].includes(showMeAccel)) {
+      showMeReg = globalShortcut.register(showMeAccel, () => void summonWithContext(false, 'showme'));
+    }
+  } catch (err) {
+    console.warn('[nimbus] show me shortcut failed:', err);
+  }
+  const showMeShortcut = { accelerator: showMeAccel, registered: showMeReg };
+
   // Always keep Option+Space / Alt+Space as a zero-conflict backup if primary didn't register
   if (!mascotReg) {
     try {
@@ -348,6 +361,7 @@ function registerGlobalShortcuts(): HotkeyStatus {
           globalShortcut: { accelerator: 'Alt+Space', registered: true },
           studioShortcut: { accelerator: studioAccel, registered: studioReg },
           selectionShortcut,
+          showMeShortcut,
         };
         teachOverlay?.reregisterHotkeys();
         return hotkeyStatus;
@@ -361,6 +375,7 @@ function registerGlobalShortcuts(): HotkeyStatus {
     globalShortcut: { accelerator: mascotAccel, registered: mascotReg },
     studioShortcut: { accelerator: studioAccel, registered: studioReg },
     selectionShortcut,
+    showMeShortcut,
   };
   teachOverlay?.reregisterHotkeys();
   return hotkeyStatus;
@@ -384,14 +399,14 @@ let summoning = false;
  * with it as removable chips. The selection hotkey also copies the highlighted text and opens only
  * the bar, not Studio.
  */
-async function summonWithContext(selection: boolean): Promise<void> {
+async function summonWithContext(selection: boolean, mode?: 'showme'): Promise<void> {
   if (summoning) return;
   summoning = true;
   try {
     const settings = store.getState().settings;
     const nimbusFocused = BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isFocused());
     let context: DesktopContext | null = null;
-    if (!nimbusFocused && (selection || settings.hudContext !== false)) {
+    if (!nimbusFocused && (selection || mode === 'showme' || settings.hudContext !== false)) {
       try {
         const res = await desktopContext.capture({ selection, timeoutMs: selection ? 900 : 450 });
         context = res.context;
@@ -400,7 +415,8 @@ async function summonWithContext(selection: boolean): Promise<void> {
         console.warn('[nimbus] desktop context skipped:', (err as Error).message);
       }
     }
-    if (selection) summonMascotHud(false, context);
+    // The Show me key opens only the bar, like the selection key: the app you need help with stays in view
+    if (selection || mode) summonMascotHud(false, context, mode);
     else summonNimbusAll(context);
   } finally {
     summoning = false;
@@ -586,8 +602,8 @@ routines.on('updated', (list: Array<{ history?: Array<{ status: string }> }>) =>
 });
 orchestrator.on('work:updated', () => broadcast('nimbus:state:updated', store.getState()));
 /**
- * "Show me": the bot's cloud points at the screen (electron/show-me-overlay.ts); the step card and
- * its Back / Next / Do it for me / Stop live in the floating mascot.
+ * "Show me": the bot's cloud points at the screen, with its step card in a screen corner
+ * (electron/show-me-overlay.ts).
  */
 const showMe = createShowMe({
   faceFor: (projectId) => {
@@ -599,15 +615,6 @@ const showMe = createShowMe({
       /* no saved faces yet: the plain cloud */
     }
     return plainCloudSvg(project?.accent || '#3186ff');
-  },
-  onState: (state) => {
-    if (state && (!mascotWindow || mascotWindow.isDestroyed())) createMascotWindow();
-    if (!mascotWindow || mascotWindow.isDestroyed()) return;
-    const send = () => {
-      if (state && !mascotWindow!.isVisible()) mascotWindow!.showInactive();
-      mascotWindow!.webContents.send('nimbus:showme:state', state);
-    };
-    whenMascotPainted(send);
   },
   doIt: (prompt, projectId, threadId) => {
     void orchestrator
@@ -1056,6 +1063,14 @@ function createSystemTray(): void {
         label: `Quick Command (${formatAccelLabel(settings.globalShortcut || 'CommandOrControl+I')})`,
         click: () => summonMascotHud(),
       },
+      ...(settings.showMeShortcut === ''
+        ? []
+        : [
+            {
+              label: `Show Me Where to Click (${formatAccelLabel(settings.showMeShortcut || DEFAULT_SHOW_ME_SHORTCUT)})`,
+              click: () => void summonWithContext(false, 'showme'),
+            },
+          ]),
       {
         label: `Toggle Studio (${formatAccelLabel(settings.studioShortcut || 'CommandOrControl+Shift+I')})`,
         click: () => toggleStudioWindow(),
@@ -1123,7 +1138,7 @@ function toggleMascotVisibility(explicit?: boolean): boolean {
   return target;
 }
 
-function summonMascotHud(toggle = false, context: DesktopContext | null = null): void {
+function summonMascotHud(toggle = false, context: DesktopContext | null = null, mode?: 'showme'): void {
   mascotSummonedAt = Date.now();
   bringAppToFront();
   if (!mascotWindow || mascotWindow.isDestroyed()) {
@@ -1133,7 +1148,7 @@ function summonMascotHud(toggle = false, context: DesktopContext | null = null):
     mascotWindow!.setIgnoreMouseEvents(false);
     mascotWindow!.show();
     mascotWindow!.focus();
-    mascotWindow!.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true, ...(context ? { context } : {}) });
+    mascotWindow!.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true, ...(context ? { context } : {}), ...(mode ? { mode } : {}) });
   });
 }
 
@@ -1820,12 +1835,13 @@ function registerIpc(): void {
     return true;
   });
 
-  ipcMain.handle('nimbus:hotkeys:update', (_e: IpcMainInvokeEvent, { globalShortcut: gs, studioShortcut: ss, selectionShortcut: sel }: { globalShortcut?: string; studioShortcut?: string; selectionShortcut?: string }) => {
+  ipcMain.handle('nimbus:hotkeys:update', (_e: IpcMainInvokeEvent, { globalShortcut: gs, studioShortcut: ss, selectionShortcut: sel, showMeShortcut: sm }: { globalShortcut?: string; studioShortcut?: string; selectionShortcut?: string; showMeShortcut?: string }) => {
     store.updateSettings({
       ...(gs ? { globalShortcut: gs } : {}),
       ...(ss ? { studioShortcut: ss } : {}),
       // '' switches the selection hotkey off
       ...(typeof sel === 'string' && sel.length <= 60 ? { selectionShortcut: sel } : {}),
+      ...(typeof sm === 'string' && sm.length <= 60 ? { showMeShortcut: sm } : {}),
     });
     const status = registerGlobalShortcuts();
     broadcast('nimbus:state:updated', store.getState());
@@ -1933,7 +1949,6 @@ function registerIpc(): void {
     clipboard.writeText(text);
     return true;
   });
-  ipcMain.handle('nimbus:showme:control', (_e: IpcMainInvokeEvent, action: unknown) => showMe.control(action));
   ipcMain.handle('nimbus:away:get', () => awayRecap);
   ipcMain.handle('nimbus:away:dismiss', () => {
     awayRecap = null;

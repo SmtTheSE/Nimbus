@@ -209,3 +209,115 @@ export function asksToBeShown(text: string): boolean {
 /** Sent with such a message, since a long-running conversation may not have the latest instructions. */
 export const SHOW_ME_TOOL_NOTE =
   '(Nimbus: if this asks where to click or how to do something in an app on this computer, point instead of listing steps: open the app with os_open_app if it is not on screen, take os_screenshot, then call os_show_me with the first steps you can see (x, y in that screenshot\'s pixels, a short label each). Reply in one short line. Do not click for them unless they ask you to do it. If it is about something else, ignore this note.)';
+
+/** The card's buttons are links the main process catches (no preload, no script bridge). */
+export const CARD_SCHEME = 'nimbus-showme:';
+export const CARD_ACTIONS = ['next', 'back', 'stop', 'do'] as const;
+export type CardAction = (typeof CARD_ACTIONS)[number];
+
+/** Reads a card link ("nimbus-showme://next"); anything else is null. */
+export function cardAction(url: string): CardAction | null {
+  const m = /^nimbus-showme:\/\/([a-z]+)\/?$/.exec(String(url || ''));
+  return m && (CARD_ACTIONS as readonly string[]).includes(m[1]) ? (m[1] as CardAction) : null;
+}
+
+/** Card width in points; the height follows its content. */
+export const CARD_WIDTH = 300;
+
+/**
+ * The step card: its own small floating panel, so it shows on the desktop and over full-screen apps
+ * alike. Follows the system's light or dark look. `window.setCard(state)` fills it and returns its height.
+ */
+export function cardPage(): string {
+  return `<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+:root{--bg:rgba(255,255,255,.97);--fg:#18181b;--muted:#52525b;--faint:#71717a;--line:rgba(0,0,0,.1);--hover:rgba(0,0,0,.05);--solid:#18181b;--on-solid:#fafafa;--track:rgba(0,0,0,.1);--mid:#71717a}
+@media (prefers-color-scheme: dark){:root{--bg:rgba(30,30,33,.97);--fg:#fafafa;--muted:#a1a1aa;--faint:#8b8b93;--line:rgba(255,255,255,.12);--hover:rgba(255,255,255,.07);--solid:#fafafa;--on-solid:#18181b;--track:rgba(255,255,255,.12);--mid:#a1a1aa}}
+html,body{margin:0;background:transparent;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-user-select:none;user-select:none;overflow:hidden}
+.card{box-sizing:border-box;width:${CARD_WIDTH}px;padding:12px;border-radius:16px;background:var(--bg);color:var(--fg);border:1px solid var(--line);
+box-shadow:0 10px 30px rgba(0,0,0,.18);opacity:0;transform:translateY(4px);transition:opacity 150ms cubic-bezier(.2,0,0,1),transform 150ms cubic-bezier(.2,0,0,1)}
+.card.on{opacity:1;transform:none}
+.top{display:flex;gap:8px;align-items:flex-start}
+.badge{flex:none;width:24px;height:24px;border-radius:50%;background:var(--solid);color:var(--on-solid);display:grid;place-items:center;margin-top:1px}
+.badge svg{width:14px;height:14px}
+.body{min-width:0;flex:1}
+.kicker{font-size:10.5px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kicker span{text-transform:none;letter-spacing:0}
+.label{font-size:13px;font-weight:600;line-height:1.35;margin-top:1px}
+.hint{font-size:11.5px;line-height:1.35;color:var(--muted)}
+a{-webkit-user-drag:none;text-decoration:none;color:inherit}
+.x{flex:none;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;color:var(--faint)}
+.x:hover{background:var(--hover);color:var(--fg)}
+.x svg{width:14px;height:14px}
+.bar{display:flex;gap:4px;margin-top:10px}
+.bar i{flex:1;height:4px;border-radius:4px;background:var(--track)}
+.bar i.past{background:var(--solid)}.bar i.now{background:var(--mid)}
+.row{display:flex;align-items:center;gap:6px;margin-top:10px}
+.btn{height:28px;padding:0 10px;border-radius:999px;display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;cursor:default;transition:background-color 120ms}
+.ghost{border:1px solid var(--line)}.ghost:hover{background:var(--hover)}
+.round{width:28px;padding:0;justify-content:center;box-sizing:border-box}
+.off{opacity:.4;pointer-events:none}
+.solid{background:var(--solid);color:var(--on-solid);margin-left:auto}.solid:hover{opacity:.9}
+.btn svg{width:14px;height:14px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion: reduce){.card{transition:none;transform:none}}
+</style></head><body>
+<div class="card" id="c">
+  <div class="top">
+    <span class="badge" id="badge"></span>
+    <div class="body"><div class="kicker" id="k"></div><div class="label" id="l"></div><div class="hint" id="h"></div></div>
+    <a class="x" href="nimbus-showme://stop" title="Stop showing" aria-label="Stop showing"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></a>
+  </div>
+  <div class="bar" id="bar"></div>
+  <div class="row" id="row">
+    <a class="btn ghost round" id="back" href="nimbus-showme://back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></a>
+    <a class="btn ghost" id="next" href="nimbus-showme://next"></a>
+    <a class="btn solid" href="nimbus-showme://do" title="The bot does the rest itself. Press the take-over key any time to stop it.">Do it for me</a>
+  </div>
+</div>
+<script>
+const POINTER = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4.1 12 6M5.1 8l-2.9-.8M6 12l-1.9 2M7.2 2.2 8 5.1M9.04 9.04a.5.5 0 0 1 .63-.63l11 4.33a.5.5 0 0 1-.06.95l-4.2 1.05a1 1 0 0 0-.73.73l-1.05 4.2a.5.5 0 0 1-.95.06z"/></svg>';
+const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>';
+const NEXT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>';
+window.setCard = (s) => {
+  const $ = (id) => document.getElementById(id);
+  $('badge').innerHTML = s.done ? CHECK : POINTER;
+  const k = $('k'); k.textContent = s.done ? 'All done' : s.count > 1 ? 'Step ' + (s.index + 1) + ' of ' + s.count : 'Here';
+  const t = document.createElement('span'); t.textContent = ' \\u00b7 ' + s.title; k.appendChild(t);
+  $('l').textContent = s.done ? 'You got there. Nice.' : s.label;
+  $('h').textContent = s.done ? '' : (s.hint || ''); $('h').hidden = s.done || !s.hint;
+  const bar = $('bar'); bar.replaceChildren(); bar.hidden = s.done || s.count < 2;
+  for (let i = 0; i < s.count; i++) { const e = document.createElement('i'); if (i < s.index) e.className = 'past'; else if (i === s.index) e.className = 'now'; bar.appendChild(e); }
+  $('row').hidden = s.done;
+  $('back').hidden = s.count < 2; $('back').classList.toggle('off', s.index === 0);
+  const last = s.index + 1 >= s.count; $('next').innerHTML = last ? 'Done' : 'Next' + NEXT;
+  const c = $('c'); c.classList.add('on');
+  return Math.ceil(c.getBoundingClientRect().height);
+};
+</script></body></html>`;
+}
+
+/**
+ * Where the card goes: the bottom-right corner of the work area, or bottom-left when the spot it
+ * points at is under that corner (in points, relative to the display).
+ */
+export function cardPosition(area: { x: number; y: number; width: number; height: number }, height: number, target: { x: number; y: number } | null, inset = 20): { x: number; y: number } {
+  const y = area.y + area.height - height - inset;
+  const right = { x: area.x + area.width - CARD_WIDTH - inset, y };
+  if (!target) return right;
+  const under = target.x >= right.x - 40 && target.y >= y - 40;
+  return under ? { x: area.x + inset, y } : right;
+}
+
+/** Its own hotkey: opens the ask bar ready for "show me …" (⌃⌥H on macOS, Ctrl+Alt+H on Windows). */
+export const DEFAULT_SHOW_ME_SHORTCUT = 'Control+Alt+H';
+export const SHOW_ME_SHORTCUTS = [DEFAULT_SHOW_ME_SHORTCUT, 'Control+Alt+G', 'Control+Alt+M'] as const;
+
+/** What you typed after pressing the Show me hotkey, as a request to point (never a list of steps). */
+export function showMePrompt(text: string): string {
+  const t = String(text || '').trim();
+  if (!t) return '';
+  if (/^show me\b/i.test(t)) return t;
+  return `Show me ${t.replace(/^(?:how|where)\b/i, (w) => w.toLowerCase())}`;
+}

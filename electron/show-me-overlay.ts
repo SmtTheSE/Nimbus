@@ -1,21 +1,30 @@
 /**
- * "Show me" on screen (rules in shared/show-me.ts): a click-through window over the main display
- * where the bot's cloud glides to each spot with a caption. It never clicks or types: you do, and
- * the guide follows the pointer to the next step. The floating mascot shows the step card with
- * Back / Next / Do it for me / Stop. Kept out of screenshots, so the bot never sees its own pointer.
+ * "Show me" on screen (rules in shared/show-me.ts): a click-through guide over the main display where
+ * the bot's cloud glides to each spot with a caption, plus a step card (Back / Next / Do it for me /
+ * Stop) in a screen corner. It never clicks or types: you do, and the guide follows the pointer to
+ * the next step. Both windows show over full-screen apps and are kept out of screenshots, so the bot
+ * never sees its own pointer.
+ *
+ * On macOS the windows live in a small Dock-less helper process (show-me-helper.ts): clicking a
+ * window of the main app would make macOS switch to the Space of Nimbus's other windows, out of the
+ * full-screen app. Elsewhere, or if the helper can't start, they live in this process.
  */
+import { spawn, type ChildProcess } from 'node:child_process';
 import crypto from 'node:crypto';
-import { BrowserWindow, screen } from 'electron';
-import { GuideProgress, doItPrompt, overlayPage, parseShowMe, toPoints, ShowMeError, type ShowMeRequest, type ShowMeState } from '../shared/show-me.ts';
+import readline from 'node:readline';
+import { app, screen } from 'electron';
+import { GuideProgress, doItPrompt, parseShowMe, toPoints, ShowMeError, type CardAction, type ShowMeRequest, type ShowMeState } from '../shared/show-me.ts';
+import { createGuideWindows, type GuideWindows, type GuideWindowsOptions } from './show-me-windows.ts';
 
 const POLL_MS = 60;
 const MAX_SESSION_MS = 10 * 60_000;
+/** The helper stays warm this long after a guide ends, so the next one starts at once. */
+const HELPER_IDLE_MS = 5 * 60_000;
+const HELPER_START_MS = 6000;
 
 export interface ShowMeOptions {
   /** The bot's own cloud as a static, checked-safe SVG (or a plain one). */
   faceFor: (projectId?: string) => string;
-  /** Sends the step card to the floating mascot (null: no guide). */
-  onState: (state: ShowMeState | null) => void;
   /** "Do it for me": a normal turn in the chat the guide came from. */
   doIt: (prompt: string, projectId?: string, threadId?: string) => void;
 }
@@ -26,8 +35,107 @@ export interface ShowMeController {
   stop(): void;
 }
 
+type OpenWindows = (opts: GuideWindowsOptions) => GuideWindows;
+
+/** The macOS helper process, started on the first guide; falls back to in-process windows. */
+function createHelperHost(): { open: OpenWindows; stop: () => void } {
+  let child: ChildProcess | null = null;
+  let alive = false;
+  let failed = false;
+  let idle: NodeJS.Timeout | null = null;
+  const handlers = new Map<string, Pick<GuideWindowsOptions, 'onAction' | 'onReady'>>();
+
+  const kill = () => {
+    if (idle) clearTimeout(idle);
+    idle = null;
+    child?.stdin?.end();
+    child?.kill();
+    child = null;
+    alive = false;
+  };
+
+  const ensure = (): ChildProcess | null => {
+    if (failed) return null;
+    if (child) return child; // running, or still starting: lines queue in the pipe
+    const args = app.isPackaged ? ['--nimbus-showme-helper'] : [app.getAppPath(), '--nimbus-showme-helper'];
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    try {
+      child = spawn(process.execPath, args, { stdio: ['pipe', 'pipe', 'ignore'], env });
+    } catch {
+      failed = true;
+      return null;
+    }
+    const c = child;
+    const startTimer = setTimeout(() => {
+      if (!alive) {
+        failed = true; // never said hello: use in-process windows from now on
+        kill();
+      }
+    }, HELPER_START_MS);
+    readline.createInterface({ input: c.stdout! }).on('line', (line) => {
+      let m: Record<string, any>;
+      try {
+        m = JSON.parse(line);
+      } catch {
+        return; // Electron's own log lines
+      }
+      if (m.t === 'hello') {
+        alive = true;
+        clearTimeout(startTimer);
+      } else if (m.t === 'ready') handlers.get(m.id)?.onReady();
+      else if (m.t === 'action') handlers.get(m.id)?.onAction(m.action);
+    });
+    c.on('error', () => {
+      failed = true;
+    });
+    c.on('exit', () => {
+      if (child === c) {
+        child = null;
+        alive = false;
+      }
+    });
+    return c;
+  };
+
+  const send = (c: ChildProcess, m: Record<string, unknown>) => {
+    try {
+      c.stdin?.write(`${JSON.stringify(m)}\n`);
+    } catch {
+      /* it exited; the next guide starts a new one */
+    }
+  };
+
+  return {
+    open(opts) {
+      const c = ensure();
+      if (!c) return createGuideWindows(opts);
+      if (idle) clearTimeout(idle);
+      idle = null;
+      const id = crypto.randomUUID();
+      handlers.set(id, { onAction: opts.onAction, onReady: opts.onReady });
+      send(c, { t: 'open', id, face: opts.face, bounds: opts.bounds, area: opts.area });
+      return {
+        guide: (step) => send(c, { t: 'guide', step }),
+        hideGuide: () => send(c, { t: 'hideGuide' }),
+        card: (state, target) => send(c, { t: 'card', state, target }),
+        close: () => {
+          handlers.delete(id);
+          send(c, { t: 'close' });
+          if (idle) clearTimeout(idle);
+          idle = setTimeout(kill, HELPER_IDLE_MS);
+          idle.unref?.();
+        },
+      };
+    },
+    stop: kill,
+  };
+}
+
 export function createShowMe(opts: ShowMeOptions): ShowMeController {
-  let win: BrowserWindow | null = null;
+  const helper = process.platform === 'darwin' ? createHelperHost() : null;
+  const open: OpenWindows = helper ? helper.open : createGuideWindows;
+  let windows: GuideWindows | null = null;
   let session: {
     id: string;
     req: ShowMeRequest;
@@ -35,25 +143,14 @@ export function createShowMe(opts: ShowMeOptions): ShowMeController {
     progress: GuideProgress;
     projectId?: string;
     threadId?: string;
-    started: number;
     timer: NodeJS.Timeout;
     doneTimer?: NodeJS.Timeout;
   } | null = null;
 
-  const closeWindow = () => {
-    if (win && !win.isDestroyed()) win.destroy();
-    win = null;
-  };
-
-  const run = (js: string) => {
-    if (win && !win.isDestroyed()) void win.webContents.executeJavaScript(js, true).catch(() => {});
-  };
-
   const state = (): ShowMeState | null => {
     if (!session) return null;
     const { req, progress } = session;
-    const i = Math.min(progress.index, req.steps.length - 1);
-    const step = req.steps[i];
+    const step = req.steps[Math.min(progress.index, req.steps.length - 1)];
     return {
       id: session.id,
       title: req.title,
@@ -67,18 +164,18 @@ export function createShowMe(opts: ShowMeOptions): ShowMeController {
   };
 
   const show = () => {
-    if (!session) return;
+    if (!session || !windows) return;
     const s = state()!;
     if (s.done) {
-      run('window.guideHide()');
-      opts.onState(s);
+      windows.hideGuide();
+      windows.card(s, null);
       clearTimeout(session.doneTimer);
       session.doneTimer = setTimeout(() => stop(), 2500);
       return;
     }
     const t = session.targets[session.progress.index];
-    run(`window.guide(${JSON.stringify({ x: t.x, y: t.y, index: s.index, count: s.count, label: s.label, hint: s.hint || '' })})`);
-    opts.onState(s);
+    windows.guide({ x: t.x, y: t.y, index: s.index, count: s.count, label: s.label, hint: s.hint || '' });
+    windows.card(s, t);
   };
 
   const stop = () => {
@@ -86,19 +183,13 @@ export function createShowMe(opts: ShowMeOptions): ShowMeController {
     clearInterval(session.timer);
     clearTimeout(session.doneTimer);
     session = null;
-    // Close this guide's own window: a new guide may already have made the next one
-    const w = win;
-    win = null;
-    if (w && !w.isDestroyed()) {
-      void w.webContents.executeJavaScript('window.guideHide()', true).catch(() => {});
-      setTimeout(() => {
-        if (!w.isDestroyed()) w.destroy();
-      }, 200);
-    }
-    opts.onState(null);
+    // Close this guide's own windows: a new guide may already have made the next ones
+    const w = windows;
+    windows = null;
+    w?.close();
   };
 
-  return {
+  const controller: ShowMeController = {
     start(raw, ctx) {
       let req: ShowMeRequest;
       try {
@@ -113,28 +204,6 @@ export function createShowMe(opts: ShowMeOptions): ShowMeController {
         const p = toPoints(s, req.space, display.scaleFactor);
         return { x: Math.min(Math.max(p.x, 0), b.width), y: Math.min(Math.max(p.y, 0), b.height) };
       });
-      closeWindow();
-      win = new BrowserWindow({
-        ...b,
-        // A macOS panel floats over full-screen apps too; a normal window stays on the desktop Space
-        ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
-        transparent: true,
-        frame: false,
-        focusable: false,
-        resizable: false,
-        movable: false,
-        skipTaskbar: true,
-        hasShadow: false,
-        show: false,
-        alwaysOnTop: true,
-        enableLargerThanScreen: true,
-        webPreferences: { sandbox: true, contextIsolation: true, javascript: true },
-      });
-      win.setIgnoreMouseEvents(true);
-      // NIMBUS_CAPTURE_OVERLAYS=1 lets screenshots see it (testing and demo recordings); the bot never should
-      if (process.env.NIMBUS_CAPTURE_OVERLAYS !== '1') win.setContentProtection(true);
-      win.setAlwaysOnTop(true, 'screen-saver');
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       const id = crypto.randomUUID();
       const progress = new GuideProgress(req.steps.length);
       const started = Date.now();
@@ -146,14 +215,18 @@ export function createShowMe(opts: ShowMeOptions): ShowMeController {
         if (progress.pointer({ x: c.x - b.x, y: c.y - b.y }, targets[progress.index], Date.now())) show();
       }, POLL_MS);
       timer.unref?.();
-      session = { id, req, targets, progress, projectId: ctx.projectId, threadId: ctx.threadId, started, timer };
-      const w = win;
-      w.webContents.once('did-finish-load', () => {
-        if (!session || session.id !== id || w.isDestroyed()) return;
-        w.showInactive();
-        show();
+      session = { id, req, targets, progress, projectId: ctx.projectId, threadId: ctx.threadId, timer };
+      windows = open({
+        face: opts.faceFor(ctx.projectId),
+        bounds: b,
+        area: display.workArea,
+        onAction: (action: CardAction) => {
+          if (session?.id === id) controller.control(action);
+        },
+        onReady: () => {
+          if (session?.id === id) show();
+        },
       });
-      void w.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(overlayPage(opts.faceFor(ctx.projectId)))}`);
       const n = req.steps.length;
       return {
         ok: true,
@@ -179,6 +252,10 @@ export function createShowMe(opts: ShowMeOptions): ShowMeController {
       return true;
     },
 
-    stop,
+    stop() {
+      stop();
+      helper?.stop();
+    },
   };
+  return controller;
 }

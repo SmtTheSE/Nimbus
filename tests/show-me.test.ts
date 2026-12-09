@@ -78,8 +78,56 @@ test('"show me" and "where is" questions get the Show me note, other messages do
   assert.match(readFileSync('backend/orchestrator.ts', 'utf8'), /asksToBeShown\(prompt\)\) effectivePrompt = `\$\{effectivePrompt\}/);
 });
 
-test('the Show me overlay is a macOS panel, so it shows over full-screen apps', () => {
-  const src = readFileSync('electron/show-me-overlay.ts', 'utf8');
-  assert.match(src, /process\.platform === 'darwin' \? \{ type: 'panel' \}/);
-  assert.match(src, /visibleOnFullScreen: true/);
+test('Show me windows are macOS panels drawn by a Dock-less helper, so they work over full-screen apps', () => {
+  const win = readFileSync('electron/show-me-windows.ts', 'utf8');
+  assert.match(win, /process\.platform === 'darwin' \? \{ type: 'panel' \}/);
+  assert.match(win, /visibleOnFullScreen: true/);
+  assert.match(win, /focusable: false/);
+  const helper = readFileSync('electron/show-me-helper.ts', 'utf8');
+  assert.match(helper, /app\.dock\?\.hide\(\)/);
+  const host = readFileSync('electron/show-me-overlay.ts', 'utf8');
+  assert.match(host, /process\.platform === 'darwin' \? createHelperHost\(\) : null/);
+  assert.match(host, /if \(!c\) return createGuideWindows\(opts\)/, 'falls back to in-process windows');
+  const entry = readFileSync('electron/entry.ts', 'utf8');
+  assert.match(entry, /--nimbus-showme-helper/);
+  assert.equal(JSON.parse(readFileSync('package.json', 'utf8')).main, 'dist-node/electron/entry.js');
+});
+
+test('the step card only reacts to its own four links', async () => {
+  const { cardAction } = await import('../shared/show-me.ts');
+  assert.equal(cardAction('nimbus-showme://next'), 'next');
+  assert.equal(cardAction('nimbus-showme://do/'), 'do');
+  assert.equal(cardAction('nimbus-showme://rm-rf'), null);
+  assert.equal(cardAction('https://evil.example/next'), null);
+});
+
+test('the step card sits bottom-right, and moves left when the spot is under it', async () => {
+  const { cardPosition, CARD_WIDTH } = await import('../shared/show-me.ts');
+  const area = { x: 0, y: 25, width: 1440, height: 875 };
+  const r = cardPosition(area, 130, { x: 300, y: 200 });
+  assert.deepEqual(r, { x: 1440 - CARD_WIDTH - 20, y: 25 + 875 - 130 - 20 });
+  assert.equal(cardPosition(area, 130, { x: 1300, y: 860 }).x, 20);
+});
+
+test('the card page is locked down, themed and calm', async () => {
+  const { cardPage } = await import('../shared/show-me.ts');
+  const html = cardPage();
+  assert.match(html, /default-src 'none'/);
+  assert.match(html, /prefers-color-scheme: dark/);
+  assert.match(html, /prefers-reduced-motion: reduce/);
+  for (const a of ['next', 'back', 'stop', 'do']) assert.match(html, new RegExp(`href="nimbus-showme://${a}"`));
+  assert.ok(!/innerHTML = s\.(label|hint|title)/.test(html), 'bot text is set with textContent');
+});
+
+test('the Show me key has its own default and turns what you type into a request to point', async () => {
+  const { DEFAULT_SHOW_ME_SHORTCUT, SHOW_ME_SHORTCUTS, showMePrompt } = await import('../shared/show-me.ts');
+  assert.equal(DEFAULT_SHOW_ME_SHORTCUT, 'Control+Alt+H');
+  assert.ok(!SHOW_ME_SHORTCUTS.some((k) => /CommandOrControl\+I$/.test(k)), 'never ⌘I');
+  assert.equal(showMePrompt('how to turn on Night Shift'), 'Show me how to turn on Night Shift');
+  assert.equal(showMePrompt('where the share button is'), 'Show me where the share button is');
+  assert.equal(showMePrompt('Show me dark mode'), 'Show me dark mode');
+  assert.equal(showMePrompt('   '), '');
+  const main = readFileSync('electron/main.ts', 'utf8');
+  assert.match(main, /globalShortcut\.register\(showMeAccel, \(\) => void summonWithContext\(false, 'showme'\)\)/);
+  assert.match(readFileSync('src/components/FloatingMascotApp.tsx', 'utf8'), /showMeMode && !action \? showMePrompt\(trimmed\)/);
 });

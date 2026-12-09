@@ -206,8 +206,6 @@ contextBridge.exposeInMainWorld('nimbus', {
   getAwayRecap: () => ipcRenderer.invoke('nimbus:away:get'),
   dismissAwayRecap: () => ipcRenderer.invoke('nimbus:away:dismiss'),
   onAwayRecap: (cb: (payload: Payload) => void) => subscribe('nimbus:away:recap', cb),
-  showMeControl: (action: 'next' | 'back' | 'stop' | 'do') => ipcRenderer.invoke('nimbus:showme:control', action),
-  onShowMe: (cb: (payload: Payload) => void) => subscribe('nimbus:showme:state', cb),
   onTeachStatus: (cb: (payload: Payload) => void) => subscribe('nimbus:teach:status', cb),
   onTeachStopRequested: (cb: (payload: Payload) => void) => subscribe('nimbus:teach:stopRequested', cb),
   onTeachDraftReady: (cb: (payload: Payload) => void) => subscribe('nimbus:teach:draftReady', cb),
