@@ -9,8 +9,8 @@ const MINUTE = 60_000;
 const WEEK = 7 * 24 * 60 * MINUTE;
 const MAX_WATCHES = 20;
 const PR = /^https:\/\/github\.com\/([\w-]+)\/([\w.-]+)\/pull\/([1-9]\d{0,11})\/?$/i;
-const NATURAL = /^(?:tell me|let me know) when (https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/[1-9]\d{0,11}\/?) (?:is green|passes CI|has green CI)[.!]?$/i;
-const COMMAND = /^\/(watch-pr|unwatch-pr|pr-watches|pr-brief)(?:\s|$)/i;
+const NATURAL = /^(?:tell me|let me know) when (https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/[1-9]\d{0,11}\/?) (is green|passes CI|has green CI|is ready to merge|is ready for me to merge)[.!]?$/i;
+const COMMAND = /^\/(watch-pr|watch-pr-ready|unwatch-pr|pr-watches|pr-brief)(?:\s|$)/i;
 
 export interface PrWatch {
   id: string;
@@ -19,8 +19,10 @@ export interface PrWatch {
   expiresAt: number;
   nextAt: number;
   errors: number;
+  /** Missing on older watches; those still track CI only. */
+  mode?: 'readiness';
   failedHead?: string;
-  lastCheck?: { at: number; head: string; status: CheckStatus; failingChecks: FailureDetails };
+  lastCheck?: { at: number; head: string; status: CheckStatus; failingChecks: FailureDetails; readiness?: Readiness };
 }
 
 type CheckStatus = 'pending' | 'failed' | 'green';
@@ -28,6 +30,19 @@ type FailureDetails = { count: number; names: string[] };
 type Observation =
   | { status: 'closed' | 'merged' }
   | { status: CheckStatus; head: string; failingChecks?: FailureDetails };
+
+type Readiness = 'ready' | 'draft' | 'draft_unknown' | 'ci' | 'no_successful_check' | 'approval' | 'changes_requested' | 'conflict' | 'merge_state';
+const READINESS_STATUS: Record<Readiness, string> = {
+  ready: 'GitHub reports ready to merge',
+  draft: 'still a draft',
+  draft_unknown: 'waiting for GitHub to confirm whether it is a draft',
+  ci: 'waiting for CI to finish successfully',
+  no_successful_check: 'no successful CI check reported',
+  approval: 'waiting for GitHub to report approval',
+  changes_requested: 'review changes requested',
+  conflict: 'has merge conflicts',
+  merge_state: 'waiting for GitHub to report a clean merge state',
+};
 
 const FAILING = new Set(['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STALE', 'STARTUP_FAILURE']);
 
@@ -42,6 +57,7 @@ export function watchStatus(watch: PrWatch, now = Date.now()): string {
   if (watch.expiresAt <= now) return 'watch expired; awaiting cleanup';
   if (watch.errors) return 'GitHub unavailable; retrying';
   if (!watch.lastCheck) return 'waiting for first check';
+  if (watch.mode === 'readiness' && watch.lastCheck.readiness) return READINESS_STATUS[watch.lastCheck.readiness];
   const check = watch.lastCheck;
   const head = check.head.slice(0, 12);
   return check.status === 'failed'
@@ -64,6 +80,7 @@ function buildPrBrief(watch: PrWatch, now: number): string {
     `Observed commit: \`${check.head}\``,
     `Observed at: ${new Date(check.at).toISOString()}`,
     `Reported checks: ${label}.`,
+    ...(check.readiness ? [`Merge-readiness snapshot: ${READINESS_STATUS[check.readiness]}.`] : []),
     ...(check.failingChecks.count ? [
       `Failing checks reported: ${check.failingChecks.count}.`,
       ...names.map((name) => `- \`${name}\``),
@@ -108,17 +125,44 @@ export function readPrChecks(raw: unknown): Observation {
   return { status: failureCount ? 'failed' : pending ? 'pending' : 'green', head: headRefOid, ...(failureCount ? { failingChecks: { count: failureCount, names } } : {}) };
 }
 
+/** A positive result needs explicit evidence for every gate on this snapshot, never a model's judgment. */
+export function assessPrReadiness(raw: unknown): Readiness | null {
+  const observation = readPrChecks(raw);
+  if (!('head' in observation)) return null;
+  return readinessFromSnapshot(asRecord(raw), observation.status);
+}
+
+function readinessFromSnapshot(raw: Record<string, unknown>, checks: CheckStatus): Readiness {
+  if (raw.isDraft === true) return 'draft';
+  if (raw.isDraft !== false) return 'draft_unknown';
+  if (raw.reviewDecision === 'CHANGES_REQUESTED') return 'changes_requested';
+  if (raw.mergeable === 'CONFLICTING' || raw.mergeStateStatus === 'DIRTY') return 'conflict';
+  if (checks !== 'green') return 'ci';
+  const reported = raw.statusCheckRollup as unknown[];
+  const successful = reported.some((item) => {
+    const check = asRecord(item);
+    return typeof check.status === 'string'
+      ? check.status === 'COMPLETED' && check.conclusion === 'SUCCESS'
+      : check.state === 'SUCCESS';
+  });
+  if (!successful) return 'no_successful_check';
+  if (raw.reviewDecision !== 'APPROVED') return 'approval';
+  if (raw.mergeable !== 'MERGEABLE' || raw.mergeStateStatus !== 'CLEAN') return 'merge_state';
+  return 'ready';
+}
+
 function parseUrl(input: string): string | null {
   const parts = PR.exec(input);
   if (!parts || parts[2] === '.' || parts[2] === '..') return null;
   return `https://github.com/${parts[1].toLowerCase()}/${parts[2].toLowerCase()}/pull/${parts[3]}`;
 }
 
-async function inspect(url: string, signal: AbortSignal): Promise<unknown> {
+async function inspect(url: string, signal: AbortSignal, mode?: PrWatch['mode']): Promise<unknown> {
   const env = { ...process.env, PATH: toolPath(), GH_PROMPT_DISABLED: '1' };
   const gh = findCommand('gh', env.PATH);
   if (!gh) throw new Error('GitHub CLI not available');
-  const { stdout } = await exec(gh, ['pr', 'view', url, '--json', 'state,headRefOid,statusCheckRollup'], {
+  const fields = 'state,headRefOid,statusCheckRollup' + (mode === 'readiness' ? ',isDraft,reviewDecision,mergeable,mergeStateStatus' : '');
+  const { stdout } = await exec(gh, ['pr', 'view', url, '--json', fields], {
     env, signal, timeout: 10_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
   });
   return JSON.parse(stdout);
@@ -161,7 +205,8 @@ export class PrFollowThrough {
     const command = COMMAND.exec(text);
     const natural = NATURAL.exec(text);
     if (!command && !natural) return null;
-    const verb = command ? command[1].toLowerCase() : 'watch-pr';
+    const verb = command ? command[1].toLowerCase() : /ready/i.test(natural![2]) ? 'watch-pr-ready' : 'watch-pr';
+    const mode = verb === 'watch-pr-ready' ? 'readiness' : undefined;
     const args = command ? text.slice(command[0].length).trim() : natural![1];
     const state = this.store.getState();
     const watches = state.prWatches ??= [];
@@ -182,12 +227,18 @@ export class PrFollowThrough {
       await this.store.saveNow();
       return `Stopped watching ${url}.`;
     }
-    if (existing) return `I’m already watching ${url} in this chat.`;
+    if (existing) {
+      const kind = existing.mode === 'readiness' ? 'merge readiness' : 'CI';
+      return existing.mode === mode
+        ? `I’m already watching ${url} for ${kind} in this chat.`
+        : `I’m already watching ${url} for ${kind}. Use /unwatch-pr first if you want to change the watch type.`;
+    }
     if (watches.length >= MAX_WATCHES) return 'You have 20 active PR watches. Stop one before adding another.';
     const now = this.now();
-    watches.push({ id: randomUUID(), threadId, url, expiresAt: now + WEEK, nextAt: now, errors: 0 });
+    watches.push({ id: randomUUID(), threadId, url, expiresAt: now + WEEK, nextAt: now, errors: 0, ...(mode ? { mode } : {}) });
     await this.store.saveNow();
     if (this.timer) void this.tick().catch((err: Error) => console.warn('[pr-watch]', err.message));
+    if (mode) return `I’ll watch ${url} for up to seven days. I’ll tell you here when GitHub reports passing checks, approval and a clean, non-draft PR. I won’t merge or change it. Use \`/unwatch-pr ${url}\` to stop.`;
     return `I’ll watch ${url} for up to seven days and report CI changes here. I won’t alter the PR. Use \`/unwatch-pr ${url}\` to stop.`;
   }
 
@@ -210,18 +261,24 @@ export class PrFollowThrough {
     const active = () => !this.controller.signal.aborted && state.prWatches?.includes(watch);
     let detail = '';
     let done = false;
+    const watchReadiness = watch.mode === 'readiness';
     if (!state.threads.some((t) => t.id === watch.threadId)) {
       state.prWatches = state.prWatches?.filter((w) => w !== watch);
       await this.store.saveNow();
       return;
     }
     if (watch.expiresAt <= this.now()) {
-      detail = 'The seven-day watch expired without a verified green result.';
+      detail = watchReadiness
+        ? `The seven-day watch expired without GitHub reporting this PR ready to merge. Last status: ${watchStatus(watch, watch.expiresAt - 1)}.`
+        : 'The seven-day watch expired without a verified green result.';
       done = true;
     } else {
       let result: Observation;
+      let readiness: Readiness | undefined;
       try {
-        result = readPrChecks(await this.check(watch.url, this.controller.signal));
+        const raw = await this.check(watch.url, this.controller.signal, watch.mode);
+        result = readPrChecks(raw);
+        if (watchReadiness && 'head' in result) readiness = readinessFromSnapshot(asRecord(raw), result.status);
       } catch {
         if (!active()) return;
         watch.errors += 1;
@@ -238,10 +295,15 @@ export class PrFollowThrough {
       watch.errors = 0;
       const observedAt = this.now();
       watch.nextAt = observedAt + 2 * MINUTE;
-      if ('head' in result) watch.lastCheck = { at: observedAt, head: result.head, status: result.status, failingChecks: result.failingChecks ?? { count: 0, names: [] } };
+      if ('head' in result) watch.lastCheck = { at: observedAt, head: result.head, status: result.status, failingChecks: result.failingChecks ?? { count: 0, names: [] }, ...(readiness ? { readiness } : {}) };
       if (result.status === 'closed' || result.status === 'merged') {
         detail = `GitHub says this PR was ${result.status}. I’ve stopped watching it.`;
         done = true;
+      } else if (watchReadiness) {
+        if (readiness === 'ready' && 'head' in result) {
+          detail = `GitHub reports this PR is ready to merge at commit \`${result.head.slice(0, 12)}\`: checks passed, review approved, not a draft, and merge state clean. I didn’t merge it. Recheck the PR before merging because its status can change.`;
+          done = true;
+        }
       } else if (result.status === 'green') {
         detail = `All reported checks are passing or non-blocking for commit \`${result.head.slice(0, 12)}\`. This doesn’t verify reviews or mergeability.`;
         done = true;

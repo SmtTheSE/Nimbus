@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { NimbusStore } from '../backend/store.ts';
 import { NimbusOrchestrator } from '../backend/orchestrator.ts';
-import { PrFollowThrough, readPrChecks } from '../backend/pr-follow-through.ts';
+import { PrFollowThrough, assessPrReadiness, readPrChecks } from '../backend/pr-follow-through.ts';
 
 const url = 'https://github.com/org/repo/pull/10';
 const head = 'a'.repeat(40);
@@ -151,4 +151,102 @@ test('CI brief is scoped, survives restart and never copies logs, links or comma
   assert.match(brief, /older snapshot/);
   assert.doesNotMatch(brief, /https:\/\/untrusted|secret\.invalid|DO NOT COPY|@someone/);
   assert.match(await reopened.fromChat(`/pr-brief ${url}`, 'elsewhere') ?? '', /no active watch/);
+});
+
+
+const readinessSnapshot = (override: Record<string, unknown> = {}) => ({
+  ...snapshot([success]), isDraft: false, reviewDecision: 'APPROVED', mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', ...override,
+});
+
+test('readiness needs explicit approval, a clean non-draft PR and successful CI', () => {
+  assert.equal(assessPrReadiness(readinessSnapshot()), 'ready');
+  assert.equal(assessPrReadiness({ state: 'MERGED' }), null);
+  const negative = [
+    [{ isDraft: true }, 'draft'],
+    [{ isDraft: undefined }, 'draft_unknown'],
+    [{ reviewDecision: null }, 'approval'],
+    [{ reviewDecision: 'REVIEW_REQUIRED' }, 'approval'],
+    [{ reviewDecision: 'CHANGES_REQUESTED' }, 'changes_requested'],
+    [{ mergeable: 'CONFLICTING' }, 'conflict'],
+    [{ mergeStateStatus: 'DIRTY' }, 'conflict'],
+    [{ mergeStateStatus: 'BEHIND' }, 'merge_state'],
+    [{ mergeStateStatus: 'BLOCKED' }, 'merge_state'],
+    [{ mergeable: 'UNKNOWN' }, 'merge_state'],
+    [{ statusCheckRollup: [success, failure] }, 'ci'],
+    [{ statusCheckRollup: [success, { status: 'IN_PROGRESS' }] }, 'ci'],
+    [{ statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'SKIPPED' }] }, 'no_successful_check'],
+    [{ statusCheckRollup: [] }, 'ci'],
+  ] as const;
+  for (const [patch, blocker] of negative) assert.equal(assessPrReadiness(readinessSnapshot(patch)), blocker, JSON.stringify(patch));
+});
+
+test('readiness watch uses the real chat entry, stays quiet on green CI alone, and resumes after restart', async (t) => {
+  const { dir, store, thread } = await fixture(t);
+  const orch = new NimbusOrchestrator(store, new EventEmitter() as never);
+  const runTurn = t.mock.method(orch.agBot, 'runTurn', async () => assert.fail('No Antigravity turn allowed'));
+  const result = await orch.runPrompt({ prompt: `Tell me when ${url} is ready for me to merge.`, threadId: thread.id });
+  assert.equal(result.ok, true);
+  assert.match(result.assistantMsg?.content || '', /passing checks, approval and a clean, non-draft PR/);
+  assert.equal(store.getState().prWatches?.[0].mode, 'readiness');
+  assert.equal(runTurn.mock.callCount(), 0);
+  await store.saveNow();
+
+  let now = Date.now();
+  const notices: string[] = [];
+  const first = new PrFollowThrough(store, (_, msg) => notices.push(msg.content), {
+    now: () => now,
+    check: async (watchedUrl, _signal, mode) => {
+      assert.equal(watchedUrl, url);
+      assert.equal(mode, 'readiness');
+      return readinessSnapshot({ reviewDecision: 'REVIEW_REQUIRED' });
+    },
+  });
+  assert.match(await first.fromChat(`/watch-pr ${url}`, thread.id) || '', /already watching.*merge readiness/);
+  assert.match(await first.fromChat(`/watch-pr-ready ${url}`, thread.id) || '', /already watching/);
+  await first.tick();
+  assert.match(await first.fromChat('/pr-watches', thread.id) || '', /waiting for GitHub to report approval/);
+  assert.equal(notices.length, 0, 'green CI without approval does not close the watch');
+  await first.stop();
+
+  const reloaded = new NimbusStore(dir);
+  await reloaded.load();
+  assert.equal(reloaded.getState().prWatches?.[0].lastCheck?.readiness, 'approval');
+  let readCount = 0;
+  const second = new PrFollowThrough(reloaded, (_, msg) => notices.push(msg.content), {
+    now: () => now,
+    check: async () => ++readCount === 1
+      ? readinessSnapshot({ headRefOid: next, mergeStateStatus: 'BLOCKED' })
+      : readinessSnapshot({ headRefOid: next }),
+  });
+  now += 2 * minute;
+  await second.tick();
+  assert.equal(notices.length, 0, 'approval on a blocked new head does not close the watch');
+  now += 2 * minute;
+  await second.tick();
+  await second.tick();
+  await second.stop();
+  assert.equal(readCount, 2);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /ready to merge at commit `bbbbbbbbbbbb`/);
+  assert.match(notices[0], /I didn’t merge it/);
+  const final = new NimbusStore(dir);
+  await final.load();
+  assert.deepEqual(final.getState().prWatches, []);
+  assert.equal(final.getState().threads.find((x) => x.id === thread.id)?.messages.filter((m) => m.proactive && m.content.includes('ready to merge')).length, 1);
+});
+
+test('readiness watch expires without claiming ready when review never arrives', async (t) => {
+  const { store, thread } = await fixture(t);
+  let now = 1000;
+  const notices: string[] = [];
+  const watch = new PrFollowThrough(store, (_, msg) => notices.push(msg.content), {
+    now: () => now, check: async () => readinessSnapshot({ reviewDecision: null }),
+  });
+  assert.match(await watch.fromChat(`/watch-pr-ready ${url}`, thread.id) || '', /up to seven days/);
+  await watch.tick();
+  now += 7 * 24 * 60 * minute;
+  await watch.tick();
+  assert.equal(notices.length, 1);
+  assert.match(notices[0], /expired without GitHub reporting.*waiting for GitHub to report approval/);
+  assert.deepEqual(store.getState().prWatches, []);
 });

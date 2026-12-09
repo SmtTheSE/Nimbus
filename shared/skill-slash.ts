@@ -39,6 +39,7 @@ export const RESERVED_SLASH_COMMANDS = new Set([
   'fanout',
   'follow-ups',
   'watch-pr',
+  'watch-pr-ready',
   'unwatch-pr',
   'pr-watches',
   'pr-brief',
@@ -107,6 +108,7 @@ export function matchSlashSuggestions(input: string, skills: readonly SlashSkill
     { label: 'unwatch-pr', description: 'Stop following a GitHub pull request' },
     { label: 'pr-watches', description: 'List active PR watches in this chat' },
     { label: 'pr-brief', description: 'Get a copyable CI investigation brief' },
+    { label: 'watch-pr-ready', description: 'Wait for CI, approval, and a clean merge state' },
   ].map(({ label, description }): SlashSuggestion => ({ label, description, kind: 'command', command: `/${label}` })));
   if (!q) return items.slice(0, 8);
   return items
