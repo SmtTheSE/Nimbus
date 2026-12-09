@@ -7,6 +7,7 @@ import {
   milestoneLine,
   stripChecklist,
 } from '../backend/antigravity-bot/checklist.ts';
+import * as checklistModule from '../backend/antigravity-bot/checklist.ts';
 
 const PLAN = `<checklist>
 - [>] mail | Read today's unread mail
@@ -101,4 +102,32 @@ test('a later fold can continue a list it did not see written', () => {
 test('a checklist written as a code block is hidden too; real code blocks stay', () => {
   const reply = stripChecklist('```\n- [x] research\n- [x] verify\n- [x] report\n```\n\nDoopie. Here it is.\n\n```js\nconst a = [1];\n```');
   assert.equal(reply, 'Doopie. Here it is.\n\n```js\nconst a = [1];\n```');
+});
+
+// The screenshot: the bot wrote its steps as loose lines, and the chat showed "• [x] setup | …"
+const LEAKED =
+  '• [x] setup | Set up the landing page project on Desktop • [>] assets | Extract real brand logos and campaign photos from the handbook • [ ] design | Build the Sejong-inspired Dream Education landing page matching every issue rule • [ ] verify | Test the site build, responsive layout, and interactions';
+
+test('steps written outside a checklist block never show as "[x] id | …" in the chat', () => {
+  const { looseChecklist } = checklistModule;
+  assert.equal(stripChecklist(LEAKED), '');
+  assert.equal(stripChecklist(`On it.\n- [x] setup | Set up the project\n- [>] assets | Get the logos\n\nI'll keep going.`), "On it.\n\nI'll keep going.");
+  const items = looseChecklist(LEAKED);
+  assert.deepEqual(items.map((i) => [i.id, i.status]), [['setup', 'completed'], ['assets', 'in_progress'], ['design', 'pending'], ['verify', 'pending']]);
+  assert.equal(items[0].content, 'Set up the landing page project on Desktop');
+  // An ordinary to-do list the user asked for is kept: it has no "id |"
+  assert.equal(stripChecklist('Your list:\n- [ ] buy milk\n- [x] call Mai'), 'Your list:\n- [ ] buy milk\n- [x] call Mai');
+});
+
+test('a long job reports where it stands in plain words', () => {
+  const { looseChecklist, progressReport } = checklistModule;
+  assert.equal(
+    progressReport(looseChecklist(LEAKED)),
+    "Done so far: set up the landing page project on Desktop. Now I'm on: extract real brand logos and campaign photos from the handbook. After that: build the Sejong-inspired Dream Education landing page matching every issue rule, then test the site build, responsive layout, and interactions.",
+  );
+  assert.equal(progressReport([]), null);
+  assert.equal(progressReport([{ id: 'a', content: 'Read the mail', status: 'completed' }]), null, 'all done: the reply is the news');
+  assert.equal(progressReport([{ id: 'a', content: 'Read the mail', status: 'pending' }]), 'Next: read the mail.');
+  // Names and acronyms keep their capital letter
+  assert.equal(progressReport([{ id: 'a', content: 'PDF export', status: 'in_progress' }]), "Now I'm on: PDF export.");
 });

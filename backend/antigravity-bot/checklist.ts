@@ -146,7 +146,57 @@ export function stripChecklist(text: string): string {
   const cut = (open >= 0 ? closed.slice(0, open) : closed)
     // A checklist written as a code block instead of a <checklist> block is progress too, not the answer
     .replace(/```[a-z]*\n((?:[ \t]*[-*][ \t]+\[[^\]\n]*\][^\n]*\n?)+)```\n?/gi, '');
-  return cut.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return stripLooseChecklist(cut).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+// A step written outside a <checklist> block: "- [x] setup | Set up the project", also several on one line
+// ("• [x] setup | … • [>] assets | …"). The "id | words" shape is what tells it apart from a to-do list.
+const LOOSE_ITEM_RE =
+  /(?:^|[ \t])(?:[-*•][ \t]*)?\[(x|X| |>|-|done|pending|in_progress|completed|cancelled)?\][ \t]*([A-Za-z0-9][A-Za-z0-9_.:-]{0,63})[ \t]*\|[ \t]*(.*?)(?=[ \t]*(?:[-*•][ \t]*)?\[(?:x|X| |>|-|done|pending|in_progress|completed|cancelled)?\][ \t]*[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}[ \t]*\||\n|$)/g;
+
+/** The steps a reply wrote as loose lines instead of a <checklist> block, in order. */
+export function looseChecklist(text: string): ChecklistItem[] {
+  const items: ChecklistItem[] = [];
+  for (const m of String(text || '').matchAll(LOOSE_ITEM_RE)) {
+    const status = statusOf(m[1] ?? '') ?? 'pending';
+    const content = cleanContent(m[3] || '') || m[2];
+    if (!items.some((i) => i.id === m[2])) items.push({ id: m[2], content, status });
+  }
+  return items;
+}
+
+/** Remove loose step lines: the chat shows progress in words, never "[x] setup | …". */
+function stripLooseChecklist(text: string): string {
+  if (!looseChecklist(text).length) return text;
+  return text
+    .replace(LOOSE_ITEM_RE, '')
+    .split('\n')
+    .filter((line) => !/^[ \t]*[-*•]?[ \t]*$/.test(line) || line === '')
+    .join('\n');
+}
+
+const lowerFirst = (s: string) => s.replace(/^\p{Lu}(?![\p{Lu}\d])/u, (c) => c.toLowerCase());
+const joinSteps = (steps: string[]) =>
+  steps.length <= 1 ? steps.join('') : `${steps.slice(0, -1).join(', ')}, then ${steps[steps.length - 1]}`;
+
+/**
+ * Where a long job stands, in plain words, as a person would say it:
+ * "Done so far: set up the project. Now I'm on: extract the logos. After that: build the page, then test it."
+ * Null when there is no list.
+ */
+export function progressReport(items: readonly ChecklistItem[]): string | null {
+  const live = items.filter((i) => i.status !== 'cancelled');
+  if (!live.length) return null;
+  const words = (list: ChecklistItem[]) => list.map((i) => lowerFirst(i.content.replace(/[.!?]+$/, '')));
+  const done = words(live.filter((i) => i.status === 'completed'));
+  const now = words(live.filter((i) => i.status === 'in_progress'));
+  const later = words(live.filter((i) => i.status === 'pending'));
+  const parts: string[] = [];
+  if (done.length) parts.push(`Done so far: ${joinSteps(done)}.`);
+  if (now.length) parts.push(`Now I'm on: ${joinSteps(now)}.`);
+  if (later.length) parts.push(`${now.length || done.length ? 'After that' : 'Next'}: ${joinSteps(later)}.`);
+  if (!later.length && !now.length) return null; // all done: the reply is the news
+  return parts.join(' ');
 }
 
 /**

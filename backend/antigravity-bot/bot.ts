@@ -43,7 +43,7 @@ import { routeTurn, exhaustedModels } from './model-router.ts';
 import { loadPolicy, audit } from '../../mcp-server/permissions.mjs';
 import { isAutonomous } from '../../mcp-server/autonomous.mjs';
 import type { RouteDecision, RoutingMode, Route } from './model-router.ts';
-import { checklistKey, foldChecklist, stripChecklist } from './checklist.ts';
+import { checklistKey, foldChecklist, looseChecklist, progressReport, stripChecklist } from './checklist.ts';
 import type { ChecklistItem } from './checklist.ts';
 import { parsePlanUsage, planNameFromStatus, usageHasPercent } from '../../shared/plan-usage.ts';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
@@ -383,7 +383,7 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
   engine_down: 'Nimbus could not start Antigravity. It will keep trying; you can also restart Nimbus.',
   not_installed: 'Antigravity is not installed. Install it from antigravity.google and sign in once; it does not need to stay open.',
   no_reply: 'No answer came back. Check Antigravity for a question waiting for you.',
-  timeout: 'This is taking longer than usual. I will message you here when it is done.',
+  timeout: "Still working on it. I'll message you here when it's done.",
 };
 
 /** The bot's standing permissions, as a short note after the prep reminder ('' when it has none). */
@@ -1108,7 +1108,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       }
       if (result.pending) {
         this.startInbox();
-        const interim = spoken ? `${spoken}\n\n${FRIENDLY.timeout}` : FRIENDLY.timeout;
+        // Where the job stands, in words: "Done so far: … Now I'm on: …", never the raw step list
+        const steps = result.checklist?.length ? result.checklist : looseChecklist(result.reply || '');
+        const progress = progressReport(steps);
+        const still = progress ? `${progress} I'll message you here when it's all done.` : FRIENDLY.timeout;
+        const interim = spoken ? `${spoken}\n\n${still}` : still;
         return { ...base, text: interim, pending: true };
       }
       if (!spoken && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
