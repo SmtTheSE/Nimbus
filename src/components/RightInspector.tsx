@@ -479,7 +479,7 @@ export const RightInspector: React.FC<Props> = ({
         </div>
 
         <div className={`flex-1 min-h-0 overflow-y-auto ${activeTab === 'mcp' ? 'px-4 py-4' : 'px-4 py-3.5'}`}>
-          {activeTab === 'work' && <WorkPanel routines={routines} watches={prWatches} threads={workThreads} jobs={workJobs} handoffs={workHandoffs} onOpenChat={onOpenWorkChat} onWatchPullRequest={onWatchPullRequest} />}
+          {activeTab === 'work' && <WorkPanel routines={routines} watches={prWatches} threads={workThreads} jobs={workJobs} handoffs={workHandoffs} onOpenChat={onOpenWorkChat} onOpenConnections={onOpenConnectorsDirectory} onWatchPullRequest={onWatchPullRequest} />}
           {activeTab === 'mcp' && (
             <InspectorMcpView
               mcp={mcp}

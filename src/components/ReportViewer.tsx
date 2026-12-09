@@ -1,15 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChartColumn, Check, Copy, ExternalLink, FileDown, Globe, Link2, Lock, X } from 'lucide-react';
 import { Segmented } from './settings/ui';
 
-interface ReportPage {
-  id: string;
-  title: string;
-  createdAt: string;
-  html: string;
-  sharedUrl: string | null;
-  canShare: boolean;
-}
+import type { ReportView } from '../../shared/report-view.ts';
 
 /**
  * A report a bot drew, full window inside Studio: the page in a sandboxed frame, its title on top,
@@ -19,28 +12,47 @@ interface ReportPage {
 const WINDOW_BUTTONS_GAP = { paddingTop: 'calc(env(titlebar-area-height, 36px) + 8px)' };
 
 export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: () => void; onToast: (msg: string) => void }) {
-  const [report, setReport] = useState<ReportPage | null | undefined>(undefined);
+  const [report, setReport] = useState<ReportView | null | undefined>(undefined);
   const isMac = (window.nimbus?.platform || '') === 'darwin';
   const [shareOpen, setShareOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [revision, setRevision] = useState<number | undefined>();
+  const [manage, setManage] = useState(false);
+  const requestVersion = useRef(0);
+
+  const load = useCallback(async () => {
+    const request = ++requestVersion.current;
+    try {
+      const next = await window.nimbus?.getReport?.(id, revision);
+      if (request === requestVersion.current) setReport(next ?? null);
+    } catch {
+      if (request === requestVersion.current) setReport(null);
+    }
+  }, [id, revision]);
   const shareRef = useRef<HTMLDivElement>(null);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
   useEffect(() => {
-    let live = true;
-    setReport(undefined);
-    window.nimbus?.getReport?.(id).then((r) => live && setReport(r ?? null)).catch(() => live && setReport(null));
+    void load();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = window.nimbus?.onStateUpdate(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void load(), 280);
+    });
     return () => {
-      live = false;
+      requestVersion.current++;
+      clearTimeout(timer);
+      off?.();
     };
-  }, [id]);
+  }, [load]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (shareOpen) setShareOpen(false);
+      else if (manage) setManage(false);
       else onClose();
     };
     const onDown = (e: MouseEvent) => {
@@ -52,7 +64,7 @@ export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: ()
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('mousedown', onDown);
     };
-  }, [shareOpen, onClose]);
+  }, [shareOpen, manage, onClose]);
 
   const setAccess = async (anyone: boolean) => {
     if (!report || anyone === !!report.sharedUrl) return;
@@ -61,13 +73,13 @@ export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: ()
       if (anyone) {
         const res = await window.nimbus?.shareReport?.(id);
         if (res?.ok) {
-          setReport({ ...report, sharedUrl: res.url });
+          await load();
           await copy(res.url);
         } else onToast((res && 'error' in res && res.error) || 'Could not make a link.');
       } else {
         const res = await window.nimbus?.unshareReport?.(id);
         if (res?.ok) {
-          setReport({ ...report, sharedUrl: null });
+          await load();
           onToast('Link turned off. Anyone who opens it now sees that it is gone.');
         } else onToast(res?.error || 'Could not turn the link off.');
       }
@@ -108,6 +120,47 @@ export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: ()
     setShareOpen(false);
   };
 
+  const bindRoutine = async (idToBind: string | null) => {
+    setBusy('routine');
+    try {
+      await window.nimbus?.linkReportRoutine(id, idToBind);
+      await load();
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : 'Could not change the report routine.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const refresh = async () => {
+    if (!report?.routineId || !window.nimbus) return;
+    setBusy('refresh');
+    try {
+      const result = await window.nimbus.runRoutine(report.routineId);
+      await load();
+      onToast(result?.trace?.reportError || (result?.ok
+        ? result.pending ? 'The routine is working. Follow progress in Work.' : 'Run complete. See Work for the result.'
+        : result?.error || 'Could not run the linked routine.'));
+    } catch (error) {
+      onToast(error instanceof Error ? error.message : 'Could not run the linked routine.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const publish = async () => {
+    setBusy('publish');
+    try {
+      const res = await window.nimbus?.publishReportRevision(id);
+      if (res?.ok) { await load(); onToast('Shared link updated.'); }
+      else onToast(res?.error || 'Could not update the shared link.');
+    } catch {
+      onToast('Could not update the shared link.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const action =
     'flex flex-1 items-center justify-center gap-1.5 rounded-full border-[0.8px] border-hairline bg-surface px-3 py-2 text-[12.5px] font-medium text-fg transition hover:bg-subtle active:scale-[0.98] disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
@@ -119,14 +172,42 @@ export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: ()
         <div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-full border-[0.8px] border-hairline bg-white/95 px-4 py-2 text-[13px] font-medium text-[#1f2937] shadow-sm backdrop-blur">
           <ChartColumn size={15} className="shrink-0 text-[#2563eb]" aria-hidden />
           <span className="truncate">{report?.title || 'Report'}</span>
+          {report && <span className="hidden shrink-0 text-[11px] text-[#5e5e5e] sm:inline">· Updated {new Date(report.updatedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}</span>}
         </div>
         <div className="pointer-events-auto flex items-center gap-2" ref={shareRef}>
+          {report && <div className="relative">
+            <button type="button" aria-expanded={manage} className={action} onClick={() => { setShareOpen(false); setManage(!manage); }}>Revisions</button>
+            {manage && <div className="absolute right-0 top-full mt-2 w-72 space-y-3 rounded-2xl border border-hairline bg-surface p-4 text-fg shadow-xl">
+              <label className="block space-y-1 text-xs">
+                <span>View revision</span>
+                <select className="w-full rounded-lg border border-hairline bg-input p-2 text-sm" value={revision ?? ''}
+                  onChange={(event) => setRevision(event.target.value ? Number(event.target.value) : undefined)}>
+                  <option value="">Latest (v{report.latestRevision})</option>
+                  {report.revisions.filter((item) => item.revision !== report.latestRevision).map((item) =>
+                    <option key={item.revision} value={item.revision}>v{item.revision} · {new Date(item.updatedAt).toLocaleString()}</option>)}
+                </select>
+              </label>
+              <label className="block space-y-1 text-xs">
+                <span>Refresh with a routine</span>
+                <select disabled={busy !== null || !report.routineOptions.length} className="w-full rounded-lg border border-hairline bg-input p-2 text-sm" value={report.routineId ?? ''}
+                  onChange={(event) => void bindRoutine(event.target.value || null)}>
+                  <option value="">No linked routine</option>
+                  {report.routineOptions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+              {report.routineId && <button type="button" disabled={busy !== null} className={`${action} w-full`} onClick={() => void refresh()}>
+                {busy === 'refresh' ? 'Running…' : 'Run linked routine'}
+              </button>}
+              {!report.routineOptions.length && <p className="text-xs text-fg-muted">Create a routine for this bot to refresh the report.</p>}
+            </div>}
+          </div>}
           <div className="relative">
             <button
               type="button"
-              disabled={!report}
+              disabled={!report || report.revision !== report.latestRevision}
+              title={report && report.revision !== report.latestRevision ? 'View the latest revision to share it' : undefined}
               aria-expanded={shareOpen}
-              onClick={() => setShareOpen((v) => !v)}
+              onClick={() => { setManage(false); setShareOpen((v) => !v); }}
               className="rounded-full border-[0.8px] border-hairline bg-white/95 px-4 py-2 text-[13px] font-medium text-[#1f2937] shadow-sm transition hover:bg-white active:scale-95 disabled:opacity-50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               Share
@@ -183,6 +264,11 @@ export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: ()
                 {report.sharedUrl && (
                   <button type="button" className={`${action} mt-2 w-full`} onClick={() => copy(report.sharedUrl!)} aria-live="polite">
                     {copied ? <Check size={14} className="text-[#16a34a]" aria-hidden /> : <Copy size={14} aria-hidden />} {copied ? 'Copied' : 'Copy link'}
+                  </button>
+                )}
+                {report.sharedUrl && (report.sharedRevision ?? 1) < report.latestRevision && (
+                  <button type="button" className={`${action} mt-2 w-full`} disabled={busy !== null} onClick={() => void publish()}>
+                    {busy === 'publish' ? 'Publishing…' : 'Publish latest to this link'}
                   </button>
                 )}
                 <div className="mt-4 flex gap-2">

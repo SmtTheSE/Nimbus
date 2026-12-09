@@ -1,7 +1,8 @@
 ## What's new
 
-- **Unread chats.** Pick up results you missed while working in another chat or while Studio was closed. The bot sidebar shows unread activity, and each chat’s menu lets you mark it as read or unread.
-- **Suggested routines.** After two successful chat runs of the same saved skill version, Nimbus can offer to schedule it. Saving the suggestion creates a disabled draft you can test before enabling it.
+- **Reconnect blocked work.** Work shows jobs waiting for sign-in and Gmail routines paused by authentication errors. Reconnect and continue in the original chat, or verify Gmail and resume the routine without replaying mail it already saw.
+- **Refreshable reports.** Link an existing report to a routine. Completed runs update the same report and preserve earlier revisions. Publish the latest revision to an existing share link when you’re ready.
+- **Find places.** Search for cafés, shops, and other places in Studio with Google Maps. Describe a city, neighborhood, or landmark and open the results in Maps. Set up an optional Maps key under Connected apps.
 
 ## Download
 

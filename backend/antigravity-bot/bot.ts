@@ -229,6 +229,7 @@ export interface BotStatus extends ConnectionSnapshot {
 
 export interface TurnOptions {
   threadKey: string;
+  requiredConversationId?: string;
   routineRunId?: string;
   prompt: string;
   botName?: string;
@@ -833,6 +834,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   async _runTurn({
     threadKey,
     routineRunId,
+    requiredConversationId,
     prompt,
     botName = 'Nimbus',
     persona = '',
@@ -862,12 +864,15 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       const timeoutMs = turnTimeoutMs || settings.antigravityTurnTimeoutMs || 5 * 60 * 1000;
 
       let session: BotSession | null = this.state.sessions[threadKey] || null;
+      if (requiredConversationId && session?.conversationId !== requiredConversationId) {
+        throw new BotError('not_running', 'The conversation that requested sign-in is unavailable. Check what the job already did before starting it again.');
+      }
       const previous = session;
       const previousModel = session?.model ?? null;
       // Pick the model. A held approval or question must be answered in the conversation that asked it.
       let decision: RouteDecision | null = null;
       let modelTier: string;
-      if (session && (session.pendingApproval || session.pendingQuestion)) modelTier = session.model;
+      if (session && (requiredConversationId || session.pendingApproval || session.pendingQuestion)) modelTier = session.model;
       else if (model) modelTier = model;
       else {
         decision = routeTurn({
@@ -912,7 +917,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         canSetModel: Boolean(session?.conversationId) && session?.model !== modelTier ? await client.canSetModel(modelTier) : true,
         contextTokens: session?.contextTokens,
         maxContext: maxContextTokens(settings.antigravityMaxContextTokens),
-        holding: Boolean(session?.pendingApproval || session?.pendingQuestion),
+        holding: Boolean(requiredConversationId || session?.pendingApproval || session?.pendingQuestion),
       });
       const rollover = plan.kind === 'fresh' && plan.why === 'context-full';
       if (session?.conversationId && plan.kind === 'continue') {
@@ -955,7 +960,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           if (decision?.escalated) session.escalations = (session.escalations || 0) + 1;
         } catch (err) {
           // A submission can fail after the engine receives it. Reissuing a routine could repeat a write.
-          if (routineRunId) throw unknownRoutineDispatch(err);
+          if (routineRunId || requiredConversationId) throw unknownRoutineDispatch(err);
           this.log.warn('follow-up failed; starting a fresh conversation', { threadKey, error: (err as Error).message });
         }
       }
@@ -1056,7 +1061,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       const tokens = { ...result.tokens };
 
       // Transient failure that outlasted Antigravity's own retries: nudge it once to carry on
-      if (!routineRunId && !cancelled && result.error && !result.reply && ['overloaded', 'network'].includes(result.error.kind)) {
+      if (!routineRunId && !requiredConversationId && !cancelled && result.error && !result.reply && ['overloaded', 'network'].includes(result.error.kind)) {
         this.log.warn('transient model error; retrying once', { threadKey, error: result.error.message });
         await sleep(this.timings.retryDelayMs);
         client = await this.connect({ autoLaunch: false });

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import type { AppState, Routine, RoutineRun, RoutineRunSource, Thread } from './store.ts';
-import { isOpenRoutineRun, type RoutineRunStatus } from '../shared/routine-run.ts';
+import { mailNeedsReconnect, isOpenRoutineRun, type RoutineRunStatus } from '../shared/routine-run.ts';
 import { buildSkillReplayPrompt, extractPromptParams } from '../shared/skill-match.ts';
 import { matchesGitHubTrigger } from './github-trigger.ts';
 import { isClockDue, isReminder, MANUAL } from '../shared/schedule.ts';
@@ -50,6 +50,7 @@ export interface RoutineRunPromptResult {
   assistantMsg?: { id?: string; content?: string } | null;
   trace?: {
     runId?: string;
+    reportError?: string;
     cancelled?: boolean;
     qc?: unknown;
     antigravity?: {
@@ -129,6 +130,7 @@ function outcome(result: RoutineRunPromptResult): { status: RoutineRunStatus; re
   if (turn?.approval) return { status: 'needs_approval', reason: turn.approval.description || turn.approval.target || 'Waiting for your OK.' };
   if (turn?.question || turn?.signIn) return { status: 'needs_input', reason: turn.signIn ? 'Sign in to continue.' : 'Waiting for your answer.' };
   if (turn?.pending || result.pending) return { status: 'background', reason: 'Still working in the background.' };
+  if (result.trace?.reportError) return { status: 'failed', reason: result.trace.reportError };
   return { status: turn?.silent ? 'quiet' : 'succeeded', reason: '' };
 }
 
@@ -348,6 +350,9 @@ export class RoutineScheduler extends EventEmitter {
     const r = this.get(id);
     if (!r) return null;
     if (r.pinnedSkill && patch.schedule && isReminder(patch.schedule)) throw new Error('Choose a schedule that runs the skill.');
+    if (r.reportId && ((patch.schedule && isReminder(patch.schedule)) || (patch.projectId && patch.projectId !== r.projectId))) {
+      throw new Error('Unlink the report before changing the bot or converting the routine into a reminder.');
+    }
     const changesWork = (patch.prompt !== undefined && patch.prompt !== r.prompt) ||
       (patch.projectId !== undefined && patch.projectId !== r.projectId) ||
       (patch.schedule !== undefined && JSON.stringify(patch.schedule) !== JSON.stringify(r.schedule));
@@ -376,6 +381,22 @@ export class RoutineScheduler extends EventEmitter {
     }
     this._changed();
     return r;
+  }
+
+  linkReport(reportId: string, projectId: string, routineId: string | null): void {
+    const routines = this.list();
+    const current = routines.find((routine) => routine.reportId === reportId);
+    const target = routineId === null ? undefined : this.get(routineId);
+    if (routineId !== null && (!target || target.projectId !== projectId || isReminder(target.schedule))) {
+      throw new Error('Choose a routine owned by the report’s bot.');
+    }
+    if (target?.reportId && target.reportId !== reportId) throw new Error('That routine already updates a different report.');
+    if ((current && this.isBusy(current)) || (target && this.isBusy(target))) {
+      throw new Error('Wait for the routine to finish before changing its report.');
+    }
+    if (current) delete current.reportId;
+    if (target) target.reportId = reportId;
+    this._changed();
   }
 
   remove(id: string): boolean {
@@ -428,7 +449,7 @@ export class RoutineScheduler extends EventEmitter {
     if (this.isBusy(routine)) return { ok: false, error: 'This routine is already running. Open its chat for the latest status.' };
 
     this._runningIds.add(id);
-    const run: RoutineRun = { id: crypto.randomUUID(), source, status: 'running', startedAt: new Date(this.now()).toISOString(), finishedAt: null, reason: '', tokens: 0 };
+    const run: RoutineRun = { id: crypto.randomUUID(), ...(routine.reportId ? { reportId: routine.reportId } : {}), source, status: 'running', startedAt: new Date(this.now()).toISOString(), finishedAt: null, reason: '', tokens: 0 };
     routine.history = [run, ...(routine.history || [])].slice(0, HISTORY_LIMIT);
     const earlierDeliveries = routine.webhookDeliveries;
     let durable = false;
@@ -570,10 +591,22 @@ export class RoutineScheduler extends EventEmitter {
    * One mail check for a mail routine, then a run if new mail matched. The seen ids and the next
    * check time are saved before the run starts, so a crash or restart never fires a message twice.
    */
-  async checkMail(id: string): Promise<void> {
+  async reconnectMail(id: string): Promise<void> {
+    const routine = this.get(id);
+    if (!routine || !mailNeedsReconnect(routine)) throw new Error('This routine is no longer waiting for Gmail.');
+    if (this._checkingMail.has(id) || this.isBusy(routine)) throw new Error('This routine is busy. Try again when it finishes.');
+    await this.checkMail(id, true);
+    if (this.get(id) !== routine || !routine.enabled) throw new Error('The routine changed while checking Gmail.');
+    if (mailNeedsReconnect(routine)) throw new Error(routine.mailWatch?.lastError || 'Gmail is still disconnected. Sign in and try again.');
+    if (routine.pausedReason) throw new Error(routine.pausedReason);
+  }
+
+  async checkMail(id: string, reconnecting = false): Promise<void> {
     const r = this.get(id);
     if (!r || r.schedule.kind !== 'mail' || this._checkingMail.has(id)) return;
-    const { query, everyMinutes } = r.schedule;
+    const schedule = r.schedule;
+    const { query, everyMinutes } = schedule;
+    const originalPause = r.pausedReason;
     const pause = (reason: string) => {
       r.pausedReason = reason;
       this._changed();
@@ -587,6 +620,7 @@ export class RoutineScheduler extends EventEmitter {
       const startedMs = this.now();
       const w = (r.mailWatch ??= { sinceSec: Math.floor((Date.parse(r.enabledAt ?? r.createdAt) || startedMs) / 1000), seenIds: [], failures: 0, authFailures: 0, nextCheckAt: 0, lastCheckAt: null, lastCost: null, lastError: null });
       const res = await this.mail.check(query, w.sinceSec, r.projectId);
+      if (reconnecting && (this.get(id) !== r || r.schedule !== schedule || r.pausedReason !== originalPause || !r.enabled)) return;
       w.lastCheckAt = new Date(startedMs).toISOString();
       w.lastCost = res.cost;
       if (!res.ok) {
@@ -598,6 +632,7 @@ export class RoutineScheduler extends EventEmitter {
         this._changed();
         return;
       }
+      if (reconnecting) r.pausedReason = null;
       const seen = new Set(w.seenIds);
       const fresh = res.messages.filter((m) => !seen.has(m.id));
       w.seenIds = [...fresh.map((m) => m.id), ...w.seenIds].slice(0, SEEN_MAIL_LIMIT);

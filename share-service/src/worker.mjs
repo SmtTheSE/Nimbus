@@ -2,6 +2,7 @@
  * Nimbus share service: turns a report page into a link anyone can open.
  *
  *   POST   /api/pages          Authorization: Bearer <install key>   { title, html }  -> { slug, url, deleteToken }
+ *   PUT    /api/pages/<slug>   Authorization: Bearer <delete token>   { title, html, expectedDigest? }
  *   DELETE /api/pages/<slug>   Authorization: Bearer <delete token>                   -> { ok }
  *   GET    /r/<slug>           the page, sandboxed, kept out of search engines
  *
@@ -133,6 +134,31 @@ async function createPage(request, env, origin) {
   return json(503, { ok: false, error: 'Could not make a link right now. Try again.' });
 }
 
+async function updatePage(request, env, slug) {
+  const token = bearer(request);
+  if (!token) return json(401, { ok: false, error: 'Missing link token.' });
+  const hash = await sha256(`delete:${token}`);
+  const row = await env.DB.prepare('SELECT html FROM pages WHERE slug = ? AND delete_hash = ?').bind(slug, hash).first();
+  if (!row) return json(404, { ok: false, error: 'No such link.' });
+
+  const maxBytes = limit(env, 'MAX_PAGE_BYTES', 1_000_000);
+  if (Number(request.headers.get('Content-Length') || 0) > maxBytes + 4096) return json(413, { ok: false, error: 'This revision is too big to share.' });
+  const body = await request.json().catch(() => null);
+  const title = typeof body?.title === 'string' ? body.title.trim().slice(0, 120) : '';
+  const html = body?.html;
+  if (!title || !isNimbusReport(html)) return json(400, { ok: false, error: 'Only Nimbus report pages can be shared here.' });
+  if (new TextEncoder().encode(html).length > maxBytes) return json(413, { ok: false, error: 'This revision is too big to share.' });
+  if (html === row.html) return json(200, { ok: true }); // the response to an earlier publish may have been lost
+  const expected = body.expectedDigest;
+  if (expected !== undefined && (!SHA256_HEX_RE.test(expected) || expected !== await sha256(row.html))) {
+    return json(409, { ok: false, error: 'The shared copy changed since it was opened. Its latest revision was kept.' });
+  }
+  const result = await env.DB.prepare('UPDATE pages SET title = ?, html = ? WHERE slug = ? AND delete_hash = ? AND html = ?')
+    .bind(title, html, slug, hash, row.html).run();
+  if (Number(result.meta?.changes ?? result.changes) === 0) return json(409, { ok: false, error: 'The shared copy changed while publishing. Try again.' });
+  return json(200, { ok: true });
+}
+
 async function deletePage(request, env, slug) {
   const token = bearer(request);
   if (!token) return json(401, { ok: false, error: 'Missing delete token.' });
@@ -207,8 +233,9 @@ export async function handle(request, env) {
   const origin = url.origin;
   const parts = url.pathname.split('/').filter(Boolean);
   try {
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { Allow: 'GET, POST, DELETE', ...SECURITY_HEADERS } });
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { Allow: 'GET, POST, PUT, DELETE', ...SECURITY_HEADERS } });
     if (request.method === 'POST' && url.pathname === '/api/pages') return await createPage(request, env, origin);
+    if (request.method === 'PUT' && parts[0] === 'api' && parts[1] === 'pages' && parts.length === 3 && SLUG.test(parts[2])) return await updatePage(request, env, parts[2]);
     if (request.method === 'DELETE' && parts[0] === 'api' && parts[1] === 'pages' && parts.length === 3 && SLUG.test(parts[2])) return await deletePage(request, env, parts[2]);
     if ((request.method === 'GET' || request.method === 'HEAD') && parts[0] === 'r' && parts.length === 2) {
       if (!SLUG.test(parts[1])) return page(404, NOT_FOUND);
@@ -230,7 +257,7 @@ export async function handle(request, env) {
     if (request.method === 'GET' && parts[0] === 'relay' && parts.length === 3 && (parts[2] === 'computer' || parts[2] === 'phone')) {
       return await routeRelaySocket(request, env, parts[1], parts[2]);
     }
-    if (request.method === 'GET' && url.pathname === '/api/health') return json(200, { ok: true, service: 'nimbus-share' });
+    if (request.method === 'GET' && url.pathname === '/api/health') return json(200, { ok: true, service: 'nimbus-share', reportRevisions: true });
     if (request.method === 'GET' && url.pathname === '/') return Response.redirect('https://nimbusbot.tech/', 302);
     return json(404, { ok: false, error: 'Not found.' });
   } catch (err) {

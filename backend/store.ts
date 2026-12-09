@@ -181,6 +181,7 @@ export type RoutineRunSource = 'routine' | 'test' | 'schedule' | 'gateway' | (st
 
 export interface RoutineRun {
   id: string;
+  reportId?: string;
   source: RoutineRunSource;
   status: RoutineRunStatus;
   startedAt: string;
@@ -195,6 +196,7 @@ export interface RoutineRun {
 
 export interface Routine {
   id: string;
+  reportId?: string;
   name: string;
   prompt: string;
   projectId: string;
@@ -705,6 +707,7 @@ export class NimbusStore {
           delete trace.antigravity.conversationId;
           trace.antigravity.pending = false;
           trace.antigravity.question = false;
+          delete trace.antigravity.signIn;
           trace.antigravity.approval = null;
         }
       }

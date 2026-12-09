@@ -3095,6 +3095,7 @@ export const StudioApp: React.FC = () => {
                           return signIn ? (
                             <SignInCard
                               request={signIn}
+                              onOpen={async () => { if (activeThread) await window.nimbus?.openSignIn(activeThread.id, msg.id); }}
                               active={idx === messages.length - 1}
                               disabled={isRunning}
                               onAnswer={(text) => void sendPrompt(text)}

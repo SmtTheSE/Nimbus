@@ -10,6 +10,7 @@ interface Props {
   disabled?: boolean;
   /** Sends the person's answer as their next message. */
   onAnswer: (text: string) => void;
+  onOpen: () => Promise<void>;
 }
 
 /**
@@ -17,11 +18,13 @@ interface Props {
  * browser and types the password and any code there; Nimbus never sees either, and no bot may look at
  * the screen until they answer. The sign-in stays in that browser for the bot's next runs.
  */
-export function SignInCard({ request, active, disabled, onAnswer }: Props) {
+export function SignInCard({ request, active, disabled, onAnswer, onOpen }: Props) {
   const [opened, setOpened] = useState(false);
-  const open = () => {
-    setOpened(true);
-    void window.nimbus?.openExternal?.(request.url);
+  const [error, setError] = useState('');
+  const open = async () => {
+    setError('');
+    try { await onOpen(); setOpened(true); }
+    catch { setError('Could not open this sign-in page. Reopen the latest chat result and try again.'); }
   };
   const pill =
     'shrink-0 inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12.5px] font-medium transition disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default';
@@ -49,6 +52,7 @@ export function SignInCard({ request, active, disabled, onAnswer }: Props) {
       {active ? (
         <>
           <p className="text-[12.5px] leading-snug text-fg-muted">{explanation}</p>
+          {error && <p role="alert" className="text-xs text-danger-text">{error}</p>}
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {opened ? (
               <>

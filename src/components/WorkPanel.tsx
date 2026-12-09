@@ -1,8 +1,9 @@
 import { ArrowUpRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { Handoff, LeadJob, Routine, Thread } from '../types';
-import { isOpenRoutineRun, routineNeedsAttention } from '../../shared/routine-run.ts';
+import { isOpenRoutineRun, mailNeedsReconnect, routineNeedsAttention } from '../../shared/routine-run.ts';
 import { watchStatus, type PrWatch } from '../../shared/pr-watch.ts';
+import { signInOf } from '../../shared/sign-in.ts';
 import { RoutineStatusBadge } from './RoutineCard';
 
 const recentRunTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -14,10 +15,11 @@ interface Props {
   jobs: LeadJob[];
   handoffs: Handoff[];
   onOpenChat: (threadId: string, messageId?: string) => void;
+  onOpenConnections?: () => void;
   onWatchPullRequest: (url: string, readiness: boolean) => Promise<string>;
 }
 
-export function WorkPanel({ routines, watches, threads, jobs, handoffs, onOpenChat, onWatchPullRequest }: Props) {
+export function WorkPanel({ routines, watches, threads, jobs, handoffs, onOpenChat, onOpenConnections, onWatchPullRequest }: Props) {
   const [url, setUrl] = useState('');
   const [readiness, setReadiness] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -33,6 +35,53 @@ export function WorkPanel({ routines, watches, threads, jobs, handoffs, onOpenCh
   const activeWatches = watches.filter((watch) => !blockedWatches.includes(watch));
   const receipts = useMemo(() => completedWatches(threads), [threads]);
   const delegated = useMemo(() => delegatedWork(threads, jobs, handoffs), [threads, jobs, handoffs]);
+
+  const signIns = threads.flatMap((thread) => {
+    const message = thread.messages.at(-1);
+    const request = message?.role === 'assistant' ? signInOf(message.orchestration) : null;
+    return message && request ? [{ thread, message, request }] : [];
+  });
+  const signInRuns = new Set(signIns.map(({ thread }) => thread.id));
+  const pausedMail = routines.filter(mailNeedsReconnect);
+  const [reconnecting, setReconnecting] = useState<string | null>(null);
+  const [recoveryNotice, setRecoveryNotice] = useState('');
+
+  function reconnectRow({ thread, message, request }: (typeof signIns)[number]) {
+    const routine = routines.find((item) => item.history?.[0]?.threadId === thread.id);
+    return <li key={message.id} className="space-y-1.5 py-3">
+      <div className="text-sm font-medium text-fg">{routine?.name || thread.title}</div>
+      <p className="break-words text-xs text-fg-muted">Waiting for sign-in to {request.site} ({request.host}).</p>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" className={linkStyle} onClick={() => {
+          void window.nimbus?.openSignIn(thread.id, message.id).catch(() => setRecoveryNotice('Could not open the sign-in page.'));
+        }}>Reconnect {request.site} <ArrowUpRight size={12} aria-hidden /></button>
+        <button type="button" className={linkStyle} onClick={() => onOpenChat(thread.id, message.id)}>Continue in chat</button>
+      </div>
+    </li>;
+  }
+
+  function mailRow(routine: Routine) {
+    return <li key={`gmail-${routine.id}`} className="space-y-1.5 py-3">
+      <div className="text-sm font-medium text-fg">{routine.name}</div>
+      <p className="text-xs text-fg-muted">Paused because Gmail needs to reconnect.</p>
+      <div className="flex flex-wrap gap-3">
+        <button type="button" className={linkStyle} onClick={onOpenConnections}>Reconnect Gmail</button>
+        <button type="button" className={linkStyle} disabled={reconnecting !== null} onClick={async () => {
+          if (!window.nimbus) return;
+          setReconnecting(routine.id);
+          setRecoveryNotice('');
+          try {
+            await window.nimbus.reconnectMailRoutine(routine.id);
+            setRecoveryNotice('Gmail routine resumed.');
+          } catch (error) {
+            setRecoveryNotice(error instanceof Error ? error.message : 'Could not check Gmail. Try again.');
+          } finally {
+            setReconnecting(null);
+          }
+        }}>{reconnecting === routine.id ? 'Checking Gmail…' : 'Check and resume'}</button>
+      </div>
+    </li>;
+  }
 
   function runRow({ routine, run }: (typeof runs)[number]) {
     const date = new Date(run.finishedAt ?? run.startedAt);
@@ -81,7 +130,7 @@ export function WorkPanel({ routines, watches, threads, jobs, handoffs, onOpenCh
   }
 
   const sections = [
-    { title: 'Needs attention', items: [...needsAttention.map(runRow), ...blockedWatches.map(watchRow), ...delegated.filter((item) => item.stage === 'attention').map(delegationRow)] },
+    { title: 'Needs attention', items: [...signIns.map(reconnectRow), ...pausedMail.map(mailRow), ...needsAttention.filter(({ run }) => !signInRuns.has(run.threadId ?? '')).map(runRow), ...blockedWatches.map(watchRow), ...delegated.filter((item) => item.stage === 'attention').map(delegationRow)] },
     { title: 'In progress', items: [...working.map(runRow), ...activeWatches.map(watchRow), ...delegated.filter((item) => item.stage === 'running').map(delegationRow)] },
     { title: 'Recent results', items: [
       ...finished.map(({ routine, run }) => ({ at: run.finishedAt ?? run.startedAt, item: runRow({ routine, run }) })),
@@ -136,7 +185,8 @@ export function WorkPanel({ routines, watches, threads, jobs, handoffs, onOpenCh
           {notice && <p role="status" className="break-words text-xs text-fg-muted">{notice}</p>}
         </form>
       </details>
-      {!runs.length && !watches.length && !receipts.size && !delegated.length && <p className="text-sm text-fg-muted">Routine runs, delegated work and GitHub watches appear here.</p>}
+      {!runs.length && !watches.length && !receipts.size && !delegated.length && !signIns.length && !pausedMail.length && <p className="text-sm text-fg-muted">Routine runs, delegated work and GitHub watches appear here.</p>}
+      {recoveryNotice && <p role="status" className="text-xs text-fg-muted">{recoveryNotice}</p>}
       {sections.filter(({ items }) => items.length > 0).map(({ title, items }) => (
         <section key={title} aria-label={title}>
           <h2 className="mb-1 text-sm font-semibold text-fg">{title}</h2>

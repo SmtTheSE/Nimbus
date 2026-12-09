@@ -28,3 +28,8 @@ export function isOpenRoutineRun(status: RoutineRunStatus | string | null | unde
 export function routineNeedsAttention(status: RoutineRunStatus | string | null | undefined): boolean {
   return status === 'needs_approval' || status === 'needs_input' || status === 'failed' || status === 'interrupted';
 }
+
+/** Gmail watches pause with this reason after repeated authentication failures. */
+export function mailNeedsReconnect(routine: { enabled: boolean; schedule: { kind: string }; pausedReason?: string | null }): boolean {
+  return routine.enabled && routine.schedule.kind === 'mail' && Boolean(routine.pausedReason?.startsWith('Paused: Gmail refused '));
+}

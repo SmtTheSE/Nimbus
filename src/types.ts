@@ -540,6 +540,7 @@ export interface HotkeyStatus {
 
 export interface Routine {
   id: string;
+  reportId?: string;
   name: string;
   prompt: string;
   projectId: string;
@@ -665,8 +666,12 @@ export interface NimbusBridge {
   setActive: (projectId?: string, threadId?: string) => Promise<NimbusState>;
   /** Adds a bot from the library; its routines start switched off. Returns the suggested first request. */
   addBotFromTemplate: (templateId: string) => Promise<{ project: Project; thread: Thread; routines: Routine[]; firstRun: string }>;
+  openSignIn: (threadId: string, messageId: string) => Promise<void>;
+  reconnectMailRoutine: (id: string) => Promise<void>;
   listReports?: () => Promise<{ id: string; title: string; createdAt: string; projectId: string | null; threadId: string | null }[]>;
-  getReport?: (id: string) => Promise<{ id: string; title: string; createdAt: string; html: string; sharedUrl: string | null; canShare: boolean } | null>;
+  getReport?: (id: string, revision?: number) => Promise<import('../shared/report-view.ts').ReportView | null>;
+  linkReportRoutine: (id: string, routineId: string | null) => Promise<void>;
+  publishReportRevision: (id: string) => Promise<{ ok: boolean; error?: string }>;
   shareReport?: (id: string) => Promise<{ ok: true; url: string } | { ok: false; error: string }>;
   unshareReport?: (id: string) => Promise<{ ok: boolean; error?: string }>;
   openReportInBrowser?: (id: string) => Promise<{ ok: boolean; error?: string }>;

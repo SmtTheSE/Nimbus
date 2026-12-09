@@ -147,3 +147,22 @@ test('the share address must be https (or this computer)', async () => {
   assert.equal(shareServiceUrl({ NIMBUS_SHARE_URL: 'http://evil.example' }), '');
   assert.equal(shareServiceUrl({ NIMBUS_SHARE_URL: 'http://127.0.0.1:8787' }), 'http://127.0.0.1:8787');
 });
+
+test('publish a revision at the same link, with the owner token and optimistic concurrency', async () => {
+  const env = { DB: fakeD1() };
+  const first = await (await share(env)).json();
+  const initialDigest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(HTML))), byte => byte.toString(16).padStart(2, '0')).join('');
+  const send = (html, token = first.deleteToken) => handle(new Request(`${HOST}/api/pages/${first.slug}`, {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: 'Updated briefing', html, expectedDigest: initialDigest }),
+  }), env);
+  const next = HTML.replace('Facebook brings the reach.', 'New results.');
+  assert.equal((await send(next, KEY)).status, 404);
+  assert.equal((await send('<h1>Untrusted</h1>')).status, 400);
+  assert.equal((await send(next)).status, 200);
+  assert.equal((await send(next)).status, 200);
+  assert.equal((await send(HTML)).status, 409);
+  assert.equal(await (await get(env, `/r/${first.slug}`)).text(), next);
+  assert.equal(env.DB.db.prepare('SELECT COUNT(*) AS n FROM pages').get().n, 1);
+});

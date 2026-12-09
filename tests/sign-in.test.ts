@@ -115,3 +115,15 @@ test('while a sign-in card waits, no bot may see or control the screen, even in 
   fs.writeFileSync(path.join(dir, PAUSE_FILE), '{not json');
   assert.equal(readSignInPause(dir), null);
 });
+
+test('a second sign-in hold cannot clear the first chat’s computer lock', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-signin-multiple-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  startSignInPause(dir, { site: 'Google', threadId: 'one' });
+  startSignInPause(dir, { site: 'GitHub', threadId: 'two' });
+  assert.equal(readSignInPause(dir)?.threadId, 'two');
+  assert.equal(endSignInPause(dir, 'two'), true);
+  assert.equal(readSignInPause(dir)?.threadId, 'one');
+  assert.equal(endSignInPause(dir, 'one'), true);
+  assert.equal(readSignInPause(dir), null);
+});

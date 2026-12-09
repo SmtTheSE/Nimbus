@@ -1,8 +1,4 @@
-/**
- * Stored reports: <dataDir>/reports/<id>/report.json (the checked data) and index.html (the page).
- * The page is rendered once when the report is saved, so opening, saving and sharing all show the
- * same thing. Ids are random and checked, so an id can never reach outside the reports folder.
- */
+// The report record is authoritative. Browser exports are made from its current revision.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,14 +12,25 @@ export interface ReportMeta {
   createdAt: string;
   projectId: string | null;
   threadId: string | null;
+  updatedAt?: string;
+  revision?: number;
 }
 
 export interface StoredReport extends ReportMeta {
   spec: ReportSpec;
+  lastRefreshRunId?: string;
+  revisions?: ReportRevision[];
   /** Set while "Anyone with the link" is on. */
   share?: ReportShare | null;
 }
 
+interface ReportRevision {
+  revision: number;
+  updatedAt: string;
+  spec: ReportSpec;
+}
+
+const HISTORY_LIMIT = 10;
 const ID = /^rep_[a-z0-9]{12}$/;
 
 export class ReportStore {
@@ -44,7 +51,7 @@ export class ReportStore {
     const report: StoredReport = { id, title: checked.title, createdAt: new Date().toISOString(), projectId, threadId, spec: checked };
     const dir = this.folder(id);
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(report, null, 2));
+    this.writeRecord(report);
     fs.writeFileSync(path.join(dir, 'index.html'), renderReportHtml(checked, { createdAt: report.createdAt }));
     return report;
   }
@@ -57,28 +64,64 @@ export class ReportStore {
     }
   }
 
+  private writeRecord(report: StoredReport): void {
+    const file = path.join(this.folder(report.id), 'report.json');
+    const temp = `${file}.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temp, JSON.stringify(report, null, 2), { mode: 0o600, flag: 'wx', flush: true });
+      fs.renameSync(temp, file);
+    } finally {
+      fs.rmSync(temp, { force: true });
+    }
+  }
+
   /** Records the public link (or its removal) with the report. */
   setShare(id: string, share: ReportShare | null): void {
     const report = this.get(id);
     if (!report) throw new Error('No such report.');
     const next: StoredReport = { ...report, share };
     if (!share) delete next.share;
-    fs.writeFileSync(path.join(this.folder(id), 'report.json'), JSON.stringify(next, null, 2), { mode: 0o600 });
+    this.writeRecord(next);
   }
 
-  /** The page file, for opening in a browser or copying out. */
-  htmlPath(id: string): string | null {
-    try {
-      const file = path.join(this.folder(id), 'index.html');
-      return fs.existsSync(file) ? file : null;
-    } catch {
-      return null;
+  refreshFromReply(id: string, projectId: string, runId: string, reply: string, preview = false): string {
+    const report = this.get(id);
+    if (!report || report.projectId !== projectId) throw new Error('The report linked to this routine is unavailable.');
+    const { text, reports, errors } = extractReports(reply);
+    if (reports.length !== 1 || errors.length) throw new Error('The routine did not return one valid report. The previous revision is still available.');
+    const spec = reports[0];
+    if (preview) return [text, reportAsText(spec), 'Test preview. The linked report is unchanged.'].filter(Boolean).join('\n\n');
+    if (report.lastRefreshRunId !== runId) {
+      const previous = { revision: report.revision ?? 1, updatedAt: report.updatedAt ?? report.createdAt, spec: report.spec };
+      this.writeRecord({
+        ...report,
+        title: spec.title,
+        spec,
+        revision: previous.revision + 1,
+        updatedAt: new Date().toISOString(),
+        lastRefreshRunId: runId,
+        revisions: [previous, ...(report.revisions || [])].slice(0, HISTORY_LIMIT),
+      });
     }
+    return [text, reportLink(id, spec.title)].filter(Boolean).join('\n\n');
   }
 
-  html(id: string): string | null {
-    const file = this.htmlPath(id);
-    return file ? fs.readFileSync(file, 'utf8') : null;
+  /** Materialize the latest revision for browser opens. The chat link always uses the record ID. */
+  htmlPath(id: string): string | null {
+    const html = this.html(id);
+    if (!html) return null;
+    const file = path.join(this.folder(id), 'index.html');
+    fs.writeFileSync(file, html, { mode: 0o600 });
+    return file;
+  }
+
+  html(id: string, revision?: number): string | null {
+    const report = this.get(id);
+    if (!report) return null;
+    const snapshot = revision === undefined || revision === (report.revision ?? 1)
+      ? { spec: report.spec, updatedAt: report.updatedAt ?? report.createdAt }
+      : report.revisions?.find((item) => item.revision === revision);
+    return snapshot ? renderReportHtml(snapshot.spec, { createdAt: snapshot.updatedAt }) : null;
   }
 
   list(): ReportMeta[] {
@@ -91,7 +134,7 @@ export class ReportStore {
     return names
       .map((n) => this.get(n))
       .filter((r): r is StoredReport => !!r)
-      .map(({ spec: _spec, share: _share, ...meta }) => meta)
+      .map(({ id, title, createdAt, updatedAt, revision, projectId, threadId }) => ({ id, title, createdAt, updatedAt, revision, projectId, threadId }))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 

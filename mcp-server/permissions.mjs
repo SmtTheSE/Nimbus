@@ -266,6 +266,7 @@ export function controlPaths(dataDir = defaultDataDir(), home = os.homedir()) {
     path.join(dataDir, 'antigravity-bot.json'),
     path.join(dataDir, 'logs'),
     path.join(dataDir, 'driving.json'),
+    path.join(dataDir, 'sign-in-pause.json'),
     path.join(dataDir, 'nimbus-runtime-mcp.json'),
     path.join(dataDir, 'runner.lock'),
     path.join(home, '.gemini', 'config', 'hooks.json'),
@@ -277,7 +278,7 @@ export function controlPaths(dataDir = defaultDataDir(), home = os.homedir()) {
 
 /** Nimbus's own secrets: API keys and MCP server settings (state file), and the gateway token. */
 export function nimbusSecretPaths(dataDir = defaultDataDir()) {
-  return [path.join(dataDir, 'nimbus-state.json'), path.join(dataDir, 'gateway-token'), path.join(dataDir, 'maps-credentials')];
+  return [path.join(dataDir, 'nimbus-state.json'), path.join(dataDir, 'gateway-token'), path.join(dataDir, 'maps-credentials'), path.join(dataDir, 'reports')];
 }
 
 const MAIL_DATA = (home) => [path.join(home, 'Library', 'Mail'), path.join(home, 'Library', 'Containers', 'com.apple.mail')];

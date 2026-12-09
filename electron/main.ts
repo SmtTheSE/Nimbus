@@ -1,3 +1,5 @@
+import { signInOf } from '../shared/sign-in.ts';
+import { startSignInPause } from '../mcp-server/sign-in-pause.mjs';
 import {
   app,
   BrowserWindow,
@@ -44,7 +46,8 @@ import type { RoutineSuggestionDecision } from '../shared/routine-suggestion.ts'
 import { ringAlarm } from '../backend/alarm-sound.ts';
 import { ListStore } from '../backend/lists.ts';
 import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
-import { parseSchedule } from '../shared/schedule.ts';
+import { isReminder, parseSchedule } from '../shared/schedule.ts';
+import type { ReportView } from '../shared/report-view.ts';
 import { PLUGIN_ID_RE, pluginAuthState } from '../shared/plugin-auth.ts';
 import { downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
 import { SelfUpdater } from '../backend/self-update.ts';
@@ -432,7 +435,7 @@ async function mapsKeyStatus(): Promise<MapsKeyStatus> {
   }
 }
 
-function requirePlacesStudio(event: IpcMainInvokeEvent): void {
+function requireStudio(event: IpcMainInvokeEvent): void {
   const frame = event.senderFrame;
   if (frame && studioWindow?.webContents === event.sender && frame === event.sender.mainFrame) {
     const current = new URL(frame.url);
@@ -442,7 +445,7 @@ function requirePlacesStudio(event: IpcMainInvokeEvent): void {
     current.hash = '';
     if (studioMode && current.href === expected.href) return;
   }
-  throw new Error('Open Find Places in Nimbus Studio.');
+  throw new Error('Open this action in Nimbus Studio.');
 }
 
 // First launch: the bot acts without asking until the person turns the guard on (Settings > Permissions).
@@ -1049,11 +1052,11 @@ function watchPluginSignIn(plugin: string): void {
 function registerIpc(): void {
   let mapsSearchRunning = false;
   ipcMain.handle('nimbus:maps:status', async (event: IpcMainInvokeEvent) => {
-    requirePlacesStudio(event);
+    requireStudio(event);
     return mapsKeyStatus();
   });
   ipcMain.handle('nimbus:maps:key', async (event: IpcMainInvokeEvent, input: unknown): Promise<MapsKeyStatus> => {
-    requirePlacesStudio(event);
+    requireStudio(event);
     if (!mapsStorageAvailable()) throw new Error('System credential storage is unavailable.');
     const key = typeof input === 'string' ? input.trim() : '';
     if (input !== null && !/^[A-Za-z0-9_-]{20,200}$/.test(key)) {
@@ -1064,7 +1067,7 @@ function registerIpc(): void {
     return mapsKeyStatus();
   });
   ipcMain.handle('nimbus:maps:search', async (event: IpcMainInvokeEvent, input: unknown): Promise<PlaceSearchResult> => {
-    requirePlacesStudio(event);
+    requireStudio(event);
     if (mapsSearchRunning) return { ok: false, error: 'A Maps search is already running.' };
     if (!mapsStorageAvailable()) return { ok: false, error: 'System credential storage is unavailable.' };
     mapsSearchRunning = true;
@@ -1160,6 +1163,26 @@ function registerIpc(): void {
     const res = await routines.runNow(id, 'studio');
     broadcast('nimbus:state:updated', store.getState());
     return res;
+  });
+
+  ipcMain.handle('nimbus:sign-in:open', async (event: IpcMainInvokeEvent, threadId: string, messageId: string) => {
+    requireStudio(event);
+    const thread = store.getState().threads.find((item) => item.id === threadId);
+    const message = thread?.messages.at(-1);
+    const signIn = message?.role === 'assistant' && message.id === messageId ? signInOf(message.orchestration) : null;
+    if (!signIn) throw new Error('This sign-in request is no longer active.');
+    startSignInPause(store.dataDir, { site: signIn.site, threadId });
+    await shell.openExternal(signIn.url);
+  });
+
+  ipcMain.handle('nimbus:routines:reconnectMail', async (event: IpcMainInvokeEvent, id: string) => {
+    requireStudio(event);
+    try {
+      await routines.reconnectMail(id);
+      await store.saveNow();
+    } finally {
+      broadcast('nimbus:state:updated', store.getState());
+    }
   });
 
   ipcMain.handle('nimbus:routines:test', async (_e: IpcMainInvokeEvent, id: string, sample?: unknown) => {
@@ -1858,10 +1881,37 @@ function registerIpc(): void {
   // Reports a bot drew: read, open in the browser, save as a page or a PDF, delete
   const reportFileName = (title: string, ext: string) => `${(title || 'Report').replace(/[\\/:*?"<>|\n\r]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Report'}.${ext}`;
   ipcMain.handle('nimbus:reports:list', () => orchestrator.reports.list());
-  ipcMain.handle('nimbus:reports:get', (_e: IpcMainInvokeEvent, id: string) => {
+  ipcMain.handle('nimbus:reports:get', (_e: IpcMainInvokeEvent, id: string, revision?: number): ReportView | null => {
     const report = orchestrator.reports.get(String(id));
     if (!report) return null;
-    return { id: report.id, title: report.title, createdAt: report.createdAt, html: orchestrator.reports.html(report.id) || '', sharedUrl: report.share?.url || null, canShare: reportSharing.available() };
+    const latest = report.revision ?? 1;
+    const previous = report.revisions?.find((item) => item.revision === revision);
+    const updatedAt = report.updatedAt ?? report.createdAt;
+    const allRoutines = routines.list();
+    const linked = allRoutines.find((item) => item.reportId === report.id);
+    return {
+      id: report.id, title: previous?.spec.title ?? report.title, createdAt: report.createdAt,
+      updatedAt: previous?.updatedAt ?? updatedAt, revision: previous?.revision ?? latest, latestRevision: latest,
+      revisions: [{ revision: latest, updatedAt }, ...(report.revisions ?? []).map(({ revision, updatedAt }) => ({ revision, updatedAt }))],
+      html: orchestrator.reports.html(report.id, previous?.revision) || '',
+      sharedUrl: report.share?.url || null, sharedRevision: report.share ? report.share.revision ?? 1 : null,
+      canShare: reportSharing.available(), routineId: linked?.id ?? null,
+      routineOptions: allRoutines
+        .filter((item) => report.projectId === item.projectId && (!item.reportId || item.reportId === report.id) && !isReminder(item.schedule))
+        .map(({ id, name }) => ({ id, name })),
+    };
+  });
+  ipcMain.handle('nimbus:reports:linkRoutine', async (event: IpcMainInvokeEvent, id: string, routineId: string | null) => {
+    requireStudio(event);
+    const report = orchestrator.reports.get(String(id));
+    if (!report?.projectId) throw new Error('This report has no bot that can refresh it.');
+    routines.linkReport(report.id, report.projectId, routineId);
+    await store.saveNow();
+    broadcast('nimbus:state:updated', store.getState());
+  });
+  ipcMain.handle('nimbus:reports:publishRevision', (event: IpcMainInvokeEvent, id: string) => {
+    requireStudio(event);
+    return reportSharing.publishRevision(String(id));
   });
   ipcMain.handle('nimbus:reports:share', (_e: IpcMainInvokeEvent, id: string) => reportSharing.share(String(id)));
   ipcMain.handle('nimbus:reports:unshare', (_e: IpcMainInvokeEvent, id: string) => reportSharing.unshare(String(id)));

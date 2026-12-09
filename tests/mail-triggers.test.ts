@@ -164,3 +164,25 @@ test('a malformed mail answer is an error, never "no new mail"', async () => {
   assert.equal(parseMailHeaders({ messages: [{ id: 'bad id!' }] }), null);
   assert.equal(parseMailHeaders('nope'), null);
 });
+
+test('reconnecting Gmail verifies access and resumes from the saved cursor without replaying seen mail', async () => {
+  const auth: MailCheck = { ok: false, error: 'not logged in', auth: true, cost: 'free' };
+  const { sched, runs, inbox, checks, tickAt } = setup({ answers: [auth, auth, auth, auth] });
+  const routine = sched.create({ name: 'Invoices', prompt: 'Check new invoices', schedule: invoices, enabled: true });
+  await tickAt(START);
+  await tickAt(START + 30 * MIN);
+  await tickAt(START + 90 * MIN);
+  const cursor = routine.mailWatch!.sinceSec;
+  routine.mailWatch!.seenIds = ['msg000001'];
+  inbox.push(msg('msg000001'), msg('msg000002'));
+
+  await assert.rejects(sched.reconnectMail(routine.id), /not logged in/);
+  assert.ok(routine.pausedReason);
+  assert.equal(runs.length, 0);
+  await sched.reconnectMail(routine.id);
+  assert.equal(checks.at(-1)?.afterSec, cursor);
+  assert.equal(routine.pausedReason, null);
+  assert.equal(runs.length, 1);
+  assert.doesNotMatch(runs[0].prompt, /msg000001/);
+  assert.match(runs[0].prompt, /msg000002/);
+});
