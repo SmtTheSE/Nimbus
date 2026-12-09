@@ -140,6 +140,8 @@ import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
 import { InstallWizardModal } from './InstallWizardModal';
 import { UpdateNotice } from './UpdateNotice';
+import { AwayRecapCard } from './AwayRecapCard';
+import type { AwayRecap } from '../../shared/away-recap.ts';
 import { PlanUsageChip } from './PlanUsageMeter';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { buildReplyRewriteRequest, isReplyRewritePrompt, type ReplyRewriteMode } from '../../shared/reply-rewrite';
@@ -410,6 +412,13 @@ export const StudioApp: React.FC = () => {
   const [installStatus, setInstallStatus] = useState<InstallStatus | null>(null);
   const [permissions, setPermissions] = useState<PermissionsStatus | null>(null);
   const [hotkeyStatus, setHotkeyStatus] = useState<HotkeyStatus | null>(null);
+  const [awayRecap, setAwayRecap] = useState<AwayRecap | null>(null);
+  useEffect(() => {
+    const api = window.nimbus;
+    if (!api?.onAwayRecap) return;
+    void api.getAwayRecap?.().then((r) => setAwayRecap(r ?? null)).catch(() => {});
+    return api.onAwayRecap((r) => setAwayRecap(r ?? null));
+  }, []);
   const [platform, setPlatform] = useState<string>(() => window.nimbus?.platform || '');
 
   const [draftsByKey, setDraftsByKey] = useState<Record<string, ThreadDraft>>({});
@@ -2732,6 +2741,20 @@ export const StudioApp: React.FC = () => {
       {/* CHAT CANVAS */}
       <main className="flex-1 flex flex-col min-w-0 relative bg-canvas overflow-hidden">
         <SeasonalBackdrop enabled={seasonalEffects} paused={isRunning} />
+        <AwayRecapCard
+          recap={awayRecap}
+          accentOf={(id) => state?.projects.find((p) => p.id === id)?.accent}
+          onOpenThread={(threadId) => {
+            const thread = state?.threads.find((t) => t.id === threadId);
+            setAwayRecap(null);
+            void window.nimbus?.dismissAwayRecap?.();
+            if (thread) void selectChat(thread);
+          }}
+          onDismiss={() => {
+            setAwayRecap(null);
+            void window.nimbus?.dismissAwayRecap?.();
+          }}
+        />
         {/* Header bot label and Setup */}
         {/* titleBar:separate */}
         <div className={`z-30 h-[54px] nimbus-density-transition shrink-0 relative flex items-center justify-between gap-2 pl-3 ${separateTitleBar || isMac || drawerTab ? 'pr-4' : 'pr-36'} ${separateTitleBar ? '' : 'app-drag'}`}>
@@ -2959,7 +2982,7 @@ export const StudioApp: React.FC = () => {
                       {msg.handoff && <HandoffChip note={msg.handoff} />}
                       {displayContent && (
                         <div
-                          className="nimbus-density-transition nimbus-bubble-tail max-w-[82%] whitespace-pre-wrap rounded-[18px] px-3.5 py-2"
+                          className="nimbus-density-transition nimbus-bubble-tail min-w-0 max-w-[82%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[18px] px-3.5 py-2"
                           style={{
                             background: 'var(--bubble-user-bg)',
                             color: 'var(--bubble-user-fg)',
@@ -3354,7 +3377,7 @@ export const StudioApp: React.FC = () => {
                     <AttachmentCard key={i} file={f} />
                   ))}
                   <div
-                    className="nimbus-density-transition nimbus-bubble-tail max-w-[82%] whitespace-pre-wrap rounded-[18px] px-3.5 py-2"
+                    className="nimbus-density-transition nimbus-bubble-tail min-w-0 max-w-[82%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[18px] px-3.5 py-2"
                     style={{
                       background: 'var(--bubble-user-bg)',
                       color: 'var(--bubble-user-fg)',

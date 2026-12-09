@@ -35,6 +35,10 @@ import { useFollowSavedTheme } from '../theme';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { usePinnedBotIds } from '../layoutPrefs';
 import { usePresence } from '../lib/motion';
+import { HudContextBar, PasteBackRow } from './HudContextBar';
+import { ShowMeCard } from './ShowMeCard';
+import type { ShowMeState } from '../../shared/show-me.ts';
+import { ALL_PARTS, SELECTION_ACTIONS, buildContextPrompt, hasContext, pastableText, type ContextParts, type DesktopContext, type SelectionActionId } from '../../shared/desktop-context.ts';
 
 type PlacementSide = 'above' | 'below' | 'left' | 'right';
 type AnchorH = 'left' | 'right';
@@ -243,6 +247,25 @@ export const FloatingMascotApp: React.FC = () => {
   const liveTrace = activeRun?.trace ?? null;
   const lastPrompt = (activeThreadId && (activeRun?.optimisticUserText || lastPromptByThread[activeThreadId])) || '';
   const replyText = (activeThreadId && (activeRun?.streamText.slice(-260) || replyTextByThread[activeThreadId])) || '';
+  /** What was in front when ⌘I or the selection hotkey opened the bar (one prompt's worth). */
+  const [deskCtx, setDeskCtx] = useState<DesktopContext | null>(null);
+  /** The bot is pointing at the screen: the step card sits beside the cloud. */
+  const [guide, setGuide] = useState<ShowMeState | null>(null);
+  useEffect(() => window.nimbus?.onShowMe?.((s) => setGuide(s ?? null)), []);
+  const [ctxParts, setCtxParts] = useState<ContextParts>(ALL_PARTS);
+  /** A reply to text from another app can be pasted back there. */
+  const [pasteFor, setPasteFor] = useState<{ threadId: string; app: string; since: number } | null>(null);
+  // The latest reply in that chat, once it has landed (cheap: walks back to the last bot message)
+  const pasteReply = (() => {
+    if (!pasteFor || busy || pasteFor.threadId !== activeThreadId) return null;
+    const msgs = activeThread?.messages ?? [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m.role !== 'assistant') continue;
+      return Date.parse(m.createdAt) >= pasteFor.since - 1000 && m.content.trim() ? m.content : null;
+    }
+    return null;
+  })();
   const [isDragging, setIsDragging] = useState(false);
   const [cloudHovered, setCloudHovered] = useState(false);
   const [hoverTagVisible, setHoverTagVisible] = useState(false);
@@ -482,10 +505,12 @@ export const FloatingMascotApp: React.FC = () => {
         setHudOpen(true);
         setInteractive(true);
       }),
-      api.onMascotCommandToggle(({ open }) => {
+      api.onMascotCommandToggle(({ open, context }) => {
         const next = typeof open === 'boolean' ? open : !hudOpenRef.current;
         setHudOpen(next);
         if (next) {
+          setDeskCtx(context ?? null);
+          setCtxParts(ALL_PARTS);
           setInteractive(true);
           window.setTimeout(() => inputRef.current?.focus(), 60);
         } else if (lastPointerRef.current) {
@@ -589,7 +614,7 @@ export const FloatingMascotApp: React.FC = () => {
     }
   };
 
-  const runQuick = async (text: string) => {
+  const runQuick = async (text: string, action?: SelectionActionId) => {
     const targetProjectId = activeBot?.id;
     const targetThreadId = activeThreadId;
     const targetDraftKey = draftKeyFor(targetThreadId, targetProjectId);
@@ -602,9 +627,14 @@ export const FloatingMascotApp: React.FC = () => {
           runsByThread[targetThreadId]?.running ||
           runningThreadsRef.current.has(targetThreadId)),
     );
-    if ((!trimmed && attached.length === 0) || targetBusy || !window.nimbus) return;
-    const prompt = `${attachedFilesLine(attached)}${trimmed || 'Inspect the attached file(s).'}`.trim();
-    const label = trimmed || attached.map((f) => f.name).join(', ');
+    if ((!trimmed && attached.length === 0 && !action) || targetBusy || !window.nimbus) return;
+    const ctx = deskCtx && hasContext(deskCtx, ctxParts) ? deskCtx : null;
+    const asked = ctx ? buildContextPrompt(trimmed, ctx, ctxParts, action) : trimmed;
+    const prompt = `${attachedFilesLine(attached)}${asked || 'Inspect the attached file(s).'}`.trim();
+    const actionLabel = action ? SELECTION_ACTIONS.find((a) => a.id === action)?.label : '';
+    const label = [actionLabel, trimmed].filter(Boolean).join(': ') || attached.map((f) => f.name).join(', ');
+    setDeskCtx(null);
+    setPasteFor(ctx?.app && ctx.selectedText && ctxParts.selection && targetThreadId ? { threadId: targetThreadId, app: ctx.app, since: Date.now() } : null);
     setCommand('', targetDraftKey);
     setFiles([], targetDraftKey);
     if (targetThreadId) {
@@ -1077,7 +1107,8 @@ export const FloatingMascotApp: React.FC = () => {
   };
 
   const isWorkingMood = busy;
-  const showWhisper = !isDragging && !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
+  const showWhisper = !isDragging && !hudOpen && !guide && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
+  const showGuide = Boolean(guide) && !isDragging && !hudOpen;
 
   // K2: re-measure and report cloud rect after anchor or whisper layout changes commit
   useEffect(() => {
@@ -1112,6 +1143,8 @@ export const FloatingMascotApp: React.FC = () => {
   const hasInputContent = Boolean(command.trim() || files.length > 0);
   const showBelowBar =
     files.length > 0 ||
+    Boolean(deskCtx) ||
+    Boolean(pasteReply) ||
     slashSuggestions.length > 0 ||
     approvals.length > 0 ||
     Boolean(lastPrompt || isWorkingMood || replyText);
@@ -1314,7 +1347,7 @@ export const FloatingMascotApp: React.FC = () => {
               readOnly={voicePhase !== 'idle'}
               onChange={(e) => setCommand(e.target.value)}
               onKeyDown={onInputKeyDown}
-              placeholder={voicePhase !== 'idle' ? 'Listening…' : `Ask ${botName} anything…`}
+              placeholder={voicePhase !== 'idle' ? 'Listening…' : deskCtx?.selectedText && ctxParts.selection ? 'Ask about the selected text…' : `Ask ${botName} anything…`}
               aria-label={`Ask ${botName} anything`}
               className="min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-fg placeholder:text-fg-muted focus:outline-none max-h-[96px] overflow-y-auto"
             />
@@ -1358,6 +1391,18 @@ export const FloatingMascotApp: React.FC = () => {
           {/* Areas below the spotlight bar */}
           {showBelowBar && (
             <div className="border-t border-hairline px-3 py-2.5 space-y-2.5 rounded-b-[24px]">
+              {/* What was on screen when the bar opened */}
+              {deskCtx && (
+                <HudContextBar
+                  ctx={deskCtx}
+                  parts={ctxParts}
+                  onParts={setCtxParts}
+                  onClear={() => setDeskCtx(null)}
+                  onAction={(id) => void runQuick(command, id)}
+                  disabled={busy}
+                />
+              )}
+
               {/* Attached files */}
               {files.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
@@ -1454,7 +1499,7 @@ export const FloatingMascotApp: React.FC = () => {
                 <div className="max-h-44 overflow-y-auto overflow-x-hidden space-y-2 pr-0.5">
                   {lastPrompt && (
                     <div className="flex justify-end">
-                      <div className="max-w-[85%] rounded-2xl rounded-br-md bg-bubble-user px-3 py-1.5 text-[12px] text-fg leading-snug">
+                      <div className="min-w-0 max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-bubble-user px-3 py-1.5 text-[12px] text-fg leading-snug">
                         {lastPrompt}
                       </div>
                     </div>
@@ -1496,9 +1541,38 @@ export const FloatingMascotApp: React.FC = () => {
                   )}
                 </div>
               )}
+
+              {pasteReply && pasteFor && (
+                <PasteBackRow
+                  app={pasteFor.app}
+                  onPaste={() => {
+                    const text = pastableText(pasteReply);
+                    void window.nimbus?.pasteBack?.(text).then((res) => {
+                      if (res?.ok) {
+                        setPasteFor(null);
+                        setHudOpen(false);
+                      } else if (res?.error) flashWhisper(res.error);
+                    });
+                  }}
+                  onCopy={() => {
+                    void window.nimbus?.copyText?.(pastableText(pasteReply)).then((ok) => flashWhisper(ok ? 'Copied.' : 'Could not copy.', 2500));
+                  }}
+                />
+              )}
             </div>
           )}
         </div>
+      )}
+
+      {/* Step card while the bot shows something on screen */}
+      {showGuide && guide && (
+        <ShowMeCard
+          state={guide}
+          style={whisperStyle}
+          onControl={(a) => {
+            void window.nimbus?.showMeControl?.(a);
+          }}
+        />
       )}
 
       {/* Floating Whisper Pill when HUD is closed (live thinking or fresh reply) */}

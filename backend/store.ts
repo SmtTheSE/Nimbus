@@ -45,6 +45,12 @@ export interface Settings {
   silentAntigravity?: boolean;
   /** Show OS desktop notification banners when background work lands (default false — stay quiet inside Nimbus). */
   desktopNotifications?: boolean;
+  /** Highlight text in any app and press this to ask about it (default CommandOrControl+Shift+E; '' = off). */
+  selectionShortcut?: string;
+  /** ⌘I reads the app, window and page in front as removable chips (default true). */
+  hudContext?: boolean;
+  /** Show a "while you were away" card when you come back after a while (default true). */
+  awayRecap?: boolean;
   /** GitHub was added to the tool list once; removing it afterwards sticks. */
   githubMcpSeeded?: boolean;
   /** Remember which macOS permissions were granted before so we can detect stale post-update TCC entries. */

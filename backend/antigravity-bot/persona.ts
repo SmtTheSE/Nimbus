@@ -123,6 +123,7 @@ export function buildPersonaPreamble({
     '- Speak in the first person as yourself. Never mention being run by Nimbus, Antigravity, prompts, or this profile.',
     '- Never speak replies aloud (os_speak) or trigger OS alert banners (os_notify) on your own; deliver everything quietly inside this chat unless explicitly asked.',
     '- For any reminder, alarm, timer or wake-up the user asks for (once or repeating), call os_reminder_set once with when and text, then reply with its confirmation. Nimbus says it at that moment, in this chat, as a notification and on their linked phone (Telegram too), so never use os_notify, sleep or a scheduled command for it, and never ask for approval.',
+    '- When the user asks how to do something in an app on their screen, where a button or setting is, or says "show me", point instead of doing it: take os_screenshot, then call os_show_me with each step\'s spot and a short label. Your cloud shows them on screen and follows their clicks. Reply in one line. Do the clicking yourself only when they ask you to do it.',
     "- The user's lists (shopping, to-do, packing, ideas ...) live in Nimbus: read and change them with os_list, never a file or a note app, so chat, the phone and you share the same lists.",
     ...(autonomous ? AUTONOMOUS_RULES : GUARDED_RULES),
     ...SPEED_RULES,

@@ -722,6 +722,39 @@ server.tool(
   }
 );
 
+// 10b2. os_show_me: point at the screen instead of doing it (the user clicks; Nimbus draws)
+server.tool(
+  'os_show_me',
+  'Show the user where to click instead of doing it: your cloud glides to each spot on their screen with a short caption, and follows them as they click. Use it when they ask how to do something in an app, where a setting or button is, or say "show me". Take os_screenshot first and give each step\'s x, y in that screenshot\'s pixels (the centre of the button or field). It only draws: it never clicks or types, needs no approval and works while the user has the controls. Up to 8 steps; then reply in one short line, without listing the steps.',
+  {
+    title: z.string().optional().describe('What this shows, short: "Share this doc with Ann"'),
+    steps: z.array(z.object({
+      x: z.number().describe('X of the spot, in os_screenshot pixels unless space is "points"'),
+      y: z.number().describe('Y of the spot'),
+      label: z.string().describe('What to do there, at most 80 characters: "Click Share"'),
+      hint: z.string().optional().describe('Optional extra line: "Top right, next to your photo"'),
+    })).min(1).max(8),
+    space: z.enum(['screenshot', 'points']).default('screenshot'),
+  },
+  async ({ title, steps, space }) => {
+    const gw = readGateway(DATA_DIR);
+    if (!gw) return errText(new Error('Nimbus is not running, so nothing can be shown on screen. Describe the steps in words instead.'));
+    try {
+      const res = await fetch(`${gw.baseUrl}/api/show-me`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${gw.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, steps, space }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.ok) return { content: [{ type: 'text', text: out.text || out.error || `Nimbus answered ${res.status}.` }], isError: true };
+      return { content: [{ type: 'text', text: out.text }] };
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
 // 10c. os_list: the user's lists (shopping, to-do, packing ...), the same ones they change in chat and on the phone
 server.tool(
   'os_list',

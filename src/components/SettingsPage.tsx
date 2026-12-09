@@ -36,6 +36,7 @@ import { AutonomyToggle } from './AutonomyToggle';
 import { ApprovalGateToggle } from './ApprovalGateToggle';
 import { RoutinesPane } from './settings/RoutinesPane';
 import { AppearancePane } from './settings/AppearancePane';
+import { DesktopRows } from './settings/DesktopRows';
 import { AccountPane } from './settings/AccountPane';
 import { BotsPane } from './settings/BotsPane';
 import { PhoneRemotePanel } from './PhoneRemotePanel';
@@ -74,6 +75,8 @@ const SETTING_ROWS: { section: SettingsSection; label: string; words?: string }[
   { section: 'account', label: 'Finish setup', words: 'checklist guided setup onboarding' },
   { section: 'account', label: 'Plan usage', words: 'quota limit credits' },
   { section: 'account', label: 'Model', words: 'fast max auto smart' },
+  { section: 'account', label: 'Ask about highlighted text', words: 'selection shortcut hotkey paste back rewrite explain' },
+  { section: 'account', label: 'While you were away', words: 'away recap catch up back summary' },
   { section: 'account', label: 'Runs on', words: 'engine provider gemini claude openai ollama local' },
   { section: 'account', label: 'Your own key', words: 'api key openai anthropic' },
   { section: 'account', label: 'Run Antigravity quietly', words: 'silent background headless' },
@@ -443,6 +446,7 @@ export const SettingsPage: React.FC<Props> = ({
                 }}
               />
             )}
+            {!q && section === 'account' && <DesktopRows settings={settings} isMac={isMac} save={onSaveSettings} />}
 
             {!q && section === 'bots' && (
               <BotsPane

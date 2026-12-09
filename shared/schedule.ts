@@ -29,7 +29,11 @@ export type Schedule =
    * Once, at `at` (an ISO instant). `remind`: Nimbus says the prompt itself at that moment, with no
    * model and no tokens; otherwise the bot does the prompt once. Switched off after it goes off.
    */
-  | { kind: 'once'; at: string; remind: boolean };
+  | { kind: 'once'; at: string; remind: boolean }
+  /** Runs when this app starts on the computer (while Nimbus is open). `app` as the OS names it, e.g. "Zoom", "Slack". */
+  | { kind: 'app'; app: string }
+  /** Runs when you come back to the computer after at least `awayMinutes` away (locked, asleep or idle). */
+  | { kind: 'return'; awayMinutes: number };
 
 export type ScheduleKind = Schedule['kind'];
 export interface GitHubTriggerScope {
@@ -45,6 +49,10 @@ export const WEEKDAYS: readonly Weekday[] = Object.freeze([1, 2, 3, 4, 5]);
 export const MANUAL: Schedule = Object.freeze({ kind: 'manual' });
 export const MAIL_DEFAULT_MINUTES = 15;
 export const MAIL_MIN_MINUTES = 5;
+export const RETURN_DEFAULT_MINUTES = 30;
+export const RETURN_MIN_MINUTES = 10;
+/** An app trigger fires at most once in this long, so an app that crashes and restarts doesn't fire twice. */
+export const APP_TRIGGER_COOLDOWN_MS = 10 * 60_000;
 
 import { PAGE_DEFAULT_MINUTES, PAGE_MIN_MINUTES, describeCondition, watchableUrl, type PageCondition } from './page-watch.ts';
 import { dateWords } from './reminders.ts';
@@ -136,6 +144,16 @@ export function parseSchedule(raw: unknown): Schedule {
         ...(r.github === undefined ? {} : { github: parseGitHubTriggerScope(r.github) }),
       };
     }
+    case 'app': {
+      const app = String(r.app ?? '').replace(/\s+/g, ' ').trim();
+      if (app.length < 2 || app.length > 60 || /[\r\n<>]/.test(app)) throw new ScheduleError('Type the app\'s name, e.g. Zoom or Slack.');
+      return { kind: 'app', app };
+    }
+    case 'return': {
+      const awayMinutes = r.awayMinutes === undefined ? RETURN_DEFAULT_MINUTES : Number(r.awayMinutes);
+      if (!Number.isInteger(awayMinutes) || awayMinutes < RETURN_MIN_MINUTES || awayMinutes > 7 * 24 * 60) throw new ScheduleError(`Pick how long you were away: at least ${RETURN_MIN_MINUTES} minutes.`);
+      return { kind: 'return', awayMinutes };
+    }
     default:
       throw new ScheduleError(`Unknown schedule kind "${String(r.kind)}".`);
   }
@@ -207,6 +225,8 @@ export function isClockDue(s: Schedule, sinceMs: number, nowMs: number): boolean
     case 'mail':
     case 'webhook':
     case 'page':
+    case 'app':
+    case 'return':
       return false;
   }
 }
@@ -246,6 +266,12 @@ export function describeSchedule(s: Schedule): string {
     }
     case 'once':
       return `${s.remind ? 'Reminder' : 'Once'}, ${dateWords(s.at)}`;
+    case 'app':
+      return `When ${s.app} opens`;
+    case 'return': {
+      const m = s.awayMinutes;
+      return `When you're back after ${m % 60 === 0 ? `${m / 60}h` : `${m}m`} away`;
+    }
     case 'folder':
       return `When ${s.extensions.length ? s.extensions.map((e) => `.${e}`).join('/') : 'a file'} lands in ${s.dir}`;
   }

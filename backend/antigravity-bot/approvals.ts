@@ -206,7 +206,7 @@ export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'targ
 }
 
 /** Nimbus OS tools that send nothing anywhere and touch nothing outside Nimbus: they show you something, or keep your reminders and lists. */
-const HARMLESS_NIMBUS_TOOLS = new Set(['os_notify', 'os_reminder_set', 'os_list', 'os_system_info', 'os_list_apps', 'os_list_windows']);
+const HARMLESS_NIMBUS_TOOLS = new Set(['os_notify', 'os_reminder_set', 'os_show_me', 'os_list', 'os_system_info', 'os_list_apps', 'os_list_windows']);
 
 /** "nimbus-os-control/os_notify" and the like. A rule of yours that says "ask" or "deny" still wins. */
 export function isHarmlessNimbusTool(target: string): boolean {

@@ -205,6 +205,8 @@ export function describeToolStep(toolName: string, args?: Record<string, unknown
       return phrase('Setting your reminder', 'Set your reminder');
     case 'os_list':
       return phrase('Updating your list', 'Updated your list');
+    case 'os_show_me':
+      return phrase('Showing you on screen', 'Showed you on screen');
     case 'generate_image':
       return phrase('Making the image', 'Made the image');
   }

@@ -54,6 +54,8 @@ export interface GatewayServerOptions {
   routines: RoutineScheduler;
   /** The user's lists, for the bot's os_list tool. */
   lists?: ListStore;
+  /** The bot's os_show_me tool: point at the screen (electron/show-me-overlay.ts). Missing: not available. */
+  showMe?: (body: unknown, ctx: { projectId?: string; threadId?: string }) => { ok: boolean; text: string };
   preferredPort?: number;
   /** Where the token file lives (default: the Nimbus data dir). */
   dataDir?: string;
@@ -100,9 +102,11 @@ export class NimbusGatewayServer {
   _token: string | null;
 
   private lists: ListStore;
+  private showMe: GatewayServerOptions['showMe'];
 
-  constructor({ store, mcpHub, orchestrator, routines, lists, preferredPort = 47821, dataDir = getDataDir() }: GatewayServerOptions) {
+  constructor({ store, mcpHub, orchestrator, routines, lists, showMe, preferredPort = 47821, dataDir = getDataDir() }: GatewayServerOptions) {
     this.lists = lists ?? new ListStore(dataDir);
+    this.showMe = showMe;
     this.store = store;
     this.mcpHub = mcpHub;
     this.orchestrator = orchestrator;
@@ -385,6 +389,17 @@ export class NimbusGatewayServer {
         const thread = state.threads.find((t) => t.id === running) ?? null;
         const projectId = thread?.projectId || state.activeProjectId;
         const out = this.routines.reminderFromTool({ when: String(body.when || ''), text: String(body.text || ''), projectId, threadId: thread?.id });
+        return this._sendJson(res, out.ok ? 200 : 400, { ok: out.ok, text: out.text, error: out.ok ? undefined : out.text });
+      }
+
+      // The bot's os_show_me tool: the bot's cloud points at the screen, in the chat the bot is answering
+      if (req.method === 'POST' && p === '/api/show-me') {
+        const body = await this._readJson(req);
+        if (!this.showMe) return this._sendJson(res, 400, { ok: false, error: 'Pointing at the screen needs the Nimbus app open.' });
+        const state = this.store.getState();
+        const running = [...(this.orchestrator.activeRuns?.keys?.() ?? [])].at(-1);
+        const thread = state.threads.find((t) => t.id === running) ?? null;
+        const out = this.showMe(body, { projectId: thread?.projectId || state.activeProjectId, threadId: thread?.id });
         return this._sendJson(res, out.ok ? 200 : 400, { ok: out.ok, text: out.text, error: out.ok ? undefined : out.text });
       }
 

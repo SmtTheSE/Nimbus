@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { EVERY_DAY, MAIL_DEFAULT_MINUTES, MANUAL, WEEKDAYS, parseClock, parseSchedule, type Schedule, type Weekday } from '../../shared/schedule.ts';
+import { EVERY_DAY, MAIL_DEFAULT_MINUTES, MANUAL, RETURN_DEFAULT_MINUTES, WEEKDAYS, parseClock, parseSchedule, type Schedule, type Weekday } from '../../shared/schedule.ts';
 import { readAmount, watchableUrl, type PageCondition } from '../../shared/page-watch.ts';
 
-type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'once' | 'folder' | 'mail' | 'webhook' | 'page';
+type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'once' | 'folder' | 'mail' | 'webhook' | 'page' | 'app' | 'return';
 type PageWhen = PageCondition['kind'];
 
 const PAGE_WHEN: { value: PageWhen; label: string }[] = [
@@ -14,6 +14,7 @@ const PAGE_WHEN: { value: PageWhen; label: string }[] = [
 ];
 
 const PAGE_EVERY = [15, 30, 60, 180, 360, 1440];
+const RETURN_AFTER = [10, 30, 60, 120, 240, 480];
 const everyLabel = (m: number) => (m < 60 ? `${m} min` : m === 1440 ? 'day' : `${m / 60} h`);
 
 const MODES: { value: Mode; label: string; title: string }[] = [
@@ -25,6 +26,8 @@ const MODES: { value: Mode; label: string; title: string }[] = [
   { value: 'mail', label: 'Gmail', title: 'When a new email matches a search' },
   { value: 'webhook', label: 'Webhook', title: 'When a webhook fires (GitHub, Linear, custom JSON)' },
   { value: 'page', label: 'Page', title: 'When a web page changes, a price drops, or a text appears (Nimbus reads it, no tokens)' },
+  { value: 'app', label: 'App opens', title: 'When an app starts on this computer, e.g. Zoom or Slack' },
+  { value: 'return', label: "I'm back", title: 'When you come back to the computer after time away (locked, asleep or idle)' },
   { value: 'every15', label: '15m', title: 'Every 15 minutes' },
   { value: 'every30', label: '30m', title: 'Every 30 minutes' },
   { value: 'every60', label: '1h', title: 'Every hour' },
@@ -63,6 +66,8 @@ interface Draft {
   remind: boolean;
   /** For the repeating kinds: say the text each time instead of running the bot. */
   repeatRemind: boolean;
+  appName: string;
+  returnMinutes: number;
 }
 
 const two = (n: number) => String(n).padStart(2, '0');
@@ -125,6 +130,13 @@ function baseSchedule(d: Draft): Schedule | null {
       const ms = new Date(d.onceAt).getTime();
       return Number.isFinite(ms) && ms > Date.now() ? { kind: 'once', at: new Date(ms).toISOString(), remind: d.remind } : null;
     }
+    case 'app':
+    case 'return':
+      try {
+        return d.mode === 'app' ? parseSchedule({ kind: 'app', app: d.appName }) : parseSchedule({ kind: 'return', awayMinutes: d.returnMinutes });
+      } catch {
+        return null;
+      }
     case 'page': {
       const url = watchableUrl(d.pageUrl.trim());
       if (!url) return null;
@@ -148,7 +160,7 @@ const inputCls =
 
 /** Picks when a routine runs. Reports null while the choice is incomplete. */
 export function SchedulePicker({ initialMode = 'daily', allowReminders = true, onChange }: { initialMode?: Mode; allowReminders?: boolean; onChange: (s: Schedule | null) => void }) {
-  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', mailQuery: '', webhookEvent: '', webhookSecret: '', pageUrl: '', pageWhen: 'changes', pageValue: '', pageEvery: 60, onceAt: nextHour(), remind: allowReminders, repeatRemind: false });
+  const [d, setD] = useState<Draft>({ mode: initialMode, at: '08:00', day: 5, dir: '~/Downloads', extensions: 'pdf', mailQuery: '', webhookEvent: '', webhookSecret: '', pageUrl: '', pageWhen: 'changes', pageValue: '', pageEvery: 60, onceAt: nextHour(), remind: allowReminders, repeatRemind: false, appName: '', returnMinutes: RETURN_DEFAULT_MINUTES });
   useEffect(() => { onChange(toSchedule(d)); }, [d, onChange]);
   const set = (patch: Partial<Draft>) => setD((prev) => ({ ...prev, ...patch }));
   const timed = d.mode === 'daily' || d.mode === 'weekdays' || d.mode === 'weekly';
@@ -330,6 +342,42 @@ export function SchedulePicker({ initialMode = 'daily', allowReminders = true, o
               </label>
             </div>
           )}
+        </div>
+      )}
+
+      {/* An app starting on this computer */}
+      {d.mode === 'app' && (
+        <div className="space-y-1">
+          <input
+            aria-label="App name"
+            value={d.appName}
+            maxLength={60}
+            onChange={(e) => set({ appName: e.target.value })}
+            placeholder="Zoom, Slack, Excel…"
+            className={`${inputCls} w-full`}
+          />
+          <div className="pl-1 text-[10.5px] text-fg-faint">Runs when this app starts, at most once in 10 minutes, while Nimbus is open. Apps already open don't count.</div>
+        </div>
+      )}
+
+      {/* Coming back to the computer */}
+      {d.mode === 'return' && (
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-medium text-fg-muted pl-1">After at least</span>
+            <select
+              aria-label="Time away"
+              value={d.returnMinutes}
+              onChange={(e) => set({ returnMinutes: Number(e.target.value) })}
+              className={`${inputCls} cursor-pointer`}
+            >
+              {RETURN_AFTER.map((m) => (
+                <option key={m} value={m}>{m < 60 ? `${m} min` : `${m / 60} h`}</option>
+              ))}
+            </select>
+            <span className="text-[11px] font-medium text-fg-muted">away</span>
+          </div>
+          <div className="pl-1 text-[10.5px] text-fg-faint">Away means locked, asleep or no keyboard or mouse use. Good for a catch-up brief when you sit back down.</div>
         </div>
       )}
 

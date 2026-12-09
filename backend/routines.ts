@@ -4,7 +4,9 @@ import type { AppState, Routine, RoutineRun, RoutineRunSource, Thread } from './
 import { mailNeedsReconnect, isOpenRoutineRun, type RoutineRunStatus } from '../shared/routine-run.ts';
 import { buildSkillReplayPrompt, extractPromptParams } from '../shared/skill-match.ts';
 import { matchesGitHubTrigger } from './github-trigger.ts';
-import { isClockDue, isReminder, MANUAL } from '../shared/schedule.ts';
+import { APP_TRIGGER_COOLDOWN_MS, isClockDue, isReminder, MANUAL } from '../shared/schedule.ts';
+import { appMatches } from '../shared/desktop-context.ts';
+import { awayWords } from '../shared/away-recap.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import { FolderMissingError, lookAtFolder } from './folder-watch.ts';
 import type { MailHeader, MailSource } from './mail-source.ts';
@@ -497,6 +499,44 @@ export class RoutineScheduler extends EventEmitter {
     }
   }
 
+  /** The apps enabled "when an app opens" routines wait for, so the main process only polls when one does. */
+  watchedApps(): string[] {
+    return this.list().flatMap((r) => (r.enabled && !r.pausedReason && r.schedule.kind === 'app' ? [r.schedule.app] : []));
+  }
+
+  /**
+   * A desktop event from the main process: apps that just opened, or you coming back to the
+   * computer after `awayMs`. Starts the matching routines and returns their ids.
+   */
+  desktopEvent(event: { kind: 'app-opened'; apps: readonly string[] } | { kind: 'returned'; awayMs: number; awaySince: number }): string[] {
+    const now = this.now();
+    const away = this.awayReason();
+    const started: string[] = [];
+    for (const r of this.list()) {
+      if (!r.enabled || r.pausedReason || this.isBusy(r)) continue;
+      const s = r.schedule;
+      let context: string;
+      if (s.kind === 'app' && event.kind === 'app-opened') {
+        const hit = event.apps.find((a) => appMatches(s.app, a));
+        if (!hit) continue;
+        if (now - (Date.parse(r.lastRunAt ?? '') || 0) < APP_TRIGGER_COOLDOWN_MS) continue;
+        context = `(${hit.replace(/[<>\r\n]/g, ' ').slice(0, 60)} just opened on my computer.)`;
+      } else if (s.kind === 'return' && event.kind === 'returned') {
+        if (event.awayMs < s.awayMinutes * 60_000) continue;
+        const left = new Date(event.awaySince);
+        context = `(I just came back to my computer after ${awayWords(event.awayMs)} away; I left at ${String(left.getHours()).padStart(2, '0')}:${String(left.getMinutes()).padStart(2, '0')}.)`;
+      } else continue;
+      if (away) {
+        r.pausedReason = away;
+        this._changed();
+        continue;
+      }
+      started.push(r.id);
+      this.runNow(r.id, 'schedule', context).catch((err) => console.warn('[routine] error:', err?.message || err));
+    }
+    return started;
+  }
+
   /** Scheduled runs only happen while someone is around to read them. */
   awayReason(): string | null {
     const state = this.store.getState();
@@ -554,6 +594,8 @@ export class RoutineScheduler extends EventEmitter {
       case 'mail':
       case 'webhook':
       case 'page':
+      case 'app':
+      case 'return':
         return null;
       case 'once':
         return isClockDue(s, Date.parse(r.lastRunAt ?? '') || 0, now) ? { context: '' } : null;

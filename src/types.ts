@@ -512,6 +512,12 @@ export interface NimbusSettings {
   onboardingCompleted?: boolean;
   silentAntigravity?: boolean;
   desktopNotifications?: boolean;
+  /** Highlight text in any app and press this to ask about it (default CommandOrControl+Shift+E; '' = off). */
+  selectionShortcut?: string;
+  /** ⌘I reads the app, window and page in front as removable chips (default true). */
+  hudContext?: boolean;
+  /** Show a "while you were away" card when you come back after a while (default true). */
+  awayRecap?: boolean;
 }
 
 export interface InstallStatus {
@@ -536,6 +542,7 @@ export interface PermissionsStatus {
 export interface HotkeyStatus {
   globalShortcut: { accelerator: string; registered: boolean };
   studioShortcut: { accelerator: string; registered: boolean };
+  selectionShortcut?: { accelerator: string; registered: boolean };
 }
 
 export interface Routine {
@@ -782,7 +789,7 @@ export interface NimbusBridge {
   openPrivacyPane: (pane: 'accessibility' | 'screen' | 'input' | 'microphone') => Promise<boolean>;
   resetPrivacyPermission?: (pane: 'accessibility' | 'screen' | 'input' | 'microphone') => Promise<boolean>;
   relaunchApp?: () => Promise<boolean>;
-  updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string }) => Promise<HotkeyStatus>;
+  updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string; selectionShortcut?: string }) => Promise<HotkeyStatus>;
   setLaunchAtLogin: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;
   toggleMascot: (visible?: boolean) => Promise<boolean>;
   openStudio: () => Promise<boolean>;
@@ -847,7 +854,15 @@ export interface NimbusBridge {
   onMascotState: (cb: (ms: MascotState) => void) => () => void;
   onAntigravityUsage: (cb: (u: { threadKey: string; tokens: AntigravityTurnInfo['tokens']; totals: AntigravityBotStatus['usageToday'] }) => void) => () => void;
   onApprovalRequest: (cb: (req: PendingApproval) => void) => () => void;
-  onMascotCommandToggle: (cb: (payload: { open?: boolean }) => void) => () => void;
+  onMascotCommandToggle: (cb: (payload: { open?: boolean; context?: import('../shared/desktop-context.ts').DesktopContext | null }) => void) => () => void;
+  /** Puts the text on the clipboard and pastes it into the app you were in when you pressed ⌘I or the selection hotkey. */
+  pasteBack?: (text: string) => Promise<{ ok: boolean; error?: string; app?: string }>;
+  copyText?: (text: string) => Promise<boolean>;
+  getAwayRecap?: () => Promise<import('../shared/away-recap.ts').AwayRecap | null>;
+  dismissAwayRecap?: () => Promise<boolean>;
+  onAwayRecap?: (cb: (recap: import('../shared/away-recap.ts').AwayRecap | null) => void) => () => void;
+  showMeControl?: (action: 'next' | 'back' | 'stop' | 'do') => Promise<boolean>;
+  onShowMe?: (cb: (state: import('../shared/show-me.ts').ShowMeState | null) => void) => () => void;
   onTeachStatus?: (cb: (status: TeachSessionStatus) => void) => () => void;
   onTeachStopRequested?: (cb: (payload: { sessionId: string | null }) => void) => () => void;
   onTeachDraftReady?: (cb: (payload: { ok: boolean; draft?: TeachSkillDraft; sessionId?: string; error?: string }) => void) => () => void;

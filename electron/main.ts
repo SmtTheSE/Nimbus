@@ -20,6 +20,7 @@ import {
   session,
   net,
   webContents,
+  clipboard,
 } from 'electron';
 import { runShutdown } from '../shared/shutdown.ts';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
@@ -38,6 +39,11 @@ import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
 import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler } from '../backend/routines.ts';
+import { createDesktopContextReader, type PasteTarget } from '../backend/desktop-context.ts';
+import { DEFAULT_SELECTION_SHORTCUT, normalizeAppName, type DesktopContext } from '../shared/desktop-context.ts';
+import { PresenceTracker, newlyOpened } from '../shared/presence.ts';
+import { buildAwayRecap, DEFAULT_RECAP_AFTER_MINUTES, type AwayRecap } from '../shared/away-recap.ts';
+import { describeToolStep } from '../shared/humanize-tool.ts';
 import { createSkillRoutine, decideRoutineSuggestion } from '../backend/routine-suggestions.ts';
 import type { RoutineSuggestionDecision } from '../shared/routine-suggestion.ts';
 import { ringAlarm } from '../backend/alarm-sound.ts';
@@ -78,6 +84,8 @@ import type { MemoryTarget } from '../backend/antigravity-bot/bot.ts';
 import { getDataDir } from '../backend/store.ts';
 import type { SettingsPatch } from '../backend/store.ts';
 import { startDrivingOverlay } from './driving-overlay.ts';
+import { createShowMe } from './show-me-overlay.ts';
+import { plainCloudSvg } from '../shared/show-me.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { badgeLabel, doneAlert } from '../shared/done-badge.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
@@ -102,6 +110,8 @@ interface HotkeyBinding {
 export interface HotkeyStatus {
   globalShortcut: HotkeyBinding;
   studioShortcut: HotkeyBinding;
+  /** Highlight text in any app, press this: the ⌘I bar opens with that text. Empty accelerator: off. */
+  selectionShortcut?: HotkeyBinding;
 }
 
 export interface PermissionsStatus {
@@ -305,7 +315,7 @@ function registerGlobalShortcuts(): HotkeyStatus {
   let studioReg = false;
 
   try {
-    mascotReg = globalShortcut.register(mascotAccel, () => summonNimbusAll());
+    mascotReg = globalShortcut.register(mascotAccel, () => void summonWithContext(false));
   } catch (err) {
     console.warn('[nimbus] primary shortcut failed:', err);
   }
@@ -318,14 +328,26 @@ function registerGlobalShortcuts(): HotkeyStatus {
     console.warn('[nimbus] studio shortcut failed:', err);
   }
 
+  const selectionAccel = settings.selectionShortcut ?? DEFAULT_SELECTION_SHORTCUT;
+  let selectionReg = false;
+  try {
+    if (selectionAccel && selectionAccel !== mascotAccel && selectionAccel !== studioAccel) {
+      selectionReg = globalShortcut.register(selectionAccel, () => void summonWithContext(true));
+    }
+  } catch (err) {
+    console.warn('[nimbus] selection shortcut failed:', err);
+  }
+  const selectionShortcut = { accelerator: selectionAccel, registered: selectionReg };
+
   // Always keep Option+Space / Alt+Space as a zero-conflict backup if primary didn't register
   if (!mascotReg) {
     try {
-      mascotReg = globalShortcut.register('Alt+Space', () => summonNimbusAll());
+      mascotReg = globalShortcut.register('Alt+Space', () => void summonWithContext(false));
       if (mascotReg) {
         hotkeyStatus = {
           globalShortcut: { accelerator: 'Alt+Space', registered: true },
           studioShortcut: { accelerator: studioAccel, registered: studioReg },
+          selectionShortcut,
         };
         teachOverlay?.reregisterHotkeys();
         return hotkeyStatus;
@@ -338,6 +360,7 @@ function registerGlobalShortcuts(): HotkeyStatus {
   hotkeyStatus = {
     globalShortcut: { accelerator: mascotAccel, registered: mascotReg },
     studioShortcut: { accelerator: studioAccel, registered: studioReg },
+    selectionShortcut,
   };
   teachOverlay?.reregisterHotkeys();
   return hotkeyStatus;
@@ -350,7 +373,110 @@ function bringAppToFront(): void {
   }
 }
 
-function summonNimbusAll(): void {
+/** Reads what is on screen (shared/desktop-context.ts); the Windows helper is started on first use. */
+const desktopContext = createDesktopContextReader(clipboard);
+/** Where "Paste back" goes: the app you were in when you last pressed ⌘I or the selection hotkey. */
+let lastPasteTarget: PasteTarget | null = null;
+let summoning = false;
+
+/**
+ * ⌘I and the selection hotkey. Reads the app in front before Nimbus takes focus, then opens the bar
+ * with it as removable chips. The selection hotkey also copies the highlighted text and opens only
+ * the bar, not Studio.
+ */
+async function summonWithContext(selection: boolean): Promise<void> {
+  if (summoning) return;
+  summoning = true;
+  try {
+    const settings = store.getState().settings;
+    const nimbusFocused = BrowserWindow.getAllWindows().some((w) => !w.isDestroyed() && w.isFocused());
+    let context: DesktopContext | null = null;
+    if (!nimbusFocused && (selection || settings.hudContext !== false)) {
+      try {
+        const res = await desktopContext.capture({ selection, timeoutMs: selection ? 900 : 450 });
+        context = res.context;
+        if (res.target) lastPasteTarget = res.target;
+      } catch (err) {
+        console.warn('[nimbus] desktop context skipped:', (err as Error).message);
+      }
+    }
+    if (selection) summonMascotHud(false, context);
+    else summonNimbusAll(context);
+  } finally {
+    summoning = false;
+  }
+}
+
+/** The latest "while you were away" card, until you dismiss it or the next one replaces it. */
+let awayRecap: AwayRecap | null = null;
+
+/**
+ * Desktop triggers and the away card: presence from lock / sleep / idle time, and a look at
+ * running apps every 15 s while some routine waits for an app to open. macOS and Windows alike.
+ */
+function startDesktopWatch(): void {
+  const presence = new PresenceTracker();
+  const onReturned = (r: ReturnType<PresenceTracker['poll']>): void => {
+    if (!r) return;
+    try {
+      routines.desktopEvent({ kind: 'returned', awayMs: r.awayMs, awaySince: r.awaySince });
+    } catch (err) {
+      console.warn('[desktop] return trigger:', (err as Error).message);
+    }
+    const st = store.getState();
+    if (st.settings.awayRecap === false || r.awayMs < DEFAULT_RECAP_AFTER_MINUTES * 60_000) return;
+    const pending = mcpHub.getSnapshot().pendingApprovals ?? [];
+    const recap = buildAwayRecap({
+      since: r.awaySince,
+      now: r.backAt,
+      projects: st.projects,
+      threads: st.threads,
+      routines: routines.list(),
+      pendingApprovals: pending.map((a) => ({ label: `${describeToolStep(a.toolName, a.args)} is waiting for your OK` })),
+    });
+    awayRecap = recap;
+    if (recap) broadcast('nimbus:away:recap', recap);
+  };
+  const idle = () => {
+    try {
+      return powerMonitor.getSystemIdleTime();
+    } catch {
+      return 0;
+    }
+  };
+  powerMonitor.on('lock-screen', () => presence.left(Date.now()));
+  powerMonitor.on('suspend', () => presence.left(Date.now()));
+  powerMonitor.on('unlock-screen', () => onReturned(presence.unlocked(Date.now(), idle())));
+  setInterval(() => onReturned(presence.poll(Date.now(), idle())), 30_000).unref();
+
+  let appsBefore: string[] | null = null;
+  let looking = false;
+  setInterval(() => {
+    if (looking) return;
+    if (!routines.watchedApps().length) {
+      appsBefore = null;
+      return;
+    }
+    looking = true;
+    void desktopContext
+      .runningApps()
+      .then((now) => {
+        if (!now) return;
+        const opened = newlyOpened(appsBefore, now, normalizeAppName);
+        appsBefore = now;
+        if (opened.length) routines.desktopEvent({ kind: 'app-opened', apps: opened });
+      })
+      .catch(() => {})
+      .finally(() => {
+        looking = false;
+      });
+  }, 15_000).unref();
+
+  // The Windows helper takes a second or two to start: have it ready before the first hotkey press.
+  setTimeout(() => desktopContext.warm(), 8000).unref();
+}
+
+function summonNimbusAll(context: DesktopContext | null = null): void {
   const studioVisibleAndFocused =
     studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && studioWindow.isFocused();
 
@@ -373,7 +499,7 @@ function summonNimbusAll(): void {
   whenMascotPainted(() => {
     mascotWindow!.setIgnoreMouseEvents(false);
     mascotWindow!.show();
-    mascotWindow!.webContents.send('nimbus:mascot:toggleHud', { open: true });
+    mascotWindow!.webContents.send('nimbus:mascot:toggleHud', { open: true, context });
   });
 }
 
@@ -459,7 +585,39 @@ routines.on('updated', (list: Array<{ history?: Array<{ status: string }> }>) =>
   broadcast('nimbus:state:updated', store.getState());
 });
 orchestrator.on('work:updated', () => broadcast('nimbus:state:updated', store.getState()));
-const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists });
+/**
+ * "Show me": the bot's cloud points at the screen (electron/show-me-overlay.ts); the step card and
+ * its Back / Next / Do it for me / Stop live in the floating mascot.
+ */
+const showMe = createShowMe({
+  faceFor: (projectId) => {
+    const project = store.getState().projects.find((p) => p.id === projectId);
+    try {
+      const face = projectId ? phoneRemote.core.faces().faces[projectId] : undefined;
+      if (face?.small || face?.idle) return face.small || face.idle;
+    } catch {
+      /* no saved faces yet: the plain cloud */
+    }
+    return plainCloudSvg(project?.accent || '#3186ff');
+  },
+  onState: (state) => {
+    if (state && (!mascotWindow || mascotWindow.isDestroyed())) createMascotWindow();
+    if (!mascotWindow || mascotWindow.isDestroyed()) return;
+    const send = () => {
+      if (state && !mascotWindow!.isVisible()) mascotWindow!.showInactive();
+      mascotWindow!.webContents.send('nimbus:showme:state', state);
+    };
+    whenMascotPainted(send);
+  },
+  doIt: (prompt, projectId, threadId) => {
+    void orchestrator
+      .runPrompt({ prompt, projectId, threadId, source: 'mascot' })
+      .then(() => broadcast('nimbus:state:updated', store.getState()))
+      .catch((err) => console.warn('[show-me] do it for me:', (err as Error).message));
+  },
+});
+
+const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists, showMe: (body, ctx) => showMe.start(body, ctx) });
 const teachRecorder = new TeachSessionManager({
   dataDir: store.dataDir,
   skills: orchestrator.agBot.skills,
@@ -965,7 +1123,7 @@ function toggleMascotVisibility(explicit?: boolean): boolean {
   return target;
 }
 
-function summonMascotHud(toggle = false): void {
+function summonMascotHud(toggle = false, context: DesktopContext | null = null): void {
   mascotSummonedAt = Date.now();
   bringAppToFront();
   if (!mascotWindow || mascotWindow.isDestroyed()) {
@@ -975,7 +1133,7 @@ function summonMascotHud(toggle = false): void {
     mascotWindow!.setIgnoreMouseEvents(false);
     mascotWindow!.show();
     mascotWindow!.focus();
-    mascotWindow!.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true });
+    mascotWindow!.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true, ...(context ? { context } : {}) });
   });
 }
 
@@ -1662,10 +1820,12 @@ function registerIpc(): void {
     return true;
   });
 
-  ipcMain.handle('nimbus:hotkeys:update', (_e: IpcMainInvokeEvent, { globalShortcut: gs, studioShortcut: ss }: { globalShortcut?: string; studioShortcut?: string }) => {
+  ipcMain.handle('nimbus:hotkeys:update', (_e: IpcMainInvokeEvent, { globalShortcut: gs, studioShortcut: ss, selectionShortcut: sel }: { globalShortcut?: string; studioShortcut?: string; selectionShortcut?: string }) => {
     store.updateSettings({
       ...(gs ? { globalShortcut: gs } : {}),
       ...(ss ? { studioShortcut: ss } : {}),
+      // '' switches the selection hotkey off
+      ...(typeof sel === 'string' && sel.length <= 60 ? { selectionShortcut: sel } : {}),
     });
     const status = registerGlobalShortcuts();
     broadcast('nimbus:state:updated', store.getState());
@@ -1756,6 +1916,29 @@ function registerIpc(): void {
     }
     broadcast('nimbus:state:updated', store.getState());
     return next;
+  });
+
+  // Paste back: only into the app Nimbus read when you pressed the hotkey; the page sends only text.
+  ipcMain.handle('nimbus:context:pasteBack', async (_e: IpcMainInvokeEvent, text: unknown) => {
+    if (typeof text !== 'string' || !text.trim() || text.length > 20_000) return { ok: false, error: 'There is nothing to paste.' };
+    if (!lastPasteTarget) {
+      clipboard.writeText(text);
+      return { ok: false, error: 'Copied. Paste it where you want it.' };
+    }
+    const res = await desktopContext.pasteBack(lastPasteTarget, text);
+    return { ...res, app: lastPasteTarget.app };
+  });
+  ipcMain.handle('nimbus:context:copy', (_e: IpcMainInvokeEvent, text: unknown) => {
+    if (typeof text !== 'string' || text.length > 20_000) return false;
+    clipboard.writeText(text);
+    return true;
+  });
+  ipcMain.handle('nimbus:showme:control', (_e: IpcMainInvokeEvent, action: unknown) => showMe.control(action));
+  ipcMain.handle('nimbus:away:get', () => awayRecap);
+  ipcMain.handle('nimbus:away:dismiss', () => {
+    awayRecap = null;
+    broadcast('nimbus:away:recap', null);
+    return true;
   });
 
   ipcMain.handle('nimbus:active:set', (event: IpcMainInvokeEvent, { projectId, threadId }: { projectId?: string; threadId?: string }) => {
@@ -2422,6 +2605,7 @@ app.whenReady().then(async () => {
   orchestrator.handoffs.reconcile(); // hand-offs cut off when the last host stopped
   routines.start();
   initiative.start();
+  startDesktopWatch();
   if (runnerLock.ok) orchestrator.prFollowThrough.start();
 
   // After sleep: catch up on due routines, the daily scan and results that landed meanwhile
@@ -2608,6 +2792,11 @@ function saveAndStop(): Promise<void> {
   })();
   return shutdown;
 }
+
+app.on('will-quit', () => {
+  desktopContext.stop();
+  showMe.stop();
+});
 
 // Quitting while a bot is mid-job cuts the job off (it is not redone on its own), so ask first.
 // The computer shutting down never asks.
