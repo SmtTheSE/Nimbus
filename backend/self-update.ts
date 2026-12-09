@@ -83,8 +83,21 @@ export class SelfUpdater extends EventEmitter {
     return status;
   }
 
+  private lastCheckAt = 0;
+
+  /**
+   * Checks again only when the last check is at least `minGapMs` old. For the moments a real app checks
+   * (coming back to the app, waking the Mac) without asking GitHub on every ⌘-Tab.
+   */
+  checkIfStale(minGapMs: number, now = Date.now()): Promise<UpdateStatus> | null {
+    if (this.busy) return this.busy;
+    if (now - this.lastCheckAt < minGapMs) return null;
+    return this.check();
+  }
+
   /** Checks GitHub and, when a newer version can be put in place here, gets it ready. */
   check(): Promise<UpdateStatus> {
+    this.lastCheckAt = Date.now();
     this.busy ??= this.checkNow().finally(() => {
       this.busy = null;
     });
@@ -93,6 +106,10 @@ export class SelfUpdater extends EventEmitter {
 
   private async checkNow(): Promise<UpdateStatus> {
     const found = await checkForUpdate(this.opts.version, { platform: this.platform, arch: this.arch, ...this.opts.env });
+    // A failed check (offline, GitHub busy) must not hide an update that is already downloaded
+    if (found.state === 'error' && this.staged && this.status?.state === 'ready' && fs.existsSync(this.staged.path)) {
+      return this.status;
+    }
     if (found.state !== 'available') {
       // Nothing newer: drop any download a restart never used
       if (found.state === 'current' && !this.staged) fs.rmSync(this.opts.dir, { recursive: true, force: true });

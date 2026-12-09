@@ -115,6 +115,31 @@ test('Windows: the checked setup exe is downloaded in the background, then run s
   }
 });
 
+test('checks come often like other apps, and a failed check never hides a downloaded update', async () => {
+  const gh = await fakeGithub('Nimbus-win-x64.exe', Buffer.from('setup'));
+  const u = new SelfUpdater({ version: '1.0.0', dir: tmp(), exePath: 'C:\\Nimbus\\Nimbus.exe', platform: 'win32', arch: 'x64', env: gh.env, launch: () => {} });
+  try {
+    // Coming back to Nimbus checks only when the last check is old enough
+    const first = u.checkIfStale(15 * 60_000);
+    assert.ok(first);
+    assert.equal((await first).state, 'ready');
+    assert.equal(u.checkIfStale(15 * 60_000), null, 'just checked: no second request');
+    assert.ok(u.checkIfStale(15 * 60_000, Date.now() + 16 * 60_000), 'an old check is redone');
+    await u.check();
+  } finally {
+    gh.close();
+  }
+  // GitHub can't be reached now: the downloaded update stays ready
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    assert.equal((await u.check()).state, 'ready');
+    assert.equal(u.status?.state, 'ready');
+  } finally {
+    console.warn = warn;
+  }
+});
+
 test('an update that cannot be put in place is still offered, without a restart', async () => {
   const gh = await fakeGithub('Nimbus-mac-arm64.zip', Buffer.from('zip'));
   try {
