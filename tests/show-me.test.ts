@@ -69,3 +69,17 @@ test('the bot is told about os_show_me and it needs no approval', () => {
   assert.match(readFileSync('backend/antigravity-bot/approvals.ts', 'utf8'), /HARMLESS_NIMBUS_TOOLS[^\n]*'os_show_me'/);
   assert.match(readFileSync('backend/antigravity-bot/persona.ts', 'utf8'), /os_show_me/);
 });
+
+test('"show me" and "where is" questions get the Show me note, other messages do not', async () => {
+  const { asksToBeShown, SHOW_ME_TOOL_NOTE } = await import('../shared/show-me.ts');
+  for (const t of ['show me how to turn night shift in system setting', "where's the share button", 'How do I turn on Night Shift?', 'where is dark mode in settings']) assert.ok(asksToBeShown(t), t);
+  for (const t of ['write a poem about rain', 'remind me at 5pm', 'summarize this doc']) assert.ok(!asksToBeShown(t), t);
+  assert.match(SHOW_ME_TOOL_NOTE, /os_show_me/);
+  assert.match(readFileSync('backend/orchestrator.ts', 'utf8'), /asksToBeShown\(prompt\)\) effectivePrompt = `\$\{effectivePrompt\}/);
+});
+
+test('the Show me overlay is a macOS panel, so it shows over full-screen apps', () => {
+  const src = readFileSync('electron/show-me-overlay.ts', 'utf8');
+  assert.match(src, /process\.platform === 'darwin' \? \{ type: 'panel' \}/);
+  assert.match(src, /visibleOnFullScreen: true/);
+});

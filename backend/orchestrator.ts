@@ -20,6 +20,7 @@ import { RunLedger, interruptedNote } from './run-ledger.ts';
 import { quickAnswer } from '../shared/quick-answers.ts';
 import { tryFastLocalCommand } from './fast-router.ts';
 import { REMINDER_TOOL_NOTE, asksForReminder } from '../shared/reminders.ts';
+import { SHOW_ME_TOOL_NOTE, asksToBeShown } from '../shared/show-me.ts';
 import type { FastToolResult } from './fast-router.ts';
 import {
   runNativeCliAgent,
@@ -970,6 +971,8 @@ export class NimbusOrchestrator extends EventEmitter {
 
       // A reminder in words Nimbus could not read itself: the bot sets it with its tool, never by waiting
       if (!resumingHeldTurn && !rewriteOnly && !activeSkillName && USER_SOURCES.has(source) && asksForReminder(prompt)) effectivePrompt = `${prompt}\n\n${REMINDER_TOOL_NOTE}`;
+      // "Show me": the bot points on screen (os_show_me) instead of listing steps
+      if (!resumingHeldTurn && !rewriteOnly && !activeSkillName && USER_SOURCES.has(source) && asksToBeShown(prompt)) effectivePrompt = `${effectivePrompt}\n\n${SHOW_ME_TOOL_NOTE}`;
       // A report: the bot writes the sketch-style block for Nimbus to draw and share, never a website it deploys
       if (!resumingHeldTurn && !rewriteOnly && !activeSkillName && USER_SOURCES.has(source)) {
         const before = [...(thread.messages || [])].reverse().find((m) => m.role === 'assistant' && m.id !== userMsg?.id);

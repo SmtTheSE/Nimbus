@@ -195,3 +195,17 @@ window.guide = (s) => {
 window.guideHide = () => document.getElementById('g').classList.remove('on');
 </script></body></html>`;
 }
+
+/** Words that ask where to click or how to do something in an app: Show me may fit. */
+export function asksToBeShown(text: string): boolean {
+  const s = String(text || '').toLowerCase();
+  return (
+    /\bshow me\b/.test(s) ||
+    /\bwhere(?:'s| is| are| do i find| can i find)\b/.test(s) ||
+    /\bhow (?:do|can|would) i (?:turn|switch|change|find|open|enable|disable|set|get to|add|remove|connect|share|export)\b/.test(s)
+  );
+}
+
+/** Sent with such a message, since a long-running conversation may not have the latest instructions. */
+export const SHOW_ME_TOOL_NOTE =
+  '(Nimbus: if this asks where to click or how to do something in an app on this computer, point instead of listing steps: open the app with os_open_app if it is not on screen, take os_screenshot, then call os_show_me with the first steps you can see (x, y in that screenshot\'s pixels, a short label each). Reply in one short line. Do not click for them unless they ask you to do it. If it is about something else, ignore this note.)';

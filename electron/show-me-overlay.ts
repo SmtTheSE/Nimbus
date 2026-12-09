@@ -116,6 +116,8 @@ export function createShowMe(opts: ShowMeOptions): ShowMeController {
       closeWindow();
       win = new BrowserWindow({
         ...b,
+        // A macOS panel floats over full-screen apps too; a normal window stays on the desktop Space
+        ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
         transparent: true,
         frame: false,
         focusable: false,
