@@ -1,9 +1,7 @@
 ## What's new
 
-- **Work in Studio.** See routines, delegated jobs and PR watches together. Open a result to see the evidence in its original chat. Background routines report their actual state and pause for review if Nimbus cannot confirm what happened.
-- **Tested skills.** Create a routine from a saved skill, test it with a safe sample and review the result before enabling its schedule. The routine keeps the version you tested.
-- **GitHub and Gmail triggers.** Start a read-only PR watch from Work. Filter GitHub webhook routines by repository, PR, action and requested reviewer. Set up matching email from the routine picker.
-- **Invoice review.** The Files bot includes a disabled routine for reviewing new invoice PDFs. Nimbus can read the text and page numbers locally and create a verified CSV for review. Image-only, encrypted and ambiguous invoices need your attention.
+- **Unread chats.** Pick up results you missed while working in another chat or while Studio was closed. The bot sidebar shows unread activity, and each chat’s menu lets you mark it as read or unread.
+- **Suggested routines.** After two successful chat runs of the same saved skill version, Nimbus can offer to schedule it. Saving the suggestion creates a disabled draft you can test before enabling it.
 
 ## Download
 

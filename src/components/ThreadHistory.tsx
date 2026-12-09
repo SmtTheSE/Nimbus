@@ -17,6 +17,7 @@ interface Props {
   botName?: string;
   disabled: boolean;
   onSelect: (thread: Thread) => Promise<void>;
+  onSetUnread: (thread: Thread) => Promise<void>;
   onNewChat: () => void;
   onDelete: (thread: Thread) => void;
   onError: (text: string) => void;
@@ -116,7 +117,7 @@ function buildGroupedTree(
   return result;
 }
 
-export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef, threads, metadata, activeThreadId, botName, disabled, onSelect, onNewChat, onDelete, onError }: Props) {
+export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef, threads, metadata, activeThreadId, botName, disabled, onSelect, onSetUnread, onNewChat, onDelete, onError }: Props) {
   const [query, setQuery] = useState('');
   const [archivedOpen, setArchivedOpen] = useState(false);
   // Chats whose branches are expanded (option B: collapsible "N branches").
@@ -140,7 +141,7 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
   const rowRefs = useRef(new Map<string, HTMLButtonElement>());
 
   const visible = useMemo(
-    () => searchThreads(threads.filter((thread) => thread.messages.length || thread.id === activeThreadId), metadata, query) as ThreadWithBranch[],
+    () => searchThreads(threads.filter((thread) => thread.unread || thread.messages.length || thread.id === activeThreadId), metadata, query) as ThreadWithBranch[],
     [threads, activeThreadId, metadata, query],
   );
 
@@ -335,6 +336,10 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                     }} className={`flex min-w-0 flex-1 min-h-[var(--d-row-h)] flex-col justify-center rounded-[var(--d-radius)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-left disabled:opacity-50 nimbus-density-transition ${focus}`}>
                       <span className="flex items-center justify-between gap-2 min-w-0">
                         <span className="flex min-w-0 items-center gap-1.5">
+                          {thread.unread && <>
+                            <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-accent" />
+                            <span className="sr-only">Unread</span>
+                          </>}
                           {isBranch && (
                             <GitBranch aria-label={parentName ? `Branched from ${parentName}` : 'Branch'} className="h-3.5 w-3.5 shrink-0 stroke-[1.75] text-fg-faint" />
                           )}
@@ -394,6 +399,10 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                         {[
                           { label: 'Rename', action: () => { setTitle(name); setEditingId(thread.id); setMenuId(null); } },
                           { label: meta.pinned ? 'Unpin' : 'Pin', action: () => patch(thread.id, { pinned: !meta.pinned }) },
+                          { label: thread.unread ? 'Mark as read' : 'Mark as unread', action: () => {
+                            closeMenu(thread.id);
+                            void onSetUnread(thread).catch(() => onError('Could not update this chat. Try again.'));
+                          } },
                           { label: meta.archived ? 'Unarchive' : 'Archive', action: () => { patch(thread.id, { archived: !meta.archived }); searchRef.current?.focus(); } },
                           { label: 'Delete', action: () => { setMenuId(null); setConfirmId(thread.id); } },
                         ].map((item, i) => <button key={item.label} type="button" role="menuitem" tabIndex={i === menuActiveIdx ? 0 : -1} onFocus={() => setMenuActiveIdx(i)} onMouseMove={() => setMenuActiveIdx(i)} onClick={item.action} className={`w-full rounded-lg px-3 py-2 text-left text-sm ${i === menuActiveIdx ? 'bg-hover' : ''} ${item.label === 'Delete' ? 'text-danger-text' : 'text-fg'} ${focus}`}>{item.label}</button>)}

@@ -274,9 +274,8 @@ function stripReplyPreviewMarkdown(text: string): string {
   );
 }
 
-function latestBotReplyInfo(botId: string, threads: Thread[]): { msgId: string; preview: string } | null {
+function latestBotReplyPreview(botId: string, threads: Thread[]): string {
   let latestTs = -1;
-  let latestMsgId = '';
   let latestText = '';
   for (const t of threads) {
     if (t.projectId !== botId || !t.messages?.length) continue;
@@ -287,14 +286,12 @@ function latestBotReplyInfo(botId: string, threads: Thread[]): { msgId: string; 
       const cmp = Number.isFinite(ts) ? ts : 0;
       if (cmp >= latestTs) {
         latestTs = cmp;
-        latestMsgId = m.id;
         latestText = m.content;
       }
       break;
     }
   }
-  if (!latestMsgId) return null;
-  return { msgId: latestMsgId, preview: stripReplyPreviewMarkdown(latestText) };
+  return stripReplyPreviewMarkdown(latestText);
 }
 
 function formatRunningElapsed(startedAt?: number, now = Date.now()): string {
@@ -481,10 +478,6 @@ export const StudioApp: React.FC = () => {
   const [confirmDeleteBot, setConfirmDeleteBot] = useState<{ botId: string; x: number; y: number } | null>(null);
   const [botRunStartedAt, setBotRunStartedAt] = useState<Record<string, number>>({});
   const [runNowTick, setRunNowTick] = useState(() => Date.now());
-  const [unreadBotIds, setUnreadBotIds] = useState<Set<string>>(() => new Set());
-  const prevWorkingBotsRef = useRef<Set<string>>(new Set());
-  const lastAssistantMsgByBotRef = useRef<Record<string, string>>({});
-  const unreadHydratedRef = useRef(false);
   const [draggingPinnedId, setDraggingPinnedId] = useState<string | null>(null);
   const [dragOverPinnedId, setDragOverPinnedId] = useState<string | null>(null);
   const [openMsgMenuId, setOpenMsgMenuId] = useState<string | null>(null);
@@ -876,49 +869,11 @@ export const StudioApp: React.FC = () => {
       return changed ? next : prev;
     });
 
-    // Track unread dot when a non-active bot finishes a run or receives a new assistant reply
-    const activeId = state.activeProjectId;
-    const newlyUnread: string[] = [];
-    for (const bot of state.projects) {
-      const wasWorking = prevWorkingBotsRef.current.has(bot.id);
-      const isWorkingNow = workingBotIds.has(bot.id);
-      const latestInfo = latestBotReplyInfo(bot.id, state.threads);
-      const prevMsgId = lastAssistantMsgByBotRef.current[bot.id];
-      const nextMsgId = latestInfo?.msgId || '';
-      if (unreadHydratedRef.current && bot.id !== activeId) {
-        if ((wasWorking && !isWorkingNow) || (nextMsgId && prevMsgId && nextMsgId !== prevMsgId)) {
-          newlyUnread.push(bot.id);
-        }
-      }
-      if (nextMsgId) lastAssistantMsgByBotRef.current[bot.id] = nextMsgId;
-    }
-    prevWorkingBotsRef.current = workingBotIds;
-    unreadHydratedRef.current = true;
-    if (newlyUnread.length > 0) {
-      setUnreadBotIds((cur) => {
-        const next = new Set(cur);
-        for (const id of newlyUnread) next.add(id);
-        return next;
-      });
-    }
-
     if (workingBotIds.size === 0) return;
     setRunNowTick(Date.now());
     const id = window.setInterval(() => setRunNowTick(Date.now()), 15_000);
     return () => window.clearInterval(id);
   }, [state, runningThreads]);
-
-  // Clear unread dot when opening a bot
-  useEffect(() => {
-    const activeId = state?.activeProjectId;
-    if (!activeId) return;
-    setUnreadBotIds((cur) => {
-      if (!cur.has(activeId)) return cur;
-      const next = new Set(cur);
-      next.delete(activeId);
-      return next;
-    });
-  }, [state?.activeProjectId]);
 
   // Close message "⋯" action menu on outside click or Escape
   useEffect(() => {
@@ -1060,6 +1015,34 @@ export const StudioApp: React.FC = () => {
     (activeStubThreadId ? botThreads.find((t) => t.id === activeStubThreadId) : undefined) ||
     botThreads.find((t) => t.id === state?.activeThreadId) ||
     botThreads[0];
+  const activeThreadId = activeThread?.id;
+  const unreadReplyId = activeThread?.unread?.kind === 'reply' ? activeThread.unread.messageId : undefined;
+  useEffect(() => {
+    if (!activeThreadId || !unreadReplyId || settingsOpen) return;
+    const readVisibleReply = () => {
+      if (document.hasFocus() && document.visibilityState === 'visible') {
+        void window.nimbus?.setThreadUnread(activeThreadId, false, unreadReplyId).catch(console.error);
+      }
+    };
+    readVisibleReply();
+    window.addEventListener('focus', readVisibleReply);
+    document.addEventListener('visibilitychange', readVisibleReply);
+    return () => {
+      window.removeEventListener('focus', readVisibleReply);
+      document.removeEventListener('visibilitychange', readVisibleReply);
+    };
+  }, [activeThreadId, unreadReplyId, settingsOpen]);
+
+  const unreadByBot = React.useMemo(() => {
+    const latest = new Map<string, Thread>();
+    for (const thread of state?.threads ?? []) {
+      if (!thread.unread || metadata[thread.id]?.archived || pendingThreadIds.has(thread.id)) continue;
+      const current = latest.get(thread.projectId);
+      if (!current || thread.updatedAt > current.updatedAt) latest.set(thread.projectId, thread);
+    }
+    return latest;
+  }, [state?.threads, metadata, pendingThreadIds]);
+
   const parentThread: ThreadWithBranch | null = activeThread?.parentThreadId
     ? allThreads.find((t) => t.id === activeThread.parentThreadId) || null
     : null;
@@ -1206,8 +1189,10 @@ export const StudioApp: React.FC = () => {
   const switchBot = async (id: string) => {
     if (creatingThread || !window.nimbus) throw new Error('Bot switching is unavailable');
     setActiveStubThreadId(null);
-    const lastThreadId = loadLastThreadsByBot()[id];
-    setState(await window.nimbus.setActive(id, lastThreadId));
+    const status = botStatus(id, state?.threads ?? [], runningThreads);
+    const waitingThreadId = status.status === 'waiting' ? status.threadId : null;
+    const nextThreadId = waitingThreadId ?? unreadByBot.get(id)?.id ?? loadLastThreadsByBot()[id];
+    setState(await window.nimbus.setActive(id, nextThreadId));
   };
   const createChat = async () => {
     if (creatingThread || !window.nimbus || !activeBot) return;
@@ -2117,11 +2102,7 @@ export const StudioApp: React.FC = () => {
   const isEmptyChat = messages.length === 0 && !optimisticUserText && !isRunning;
   const commands: PaletteCommand[] = [
     { id: 'new', label: 'New chat', detail: 'Ctrl+Shift+O', disabled: creatingThread, run: createChat },
-    ...state.projects.map((bot) => ({ id: `bot:${bot.id}`, label: `Switch bot: ${displayNameOf(bot)}`, detail: 'Bot', disabled: false, run: async () => {
-      if (!window.nimbus) throw new Error('Nimbus is unavailable');
-      const lastThreadId = loadLastThreadsByBot()[bot.id];
-      setState(await window.nimbus.setActive(bot.id, lastThreadId));
-    } })),
+    ...state.projects.map((bot) => ({ id: `bot:${bot.id}`, label: `Switch bot: ${displayNameOf(bot)}`, detail: 'Bot', disabled: creatingThread, run: () => switchBot(bot.id) })),
     { id: 'theme', label: 'Change theme', detail: 'System / Light / Dark', run: () => { themePickerRef.current?.querySelector<HTMLButtonElement>('[data-theme-trigger]')?.click(); } },
     { id: 'mascot', label: 'Customize mascot', detail: botDisplayName, run: () => { setMascotPopoverBotId(activeBot.id); } },
     { id: 'skills', label: 'Open Skills', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('skills'); } },
@@ -2277,10 +2258,10 @@ export const StudioApp: React.FC = () => {
             const active = bot.id === activeBot.id;
             const st = botStatus(bot.id, state.threads, runningThreads);
             const isBotRunning = st.status === 'working';
-            const hasUnread = unreadBotIds.has(bot.id) && !isBotRunning && !active;
+            const hasUnread = unreadByBot.has(bot.id);
             const popoverOpen = mascotPopoverBotId === bot.id;
             const job = botJobLine(bot);
-            const latestReply = latestBotReplyInfo(bot.id, state.threads)?.preview || '';
+            const latestReply = latestBotReplyPreview(bot.id, state.threads);
             const runningElapsed = formatRunningElapsed(botRunStartedAt[bot.id], runNowTick);
             const subLine = isBotRunning
               ? runningElapsed
@@ -2355,18 +2336,9 @@ export const StudioApp: React.FC = () => {
                 <button
                   type="button"
                   data-bot-row-btn={bot.id}
-                  onClick={() => {
-                    setUnreadBotIds((cur) => {
-                      if (!cur.has(bot.id)) return cur;
-                      const next = new Set(cur);
-                      next.delete(bot.id);
-                      return next;
-                    });
-                    const lastThreadId = loadLastThreadsByBot()[bot.id];
-                    const nextThreadId = st.status === 'waiting' && st.threadId ? st.threadId : lastThreadId;
-                    window.nimbus?.setActive(bot.id, nextThreadId);
-                    openHistory();
-                  }}
+                  onClick={() => void switchBot(bot.id)
+                    .then(() => openHistory())
+                    .catch(() => showToast('Could not open this bot. Try again.'))}
                   onKeyDown={isPinnedRow && !q ? (e) => {
                     if (e.altKey && e.key === 'ArrowUp') {
                       e.preventDefault();
@@ -2385,7 +2357,7 @@ export const StudioApp: React.FC = () => {
                     setBotContextMenu({ botId: bot.id, x: Math.max(8, x), y: Math.max(8, y) });
                   }}
                   title={isPinnedRow && !q ? `${tooltip} · Drag or Alt+↑/↓ to reorder` : tooltip}
-                  aria-label={`${displayNameOf(bot)}${subLine ? `, ${subLine}` : ''}${hasUnread ? ', unread reply' : ''}`}
+                  aria-label={`${displayNameOf(bot)}${subLine ? `, ${subLine}` : ''}${hasUnread ? ', unread chat' : ''}`}
                   aria-current={active ? 'true' : undefined}
                   className={`relative flex transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                     railExpanded
@@ -2412,7 +2384,7 @@ export const StudioApp: React.FC = () => {
                     {!railExpanded && hasUnread && (
                       <span
                         data-unread-dot="true"
-                        aria-label="Unread reply"
+                        aria-hidden="true"
                         className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-rail"
                       />
                     )}
@@ -2426,7 +2398,7 @@ export const StudioApp: React.FC = () => {
                         {hasUnread && (
                           <span
                             data-unread-dot="true"
-                            aria-label="Unread reply"
+                            aria-hidden="true"
                             className="h-2 w-2 shrink-0 rounded-full bg-accent"
                           />
                         )}
@@ -2722,6 +2694,10 @@ export const StudioApp: React.FC = () => {
         botName={botDisplayName}
         disabled={creatingThread}
         onSelect={selectChat}
+        onSetUnread={async (thread) => {
+          if (!window.nimbus) throw new Error('Nimbus is unavailable');
+          await window.nimbus.setThreadUnread(thread.id, !thread.unread);
+        }}
         onNewChat={() => void createChat()}
         onDelete={scheduleDelete}
         onError={showToast}
@@ -3939,7 +3915,7 @@ export const StudioApp: React.FC = () => {
                     : isBotWaiting
                       ? 'Needs you'
                       : 'Idle';
-                  const lastReply = latestBotReplyInfo(bot.id, state.threads)?.preview || plainJob(bot) || 'No messages yet';
+                  const lastReply = latestBotReplyPreview(bot.id, state.threads) || plainJob(bot) || 'No messages yet';
                   const isCurrent = bot.id === activeBot.id;
 
                   return (

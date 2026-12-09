@@ -372,6 +372,7 @@ export interface Thread {
   createdAt: string;
   updatedAt: string;
   messages: ThreadMessage[];
+  unread?: import('../shared/thread-unread.ts').ThreadUnread;
   parentThreadId?: string;
   forkedFromMessageId?: string;
 }
@@ -687,6 +688,7 @@ export interface NimbusBridge {
   deleteProject: (projectId: string) => Promise<boolean>;
   createThread: (projectId?: string, title?: string) => Promise<Thread>;
   deleteThread: (threadId: string) => Promise<boolean>;
+  setThreadUnread: (threadId: string, unread: boolean, seenReplyId?: string) => Promise<boolean>;
   forkThread: (threadId: string, messageId: string) => Promise<string>;
   steerTurn: (threadId: string, text: string, options?: { clientId?: string; offset?: number }) => Promise<
     | { ok: true; messageId: string; steer: { text: string; at: string; clientId: string; kind: 'redirect' | 'add'; offset: number } }

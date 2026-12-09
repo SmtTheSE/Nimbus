@@ -1721,10 +1721,30 @@ function registerIpc(): void {
     return next;
   });
 
-  ipcMain.handle('nimbus:active:set', (_e: IpcMainInvokeEvent, { projectId, threadId }: { projectId?: string; threadId?: string }) => {
+  ipcMain.handle('nimbus:active:set', (event: IpcMainInvokeEvent, { projectId, threadId }: { projectId?: string; threadId?: string }) => {
     store.setActive(projectId, threadId);
+    if (studioWindow?.webContents === event.sender && studioWindow.isFocused()) {
+      clearManualUnread(store.getState().activeThreadId);
+    }
     broadcast('nimbus:state:updated', store.getState());
     return store.getState();
+  });
+
+  ipcMain.handle('nimbus:thread:unread', async (event, threadId: unknown, unread: unknown, seenReplyId?: unknown) => {
+    if (typeof threadId !== 'string' || typeof unread !== 'boolean' ||
+        (seenReplyId !== undefined && typeof seenReplyId !== 'string')) throw new Error('Invalid chat read state.');
+    const state = store.getState();
+    if (seenReplyId !== undefined) {
+      if (threadId !== state.activeThreadId || studioWindow?.webContents !== event.sender || !studioWindow.isFocused()) return false;
+      const changed = store.setThreadUnread(threadId, unread, seenReplyId);
+      if (changed) broadcast('nimbus:state:updated', state);
+      return changed;
+    }
+    if (!state.threads.some((thread) => thread.id === threadId)) throw new Error('Chat not found.');
+    const changed = store.setThreadUnread(threadId, unread);
+    await store.saveNow();
+    broadcast('nimbus:state:updated', store.getState());
+    return changed;
   });
 
   // A new bot says hello in its first chat and asks for a name (shared/intro.ts); the answer is read in the orchestrator
@@ -2152,8 +2172,14 @@ app.on('browser-window-focus', () => {
   showDoneBadge();
 });
 
+function clearManualUnread(threadId: string): void {
+  const thread = store.getState().threads.find((item) => item.id === threadId);
+  if (thread?.unread?.kind === 'manual') store.setThreadUnread(threadId, false);
+}
+
 function openThread(threadId: string): void {
   store.setActive(undefined, threadId);
+  clearManualUnread(threadId);
   broadcast('nimbus:state:updated', store.getState());
   bringAppToFront();
 }
@@ -2212,11 +2238,6 @@ orchestrator.on('bot:notify', ({ threadId, title, body, reminder, alarm, done }:
     return;
   }
   if (alarm) {
-    const open = () => {
-      store.setActive(undefined, threadId);
-      broadcast('nimbus:state:updated', store.getState());
-      bringAppToFront();
-    };
     void ringAlarm({
       title,
       body,
@@ -2224,7 +2245,7 @@ orchestrator.on('bot:notify', ({ threadId, title, body, reminder, alarm, done }:
       // Windows: its own alarm toast, which loops the sound until Snooze or Dismiss
       showWindowsToast: (toastXml) => {
         const n = new Notification({ title, body, toastXml });
-        n.on('click', open);
+        n.on('click', () => openThread(threadId));
         n.show();
       },
     });
@@ -2237,11 +2258,7 @@ orchestrator.on('bot:notify', ({ threadId, title, body, reminder, alarm, done }:
   if (!reminder && studioFocused && state.activeThreadId === threadId && idleSeconds < 60) return;
   if (!Notification.isSupported()) return;
   const n = new Notification({ title, body, silent: !reminder });
-  n.on('click', () => {
-    store.setActive(undefined, threadId);
-    broadcast('nimbus:state:updated', store.getState());
-    bringAppToFront();
-  });
+  n.on('click', () => openThread(threadId));
   n.show();
 });
 

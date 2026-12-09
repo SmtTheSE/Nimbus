@@ -13,6 +13,7 @@ import type { SteerKind } from '../shared/classify-steer.ts';
 import type { InitiativeSettings, InitiativeState, Offer } from './initiative.ts';
 import type { Handoff, HandoffNote, HandoffSettings, LeadJob } from './handoffs.ts';
 import type { PrWatch } from './pr-follow-through.ts';
+import type { ThreadUnread } from '../shared/thread-unread.ts';
 
 export type SafetyMode = 'auto' | 'smart' | 'strict';
 
@@ -167,6 +168,7 @@ export interface Thread {
   createdAt: string;
   updatedAt: string;
   messages: Message[];
+  unread?: ThreadUnread;
   /** Set on a thread another bot handed work to. */
   handoffId?: string;
   parentThreadId?: string;
@@ -730,6 +732,18 @@ export class NimbusStore {
     this.scheduleSave();
   }
 
+  setThreadUnread(threadId: string, unread: boolean, seenReplyId?: string): boolean {
+    const thread = this.state.threads.find((item) => item.id === threadId);
+    if (!thread) return false;
+    if (seenReplyId !== undefined &&
+        (unread || thread.unread?.kind !== 'reply' || thread.unread.messageId !== seenReplyId)) return false;
+    if (unread ? thread.unread?.kind === 'manual' : !thread.unread) return false;
+    if (unread) thread.unread = { kind: 'manual' };
+    else delete thread.unread;
+    this.scheduleSave();
+    return true;
+  }
+
   appendMessage(threadId: string, message: MessageInput): Message | null {
     const thread = this.state.threads.find((t) => t.id === threadId);
     if (!thread) return null;
@@ -745,6 +759,9 @@ export class NimbusStore {
       ...(message.prWatch ? { prWatch: message.prWatch } : {}),
     };
     thread.messages.push(msg);
+    if (msg.role === 'assistant' && msg.content.trim() && thread.unread?.kind !== 'manual') {
+      thread.unread = { kind: 'reply', messageId: msg.id };
+    }
     thread.updatedAt = msg.createdAt;
     if (thread.messages.length === 1 && msg.role === 'user' && (thread.title === 'New Thread' || thread.title.endsWith('Thread 1'))) {
       thread.title = msg.content.slice(0, 44).trim() + (msg.content.length > 44 ? '…' : '');

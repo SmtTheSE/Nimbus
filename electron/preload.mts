@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   deleteProject: (projectId: string) => ipcRenderer.invoke('nimbus:project:delete', projectId),
   createThread: (projectId: string, title?: string) => ipcRenderer.invoke('nimbus:thread:create', { projectId, title }),
   deleteThread: (threadId: string) => ipcRenderer.invoke('nimbus:thread:delete', threadId),
+  setThreadUnread: (threadId: string, unread: boolean, seenReplyId?: string) =>
+    ipcRenderer.invoke('nimbus:thread:unread', threadId, unread, seenReplyId),
   forkThread: (threadId: string, messageId: string) => ipcRenderer.invoke('nimbus:thread:fork', threadId, messageId),
 
   // Agent Orchestrator & Routines
