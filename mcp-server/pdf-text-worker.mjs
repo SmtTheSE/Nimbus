@@ -8,6 +8,8 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_TEXT = 40_000;
 const pdfjsDir = path.dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
+// PDF.js requires a trailing forward slash and passes the path string to Node's fs.readFile.
+const pdfAssetDir = (name) => path.join(pdfjsDir, name).split(path.sep).join('/') + '/';
 
 async function readInput(filePath) {
   if (path.extname(filePath).toLowerCase() !== '.pdf') throw new Error('Choose a PDF file.');
@@ -32,8 +34,8 @@ async function readInput(filePath) {
 async function extract({ filePath, startPage, pages }) {
   const loading = getDocument({
     data: await readInput(filePath),
-    cMapUrl: path.join(pdfjsDir, 'cmaps') + path.sep,
-    standardFontDataUrl: path.join(pdfjsDir, 'standard_fonts') + path.sep,
+    cMapUrl: pdfAssetDir('cmaps'),
+    standardFontDataUrl: pdfAssetDir('standard_fonts'),
     cMapPacked: true,
     useWorkerFetch: false,
     useSystemFonts: false,
