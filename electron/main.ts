@@ -47,6 +47,7 @@ import { MAX_PROMPT_AUDIO_BYTES } from '../shared/prompt-voice.ts';
 import { transcribeWavLocally } from '../backend/local-speech.ts';
 import { DictationHub, resolveDictationHelper } from '../backend/dictation.ts';
 import { clampCloudWindowPos, cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
+import { activationAction, type StudioState } from '../shared/app-activation.ts';
 import { antigravityAsk } from '../backend/ask.ts';
 import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
 import { defaultMailSource } from '../backend/mail-source.ts';
@@ -943,6 +944,7 @@ function toggleMascotVisibility(explicit?: boolean): boolean {
 }
 
 function summonMascotHud(toggle = false): void {
+  mascotSummonedAt = Date.now();
   bringAppToFront();
   if (!mascotWindow || mascotWindow.isDestroyed()) {
     createMascotWindow();
@@ -2381,16 +2383,25 @@ app.on('activate', () => {
   createStudioWindow();
 });
 
-// Cmd+Tab (or Spotlight, or the app switcher) to Nimbus with Studio closed: show Studio. macOS only sends
-// 'activate' for a Dock click, so switching apps used to land on nothing. A click on the floating cloud
-// also makes Nimbus active; that one is left to the cloud.
+// Cmd+Tab (or Spotlight, or the app switcher) to Nimbus: bring Studio forward, opening it if it is closed.
+// macOS only sends 'activate' for a Dock click, so switching apps used to land on nothing. And with Studio
+// full screen, macOS would not switch to its Space, because the cloud is already on the current desktop
+// (shared/app-activation.ts). A click on the floating cloud, or its open prompt, keeps the focus there.
 app.on('did-become-active', () => {
   setTimeout(() => {
     if (isQuitting) return;
-    if (studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && !studioWindow.isMinimized()) return;
-    if (cloudJustClicked()) return;
-    createStudioWindow();
-    if (studioWindow?.isMinimized()) studioWindow.restore();
+    const w = studioWindow && !studioWindow.isDestroyed() ? studioWindow : null;
+    const studio: StudioState = !w ? 'none' : w.isMinimized() ? 'minimized' : w.isVisible() ? 'shown' : 'hidden';
+    const action = activationAction({
+      studio,
+      studioFocused: Boolean(w?.isFocused()),
+      cloudUsed: cloudJustClicked() || Date.now() - mascotSummonedAt < 1500,
+      cloudUnderPointer: Boolean(mascotWindow && !mascotWindow.isDestroyed() && mascotWindow.isVisible() && !mascotPageIgnores),
+    });
+    if (action === 'nothing') return;
+    const shown = createStudioWindow();
+    if (shown.isMinimized()) shown.restore();
+    if (action === 'focus-studio') shown.focus();
   }, 120);
 });
 
@@ -2429,6 +2440,8 @@ function stepAsideKeepingCloud(): void {
 /** A click on the cloud or its panel just made Nimbus active (not Cmd+Tab). The cloud's window is far bigger
  *  than the cloud, so the cursor merely resting inside it says nothing: only a real press counts. */
 let mascotPressedAt = 0;
+/** When ⌘I (or the menu) last called up the cloud's prompt: that activation belongs to the cloud. */
+let mascotSummonedAt = 0;
 function cloudJustClicked(): boolean {
   if (!mascotWindow || mascotWindow.isDestroyed() || !mascotWindow.isVisible()) return false;
   if (Date.now() - mascotPressedAt < 1000) return true;
