@@ -86,8 +86,15 @@ export function createShowMe(opts: ShowMeOptions): ShowMeController {
     clearInterval(session.timer);
     clearTimeout(session.doneTimer);
     session = null;
-    run('window.guideHide()');
-    setTimeout(closeWindow, 200);
+    // Close this guide's own window: a new guide may already have made the next one
+    const w = win;
+    win = null;
+    if (w && !w.isDestroyed()) {
+      void w.webContents.executeJavaScript('window.guideHide()', true).catch(() => {});
+      setTimeout(() => {
+        if (!w.isDestroyed()) w.destroy();
+      }, 200);
+    }
     opts.onState(null);
   };
 
@@ -122,7 +129,8 @@ export function createShowMe(opts: ShowMeOptions): ShowMeController {
         webPreferences: { sandbox: true, contextIsolation: true, javascript: true },
       });
       win.setIgnoreMouseEvents(true);
-      win.setContentProtection(true);
+      // NIMBUS_CAPTURE_OVERLAYS=1 lets screenshots see it (testing and demo recordings); the bot never should
+      if (process.env.NIMBUS_CAPTURE_OVERLAYS !== '1') win.setContentProtection(true);
       win.setAlwaysOnTop(true, 'screen-saver');
       win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
       const id = crypto.randomUUID();
