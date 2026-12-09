@@ -21,8 +21,8 @@ export interface DurableRead<T> {
   problem: string | null;
 }
 
-/** Writes `text` to `file` whole and on disk. Keeps the previous version as `<file>.bak` by default. */
-export async function writeDurable(file: string, text: string, { mode = 0o600, backup = true }: { mode?: number; backup?: boolean } = {}): Promise<void> {
+/** Writes `text` to `file` whole and on disk, keeping the previous version as `<file>.bak`. */
+export async function writeDurable(file: string, text: string, { mode = 0o600 }: { mode?: number } = {}): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
   const h = await fs.open(tmp, 'w', mode);
@@ -37,11 +37,9 @@ export async function writeDurable(file: string, text: string, { mode = 0o600, b
   await h.close();
   // Keep the last good version as .bak. A copy, not a rename: the file must exist at every moment,
   // because other processes (the approval hook) read it while Nimbus writes.
-  if (backup) {
-    await fs.copyFile(file, `${file}.bak`).catch((err: NodeJS.ErrnoException) => {
-      if (err.code !== 'ENOENT') throw err;
-    });
-  }
+  await fs.copyFile(file, `${file}.bak`).catch((err: NodeJS.ErrnoException) => {
+    if (err.code !== 'ENOENT') throw err;
+  });
   await renameRetrying(tmp, file);
 }
 

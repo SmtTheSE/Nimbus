@@ -190,9 +190,6 @@ contextBridge.exposeInMainWorld('nimbus', {
   setMascotCloudRect: (rect: { x: number; y: number; width: number; height: number }) =>
     ipcRenderer.send('nimbus:mascot:cloudRect', rect),
   openExternal: (url: string) => ipcRenderer.invoke('nimbus:openExternal', url),
-  mapsKeyStatus: () => ipcRenderer.invoke('nimbus:maps:status'),
-  setMapsKey: (key: string | null) => ipcRenderer.invoke('nimbus:maps:key', key),
-  findPlaces: (input: { query: string; area: string }) => ipcRenderer.invoke('nimbus:maps:search', input),
   setTitleBarTheme: (theme: 'light' | 'dark') => ipcRenderer.send('nimbus:titleBar:theme', theme),
   setAppIcon: (icons: { dock: string; tray: string } | null) => ipcRenderer.send('nimbus:appIcon:set', icons),
 

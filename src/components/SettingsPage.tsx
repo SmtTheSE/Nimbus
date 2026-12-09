@@ -14,7 +14,6 @@ import {
   Smartphone,
 } from 'lucide-react';
 import { ConnectorDirectory } from './ConnectorDirectory';
-import { MapsSettingsCard } from './MapsSettingsCard';
 import type {
   AntigravityStatus,
   InstallStatus,
@@ -85,7 +84,6 @@ const SETTING_ROWS: { section: SettingsSection; label: string; words?: string }[
   { section: 'bots', label: 'Done on its own today', words: 'log history sent' },
   { section: 'mcp', label: 'Connected apps', words: 'mcp servers tools gmail docs calendar drive' },
   { section: 'mcp', label: 'Add an app', words: 'mcp server connect import' },
-  { section: 'mcp', label: 'Google Maps for Find places', words: 'api key map places restaurants near me' },
   { section: 'routines', label: 'New routine', words: 'schedule daily weekdays every hour folder' },
   { section: 'routines', label: 'Keep working when Nimbus is closed', words: 'background runner' },
   { section: 'appearance', label: 'Theme', words: 'light dark system' },
@@ -462,7 +460,6 @@ export const SettingsPage: React.FC<Props> = ({
               />
             )}
 
-            {!q && section === 'mcp' && <MapsSettingsCard />}
             {!q && section === 'mcp' && (
               <ConnectorDirectory
                 mcp={mcp}

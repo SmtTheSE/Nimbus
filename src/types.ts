@@ -658,9 +658,6 @@ export interface NimbusBootstrap {
 
 export interface NimbusBridge {
   platform: string;
-  mapsKeyStatus: () => Promise<import('../shared/places.ts').MapsKeyStatus>;
-  setMapsKey: (key: string | null) => Promise<import('../shared/places.ts').MapsKeyStatus>;
-  findPlaces: (input: import('../shared/places.ts').PlaceSearchInput) => Promise<import('../shared/places.ts').PlaceSearchResult>;
   getBootstrap: () => Promise<NimbusBootstrap>;
   updateSettings: (patch: Partial<NimbusSettings>) => Promise<NimbusSettings>;
   setActive: (projectId?: string, threadId?: string) => Promise<NimbusState>;
