@@ -52,3 +52,10 @@ test('follow-up commands are discoverable and cannot be shadowed by skills', () 
   assert.deepEqual(matchSlashSuggestions('/pr-brief', saved).map(({ command, kind }) => [command, kind]), [['/pr-brief', 'command']]);
   assert.equal(parseSlashSkill('/pr-brief example', saved), null);
 });
+
+
+test('PR readiness watch is discoverable and not shadowed by a saved skill', () => {
+  const skills = [{ name: 'nimbus-watch-pr-ready', description: 'A saved skill' }];
+  assert.deepEqual(matchSlashSuggestions('/watch-pr-ready', skills).map(({ command, kind }) => [command, kind]), [['/watch-pr-ready', 'command']]);
+  assert.equal(parseSlashSkill('/watch-pr-ready example', skills), null);
+});
