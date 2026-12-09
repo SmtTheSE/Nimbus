@@ -22,7 +22,7 @@ export type Schedule =
   /** Runs when new mail matches `query` (Gmail search syntax: from:, subject:, label:), checked every `everyMinutes`. */
   | { kind: 'mail'; query: string; everyMinutes: number }
   /** Runs when an external webhook (GitHub, Linear, custom JSON) hits `/api/webhooks/<routineId>`. */
-  | { kind: 'webhook'; event: string; secret?: string }
+  | { kind: 'webhook'; event: string; secret?: string; github?: GitHubTriggerScope }
   /** Runs when a web page changes, or a price on it crosses a line, or a text appears or goes (shared/page-watch.ts). */
   | { kind: 'page'; url: string; when: PageCondition; everyMinutes: number }
   /**
@@ -32,6 +32,12 @@ export type Schedule =
   | { kind: 'once'; at: string; remind: boolean };
 
 export type ScheduleKind = Schedule['kind'];
+export interface GitHubTriggerScope {
+  repository: string;
+  pullRequest?: number;
+  actions?: string[];
+  reviewer?: string;
+}
 export type { PageCondition };
 
 export const EVERY_DAY: readonly Weekday[] = Object.freeze([0, 1, 2, 3, 4, 5, 6]);
@@ -124,7 +130,11 @@ export function parseSchedule(raw: unknown): Schedule {
       if (rawSecret && (rawSecret.length < 8 || rawSecret.length > 128 || /[\r\n]/.test(rawSecret))) {
         throw new ScheduleError('A webhook secret must be 8 to 128 characters on one line.');
       }
-      return rawSecret ? { kind: 'webhook', event, secret: rawSecret } : { kind: 'webhook', event };
+      return {
+        kind: 'webhook', event,
+        ...(rawSecret ? { secret: rawSecret } : {}),
+        ...(r.github === undefined ? {} : { github: parseGitHubTriggerScope(r.github) }),
+      };
     }
     default:
       throw new ScheduleError(`Unknown schedule kind "${String(r.kind)}".`);
@@ -133,6 +143,26 @@ export function parseSchedule(raw: unknown): Schedule {
 
 export class ScheduleError extends Error {
   override name = 'ScheduleError';
+}
+
+function parseGitHubTriggerScope(raw: unknown): GitHubTriggerScope {
+  if (!raw || typeof raw !== 'object') throw new ScheduleError('Choose a GitHub repository.');
+  const input = raw as Record<string, unknown>;
+  const repository = typeof input.repository === 'string' ? input.repository.trim().toLowerCase() : '';
+  if (!/^[a-z0-9][a-z0-9-]{0,38}\/[a-z0-9_.-]{1,100}$/.test(repository) || /\/(?:\.|\.\.)$/.test(repository)) {
+    throw new ScheduleError('Enter the repository as owner/name.');
+  }
+  const pullRequest = input.pullRequest === undefined || input.pullRequest === '' ? undefined : Number(input.pullRequest);
+  if (pullRequest !== undefined && (!Number.isSafeInteger(pullRequest) || pullRequest < 1)) {
+    throw new ScheduleError('Enter a positive pull request number.');
+  }
+  const actions = input.actions;
+  if (actions !== undefined && (!Array.isArray(actions) || actions.length > 10 || !actions.every((action) => typeof action === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(action)))) {
+    throw new ScheduleError('Enter up to 10 GitHub actions, such as review_requested or synchronize.');
+  }
+  const reviewer = typeof input.reviewer === 'string' ? input.reviewer.trim().toLowerCase() : '';
+  if (reviewer && !/^[a-z0-9][a-z0-9-]{0,38}$/.test(reviewer)) throw new ScheduleError('Enter a GitHub reviewer login.');
+  return { repository, ...(pullRequest ? { pullRequest } : {}), ...(actions?.length ? { actions: [...new Set(actions)] } : {}), ...(reviewer ? { reviewer } : {}) };
 }
 
 /** The schedule saved by Nimbus before routines had one (`intervalMinutes` and `dailyAt`). */
@@ -201,6 +231,7 @@ export function describeSchedule(s: Schedule): string {
     case 'mail':
       return `When mail matches ${s.query} (checked every ${s.everyMinutes}m)`;
     case 'webhook':
+      if (s.github) return `GitHub · ${s.github.repository}${s.github.pullRequest ? ` #${s.github.pullRequest}` : ''}${s.github.actions?.length ? ` · ${s.github.actions.join(', ')}` : ''}`;
       return s.event ? `When webhook fires (${s.event})` : 'When webhook fires';
     case 'page': {
       const host = (() => {

@@ -3675,6 +3675,8 @@ export const StudioApp: React.FC = () => {
           routines={(state.routines || []).filter((r) => !pendingRoutineIds.has(r.id))}
           prWatches={state.prWatches ?? []}
           workThreads={state.threads}
+          workJobs={state.jobs ?? []}
+          workHandoffs={state.handoffs ?? []}
           onOpenWorkChat={(threadId, messageId) => void openWorkChat(threadId, messageId)}
           onWatchPullRequest={(url, readiness) => window.nimbus!.watchPullRequest({ url, readiness, threadId: state.activeThreadId })}
           activeThreadId={activeThread?.id}

@@ -279,8 +279,8 @@ export class NimbusGatewayServer {
     return actual.length === expected.length && crypto.timingSafeEqual(actual, expected);
   }
 
-  /** Whether this is a POST to a webhook routine that carries that routine's own key as its bearer. */
-  _webhookKeyFits(req: http.IncomingMessage, pathname: string): boolean {
+  /** Admit routine-scoped credentials to the route. The scheduler verifies HMAC over the request body. */
+  _hasRoutineCredentials(req: http.IncomingMessage, pathname: string): boolean {
     if (req.method !== 'POST') return false;
     const m = pathname.match(/^\/api\/webhooks\/([^/]+)$/);
     if (!m) return false;
@@ -291,7 +291,12 @@ export class NimbusGatewayServer {
       return false;
     }
     const r = this.routines.get(id);
-    return Boolean(r && r.schedule.kind === 'webhook' && r.schedule.secret && bearerMatches(r.schedule.secret, req.headers));
+    if (!r || r.schedule.kind !== 'webhook' || !r.schedule.secret) return false;
+    if (bearerMatches(r.schedule.secret, req.headers)) return true;
+    const signature = req.headers['x-hub-signature-256'] || req.headers['x-nimbus-signature'];
+    const linearSignature = req.headers['linear-signature'];
+    return (typeof signature === 'string' && /^sha256=[a-f0-9]{64}$/i.test(signature)) ||
+      (typeof linearSignature === 'string' && /^[a-f0-9]{64}$/i.test(linearSignature));
   }
 
   /** Host, Origin, token and Content-Type checks; returns a refusal [status, message] or null to go on. */
@@ -308,7 +313,7 @@ export class NimbusGatewayServer {
     if (req.method === 'GET' && pathname === '/api/health') return null;
 
     // A webhook routine's own key opens that routine's webhook and nothing else
-    if (!this._hasValidToken(req) && !this._webhookKeyFits(req, pathname)) return [401, 'Missing or invalid gateway token'];
+    if (!this._hasValidToken(req) && !this._hasRoutineCredentials(req, pathname)) return [401, 'Missing or invalid gateway token'];
 
     if (STATE_CHANGING_METHODS.has(req.method || '') && this._hasBody(req) && !this._isJson(req)) {
       return [415, 'Content-Type must be application/json'];

@@ -65,6 +65,7 @@ export interface Handoff {
   /** Bot (project) ids from the first bot to the receiver. */
   chain: string[];
   status: HandoffStatus;
+  waitingOn?: 'background' | 'approval' | 'question';
   reason: string | null;
   /** The worker's reply text, kept so a lead can collect it without scraping the thread. */
   result: string | null;
@@ -202,6 +203,7 @@ export type HandoffRunResult =
 export interface HandoffStore {
   getState(): Pick<AppState, 'projects' | 'threads' | 'settings'> & { handoffs?: Handoff[]; jobs?: LeadJob[] };
   scheduleSave(): void;
+  saveNow?(): Promise<void>;
   createThread(projectId: string, title: string, options?: { activate?: boolean }): Pick<Thread, 'id'>;
   appendMessage(threadId: string, message: MessageInput): unknown;
 }
@@ -212,6 +214,7 @@ export interface HandoffDeps {
   run(input: { prompt: string; projectId: string; threadId: string; note: HandoffNote }): Promise<HandoffRunResult>;
   /** A message was posted to a thread (the host tells Studio). */
   posted?(threadId: string, message: unknown): void;
+  changed?(): void;
   /** A lead job's sibling group is terminal: wake the lead once with these results. */
   collect?(job: LeadJob, results: Array<{ handoff: Handoff; text: string }>): void;
   /** When true, the receiving prompt does not say sends still need the user's OK. */
@@ -437,10 +440,11 @@ export class Handoffs {
   }
 
   /** A handed-off thread finished later (background work, or after the user's OK): post the result back. */
-  landed(threadId: string, text: string): void {
+  landed(threadId: string, result: string | HandoffRunResult): void {
     const h = this._receivingHandoff(threadId);
-    if (!h || h.status !== 'waiting' || !text.trim()) return;
-    this._finish(h, { kind: 'reply', text });
+    if (!h || h.status !== 'waiting') return;
+    if (typeof result !== 'string') this._finish(h, result);
+    else if (result.trim()) this._finish(h, { kind: 'reply', text: result });
   }
 
   /** At startup: a handoff still running was cut off by a restart. */
@@ -471,23 +475,24 @@ export class Handoffs {
     state.jobs = [...this.listJobs(), job].slice(-KEEP_JOBS);
     this.store.scheduleSave();
     this.log(`job ${job.id} opened with ${members.length} hand-offs`);
+    this.deps.changed?.();
     return job;
   }
 
   private _advanceJob(job: LeadJob): void {
     if (job.status === 'canceled' || job.status === 'done') return;
     const members = this.list().filter((h) => job.handoffIds.includes(h.id));
-    const waiting = members.filter((h) => h.status === 'waiting');
-    const running = members.filter((h) => h.status === 'running');
-    if (running.length) {
-      job.status = 'in_progress';
-      job.update = `${members.filter((h) => h.status === 'done').length} done, ${running.length + waiting.length} still running.`;
+    const waiting = members.filter((h) => h.status === 'waiting' && h.waitingOn !== 'background');
+    const running = members.filter((h) => h.status === 'running' || (h.status === 'waiting' && h.waitingOn === 'background'));
+    if (waiting.length) {
+      job.status = 'for_review';
+      job.update = `${waiting.length} require your input.`;
       this.store.scheduleSave();
       return;
     }
-    if (waiting.length) {
-      job.status = 'for_review';
-      job.update = `${waiting.length} waiting for your OK.`;
+    if (running.length) {
+      job.status = 'in_progress';
+      job.update = `${members.filter((h) => h.status === 'done').length} done, ${running.length} still running.`;
       this.store.scheduleSave();
       return;
     }
@@ -549,14 +554,21 @@ export class Handoffs {
     h.toThreadId = thread.id;
     this._thread(thread.id)!.handoffId = h.id;
     this._post(h.fromThreadId, `Handed to ${to}: ${oneLine(input.task, 200)}`, { id: h.id, event: 'sent', from, to, otherThreadId: thread.id });
-    this.store.scheduleSave(); // the record is saved before the receiving bot starts
+    this.store.scheduleSave();
     this.log(`${from} -> ${to} (${h.id}, chain ${h.chain.length})`);
 
     const prompt = handoffPrompt({ initiator: h.initiator, from, task: input.task, context: input.context, unattended: this.deps.unattended?.() === true });
-    this.deps
-      .run({ prompt, projectId: plan.to.id, threadId: thread.id, note: { id: h.id, event: 'received', from, to, otherThreadId: h.fromThreadId } })
-      .then((res) => this._finish(h, res))
-      .catch((err: Error) => this._finish(h, { kind: 'failed', error: err?.message || String(err) }));
+    const dispatch = async () => {
+      try {
+        if (this.store.saveNow) await this.store.saveNow();
+        if (h.status !== 'running') return;
+        const res = await this.deps.run({ prompt, projectId: plan.to.id, threadId: thread.id, note: { id: h.id, event: 'received', from, to, otherThreadId: h.fromThreadId } });
+        this._finish(h, res);
+      } catch (err) {
+        this._finish(h, { kind: 'failed', error: err instanceof Error ? err.message : String(err) });
+      }
+    };
+    void dispatch();
     return h;
   }
 
@@ -570,22 +582,26 @@ export class Handoffs {
     const brief = Boolean(job);
     if (res.kind === 'waiting') {
       h.status = 'waiting';
+      h.waitingOn = res.on;
       h.result = res.text.trim() || null;
       this._post(h.fromThreadId, `${to} ${WAITING_ON[res.on]}.${res.text.trim() ? `\n\n${res.text.trim()}` : ''}`, note('waiting'));
     } else if (res.kind === 'reply') {
       h.status = 'done';
+      h.waitingOn = undefined;
       h.result = res.text.trim();
       h.finishedAt = new Date(this.now()).toISOString();
       const line = brief ? `${to}: ${oneLine(h.result || h.task, 160)}` : `${to} replied:\n\n${res.text.trim()}`;
       this._post(h.fromThreadId, line, note('reply'));
     } else {
       h.status = 'failed';
+      h.waitingOn = undefined;
       h.reason = res.error;
       h.finishedAt = new Date(this.now()).toISOString();
       this._post(h.fromThreadId, `${to} couldn't finish this: ${res.error}`, note('failed'));
     }
     this.store.scheduleSave();
     if (job && job.status !== 'canceled') this._advanceJob(job);
+    this.deps.changed?.();
   }
 
   private _post(threadId: string, content: string, handoff: HandoffNote): void {

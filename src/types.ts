@@ -121,6 +121,7 @@ export interface TraceStep {
 
 export interface OrchestrationTrace {
   runId: string;
+  leadJobId?: string;
   source: string;
   provider: string;
   model: string;
@@ -282,6 +283,7 @@ export interface Handoff {
   task: string;
   chain: string[];
   status: 'running' | 'waiting' | 'done' | 'failed' | 'refused';
+  waitingOn?: 'background' | 'approval' | 'question';
   reason: string | null;
   result: string | null;
   jobId: string | null;
@@ -624,6 +626,8 @@ export interface NimbusState {
   offers?: Offer[];
   routines?: Routine[];
   prWatches?: import('../shared/pr-watch.ts').PrWatch[];
+  jobs?: LeadJob[];
+  handoffs?: Handoff[];
   activeProjectId: string;
   activeThreadId: string;
 }

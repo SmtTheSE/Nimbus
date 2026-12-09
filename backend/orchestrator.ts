@@ -152,6 +152,7 @@ export interface OrchestrationTrace {
   runId: string;
   routineRunId?: string;
   cancelled?: boolean;
+  leadJobId?: string;
   source: string;
   provider: string;
   model?: string;
@@ -216,6 +217,7 @@ export interface RunPromptOptions {
   projectId?: string | null;
   source?: string;
   routineRunId?: string;
+  leadJobId?: string;
   /** Set when another bot handed this prompt over; stored on the prompt's message. */
   handoff?: HandoffNote;
   /** For Shorter / More detail rewrites: replace this assistant message in place instead of adding a new turn. */
@@ -408,6 +410,7 @@ export class NimbusOrchestrator extends EventEmitter {
       store,
       run: async ({ prompt, projectId, threadId, note }) => handoffOutcome(await this.runPrompt({ prompt, projectId, threadId, source: 'handoff', handoff: note })),
       posted: (threadId, assistantMsg) => this.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg }),
+      changed: () => this.emit('work:updated'),
       collect: (job, results) => this._collectLead(job, results),
       unattended: () => this._isAutonomous(),
     });
@@ -641,7 +644,7 @@ export class NimbusOrchestrator extends EventEmitter {
     return { ok: true, threadId: thread.id, assistantMsg };
   }
 
-  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, handoff, replaceMessageId, rewriteMode }: RunPromptOptions): Promise<RunPromptResult> {
+  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, leadJobId, handoff, replaceMessageId, rewriteMode }: RunPromptOptions): Promise<RunPromptResult> {
     const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
     const resolvedThread =
@@ -701,6 +704,7 @@ export class NimbusOrchestrator extends EventEmitter {
     const trace: OrchestrationTrace = {
       runId,
       ...(routineRunId ? { routineRunId } : {}),
+      ...(leadJobId ? { leadJobId } : {}),
       source: rewriteOnly ? 'reply-rewrite' : source,
       provider: settings.provider,
       model: settings.model,
@@ -1432,10 +1436,9 @@ export class NimbusOrchestrator extends EventEmitter {
       }
 
       if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: project.id, requests, messageId: assistantMsg.id, collect, goal: this.leadGoals.get(thread.id) || prompt });
-      // The user answered a handed-off thread's approval or question here: the asking thread gets the result
-      if (!rewriteOnly && source !== 'handoff' && !ag?.pending && !ag?.approval && !ag?.question) this.handoffs.landed(thread.id, finalReply);
-
       const result: RunPromptResult = { ok: true, threadId: thread.id, userMsg, assistantMsg, trace, ...(trace.antigravity?.pending ? { pending: true } : {}) };
+      // A user's answer can leave the worker running, waiting for another answer, or finished.
+      if (!rewriteOnly && source !== 'handoff') this.handoffs.landed(thread.id, handoffOutcome(result));
       await this._saveRoutineOutcome(result);
       this._finishRun(thread.id, trace);
 
@@ -1547,22 +1550,26 @@ export class NimbusOrchestrator extends EventEmitter {
       results.map((r) => ({ handoff: r.handoff, to: nameOf(r.handoff.toProjectId), text: r.text })),
     );
     this.leadThreads.add(job.leadThreadId);
-    void this.runPrompt({ prompt, projectId: job.leadProjectId, threadId: job.leadThreadId, source: 'collect' }).finally(() => this._releaseLead(job.leadThreadId));
+    void this.runPrompt({ prompt, projectId: job.leadProjectId, threadId: job.leadThreadId, source: 'collect', leadJobId: job.id })
+      .catch((err: Error) => console.warn('[handoff] team summary could not start:', err.message))
+      .finally(() => this._releaseLead(job.leadThreadId));
   }
 
   /**
    * Background work finished after the turn ended ("work landed"): post it into the thread
    * like a human colleague following up, and ask the host to notify the user.
    */
-  _onWorkLanded({ threadKey, botName, text, tokens, conversationId, approval, checklist }: WorkLandedEvent): void {
+  _onWorkLanded({ threadKey, botName, text, tokens, conversationId, approval, question, signIn, failed, checklist }: WorkLandedEvent): void {
     const state = this.store.getState();
     const thread = state.threads.find((t) => t.id === threadKey);
     if (!thread || !text) return;
     // Use the saved conversation's origin, not whichever chat turn happens to be newest now.
     const originIndex = thread.messages.findLastIndex((message) => message.role === 'assistant' && (message.orchestration as OrchestrationTrace | null | undefined)?.antigravity?.conversationId === conversationId);
     const origin = thread.messages[originIndex];
+    const originTrace = origin?.orchestration as OrchestrationTrace | null | undefined;
     const request = thread.messages.slice(0, originIndex < 0 ? undefined : originIndex).findLast((message) => message.role === 'user');
-    const rewriteOnly = (origin?.orchestration as OrchestrationTrace | null | undefined)?.source === 'reply-rewrite' || isReplyRewritePrompt(request?.content || '');
+    const rewriteOnly = originTrace?.source === 'reply-rewrite' || isReplyRewritePrompt(request?.content || '');
+    const waiting = Boolean(approval || question || signIn);
     const { text: shown, requests } = rewriteOnly ? { text, requests: [] } : extractHandoffs(text);
     const rawContent = (rewriteOnly ? shown : this._publishReports(shown, thread.projectId, thread.id)) || 'Passing this on.';
     const content = approval ? rawContent : plainReply(rawContent);
@@ -1574,6 +1581,7 @@ export class NimbusOrchestrator extends EventEmitter {
       proactive: true,
       orchestration: {
         runId: `landed_${crypto.randomBytes(3).toString('hex')}`,
+        ...(originTrace?.leadJobId ? { leadJobId: originTrace.leadJobId } : {}),
         source: rewriteOnly ? 'reply-rewrite' : 'antigravity-bot',
         provider: 'antigravity-pro',
         startedAt: new Date().toISOString(),
@@ -1581,18 +1589,22 @@ export class NimbusOrchestrator extends EventEmitter {
         steps: [],
         ...(checklist?.length ? { checklist: checklist.map((item) => ({ ...item, content: plainProgressLabel(item.content, item.status !== 'completed') })) } : {}),
         screenshots: [],
-        qc: { status: 'verified', score: 100, checks: [], durationMs: 0 },
-        antigravity: { conversationId, tokens, pending: false, landed: true, approval: approval || null },
+        qc: { status: failed ? 'error' : 'warn', score: 0, checks: [], durationMs: 0 },
+        antigravity: { conversationId, tokens, pending: false, landed: true, approval: approval || null, question, signIn, failed },
       },
     });
     this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
-    if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id, collect: this.leadGoals.has(thread.id), goal: this.leadGoals.get(thread.id) || shown });
-    if (!rewriteOnly && shown && !approval) this.handoffs.landed(thread.id, shown); // a bot that was handed this work finished it in the background
+    if (!waiting && !failed && requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id, collect: this.leadGoals.has(thread.id), goal: this.leadGoals.get(thread.id) || shown });
+    if (!rewriteOnly && shown) {
+      const outcome: HandoffRunResult = waiting ? { kind: 'waiting', on: approval ? 'approval' : 'question', text: shown }
+        : failed ? { kind: 'failed', error: shown } : { kind: 'reply', text: shown };
+      this.handoffs.landed(thread.id, outcome);
+    }
     const preview = content.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Done';
-    if (this._runsMap().size === 0) {
+    if (!waiting && !failed && this._runsMap().size === 0) {
       this.setMascotState({ mood: 'success', statusText: 'Done', lastReplyPreview: preview.slice(0, 140) });
     }
-    if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180), done: true }); // approvals notify on their own
+    if (!approval) this.emit('bot:notify', { threadId: thread.id, title: botName || 'Nimbus', body: preview.slice(0, 180), done: !waiting && !failed });
   }
 
   private async _saveRoutineOutcome(result: RunPromptResult): Promise<void> {
@@ -2020,7 +2032,8 @@ export function handoffOutcome(res: RunPromptResult): HandoffRunResult {
   const text = res.assistantMsg?.content ?? '';
   const ag = res.trace.antigravity;
   if (ag?.approval) return { kind: 'waiting', on: 'approval', text };
-  if (ag?.question) return { kind: 'waiting', on: 'question', text };
+  if (ag?.question || ag?.signIn) return { kind: 'waiting', on: 'question', text };
   if (ag?.pending) return { kind: 'waiting', on: 'background', text };
+  if (res.trace.cancelled || ag?.cancelled || ag?.failed) return { kind: 'failed', error: text || 'The worker could not finish.' };
   return { kind: 'reply', text };
 }

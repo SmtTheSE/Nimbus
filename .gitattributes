@@ -1,1 +1,2 @@
 vendor/** -text
+tests/fixtures/*.pdf binary

@@ -32,6 +32,8 @@ import type {
   Project,
   Routine,
   Thread,
+  Handoff,
+  LeadJob,
 } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { useMascotLook } from '../mascot/looks';
@@ -79,6 +81,8 @@ interface Props {
   routines: Routine[];
   prWatches: PrWatch[];
   workThreads: Thread[];
+  workJobs: LeadJob[];
+  workHandoffs: Handoff[];
   onOpenWorkChat: (threadId: string, messageId?: string) => void;
   onWatchPullRequest: (url: string, readiness: boolean) => Promise<string>;
   mascotState: MascotState;
@@ -129,6 +133,8 @@ export const RightInspector: React.FC<Props> = ({
   routines,
   prWatches,
   workThreads,
+  workJobs,
+  workHandoffs,
   onOpenWorkChat,
   onWatchPullRequest,
   mascotState,
@@ -473,7 +479,7 @@ export const RightInspector: React.FC<Props> = ({
         </div>
 
         <div className={`flex-1 min-h-0 overflow-y-auto ${activeTab === 'mcp' ? 'px-4 py-4' : 'px-4 py-3.5'}`}>
-          {activeTab === 'work' && <WorkPanel routines={routines} watches={prWatches} threads={workThreads} onOpenChat={onOpenWorkChat} onWatchPullRequest={onWatchPullRequest} />}
+          {activeTab === 'work' && <WorkPanel routines={routines} watches={prWatches} threads={workThreads} jobs={workJobs} handoffs={workHandoffs} onOpenChat={onOpenWorkChat} onWatchPullRequest={onWatchPullRequest} />}
           {activeTab === 'mcp' && (
             <InspectorMcpView
               mcp={mcp}

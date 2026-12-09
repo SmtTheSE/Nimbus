@@ -7,7 +7,7 @@ name: Release
 on:
   push:
     tags: ['v*']
-    branches: [main]
+    branches: [main, 'release-candidate/**']
   workflow_dispatch:
     inputs:
       tag:
@@ -37,21 +37,29 @@ jobs:
       - id: pick
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
         shell: bash
         run: |
           version="v$(node -p "require('./package.json').version")"
-          if [ -n "${{ inputs.tag }}" ]; then
-            tag="${{ inputs.tag }}"; ref="${{ inputs.tag }}"; go=true
-          elif [ "${{ github.ref_type }}" = "tag" ]; then
-            tag="${{ github.ref_name }}"; ref="${{ github.sha }}"; go=true
+          if [ -n "$REQUESTED_TAG" ]; then
+            tag="$REQUESTED_TAG"; ref="$REQUESTED_TAG"; go=true
+          elif [ "$REF_TYPE" = "tag" ]; then
+            tag="$REF_NAME"; ref="$COMMIT_SHA"; go=true
           else
-            # A push to main: release only when this version has no release yet.
-            tag="$version"; ref="${{ github.sha }}"; go=true
+            # Main and candidate branches build only an unreleased version.
+            tag="$version"; ref="$COMMIT_SHA"; go=true
             if gh release view "$tag" >/dev/null 2>&1; then
               echo "::notice::$tag is already released; nothing to do."; go=false
-            elif git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [ "$(git rev-list -n1 "$tag")" != "${{ github.sha }}" ]; then
+            elif git rev-parse -q --verify "refs/tags/$tag" >/dev/null && [ "$(git rev-list -n1 "$tag")" != "$COMMIT_SHA" ]; then
               echo "::error::Tag $tag already points at another commit. Bump the version in package.json to release this one."; exit 1
             fi
+          fi
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)*$ ]]; then
+            echo "::error::Expected a version tag such as v1.8.0."
+            exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
@@ -111,9 +119,11 @@ jobs:
       - name: Check the tag matches package.json
         shell: bash
         run: |
-          tag="${{ needs.prepare.outputs.tag }}"
+          tag="$RELEASE_TAG"
           version="v$(node -p "require('./package.json').version")"
           if [ "$tag" != "$version" ]; then echo "Tag $tag does not match package.json $version"; exit 1; fi
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
       # Signing is optional. With the certificate secrets set, the build is signed (and on macOS
       # notarized) using electron-builder.signed.yml; without them it is built exactly as before
       # (macOS ad-hoc, Windows unsigned). Secrets are only ever passed through the environment.
@@ -201,6 +211,7 @@ jobs:
 
   publish:
     needs: [prepare, build]
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -226,11 +237,4 @@ jobs:
             gh release create "$TAG" out/*.dmg out/*.zip out/*.exe out/SHA256SUMS.txt \
               --title "Nimbus 1" --notes-file .github/release-notes.md --target "$(git rev-parse HEAD)" --latest
           fi
-          # One "Nimbus 1" release only: this one. Older releases and their tags go; the download links
-          # (releases/latest/download/...) and the in-app updater (releases/latest) follow this one.
-          gh release list --limit 100 --json tagName -q '.[].tagName' | while read -r old; do
-            if [ -n "$old" ] && [ "$old" != "$TAG" ]; then
-              echo "Removing older release $old"
-              gh release delete "$old" --yes --cleanup-tag
-            fi
-          done
+          # Keep prior releases for rollback. Existing download links and the updater use the latest release.

@@ -13,6 +13,7 @@ export const SAFE_TOOLS = new Set([
   'os_ax_find',
   'os_fs_list',
   'os_fs_read',
+  'os_pdf_text',
   'os_fs_search',
   'os_reveal_file',
   'os_notify',
@@ -32,6 +33,7 @@ export const SAFE_TOOLS = new Set([
 
 export const GUARDED_TOOLS = new Set([
   'os_fs_write',
+  'os_fs_write_csv',
   'os_quit_app',
   'os_run_automation_script',
   'os_ui_type',

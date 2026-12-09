@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { EVERY_DAY, MAIL_DEFAULT_MINUTES, MANUAL, WEEKDAYS, parseClock, type Schedule, type Weekday } from '../../shared/schedule.ts';
+import { EVERY_DAY, MAIL_DEFAULT_MINUTES, MANUAL, WEEKDAYS, parseClock, parseSchedule, type Schedule, type Weekday } from '../../shared/schedule.ts';
 import { readAmount, watchableUrl, type PageCondition } from '../../shared/page-watch.ts';
 
 type Mode = 'manual' | 'every15' | 'every30' | 'every60' | 'daily' | 'weekdays' | 'weekly' | 'once' | 'folder' | 'mail' | 'webhook' | 'page';
@@ -50,6 +50,11 @@ interface Draft {
   mailQuery: string;
   webhookEvent: string;
   webhookSecret: string;
+  githubOnly?: boolean;
+  githubRepository?: string;
+  githubPr?: string;
+  githubActions?: string;
+  githubReviewer?: string;
   pageUrl: string;
   pageWhen: PageWhen;
   pageValue: string;
@@ -99,8 +104,17 @@ function baseSchedule(d: Draft): Schedule | null {
     case 'webhook': {
       const event = d.webhookEvent.trim();
       const secret = d.webhookSecret.trim();
-      if (secret && secret.length < 8) return null;
-      return secret ? { kind: 'webhook', event, secret } : { kind: 'webhook', event };
+      const github = d.githubOnly ? {
+        repository: d.githubRepository ?? '',
+        pullRequest: d.githubPr?.trim() || undefined,
+        actions: d.githubActions?.toLowerCase().split(',').map((action) => action.trim()).filter(Boolean),
+        reviewer: d.githubReviewer,
+      } : undefined;
+      try {
+        return parseSchedule({ kind: 'webhook', event, secret, github });
+      } catch {
+        return null;
+      }
     }
     case 'mail': {
       const query = d.mailQuery.trim();
@@ -291,6 +305,30 @@ export function SchedulePicker({ initialMode = 'daily', allowReminders = true, o
           </div>
           {d.webhookSecret.trim().length > 0 && d.webhookSecret.trim().length < 8 && (
             <div className="pl-1 text-[10.5px] text-warning-text">Secret must be at least 8 characters (or leave blank).</div>
+          )}
+          <label className="flex items-center gap-2 px-1 py-1 text-xs text-fg-muted">
+            <input type="checkbox" className="accent-accent" checked={Boolean(d.githubOnly)} onChange={(event) => set({ githubOnly: event.target.checked })} />
+            Filter GitHub deliveries
+          </label>
+          {d.githubOnly && (
+            <div className="grid grid-cols-2 gap-2">
+              <label className="col-span-2 space-y-1 text-xs text-fg-muted">
+                <span>Repository</span>
+                <input value={d.githubRepository ?? ''} onChange={(event) => set({ githubRepository: event.target.value })} placeholder="owner/repository" className={`w-full ${inputCls}`} />
+              </label>
+              <label className="space-y-1 text-xs text-fg-muted">
+                <span>Pull request (optional)</span>
+                <input type="number" min={1} step={1} value={d.githubPr ?? ''} onChange={(event) => set({ githubPr: event.target.value })} placeholder="123" className={`w-full ${inputCls}`} />
+              </label>
+              <label className="space-y-1 text-xs text-fg-muted">
+                <span>Requested reviewer (optional)</span>
+                <input value={d.githubReviewer ?? ''} onChange={(event) => set({ githubReviewer: event.target.value })} placeholder="github-login" className={`w-full ${inputCls}`} />
+              </label>
+              <label className="col-span-2 space-y-1 text-xs text-fg-muted">
+                <span>Actions (optional)</span>
+                <input value={d.githubActions ?? ''} onChange={(event) => set({ githubActions: event.target.value })} placeholder="review_requested, synchronize" className={`w-full ${inputCls}`} />
+              </label>
+            </div>
           )}
         </div>
       )}

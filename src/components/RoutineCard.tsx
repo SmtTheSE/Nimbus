@@ -337,13 +337,13 @@ export function RoutineDetailDialog({ routine: r, initialEditing = false, baseUr
                     </>
                   )}
                   <p className="text-[11px] leading-snug text-fg-muted">
-                    Senders sign in with this key: send it as an <span className="font-mono">Authorization: Bearer</span> header. It only opens this routine. This address works on this computer; to reach it from the internet, put a tunnel in front of it.
+                    Use this key as the webhook secret in GitHub, or send it as an <span className="font-mono">Authorization: Bearer</span> header from a local client. GitHub needs a relay that forwards signed requests to this local address.
                   </p>
                   <button
                     type="button"
                     onClick={() => {
                       if (window.confirm('Make a new key? Senders using the old key will stop working.')) {
-                        void onUpdate(r.id, { schedule: { kind: 'webhook', event: webhook.event, secret: newKey() } });
+                        void onUpdate(r.id, { schedule: { ...webhook, secret: newKey() } });
                       }
                     }}
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-fg-muted hover:text-fg cursor-pointer"

@@ -40,7 +40,11 @@ async function setup() {
       collected.push({ jobId: job.id, texts: results.map((r) => r.text) });
     },
   });
-  const settle = () => new Promise((r) => setTimeout(r, 10));
+  const settle = async () => {
+    // Dispatch waits for its durable save. Wait for the write queue and the mocked reply.
+    await store.saveNow();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
   const messages = (threadId: string) => store.getState().threads.find((t) => t.id === threadId)!.messages;
   return { dir, store, files, inbox, docs, runs, handoffs, settle, messages, collected, answer: (fn: typeof answer) => (answer = fn) };
 }

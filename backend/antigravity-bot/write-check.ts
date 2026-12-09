@@ -13,7 +13,7 @@ export interface WriteCall {
   args: Record<string, unknown>;
 }
 
-const WRITE_TOOLS = new Set(['write_to_file', 'write_file', 'os_fs_write', 'nimbus-os-control.os_fs_write']);
+const WRITE_TOOLS = new Set(['write_to_file', 'write_file', 'os_fs_write', 'nimbus-os-control.os_fs_write', 'os_fs_write_csv', 'nimbus-os-control.os_fs_write_csv']);
 const EDIT_TOOLS = new Set(['replace_file_content', 'multi_replace_file_content', 'edit_file']);
 const PATH_KEYS = ['TargetFile', 'Path', 'filePath', 'path', 'file_path'];
 const CONTENT_KEYS = ['CodeContent', 'Content', 'content', 'file_text'];

@@ -91,7 +91,8 @@ test('"When a PDF lands in Downloads" runs once per new PDF, with its path in th
   for (const f of ['invoice.pdf', 'photo.png', 'report.pdf.crdownload']) stamp(path.join(dir, f), at(4, 9, 1));
   await tickAt(at(4, 9, 2));
   assert.equal(calls.length, 1);
-  assert.match(calls[0].prompt, /^file this PDF\n\nNew files:\n- .*invoice\.pdf$/);
+  const paths = /<files>(.*)<\/files>/.exec(calls[0].prompt)?.[1];
+  assert.deepEqual(JSON.parse(paths || '[]'), [path.join(dir, 'invoice.pdf')]);
 
   await tickAt(at(4, 9, 3));
   assert.equal(calls.length, 1, 'the same file never fires twice');

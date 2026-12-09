@@ -34,6 +34,7 @@ const REQUIRED_PACKAGES = [
   'content-type',
   'scheduler',
   '@modelcontextprotocol/sdk',
+  'pdfjs-dist',
 ];
 
 function toResourcesApp(input) {
@@ -86,6 +87,10 @@ for (const appRoot of targets) {
   const stdio = path.join(nodeModules, '@modelcontextprotocol/sdk/dist/esm/client/stdio.js');
   assert.ok(fs.existsSync(stdio), `missing MCP sdk stdio.js in ${appRoot}`);
   await import(pathToFileURL(stdio).href);
+  const pdfReader = path.join(appRoot, 'mcp-server/pdf-text.mjs');
+  const { readPdfText } = await import(pathToFileURL(pdfReader).href);
+  const sample = await readPdfText(path.join(repoRoot, 'tests/fixtures/invoice-text.pdf'));
+  assert.match(sample.pages[0]?.text || '', /INV-1001/, `packaged PDF text extraction failed in ${appRoot}`);
 
   const roadmap = path.join(appRoot, 'mcp-server/roadmap-file.mjs');
   assert.ok(fs.existsSync(roadmap), `missing mcp-server/roadmap-file.mjs in ${appRoot}`);

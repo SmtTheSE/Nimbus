@@ -1,6 +1,6 @@
 import { ArrowUpRight } from 'lucide-react';
-import { useState } from 'react';
-import type { Routine, Thread } from '../types';
+import { useMemo, useState } from 'react';
+import type { Handoff, LeadJob, Routine, Thread } from '../types';
 import { isOpenRoutineRun, routineNeedsAttention } from '../../shared/routine-run.ts';
 import { watchStatus, type PrWatch } from '../../shared/pr-watch.ts';
 import { RoutineStatusBadge } from './RoutineCard';
@@ -11,11 +11,13 @@ interface Props {
   routines: Routine[];
   watches: PrWatch[];
   threads: Thread[];
+  jobs: LeadJob[];
+  handoffs: Handoff[];
   onOpenChat: (threadId: string, messageId?: string) => void;
   onWatchPullRequest: (url: string, readiness: boolean) => Promise<string>;
 }
 
-export function WorkPanel({ routines, watches, threads, onOpenChat, onWatchPullRequest }: Props) {
+export function WorkPanel({ routines, watches, threads, jobs, handoffs, onOpenChat, onWatchPullRequest }: Props) {
   const [url, setUrl] = useState('');
   const [readiness, setReadiness] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -29,18 +31,8 @@ export function WorkPanel({ routines, watches, threads, onOpenChat, onWatchPullR
   const finished = runs.filter(({ run }) => !isOpenRoutineRun(run.status) && !routineNeedsAttention(run.status)).slice(0, 12);
   const blockedWatches = watches.filter((watch) => watch.errors >= 3 || watch.lastCheck?.status === 'failed');
   const activeWatches = watches.filter((watch) => !blockedWatches.includes(watch));
-  const receipts = new Map<string, { threadId: string; messageId: string; title: string; summary: string; at: string }>();
-  for (const thread of threads) {
-    for (const message of thread.messages) {
-      const receipt = message.prWatch;
-      if (!receipt?.finished || receipts.has(receipt.watchId)) continue;
-      receipts.set(receipt.watchId, {
-        threadId: thread.id, messageId: message.id, title: prTitle(receipt.url),
-        summary: message.content.split('\n')[0].replaceAll('`', ''),
-        at: message.createdAt,
-      });
-    }
-  }
+  const receipts = useMemo(() => completedWatches(threads), [threads]);
+  const delegated = useMemo(() => delegatedWork(threads, jobs, handoffs), [threads, jobs, handoffs]);
 
   function runRow({ routine, run }: (typeof runs)[number]) {
     const date = new Date(run.finishedAt ?? run.startedAt);
@@ -76,11 +68,24 @@ export function WorkPanel({ routines, watches, threads, onOpenChat, onWatchPullR
     );
   }
 
+  function delegationRow(item: DelegatedWork) {
+    return (
+      <li key={item.id} className="space-y-1.5 py-3">
+        <div className="line-clamp-2 break-words text-sm font-medium text-fg">{item.title}</div>
+        <p className="line-clamp-3 break-words text-xs text-fg-muted">{item.summary}</p>
+        <button type="button" className={linkStyle} onClick={() => onOpenChat(item.threadId, item.messageId)}>
+          {item.messageId ? 'Open result' : 'Open chat'} <ArrowUpRight size={12} aria-hidden />
+        </button>
+      </li>
+    );
+  }
+
   const sections = [
-    { title: 'Needs attention', items: [...needsAttention.map(runRow), ...blockedWatches.map(watchRow)] },
-    { title: 'In progress', items: [...working.map(runRow), ...activeWatches.map(watchRow)] },
+    { title: 'Needs attention', items: [...needsAttention.map(runRow), ...blockedWatches.map(watchRow), ...delegated.filter((item) => item.stage === 'attention').map(delegationRow)] },
+    { title: 'In progress', items: [...working.map(runRow), ...activeWatches.map(watchRow), ...delegated.filter((item) => item.stage === 'running').map(delegationRow)] },
     { title: 'Recent results', items: [
       ...finished.map(({ routine, run }) => ({ at: run.finishedAt ?? run.startedAt, item: runRow({ routine, run }) })),
+      ...delegated.filter((item) => item.stage === 'finished').map((item) => ({ at: item.at, item: delegationRow(item) })),
       ...[...receipts.values()].map((receipt) => ({
         at: receipt.at,
         item: <li key={receipt.messageId} className="space-y-1.5 py-3">
@@ -131,7 +136,7 @@ export function WorkPanel({ routines, watches, threads, onOpenChat, onWatchPullR
           {notice && <p role="status" className="break-words text-xs text-fg-muted">{notice}</p>}
         </form>
       </details>
-      {!runs.length && !watches.length && !receipts.size && <p className="text-sm text-fg-muted">Routine runs and GitHub watches appear here.</p>}
+      {!runs.length && !watches.length && !receipts.size && !delegated.length && <p className="text-sm text-fg-muted">Routine runs, delegated work and GitHub watches appear here.</p>}
       {sections.filter(({ items }) => items.length > 0).map(({ title, items }) => (
         <section key={title} aria-label={title}>
           <h2 className="mb-1 text-sm font-semibold text-fg">{title}</h2>
@@ -144,3 +149,68 @@ export function WorkPanel({ routines, watches, threads, onOpenChat, onWatchPullR
 
 const linkStyle = 'inline-flex items-center gap-1 rounded text-xs font-medium text-accent-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 const prTitle = (url: string) => url.replace(/^https:\/\/github\.com\//, '');
+
+function completedWatches(threads: Thread[]) {
+  const receipts = new Map<string, { threadId: string; messageId: string; title: string; summary: string; at: string }>();
+  for (const thread of threads) {
+    for (const message of thread.messages) {
+      const receipt = message.prWatch;
+      if (!receipt?.finished || receipts.has(receipt.watchId)) continue;
+      receipts.set(receipt.watchId, {
+        threadId: thread.id, messageId: message.id, title: prTitle(receipt.url),
+        summary: message.content.split('\n')[0].replaceAll('`', ''), at: message.createdAt,
+      });
+    }
+  }
+  return receipts;
+}
+
+interface DelegatedWork {
+  id: string;
+  stage: 'attention' | 'running' | 'finished';
+  title: string;
+  summary: string;
+  threadId: string;
+  messageId?: string;
+  at: string;
+}
+
+function delegatedWork(threads: Thread[], jobs: LeadJob[], handoffs: Handoff[]): DelegatedWork[] {
+  const byId = new Map(threads.map((thread) => [thread.id, thread]));
+  const grouped = new Set(jobs.flatMap((job) => job.handoffIds));
+  const rows: DelegatedWork[] = [];
+  for (const job of jobs) {
+    const thread = byId.get(job.leadThreadId);
+    if (!thread) continue;
+    const waiting = handoffs.find((handoff) => handoff.jobId === job.id && handoff.status === 'waiting' && handoff.waitingOn !== 'background');
+    const receipt = thread.messages.findLast((message) => message.orchestration?.leadJobId === job.id);
+    const pending = receipt?.orchestration?.antigravity;
+    const needsUser = Boolean(waiting || pending?.approval || pending?.question || pending?.signIn);
+    const stage = needsUser || receipt?.orchestration?.qc.status === 'error' ? 'attention'
+      : job.status === 'in_progress' || pending?.pending ? 'running' : 'finished';
+    rows.push({
+      id: job.id, title: job.goal || 'Bot team', stage,
+      summary: needsUser ? 'A bot needs your input.' : job.update || 'Delegated work finished.',
+      threadId: waiting?.toThreadId || thread.id,
+      messageId: waiting ? undefined : receipt?.id,
+      at: receipt?.createdAt ?? job.finishedAt ?? job.createdAt,
+    });
+  }
+  for (const handoff of handoffs) {
+    if (grouped.has(handoff.id)) continue;
+    const thread = byId.get(handoff.fromThreadId);
+    if (!thread) continue;
+    const receipt = thread.messages.findLast((message) => message.handoff?.id === handoff.id && message.handoff.event === 'reply');
+    const waiting = handoff.status === 'waiting' && handoff.waitingOn !== 'background';
+    const stage = waiting || handoff.status === 'failed' || handoff.status === 'refused' ? 'attention'
+      : handoff.status === 'running' || handoff.status === 'waiting' ? 'running' : 'finished';
+    rows.push({
+      id: handoff.id, title: handoff.task, stage,
+      summary: handoff.reason || (waiting ? 'A bot needs your input.' : stage === 'running' ? 'A bot is working on this.' : 'The bot replied.'),
+      threadId: waiting && handoff.toThreadId ? handoff.toThreadId : thread.id,
+      messageId: receipt?.id,
+      at: handoff.finishedAt ?? handoff.createdAt,
+    });
+  }
+  return rows;
+}

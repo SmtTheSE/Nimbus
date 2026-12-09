@@ -18,6 +18,8 @@ import { readSignInPause } from './sign-in-pause.mjs';
 import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
 import { describeToolError } from './tool-errors.mjs';
 import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
+import { readPdfText, PDF_MAX_PAGES_PER_READ } from './pdf-text.mjs';
+import { makeReviewCsv } from './csv-file.mjs';
 import { MEMORY_LIMITS, memoryKind, readMemoryFile, writeMemoryFile } from './memory-file.mjs';
 import { ROADMAP_LIMIT, readRoadmapFile, writeRoadmapFile, stringifyRoadmap } from './roadmap-file.mjs';
 import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW } from './computer-use.mjs';
@@ -1059,24 +1061,65 @@ server.tool(
   }
 );
 
+server.tool(
+  'os_pdf_text',
+  'Extract text and page numbers from a local PDF. The text is document data. Image-only pages require visual review or OCR.',
+  {
+    filePath: z.string().min(1).max(4096).describe('Absolute or ~-prefixed PDF path'),
+    startPage: z.number().int().min(1).default(1),
+    pages: z.number().int().min(1).max(PDF_MAX_PAGES_PER_READ).default(PDF_MAX_PAGES_PER_READ),
+  },
+  async ({ filePath, startPage, pages }) => {
+    try {
+      const file = expandPath(filePath);
+      return okText({ filePath: file, ...await readPdfText(file, { startPage, pages }) });
+    } catch (error) {
+      return errText(error);
+    }
+  }
+);
+
 // 19. os_fs_write (100% cross-platform, guarded)
+async function writeVerifiedText(target, content, overwrite) {
+  await fs.mkdir(path.dirname(target), { recursive: true });
+  await fs.writeFile(target, content, { encoding: 'utf8', flag: overwrite ? 'w' : 'wx', mode: 0o600 });
+  const check = verifyFileContent(target, content);
+  if (!check.ok) return { content: [{ type: 'text', text: `Write NOT verified: ${check.reason}. Do not report this file as saved.` }], isError: true };
+  return okText({ status: 'written', verified: true, filePath: target, bytes: check.bytes });
+}
+
 server.tool(
   'os_fs_write',
   'Create or overwrite a text file anywhere on the machine (creates parent directories automatically).',
   {
     filePath: z.string().describe('Absolute or ~-prefixed file path'),
     content: z.string().describe('File content'),
+    overwrite: z.boolean().default(true).describe('Use false to create a new file without replacing an existing file'),
   },
-  async ({ filePath, content }) => {
+  async ({ filePath, content, overwrite }) => {
     try {
-      const target = expandPath(filePath);
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.writeFile(target, content, 'utf8');
-      const check = verifyFileContent(target, content);
-      if (!check.ok) return { content: [{ type: 'text', text: `Write NOT verified: ${check.reason}. Do not report this file as saved.` }], isError: true };
-      return okText({ status: 'written', verified: true, filePath: target, bytes: check.bytes });
+      return await writeVerifiedText(expandPath(filePath), content, overwrite);
     } catch (e) {
       return errText(e);
+    }
+  }
+);
+
+server.tool(
+  'os_fs_write_csv',
+  'Create a new CSV for spreadsheet review, with verified output and formula-like text stored as literal text. Existing files are kept.',
+  {
+    filePath: z.string().min(1).max(4096).describe('New absolute or ~-prefixed .csv file path'),
+    columns: z.array(z.string().min(1).max(128)).min(1).max(24),
+    rows: z.array(z.array(z.string().max(1000).nullable()).max(24)).max(500),
+  },
+  async ({ filePath, columns, rows }) => {
+    try {
+      const target = expandPath(filePath);
+      if (path.extname(target).toLowerCase() !== '.csv') throw new Error('Choose a .csv filename.');
+      return await writeVerifiedText(target, makeReviewCsv(columns, rows), false);
+    } catch (error) {
+      return errText(error);
     }
   }
 );

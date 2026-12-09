@@ -161,9 +161,9 @@ export function describeToolStep(toolName: string, args?: Record<string, unknown
   const host = hostOf(firstString(a, ['url', 'Url', 'URL', 'uri']));
 
   switch (lower) {
-    case 'read_file': case 'view_file': case 'os_fs_read':
+    case 'read_file': case 'view_file': case 'os_fs_read': case 'os_pdf_text':
       return withName('Reading', 'Read', file, ['Reading your file', 'Read your file']);
-    case 'write_file': case 'write_to_file': case 'os_fs_write':
+    case 'write_file': case 'write_to_file': case 'os_fs_write': case 'os_fs_write_csv':
       return withName('Writing', 'Wrote', file, ['Saving your file', 'Saved your file']);
     case 'edit_file': case 'replace_file_content': case 'multi_replace_file_content':
       return withName('Editing', 'Edited', file, ['Updating your file', 'Updated your file']);

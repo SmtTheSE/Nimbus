@@ -1,6 +1,9 @@
 ## What's new
 
-**PR readiness watch.** Ask Nimbus to tell you when a GitHub pull request is ready to merge, or use `/watch-pr-ready <PR URL>`. Nimbus waits for successful CI, review approval, and a clean, non-draft PR. It keeps watching across restarts and reports the result in the same chat. It uses your signed-in GitHub CLI, does not call Antigravity, and never merges or changes the PR.
+- **Work in Studio.** See routines, delegated jobs and PR watches together. Open a result to see the evidence in its original chat. Background routines report their actual state and pause for review if Nimbus cannot confirm what happened.
+- **Tested skills.** Create a routine from a saved skill, test it with a safe sample and review the result before enabling its schedule. The routine keeps the version you tested.
+- **GitHub and Gmail triggers.** Start a read-only PR watch from Work. Filter GitHub webhook routines by repository, PR, action and requested reviewer. Set up matching email from the routine picker.
+- **Invoice review.** The Files bot includes a disabled routine for reviewing new invoice PDFs. Nimbus can read the text and page numbers locally and create a verified CSV for review. Image-only, encrypted and ambiguous invoices need your attention.
 
 ## Download
 

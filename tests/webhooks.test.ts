@@ -82,6 +82,53 @@ test('overlapping webhook submissions both fail when the delivery record cannot 
   assert.equal(routine.webhookDeliveries, undefined);
 });
 
+test('GitHub deliveries use body signatures at the HTTP boundary and respect PR and reviewer filters', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-github-filter-'));
+  const store = new NimbusStore(dir);
+  await store.load();
+  let dispatches = 0;
+  const orchestrator = Object.assign(new EventEmitter(), { runPrompt: async () => { dispatches++; return { ok: true }; } });
+  const scheduler = new RoutineScheduler(store, orchestrator, { approvalGateOn: () => true });
+  const gateway = new NimbusGatewayServer({ store, orchestrator: orchestrator as never, routines: scheduler, mcpHub: new EventEmitter() as never });
+  await gateway.start();
+  t.after(async () => {
+    await gateway.stop();
+    await store.saveNow();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const secret = 'github-http-signed-test';
+  const routine = scheduler.create({
+    enabled: true, prompt: 'Summarize the review request.',
+    schedule: parseSchedule({ kind: 'webhook', event: 'pull_request', secret, github: { repository: 'Owner/Project', pullRequest: '12', actions: ['review_requested'], reviewer: 'Alice' } }),
+  });
+  const payload = { repository: { full_name: 'Owner/Project' }, pull_request: { number: 12 }, action: 'review_requested', requested_reviewer: { login: 'alice' } };
+  const send = (delivery: string, value: unknown, signingKey: string = secret) => {
+    const body = JSON.stringify(value);
+    const signature = crypto.createHmac('sha256', signingKey).update(body).digest('hex');
+    return fetch(`${gateway.getInfo().baseUrl}/api/webhooks/${routine.id}`, {
+      method: 'POST', body,
+      headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-github-delivery': delivery, 'x-hub-signature-256': `sha256=${signature}` },
+    });
+  };
+  assert.equal((await send('invalid', payload, 'other')).status, 401);
+  for (const [index, match] of [
+    { ...payload, pull_request: { number: 13 } },
+    { ...payload, requested_reviewer: { login: 'bob' } },
+    { ...payload, repository: { full_name: 'Other/Project' } },
+    { ...payload, action: 'opened' },
+  ].entries()) {
+    const rejected = await send(`outside-${index}`, match);
+    assert.equal(rejected.status, 202);
+    const status = await rejected.json() as { reason: string };
+    assert.match(status.reason, /outside the GitHub trigger filters/);
+  }
+  assert.equal(dispatches, 0);
+  const accepted = await send('matches', payload);
+  assert.equal(accepted.status, 202);
+  assert.equal((await accepted.json() as { accepted: boolean }).accepted, true);
+  assert.equal(dispatches, 1);
+});
+
 test('verifyWebhookSignature checks HMAC-SHA256 and shared secret in constant time', () => {
   const secret = 'whsec_test_123456';
   const raw = JSON.stringify({ action: 'opened', number: 42 });
