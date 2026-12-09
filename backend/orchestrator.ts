@@ -1,6 +1,8 @@
 import { PrFollowThrough } from './pr-follow-through.ts';
 import { followUpsReply } from './follow-ups.ts';
 import type { RoutineRunPromptResult } from './routines.ts';
+import { suggestRoutine } from './routine-suggestions.ts';
+import { skillRevision } from './antigravity-bot/skills.ts';
 import { isOpenRoutineRun } from '../shared/routine-run.ts';
 import { EventEmitter } from 'node:events';
 import { nameFromReply, namingReply } from '../shared/intro.ts';
@@ -166,6 +168,8 @@ export interface OrchestrationTrace {
   antigravity?: AntigravityTraceInfo;
   skillReplay?: {
     skillName: string;
+    revision?: string;
+    directResult?: boolean;
     matchedBy: 'slash' | 'auto';
     parameters: Record<string, string>;
     status?: 'running' | 'succeeded' | 'failed' | 'stopped';
@@ -921,6 +925,7 @@ export class NimbusOrchestrator extends EventEmitter {
         activeSkillName = slashSkill.skill.name;
         trace.skillReplay = {
           skillName: slashSkill.skill.name,
+          ...(fullSkill ? { revision: skillRevision({ ...fullSkill, meta }) } : {}),
           matchedBy: 'slash',
           parameters: inferred,
           status: 'running',
@@ -943,6 +948,7 @@ export class NimbusOrchestrator extends EventEmitter {
           activeSkillName = autoMatch.skill.name;
           trace.skillReplay = {
             skillName: autoMatch.skill.name,
+            revision: skillRevision(autoMatch.skill),
             matchedBy: 'auto',
             parameters: autoMatch.inferredParams,
             status: 'running',
@@ -1386,10 +1392,10 @@ export class NimbusOrchestrator extends EventEmitter {
       if (activeSkillName && trace.skillReplay) {
         const hadStepError = trace.steps.some((s) => s.status === 'error');
         const replyFailed = /\b(could not find|state mismatch|did not match|mismatch|stopped here|unable to find)\b/i.test(finalReply);
-        const isPendingHold = Boolean(ag?.pending || ag?.approval || ag?.question);
+        const isPendingHold = Boolean(ag?.pending || ag?.approval || ag?.question || ag?.signIn);
         if (!isPendingHold) {
-          const failed = hadStepError || replyFailed || trace.qc.status === 'error';
-          const status = failed ? 'failed' : 'succeeded';
+          const failed = hadStepError || replyFailed || trace.qc.status === 'error' || Boolean(ag?.failed);
+          const status = trace.cancelled || ag?.cancelled ? 'stopped' : failed ? 'failed' : 'succeeded';
           const failedStep = trace.steps.find((s) => s.status === 'error')?.label || (failed ? finalReply.slice(0, 140) : undefined);
           let screenshotPath: string | null = trace.screenshots.at(-1)?.filePath || null;
           if (!screenshotPath) {
@@ -1413,9 +1419,13 @@ export class NimbusOrchestrator extends EventEmitter {
           trace.skillReplay = {
             ...trace.skillReplay,
             status,
+            directResult: Boolean(finalReply.trim() && (ag || trace.steps.some((step) => step.status === 'done')) &&
+              !ag?.silent && !requests.length && !trace.steps.some((step) => step.status === 'denied')),
             ...(failedStep ? { failedStep } : {}),
             ...(failed ? { offerFix: true } : {}),
           };
+          const suggestion = assistantMsg && suggestRoutine(this.store.getState(), project.id, assistantMsg);
+          if (assistantMsg && suggestion) assistantMsg.routineSuggestion = suggestion;
           this.store.scheduleSave();
         }
       } else if (

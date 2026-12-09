@@ -3,6 +3,7 @@ import type { Schedule } from '../shared/schedule.ts';
 import type { Roadmap } from '../shared/tasks.ts';
 import type { PlanUsage } from '../shared/plan-usage.ts';
 import type { FileAttachment } from '../shared/drop-files.ts';
+import type { RoutineSuggestion, RoutineSuggestionDecision } from '../shared/routine-suggestion.ts';
 import type {
   SkillRunLogEntry,
   SkillVersionEntry,
@@ -249,6 +250,7 @@ export interface AntigravityBotStatus {
 
 export interface ThreadMessage {
   prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
+  routineSuggestion?: RoutineSuggestion;
   id: string;
   role: 'user' | 'assistant';
   content: string;
@@ -722,6 +724,7 @@ export interface NimbusBridge {
   removeSkill: (name: string) => Promise<boolean>;
   captureSkill: (threadId: string, hint?: string) => Promise<{ ok: boolean; skill?: BotSkill; error?: string }>;
   promoteSkill: (payload: { name: string; title?: string; projectId?: string; schedule: Schedule }) => Promise<Routine>;
+  decideRoutineSuggestion: (payload: RoutineSuggestionDecision) => Promise<RoutineSuggestion>;
   getTeachPermissions?: () => Promise<TeachPermissionsStatus>;
   getTeachStatus?: () => Promise<TeachSessionStatus>;
   startTeach?: (opts?: { title?: string; micEnabled?: boolean; lowFpsEnabled?: boolean }) => Promise<{ ok: boolean; status?: TeachSessionStatus; error?: string }>;

@@ -141,6 +141,7 @@ export interface Message {
   /** This message sends, receives or reports a handoff between bots. */
   handoff?: HandoffNote;
   prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
+  routineSuggestion?: import('../shared/routine-suggestion.ts').RoutineSuggestion;
   /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
   previousContent?: string;
   rewriteMode?: 'shorter' | 'detail';
@@ -692,10 +693,12 @@ export class NimbusStore {
     const messages = structuredClone(parent.messages.slice(0, index + 1));
     for (const message of messages) {
       message.id = uid('msg');
+      delete message.routineSuggestion;
       // Historical approvals are context, not actionable permissions in the new conversation.
       if (message.orchestration && typeof message.orchestration === 'object') {
-        const trace = message.orchestration as { runId?: string; antigravity?: Record<string, unknown> };
+        const trace = message.orchestration as { runId?: string; antigravity?: Record<string, unknown>; skillReplay?: { revision?: string } };
         trace.runId = uid('run');
+        if (trace.skillReplay) delete trace.skillReplay.revision;
         if (trace.antigravity) {
           delete trace.antigravity.conversationId;
           trace.antigravity.pending = false;

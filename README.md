@@ -226,6 +226,8 @@ Anything that doesn't read clearly as one of these, like "what is love" or a pho
 
 **Test a skill routine.** Creating a routine from a skill copies the saved version and leaves the schedule off. Open the routine, provide an optional safe sample, and test it. Tests perform real work under your current permissions. Open the result in Work, check the output, then turn on the schedule. Changes to the routine's instructions or schedule require a new test.
 
+After two recent successful chat runs of the same saved skill version, Nimbus can suggest a routine in the chat. Set up a schedule to save a disabled draft, or dismiss the suggestion.
+
 **Webhook delivery IDs.** Send `X-GitHub-Delivery` or `X-Nimbus-Delivery` to get a 202 when Nimbus saves the run record, before the bot finishes. Retries with the same authenticated ID skip a second run for seven days. A different event received while the routine is busy returns 409 and can be redelivered after the active run ends.
 
 **GitHub and local files.** A Webhook routine can match a repository and optionally a pull request, action or requested reviewer. Copy the routine's key to GitHub's webhook secret setting and use a relay to reach the loopback gateway. For local files, the Files bot includes **Review new invoice PDFs**. Test it with a sample before enabling it. The PDF reader returns text and page numbers, and the CSV writer verifies the new file. Scans and encrypted PDFs need review.

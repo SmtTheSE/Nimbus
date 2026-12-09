@@ -35,6 +35,8 @@ import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
 import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler } from '../backend/routines.ts';
+import { createSkillRoutine, decideRoutineSuggestion } from '../backend/routine-suggestions.ts';
+import type { RoutineSuggestionDecision } from '../shared/routine-suggestion.ts';
 import { ringAlarm } from '../backend/alarm-sound.ts';
 import { ListStore } from '../backend/lists.ts';
 import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
@@ -1429,26 +1431,18 @@ function registerIpc(): void {
   });
   ipcMain.handle('nimbus:skills:promote', async (_e: IpcMainInvokeEvent, { name, title, projectId, schedule: raw }: PromoteSkillPayload) => {
     const schedule = parseSchedule(raw);
-    const skills = orchestrator.agBot.skills;
-    const skill = await skills.get(name);
-    if (!skill) throw new Error('The skill is no longer available.');
-    const versions = await skills.listVersions(skill.name);
-    const current = versions.find((version) => version.body === skill.body && version.description === skill.description);
-    const pinnedSkill = current ?? {
-      id: `saved-${Date.parse(skill.updatedAt)}`, version: 0, name: skill.name, description: skill.description,
-      body: skill.body, createdAt: skill.updatedAt, note: 'Snapshot of the saved skill', meta: await skills.getMeta(skill.name),
-    };
-    const r = routines.create({
-      name: title || skill.name.replace(/^nimbus-/, '').replace(/-/g, ' '),
-      prompt: 'Use the saved instructions. Report the result and how you checked it.',
-      projectId,
-      schedule,
-      skill: skill.name,
-      pinnedSkill,
-    });
+    const snapshot = await orchestrator.agBot.skills.snapshot(name);
+    if (!snapshot) throw new Error('The skill is no longer available.');
+    const r = createSkillRoutine(routines, snapshot, { title, projectId, schedule });
     await store.saveNow();
     broadcast('nimbus:state:updated', store.getState());
     return r;
+  });
+
+  ipcMain.handle('nimbus:routines:suggestion', async (_e: IpcMainInvokeEvent, decision: RoutineSuggestionDecision) => {
+    const result = await decideRoutineSuggestion(store, routines, orchestrator.agBot.skills, decision);
+    broadcast('nimbus:state:updated', store.getState());
+    return result;
   });
 
   // Recorded workflow-to-skill drafts

@@ -120,6 +120,7 @@ import { MarkdownLite } from './MarkdownLite';
 import { HandoffChip } from './HandoffChip';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
+import { RoutineSuggestionCard } from './RoutineSuggestionCard';
 import { AddMcpModal, NewProjectModal } from './Modals';
 import { TeachTaskModal, type TeachModalMode } from './TeachTaskModal';
 import { startTeachMicCapture, type TeachMicController } from '../lib/teachMic';
@@ -3245,6 +3246,18 @@ export const StudioApp: React.FC = () => {
                           </span>
                         )}
                       </div>}
+                      {msg.routineSuggestion && activeThread && (
+                        <RoutineSuggestionCard
+                          suggestion={msg.routineSuggestion}
+                          threadId={activeThread.id}
+                          messageId={msg.id}
+                          onAdded={() => {
+                            showToast('Routine draft saved. Open it to test before enabling.');
+                            openPanel('agents');
+                            setPanelTarget('routines');
+                          }}
+                        />
+                      )}
                       {/* Offer to update a taught skill after a failed replay or user fix */}
                       {isLatestFinished && idx === messages.length - 1 && !modelBusy && (() => {
                         const fixSkill =

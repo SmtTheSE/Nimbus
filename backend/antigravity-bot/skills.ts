@@ -34,6 +34,10 @@ export interface SkillDraft {
   body: string;
 }
 
+export function skillRevision({ name, description, body, meta }: SkillDraft & { meta?: TeachSkillMeta | null }): string {
+  return crypto.createHash('sha256').update(JSON.stringify([name, description, body, meta ?? null])).digest('hex');
+}
+
 /** A skill saved on disk (name is the `nimbus-` slug). */
 export interface Skill extends SkillDraft {
   path: string;
@@ -149,6 +153,18 @@ export class SkillStore {
 
   async get(name: string): Promise<Skill | null> {
     return (await this.list()).find((s) => s.name === skillSlug(name)) || null;
+  }
+
+  /** Pin the instructions and metadata currently used by a replay, including older skills without versions. */
+  async snapshot(name: string): Promise<SkillVersionEntry | null> {
+    const skill = await this.get(name);
+    if (!skill) return null;
+    const [meta, versions] = await Promise.all([this.getMeta(skill.name), this.listVersions(skill.name)]);
+    const revision = skillRevision({ ...skill, meta });
+    return versions.find((version) => skillRevision(version) === revision) ?? {
+      id: `saved-${revision}`, version: 0, name: skill.name, description: skill.description, body: skill.body,
+      meta, createdAt: skill.updatedAt, note: 'Snapshot of the saved skill',
+    };
   }
 
   async getMeta(name: string): Promise<TeachSkillMeta | null> {

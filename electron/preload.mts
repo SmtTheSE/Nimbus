@@ -68,6 +68,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   removeSkill: (name: string) => ipcRenderer.invoke('nimbus:skills:remove', name),
   captureSkill: (threadId: string, hint?: string) => ipcRenderer.invoke('nimbus:skills:capture', { threadId, hint }),
   promoteSkill: (payload: Payload) => ipcRenderer.invoke('nimbus:skills:promote', payload),
+  decideRoutineSuggestion: (payload: Payload) => ipcRenderer.invoke('nimbus:routines:suggestion', payload),
   getTeachPermissions: () => ipcRenderer.invoke('nimbus:teach:permissions'),
   getTeachStatus: () => ipcRenderer.invoke('nimbus:teach:status'),
   startTeach: (opts?: { title?: string; micEnabled?: boolean; lowFpsEnabled?: boolean }) =>
