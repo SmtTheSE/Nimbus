@@ -17,6 +17,10 @@ test('no floating window turns Nimbus into a background app without a Dock icon'
     }
   }
   assert.ok(calls >= 1);
+  // The always-on cloud must stay out of full-screen Spaces, or ⌘-Tab can't leave a full-screen Nimbus
+  const cloud = fs.readFileSync(path.join(dir, 'main.ts'), 'utf8').match(/mascotWindow\.setVisibleOnAllWorkspaces\(([^)]*)\)/);
+  assert.ok(cloud);
+  assert.doesNotMatch(cloud[1], /visibleOnFullScreen:\s*true/);
   const main = fs.readFileSync(path.join(dir, 'main.ts'), 'utf8');
   assert.match(main, /app\.dock\.show\(\)/);
   assert.doesNotMatch(main, /setActivationPolicy\(['"]accessory['"]\)|app\.dock\.hide\(\)/);

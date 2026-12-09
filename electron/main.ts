@@ -776,7 +776,11 @@ function createMascotWindow(): BrowserWindow {
   });
 
   if (process.platform === 'darwin') {
-    mascotWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    // On every desktop, but not in full-screen Spaces. A normal app (one with a Dock icon) that owns a window
+    // in every full-screen Space keeps macOS from leaving its own full-screen Space: ⌘-Tab to another app
+    // gave that app the keyboard while the screen stayed on Nimbus. Only background apps (no Dock icon) can
+    // float over full screen, and Nimbus is a real app.
+    mascotWindow.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
     mascotWindow.setAlwaysOnTop(true, 'floating', 1);
   } else {
     mascotWindow.setAlwaysOnTop(true, 'screen-saver');
@@ -1162,8 +1166,12 @@ function registerIpc(): void {
     if (err) throw new Error(`The update ${version} was downloaded and checked, but could not be opened: ${err}`);
     return { version, file };
   });
+  // Like other apps: check soon after launch, every hour, when you come back to Nimbus (at most every
+  // 15 minutes) and when the Mac or PC wakes. Checking only every 6 hours hid a new release for hours.
   setTimeout(() => void updater.check(), 30_000).unref();
-  setInterval(() => void updater.check(), 6 * 60 * 60 * 1000).unref();
+  setInterval(() => void updater.check(), 60 * 60 * 1000).unref();
+  app.on('browser-window-focus', () => void updater.checkIfStale(15 * 60 * 1000));
+  powerMonitor.on('resume', () => setTimeout(() => void updater.checkIfStale(5 * 60 * 1000), 15_000).unref());
 
   // Dictation: the OS's own (macOS starts it for the focused field; Windows has no such call, so the page shows Win+H)
   ipcMain.handle('nimbus:dictation:start', (e: IpcMainInvokeEvent) => {
@@ -2394,14 +2402,16 @@ app.on('did-become-active', () => {
     const studio: StudioState = !w ? 'none' : w.isMinimized() ? 'minimized' : w.isVisible() ? 'shown' : 'hidden';
     const action = activationAction({
       studio,
-      studioFocused: Boolean(w?.isFocused()),
       cloudUsed: cloudJustClicked() || Date.now() - mascotSummonedAt < 1500,
       cloudUnderPointer: Boolean(mascotWindow && !mascotWindow.isDestroyed() && mascotWindow.isVisible() && !mascotPageIgnores),
     });
     if (action === 'nothing') return;
+    // Ordering Studio to the front while Nimbus is active makes macOS switch to Studio's Space
+    if (process.platform === 'darwin') app.focus({ steal: true });
     const shown = createStudioWindow();
     if (shown.isMinimized()) shown.restore();
-    if (action === 'focus-studio') shown.focus();
+    shown.moveTop();
+    shown.focus();
   }, 120);
 });
 
