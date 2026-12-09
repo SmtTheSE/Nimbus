@@ -1,3 +1,7 @@
+## What's new
+
+**PR readiness watch.** Ask Nimbus to tell you when a GitHub pull request is ready to merge, or use `/watch-pr-ready <PR URL>`. Nimbus waits for successful CI, review approval, and a clean, non-draft PR. It keeps watching across restarts and reports the result in the same chat. It uses your signed-in GitHub CLI, does not call Antigravity, and never merges or changes the PR.
+
 ## Download
 
 | Platform | File |
