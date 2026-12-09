@@ -30,6 +30,7 @@ import type {
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import type { Schedule } from '../../shared/schedule.ts';
 import { useTheme } from '../theme';
+import { usePresence } from '../lib/motion';
 import { useDensity, useTitleBarMode } from '../layoutPrefs';
 import { PermissionsPanel } from './PermissionsPanel';
 import { AutonomyToggle } from './AutonomyToggle';
@@ -205,6 +206,7 @@ export const SettingsPage: React.FC<Props> = ({
   const [rtnPrompt, setRtnPrompt] = useState('');
   const [rtnSchedule, setRtnSchedule] = useState<Schedule | null>({ kind: 'every', minutes: 30 });
 
+  const presence = usePresence(open);
   const { theme, setTheme } = useTheme();
   const { density, setDensity } = useDensity();
   const { titleBar, setTitleBar } = useTitleBarMode();
@@ -251,7 +253,7 @@ export const SettingsPage: React.FC<Props> = ({
     }
   }, [filteredSections, section]);
 
-  if (!open) return null;
+  if (!presence.mounted) return null;
 
   const isMac = platform === 'darwin';
   const models = modelCatalog[provider] || [];
@@ -294,12 +296,13 @@ export const SettingsPage: React.FC<Props> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Settings"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-fg/20 backdrop-blur-sm p-3 sm:p-6 animate-nimbus-hud-in"
+      data-state={presence.closing ? 'closing' : 'open'}
+      className="nimbus-overlay fixed inset-0 z-50 flex items-center justify-center bg-fg/20 backdrop-blur-sm p-3 sm:p-6"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex h-[min(86vh,720px)] w-[min(920px,100%)] flex-col overflow-hidden rounded-[26px] border border-hairline bg-surface text-fg shadow-2xl">
+      <div className="nimbus-sheet flex h-[min(86vh,720px)] w-[min(920px,100%)] flex-col overflow-hidden rounded-[26px] border border-hairline bg-surface text-fg shadow-2xl">
         {/* Top bar with search */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
           <h2 className="text-base font-semibold tracking-tight text-fg">Settings</h2>
@@ -376,7 +379,8 @@ export const SettingsPage: React.FC<Props> = ({
             )}
           </nav>
 
-          <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-5">
+          {/* Switching sections cross-fades the pane (and starts it at the top) */}
+          <div key={q ? 'search' : section} className="nimbus-enter-fade min-h-0 flex-1 overflow-y-auto p-5 space-y-5">
             {q && (
               <section aria-label="Search results" className="space-y-2">
                 <div className="text-xs font-medium text-fg-muted" aria-live="polite">
@@ -397,7 +401,7 @@ export const SettingsPage: React.FC<Props> = ({
                           key={`${r.section}-${r.label}`}
                           type="button"
                           onClick={() => goTo(r.section)}
-                          className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer"
+                          className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer"
                         >
                           <Icon aria-hidden className="h-4 w-4 shrink-0 stroke-[1.75] text-fg-muted" />
                           <span className="min-w-0 flex-1 truncate text-[var(--d-ui-text)] font-medium text-fg">{r.label}</span>

@@ -34,6 +34,7 @@ import { liveProgressLine } from '../../shared/progress-line';
 import { useFollowSavedTheme } from '../theme';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { usePinnedBotIds } from '../layoutPrefs';
+import { usePresence } from '../lib/motion';
 
 type PlacementSide = 'above' | 'below' | 'left' | 'right';
 type AnchorH = 'left' | 'right';
@@ -199,6 +200,8 @@ export const FloatingMascotApp: React.FC = () => {
     lastReplyPreview: '',
   });
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
+  // The ⌘I bar fades out instead of vanishing; while it leaves it no longer takes clicks
+  const hudPresence = usePresence(hudOpen || approvals.length > 0);
   const [nimbusState, setNimbusState] = useState<NimbusState | null>(null);
   const runningThreads = useRunningThreads();
   const runningThreadsRef = useRef(runningThreads);
@@ -1162,17 +1165,18 @@ export const FloatingMascotApp: React.FC = () => {
   return (
     <div className="relative h-screen w-screen pointer-events-none">
       {/* Spotlight Bar Popup (edge-clamped via E1) */}
-      {!isDragging && (hudOpen || approvals.length > 0) && (
+      {!isDragging && hudPresence.mounted && (
         <div
           ref={hudRef}
-          data-mascot-hit
+          data-mascot-hit={hudPresence.closing ? undefined : ''}
+          data-state={hudPresence.closing ? 'closing' : 'open'}
           style={{
             position: 'fixed',
             left: placement.left,
             top: placement.top,
             transformOrigin: hudOrigin,
           }}
-          className="animate-nimbus-hud-in pointer-events-auto z-30 w-[440px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[24px] border border-hairline bg-canvas/95 backdrop-blur-2xl shadow-2xl text-fg"
+          className={`${hudPresence.closing ? 'animate-nimbus-hud-out pointer-events-none' : 'animate-nimbus-hud-in pointer-events-auto'} z-30 w-[440px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[24px] border border-hairline bg-canvas/95 backdrop-blur-2xl shadow-2xl text-fg`}
         >
           {/* Single clean spotlight row: [avatar + bot name ▾]  Ask <bot> anything…  [mic]  [send ↑] */}
           <form

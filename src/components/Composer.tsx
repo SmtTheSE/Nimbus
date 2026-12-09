@@ -222,7 +222,7 @@ function AttachMenu({
               );
             }
           }}
-          className="nimbus-rollout absolute bottom-full left-0 z-50 mb-2 w-60 max-w-[calc(100vw-3rem)] rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg"
+          className="nimbus-enter-pop-up [transform-origin:bottom_left] absolute bottom-full left-0 z-50 mb-2 w-60 max-w-[calc(100vw-3rem)] rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg"
         >
           {items.map((item, i) => {
             const Icon = item.icon;
@@ -238,7 +238,7 @@ function AttachMenu({
                 onFocus={() => setActiveIndex(i)}
                 onMouseMove={() => setActiveIndex(i)}
                 onClick={() => triggerItem(item)}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-fg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer ${i === activeIndex ? 'bg-hover' : 'hover:bg-hover'}`}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-fg outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer ${i === activeIndex ? 'bg-hover' : 'hover:bg-hover'}`}
               >
                 <Icon aria-hidden className="h-4 w-4 shrink-0 text-fg-muted" />
                 <span className="min-w-0 flex-1 truncate">{item.label}</span>
@@ -668,7 +668,7 @@ export function Composer({
       >
         <ComposerSnowCap enabled={seasonalEffects} shakeKey={sendShakeCount} paused={running} />
         {!isVoiceActive && slashSuggestions.length > 0 && (
-          <div role="listbox" aria-label="Slash skills and commands" className="nimbus-rollout absolute bottom-full left-0 right-0 z-50 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
+          <div role="listbox" aria-label="Slash skills and commands" className="nimbus-enter-pop-up absolute bottom-full left-0 right-0 z-50 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
             {slashSuggestions.map((item, idx) => (
               <button
                 key={item.command}

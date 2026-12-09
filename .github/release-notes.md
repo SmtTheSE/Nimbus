@@ -1,5 +1,6 @@
 ## What's new
 
+- **Smoother everywhere.** Buttons give a little when you press them. Menus, dialogs, Settings, the tools panel, reports and the ⌘I bar now fade in and out instead of popping. Switching bots and chats no longer flashes, and replies scroll in smoothly as they're written. Nothing bounces. If your system is set to reduce motion, Nimbus follows it.
 - **Reconnect blocked work.** Work shows jobs waiting for sign-in and Gmail routines paused by authentication errors. Reconnect and continue in the original chat, or verify Gmail and resume the routine without replaying mail it already saw.
 - **Refreshable reports.** Link an existing report to a routine. Completed runs update the same report and preserve earlier revisions. Publish the latest revision to an existing share link when you’re ready.
 - **Find places.** Search for cafés, shops, and other places in Studio with Google Maps. Describe a city, neighborhood, or landmark and open the results in Maps. Set up an optional Maps key under Connected apps.

@@ -434,7 +434,7 @@ export const InspectorMcpView: React.FC<Props> = ({
     <div
       role="menu"
       aria-label={`Actions for ${row.name}`}
-      className="absolute right-0 top-full mt-1 z-30 w-48 rounded-2xl border border-hairline bg-surface p-1 shadow-lg"
+      className="[--menu-origin:top_right] absolute right-0 top-full mt-1 z-30 w-48 rounded-2xl border border-hairline bg-surface p-1 shadow-lg"
     >
       {includePrimaryToggle && row.manageable && row.onPrimaryAction && (
         <button
@@ -514,7 +514,7 @@ export const InspectorMcpView: React.FC<Props> = ({
               setMenuOpen(false);
               setRowMenuKey((cur) => (cur === row.key ? null : row.key));
             }}
-            className="group flex w-full items-center justify-between gap-2.5 rounded-xl px-2 py-2 text-left hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-colors cursor-pointer disabled:cursor-default disabled:hover:bg-transparent"
+            className="group flex w-full items-center justify-between gap-2.5 rounded-xl px-2 py-2 text-left hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer disabled:cursor-default disabled:hover:bg-transparent"
           >
             <span className="flex items-center gap-2.5 min-w-0 flex-1">
               <ConnectorLogo name={row.name} logo={row.logo} builtin={row.builtin} size={22} />
@@ -540,7 +540,7 @@ export const InspectorMcpView: React.FC<Props> = ({
       <div key={row.key} className="relative">
         <div
           title={row.subtitle}
-          className="group flex items-center justify-between gap-2.5 rounded-xl px-2 py-1.5 hover:bg-hover/60 transition-colors"
+          className="group flex items-center justify-between gap-2.5 rounded-xl px-2 py-1.5 hover:bg-hover/60 transition"
         >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <span className={row.state === 'available' || row.state === 'paused' ? 'opacity-80 transition-opacity group-hover:opacity-100' : ''}>
@@ -664,7 +664,7 @@ export const InspectorMcpView: React.FC<Props> = ({
               <div
                 role="menu"
                 aria-label="App actions"
-                className="absolute right-0 top-full mt-1 z-30 w-52 rounded-2xl border border-hairline bg-surface p-1.5 shadow-lg"
+                className="[--menu-origin:top_right] absolute right-0 top-full mt-1 z-30 w-52 rounded-2xl border border-hairline bg-surface p-1.5 shadow-lg"
               >
                 <button
                   type="button"

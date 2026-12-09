@@ -105,7 +105,7 @@ export const BotsPane: React.FC<BotsPaneProps> = ({
             <div
               key={bot.id}
               data-bot-row={bot.id}
-              className={`group/row relative flex min-h-14 items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-hover ${rowRadius}`}
+              className={`group/row relative flex min-h-14 items-center justify-between gap-3 px-4 py-2.5 transition hover:bg-hover ${rowRadius}`}
             >
               {/* Whole row opens Configure */}
               <button
@@ -154,7 +154,7 @@ export const BotsPane: React.FC<BotsPaneProps> = ({
                       <div
                         role="menu"
                         aria-label={`${displayName} actions`}
-                        className="absolute right-0 top-full mt-1 z-30 w-48 rounded-2xl border border-hairline bg-surface p-1.5 shadow-lg"
+                        className="[--menu-origin:top_right] absolute right-0 top-full mt-1 z-30 w-48 rounded-2xl border border-hairline bg-surface p-1.5 shadow-lg"
                         onClick={(e) => e.stopPropagation()}
                       >
                         {onCustomizeMascot && (
@@ -211,7 +211,7 @@ export const BotsPane: React.FC<BotsPaneProps> = ({
 
                 <ChevronRight
                   aria-hidden
-                  className="h-4 w-4 stroke-[1.75] text-fg-faint transition-colors group-hover/row:text-fg-muted pointer-events-none"
+                  className="h-4 w-4 stroke-[1.75] text-fg-faint transition group-hover/row:text-fg-muted pointer-events-none"
                 />
               </div>
             </div>

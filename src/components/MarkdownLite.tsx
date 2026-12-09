@@ -191,7 +191,7 @@ function renderProseLines(prose: string, keyPrefix: string, finalSegment = false
             </thead>
             <tbody className="divide-y divide-hairline text-fg">
               {bodyRows.map((row, ri) => (
-                <tr key={ri} className="hover:bg-subtle/60 transition-colors">
+                <tr key={ri} className="hover:bg-subtle/60 transition">
                   {headers.map((_, ci) => (
                     <td key={ci} className="px-3.5 py-2 align-top text-fg-muted">
                       {renderInline(row[ci] ?? '')}

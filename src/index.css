@@ -102,6 +102,22 @@
   --mascot-error-from: #ffd9d7;
   --mascot-error-to: #ffecea;
   --mascot-error-rim: #fdaaa6;
+
+  /* ── Motion tokens ─────────────────────────────────────────────────
+     One set of durations and curves for every interaction (src/lib/motion.ts mirrors them for
+     JS). Things arrive on the decelerating curve and leave on the accelerating one, a little
+     faster than they came. No overshoot on interface motion: the mascot keeps its own character
+     animations. Only transform and opacity animate, except the two push sidebars (width). */
+  --motion-instant: 90ms;   /* press, tiny state flips */
+  --motion-fast: 150ms;     /* hover, colour, small reveals */
+  --motion-base: 200ms;     /* menus, popovers, cards, chips, panels */
+  --motion-slow: 240ms;     /* dialogs, sheets, full-window views */
+  --motion-exit: 150ms;     /* anything leaving */
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --ease-move: cubic-bezier(0.2, 0, 0, 1);
+  --rise-sm: 4px;           /* how far a menu or chip travels as it appears */
+  --rise-md: 8px;           /* cards, messages, dialogs */
 }
 
 @media (prefers-color-scheme: dark) {
@@ -205,6 +221,150 @@
   --color-danger-text: var(--danger-text);
   --color-danger-tint: var(--danger-tint);
   --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* Tailwind's transition and ease utilities use the motion tokens, so every `transition`,
+     `transition`, `ease-out`, … in the components follows them */
+  --default-transition-duration: var(--motion-fast);
+  --default-transition-timing-function: var(--ease-move);
+  --ease-out: var(--ease-enter);
+  --ease-in: var(--ease-exit);
+  --ease-in-out: var(--ease-move);
+  /* A calmer "running" ping than Tailwind's default (scale 2 every second) */
+  --animate-ping: nimbus-soft-ping 1.8s var(--ease-enter) infinite;
+}
+
+@keyframes nimbus-soft-ping {
+  0% { transform: scale(1); opacity: 0.55; }
+  70%, 100% { transform: scale(1.9); opacity: 0; }
+}
+
+/* ── Shared interaction motion ─────────────────────────────────────────
+   In the base layer, so any utility on an element (active:scale-*, transition-*, animate-*)
+   still wins over these defaults. */
+@layer base {
+  /* Press feedback: a small give on anything clickable. Rows, tabs, menu items and switches
+     only change colour, since scaling a wide row reads as a wobble. */
+  :where(button:not(:disabled), [role="button"]:not([aria-disabled="true"]), summary) {
+    transition: color var(--motion-fast) var(--ease-move), background-color var(--motion-fast) var(--ease-move),
+      border-color var(--motion-fast) var(--ease-move), opacity var(--motion-fast) var(--ease-move),
+      box-shadow var(--motion-fast) var(--ease-move), scale var(--motion-fast) var(--ease-move);
+  }
+  :where(button:not(:disabled):active, [role="button"]:not([aria-disabled="true"]):active, summary:active) {
+    scale: 0.96;
+    transition-duration: var(--motion-instant);
+  }
+  :where([class*="w-full"]:active, [role="menuitem"]:active, [role="menuitemradio"]:active, [role="menuitemcheckbox"]:active,
+    [role="option"]:active, [role="tab"]:active, [role="switch"]:active, [role="separator"]:active, .nimbus-press-row:active) {
+    scale: none;
+  }
+  .nimbus-press-row:active {
+    scale: 0.985;
+  }
+
+  /* Every native <dialog>: rises in, settles out, backdrop fades with it (no JS needed). */
+  dialog {
+    opacity: 0;
+    transform: translateY(var(--rise-md)) scale(0.97);
+    transition: opacity var(--motion-exit) var(--ease-exit), transform var(--motion-exit) var(--ease-exit),
+      overlay var(--motion-exit) allow-discrete, display var(--motion-exit) allow-discrete;
+  }
+  dialog[open] {
+    opacity: 1;
+    transform: none;
+    transition-duration: var(--motion-slow);
+    transition-timing-function: var(--ease-enter);
+  }
+  @starting-style {
+    dialog[open] {
+      opacity: 0;
+      transform: translateY(var(--rise-md)) scale(0.97);
+    }
+  }
+  dialog::backdrop {
+    opacity: 0;
+    transition: opacity var(--motion-exit) var(--ease-exit), overlay var(--motion-exit) allow-discrete, display var(--motion-exit) allow-discrete;
+  }
+  dialog[open]::backdrop {
+    opacity: 1;
+    transition-duration: var(--motion-slow);
+    transition-timing-function: var(--ease-enter);
+  }
+  @starting-style {
+    dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
+
+  /* Menus fade and lift in from their trigger */
+  [role="menu"] {
+    animation: nimbus-pop-in var(--motion-base) var(--ease-enter) both;
+    transform-origin: var(--menu-origin, top center);
+  }
+}
+
+@keyframes nimbus-pop-in {
+  from { opacity: 0; transform: translateY(calc(var(--rise-sm) * -1)) scale(0.97); }
+}
+@keyframes nimbus-pop-up {
+  from { opacity: 0; transform: translateY(var(--rise-sm)) scale(0.97); }
+}
+@keyframes nimbus-pop-out {
+  to { opacity: 0; transform: translateY(calc(var(--rise-sm) * -1)) scale(0.97); }
+}
+@keyframes nimbus-fade-in {
+  from { opacity: 0; }
+}
+@keyframes nimbus-rise-in {
+  from { opacity: 0; transform: translateY(var(--rise-md)); }
+}
+@keyframes nimbus-sheet-in {
+  from { opacity: 0; transform: translateY(var(--rise-md)) scale(0.97); }
+}
+@keyframes nimbus-sheet-out {
+  to { opacity: 0; transform: translateY(var(--rise-sm)) scale(0.98); }
+}
+@keyframes nimbus-slide-in-right {
+  from { opacity: 0; transform: translateX(16px); }
+}
+@keyframes nimbus-slide-out-right {
+  to { opacity: 0; transform: translateX(16px); }
+}
+@keyframes nimbus-panel-grow {
+  from { width: 0; }
+}
+@keyframes nimbus-panel-shrink {
+  to { width: 0; }
+}
+
+/* Utility classes for the shared motions */
+.nimbus-enter-fade { animation: nimbus-fade-in var(--motion-base) var(--ease-enter) both; }
+.nimbus-enter-rise { animation: nimbus-rise-in var(--motion-base) var(--ease-enter) both; }
+.nimbus-enter-pop { animation: nimbus-pop-in var(--motion-base) var(--ease-enter) both; }
+.nimbus-enter-pop-up { animation: nimbus-pop-up var(--motion-base) var(--ease-enter) both; transform-origin: bottom center; }
+
+/* A full-window overlay (Settings, the report viewer, confirm boxes): the scrim fades, the
+   sheet rises; data-state="closing" plays both backwards before it unmounts */
+.nimbus-overlay { animation: nimbus-fade-in var(--motion-slow) var(--ease-enter) both; }
+.nimbus-overlay[data-state="closing"] { animation: nimbus-fade-out var(--motion-exit) var(--ease-exit) both; pointer-events: none; }
+.nimbus-sheet { animation: nimbus-sheet-in var(--motion-slow) var(--ease-enter) both; }
+[data-state="closing"] .nimbus-sheet { animation: nimbus-sheet-out var(--motion-exit) var(--ease-exit) both; }
+
+/* The right-hand inspector: its slot widens while the panel slides in (wide windows); on narrow
+   windows it is an overlay and only slides */
+.nimbus-panel-wrap { display: contents; }
+.nimbus-panel-wrap > aside { animation: nimbus-slide-in-right var(--motion-base) var(--ease-enter) both; }
+.nimbus-panel-wrap[data-state="closing"] > aside { animation: nimbus-slide-out-right var(--motion-exit) var(--ease-exit) both; }
+.nimbus-panel-wrap > [aria-hidden] { animation: nimbus-fade-in var(--motion-base) var(--ease-enter) both; }
+.nimbus-panel-wrap[data-state="closing"] > [aria-hidden] { animation: nimbus-fade-out var(--motion-exit) var(--ease-exit) both; }
+@media (min-width: 900px) {
+  .nimbus-panel-wrap {
+    display: flex;
+    flex-shrink: 0;
+    overflow: hidden;
+    width: var(--panel-w);
+    animation: nimbus-panel-grow var(--motion-base) var(--ease-enter) both;
+  }
+  .nimbus-panel-wrap[data-state="closing"] { animation: nimbus-panel-shrink var(--motion-exit) var(--ease-exit) both; }
 }
 
 html,
@@ -227,7 +387,7 @@ body.mode-studio {
   color: var(--fg);
   font-size: var(--type-base);
   overflow: hidden;
-  transition: background-color 180ms ease, color 180ms ease;
+  transition: background-color var(--motion-base) var(--ease-move), color var(--motion-base) var(--ease-move);
 }
 
 :root[data-density="compact"] {
@@ -248,20 +408,23 @@ body.mode-studio {
   --density-gap: var(--d-gap);
 }
 
-/* Density mode helpers (150ms smooth size transition; disabled under prefers-reduced-motion) */
+/* Density mode helpers (--motion-fast size transition; disabled under prefers-reduced-motion) */
 .nimbus-density-transition {
   transition:
-    padding 150ms ease,
-    margin 150ms ease,
-    gap 150ms ease,
-    width 150ms ease,
-    min-height 150ms ease,
-    height 150ms ease,
-    font-size 150ms ease,
-    line-height 150ms ease,
-    border-radius 150ms ease,
-    border-color 150ms ease,
-    background-color 150ms ease;
+    padding var(--motion-fast) var(--ease-move),
+    margin var(--motion-fast) var(--ease-move),
+    gap var(--motion-fast) var(--ease-move),
+    width var(--motion-fast) var(--ease-move),
+    min-height var(--motion-fast) var(--ease-move),
+    height var(--motion-fast) var(--ease-move),
+    font-size var(--motion-fast) var(--ease-move),
+    line-height var(--motion-fast) var(--ease-move),
+    border-radius var(--motion-fast) var(--ease-move),
+    border-color var(--motion-fast) var(--ease-move),
+    background-color var(--motion-fast) var(--ease-move),
+    color var(--motion-fast) var(--ease-move),
+    opacity var(--motion-fast) var(--ease-move),
+    scale var(--motion-fast) var(--ease-move);
 }
 
 .nimbus-compact-only {
@@ -321,7 +484,7 @@ body.mode-studio {
   min-height: 0;
   background: var(--pill-bg);
   box-shadow: var(--pill-shadow);
-  transition: box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1), border-color 260ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: box-shadow var(--motion-base) var(--ease-enter), border-color var(--motion-base) var(--ease-move), transform var(--motion-base) var(--ease-enter);
 }
 
 .nimbus-composer-form.nimbus-composer-pill:hover {
@@ -363,7 +526,7 @@ body.mode-studio {
 .nimbus-composer-pill .nimbus-composer-input::placeholder {
   color: var(--fg-muted);
   opacity: 0.75;
-  transition: opacity 200ms ease;
+  transition: opacity var(--motion-base) var(--ease-move);
 }
 
 .nimbus-composer-pill .nimbus-composer-input:focus::placeholder {
@@ -377,7 +540,7 @@ body.mode-studio {
 
 /* The + and mic: a soft circle on hover, a gentle press; they never rotate or change icon */
 .nimbus-composer-pill .nimbus-pill-btn {
-  transition: background-color 180ms ease, color 180ms ease, transform 160ms cubic-bezier(0.34, 1.4, 0.64, 1);
+  transition: background-color var(--motion-fast) var(--ease-move), color var(--motion-fast) var(--ease-move), transform var(--motion-fast) var(--ease-move), scale var(--motion-fast) var(--ease-move);
 }
 
 .nimbus-composer-pill .nimbus-pill-btn:hover,
@@ -386,12 +549,13 @@ body.mode-studio {
 }
 
 .nimbus-composer-pill .nimbus-pill-btn:active {
-  transform: scale(0.9);
+  transform: scale(0.92);
+  transition-duration: var(--motion-instant);
 }
 
 /* Send: pale while empty, full colour with a soft glow once there is something to send */
 .nimbus-composer-pill .nimbus-pill-send {
-  transition: opacity 220ms ease, transform 220ms cubic-bezier(0.34, 1.4, 0.64, 1), box-shadow 220ms ease, filter 180ms ease;
+  transition: opacity var(--motion-base) var(--ease-move), transform var(--motion-fast) var(--ease-move), box-shadow var(--motion-base) var(--ease-move), filter var(--motion-fast) var(--ease-move);
   box-shadow: 0 2px 10px -2px color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
@@ -402,12 +566,13 @@ body.mode-studio {
 }
 
 .nimbus-composer-pill .nimbus-pill-send:not(:disabled):hover {
-  transform: translateY(-1px) scale(1.04);
+  transform: scale(1.04);
   filter: brightness(1.06);
 }
 
 .nimbus-composer-pill .nimbus-pill-send:not(:disabled):active {
-  transform: scale(0.9);
+  transform: scale(0.92);
+  transition-duration: var(--motion-instant);
 }
 
 /* Compact keeps the textarea full-width on row 1 with a tight toolbar row underneath */
@@ -448,7 +613,7 @@ body.mode-studio {
   color: var(--fg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
   opacity: 0;
-  transition: opacity 120ms ease, transform 120ms ease;
+  transition: opacity var(--motion-fast) var(--ease-enter), transform var(--motion-fast) var(--ease-enter);
 }
 
 .nimbus-info-tip:hover .nimbus-info-tip-bubble,
@@ -465,7 +630,7 @@ body.mode-studio {
   min-height: 30px;
   margin-left: 0;
   margin-top: 4px;
-  transition: opacity 150ms ease;
+  transition: opacity var(--motion-fast) var(--ease-move);
 }
 
 .nimbus-user-actions {
@@ -475,7 +640,7 @@ body.mode-studio {
   gap: 2px;
   min-height: 28px;
   margin-top: 2px;
-  transition: opacity 150ms ease;
+  transition: opacity var(--motion-fast) var(--ease-move);
 }
 
 .nimbus-reply-action-btn {
@@ -493,7 +658,7 @@ body.mode-studio {
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
+  transition: background-color var(--motion-fast) var(--ease-move), color var(--motion-fast) var(--ease-move), opacity var(--motion-fast) var(--ease-move), scale var(--motion-fast) var(--ease-move);
 }
 
 .nimbus-reply-action-btn:hover:not(:disabled) {
@@ -573,8 +738,8 @@ body.mode-studio {
   width: calc(100% + 2px);
   height: calc(100% + 2px);
   pointer-events: none;
-  animation: nimbus-spin 1.2s linear infinite;
-  transition: opacity 150ms ease;
+  animation: nimbus-spin 1.6s linear infinite;
+  transition: opacity var(--motion-fast) var(--ease-move);
 }
 
 .nimbus-stop-btn:hover .nimbus-stop-ring {
@@ -603,7 +768,7 @@ body.mode-studio {
 
 /* Expandable left bot rail & slide-out chats panel width transition (disabled under reduced motion) */
 .nimbus-rail-transition {
-  transition: width 200ms ease-out;
+  transition: width var(--motion-base) var(--ease-enter);
 }
 
 /* Green running dot on bot avatars inside the left bot rail */
@@ -747,16 +912,19 @@ dialog.nimbus-dialog.nimbus-dialog-wizard {
   max-width: 720px;
 }
 
-dialog.nimbus-dialog[open] {
-  animation: nimbus-hud-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
+/* Open and close motion comes from the shared <dialog> rules; Modals.tsx sets data-closing for
+   the exit before it calls close(), so the sheet and its backdrop leave together */
 dialog.nimbus-dialog[data-closing="true"] {
-  animation: nimbus-hud-out 160ms cubic-bezier(0.4, 0, 1, 1) both;
+  opacity: 0;
+  transform: translateY(var(--rise-sm)) scale(0.98);
+  transition-duration: var(--motion-exit);
+  transition-timing-function: var(--ease-exit);
 }
 
 dialog.nimbus-dialog[data-closing="true"]::backdrop {
-  animation: nimbus-fade-out 160ms ease-out both;
+  opacity: 0;
+  transition-duration: var(--motion-exit);
+  transition-timing-function: var(--ease-exit);
 }
 
 dialog.nimbus-dialog::backdrop {
@@ -791,7 +959,7 @@ dialog.nimbus-dialog::backdrop {
   }
 }
 
-/* Theme picker roll-out (≈150ms, grows from the rail button) */
+/* Theme picker roll-out (--motion-fast, grows from the rail button) */
 @keyframes nimbus-rollout {
   from {
     opacity: 0;
@@ -805,19 +973,19 @@ dialog.nimbus-dialog::backdrop {
 
 .nimbus-rollout {
   transform-origin: left bottom;
-  animation: nimbus-rollout 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: nimbus-rollout var(--motion-fast) var(--ease-enter);
 }
 
-/* Theme segmented pill sliding thumb (180ms ease; disabled for reduced motion) */
+/* Theme segmented pill sliding thumb (--motion-base; disabled for reduced motion) */
 .nimbus-theme-thumb {
-  transition: transform 180ms ease;
+  transition: transform var(--motion-base) var(--ease-move);
 }
 
-/* Shared settings Segmented control sliding pill (150ms; disabled for reduced motion) */
+/* Shared settings Segmented control sliding pill (--motion-base; disabled for reduced motion) */
 .nimbus-segmented-pill {
   transition:
-    transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    width 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    transform var(--motion-base) var(--ease-move),
+    width var(--motion-base) var(--ease-move);
 }
 
 /* ============================================================
@@ -1284,53 +1452,32 @@ dialog.nimbus-dialog::backdrop {
 }
 
 .animate-nimbus-msg-in {
-  animation: nimbus-msg-in 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nimbus-msg-in var(--motion-base) var(--ease-enter) both;
 }
 
-/* Chat area (iMessage style): a sent bubble springs up out of the composer, overshoots a hair, settles */
+/* Chat area: a sent bubble rises out of the composer and settles (no overshoot) */
 @keyframes nimbus-send-rise {
-  0% {
+  from {
     opacity: 0;
-    transform: translateY(64px) scale(0.78);
-  }
-  35% {
-    opacity: 1;
-  }
-  65% {
-    transform: translateY(-4px) scale(1.015);
-  }
-  82% {
-    transform: translateY(1px) scale(0.997);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(20px) scale(0.97);
   }
 }
 
 .nimbus-send-rise {
-  animation: nimbus-send-rise 520ms cubic-bezier(0.25, 0.9, 0.3, 1) both;
+  animation: nimbus-send-rise var(--motion-slow) var(--ease-enter) both;
   transform-origin: 100% 100%;
 }
 
-/* Chat area (iMessage style): a reply pops in from its bottom-left corner */
+/* Chat area: a reply rises in from its bottom-left corner */
 @keyframes nimbus-reply-settle {
-  0% {
+  from {
     opacity: 0;
-    transform: translateY(10px) scale(0.9);
-  }
-  60% {
-    opacity: 1;
-    transform: translateY(-2px) scale(1.012);
-  }
-  100% {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(var(--rise-md)) scale(0.98);
   }
 }
 
 .nimbus-reply-settle {
-  animation: nimbus-reply-settle 460ms cubic-bezier(0.25, 0.9, 0.3, 1) both;
+  animation: nimbus-reply-settle var(--motion-slow) var(--ease-enter) both;
   transform-origin: 0% 100%;
 }
 
@@ -1342,7 +1489,7 @@ dialog.nimbus-dialog::backdrop {
   padding: 11px 15px;
   border-radius: 20px;
   background: var(--bubble-user-bg);
-  animation: nimbus-reply-settle 420ms cubic-bezier(0.25, 0.9, 0.3, 1) both;
+  animation: nimbus-reply-settle var(--motion-slow) var(--ease-enter) both;
   transform-origin: 0% 100%;
 }
 
@@ -1398,16 +1545,10 @@ dialog.nimbus-dialog::backdrop {
   transform: scaleX(-1);
 }
 
-/* Composer (iMessage style): the send button gives a quick squeeze-and-bounce as the message leaves */
+/* Composer: the send button eases back out of its press as the message leaves */
 @keyframes nimbus-send-pop {
   0% {
-    transform: scale(1);
-  }
-  30% {
-    transform: scale(0.8);
-  }
-  65% {
-    transform: scale(1.1);
+    transform: scale(0.9);
   }
   100% {
     transform: scale(1);
@@ -1415,42 +1556,31 @@ dialog.nimbus-dialog::backdrop {
 }
 
 .nimbus-composer-pill .nimbus-pill-send[data-pop="true"] {
-  animation: nimbus-send-pop 340ms cubic-bezier(0.34, 1.4, 0.64, 1);
+  animation: nimbus-send-pop var(--motion-base) var(--ease-enter);
 }
 
-/* Chat area: while a reply streams in, each new word fades up from soft focus */
+/* Chat area: while a reply streams in, each new word fades in (opacity only, cheap per word) */
 @keyframes nimbus-word-in {
-  0% {
+  from {
     opacity: 0;
-    filter: blur(3px);
-  }
-  100% {
-    opacity: 1;
-    filter: blur(0);
   }
 }
 
 .nimbus-word-in {
-  animation: nimbus-word-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nimbus-word-in var(--motion-slow) var(--ease-move) both;
 }
 
 /* Chat area: the status line fades between steps and shimmers while the bot works */
 @keyframes nimbus-status-swap {
-  0% {
+  from {
     opacity: 0;
-    filter: blur(2px);
-    transform: translateY(4px);
-  }
-  100% {
-    opacity: 1;
-    filter: blur(0);
-    transform: translateY(0);
+    transform: translateY(3px);
   }
 }
 
 .nimbus-status-swap {
   display: inline-block;
-  animation: nimbus-status-swap 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nimbus-status-swap var(--motion-base) var(--ease-enter) both;
 }
 
 @keyframes nimbus-status-sweep {
@@ -1471,7 +1601,7 @@ dialog.nimbus-dialog::backdrop {
   animation: nimbus-status-sweep 2.4s linear infinite;
 }
 
-/* Setup wizard step transitions: 12px horizontal slide + fade over 200ms */
+/* Setup wizard step transitions: 12px horizontal slide + fade over --motion-base */
 @keyframes nimbus-wizard-forward {
   from {
     opacity: 0;
@@ -1495,19 +1625,19 @@ dialog.nimbus-dialog::backdrop {
 }
 
 .animate-nimbus-wizard-forward {
-  animation: nimbus-wizard-forward 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nimbus-wizard-forward var(--motion-base) var(--ease-enter) both;
 }
 
 .animate-nimbus-wizard-back {
-  animation: nimbus-wizard-back 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nimbus-wizard-back var(--motion-base) var(--ease-enter) both;
 }
 
 .animate-nimbus-hud-in {
-  animation: nimbus-hud-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: nimbus-hud-in var(--motion-base) var(--ease-enter) both;
 }
 
 .animate-nimbus-hud-out {
-  animation: nimbus-hud-out 150ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: nimbus-hud-out var(--motion-exit) var(--ease-exit) both;
 }
 
 .nimbus-cloud-lift {
@@ -1573,13 +1703,16 @@ dialog.nimbus-dialog::backdrop {
   line-height: 1.4;
 }
 .nimbus-steering-spinner {
-  width: 12px;
-  height: 12px;
+  width: 7px;
+  height: 7px;
   flex-shrink: 0;
   border-radius: 9999px;
-  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
-  border-top-color: currentColor;
-  animation: nimbus-spin 0.8s linear infinite;
+  background: currentColor;
+  animation: nimbus-breathe 1.6s var(--ease-move) infinite;
+}
+@keyframes nimbus-breathe {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1); }
 }
 
 /* Branch rows in the chat list (option B: collapsible "N branches") */
@@ -1601,7 +1734,7 @@ dialog.nimbus-dialog::backdrop {
 /* Update notice at the foot of the sidebar: rises in once, with a soft lift so it reads as new */
 .nimbus-update-notice {
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 14px -6px rgb(0 0 0 / 0.12);
-  animation: nimbus-update-in 420ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+  animation: nimbus-update-in var(--motion-slow) var(--ease-enter) both;
 }
 @keyframes nimbus-update-in {
   from { opacity: 0; transform: translateY(6px) scale(0.98); }
@@ -1609,6 +1742,23 @@ dialog.nimbus-dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Reduced motion: nothing slides, scales or bounces anywhere. Colour and opacity changes still
+     happen, instantly, so state stays visible. Covers every component, not only the classes below. */
+  *,
+  *::before,
+  *::after,
+  ::backdrop {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+  :where(button, [role="button"], summary):active,
+  .nimbus-press-row:active {
+    scale: none !important;
+  }
   .nimbus-update-notice { animation: none; }
   body.mode-studio,
   .nimbus-density-transition,
@@ -1664,6 +1814,15 @@ dialog.nimbus-dialog::backdrop {
   .nimbus-steering-live,
   .nimbus-steering-spinner,
   .nimbus-bot-rail-avatar .animate-ping,
+  .nimbus-enter-fade,
+  .nimbus-enter-rise,
+  .nimbus-enter-pop,
+  .nimbus-enter-pop-up,
+  .nimbus-overlay,
+  .nimbus-sheet,
+  .nimbus-panel-wrap,
+  .nimbus-panel-wrap > *,
+  [role="menu"],
   .nimbus-snow-cap-shake,
   .nimbus-snow-flake-drop,
   dialog.nimbus-dialog[open],

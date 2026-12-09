@@ -91,7 +91,7 @@ export function Switch({
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
+      className={`relative h-5 w-9 shrink-0 rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
         checked ? 'bg-accent' : 'bg-fg-faint'
       }`}
     >
@@ -215,7 +215,7 @@ export function Segmented<T extends string>({
               onChange(options[next].value);
               itemRefs.current[next]?.focus();
             }}
-            className={`relative z-10 inline-flex items-center gap-1.5 rounded-full transition-colors focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed cursor-pointer ${
+            className={`relative z-10 inline-flex items-center gap-1.5 rounded-full transition focus-visible:z-20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed cursor-pointer ${
               size === 'compact' ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1.5 text-xs'
             } ${
               selected
@@ -520,7 +520,7 @@ export function SelectMenu<T extends string = string>({
           if (activeIndex !== i) setActiveIndex(i);
         }}
         onClick={() => choose(opt)}
-        className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left outline-none transition-colors disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
+        className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left outline-none transition disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${
           isActive ? 'bg-hover' : isSelected ? 'bg-subtle' : ''
         }`}
       >
@@ -602,7 +602,7 @@ export function SelectMenu<T extends string = string>({
             openMenu();
           }
         }}
-        className={`inline-flex h-[var(--d-row-h)] max-w-full items-center justify-between gap-2 rounded-full border border-hairline bg-raised px-3 text-[var(--d-ui-text)] font-medium text-fg transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer nimbus-density-transition ${className}`}
+        className={`inline-flex h-[var(--d-row-h)] max-w-full items-center justify-between gap-2 rounded-full border border-hairline bg-raised px-3 text-[var(--d-ui-text)] font-medium text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer nimbus-density-transition ${className}`}
       >
         <span className="truncate">{selectedOption ? selectedOption.label : placeholder}</span>
         <ChevronDown
@@ -658,7 +658,7 @@ export function DetailRow({
           aria-controls={panelId}
           onClick={onToggle}
           title={title}
-          className="flex min-h-[calc(var(--d-row-h)+14px)] min-w-0 flex-1 items-center gap-3 py-[var(--d-pad-y)] pl-[var(--d-pad-x)] text-left transition-colors hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer nimbus-density-transition"
+          className="flex min-h-[calc(var(--d-row-h)+14px)] min-w-0 flex-1 items-center gap-3 py-[var(--d-pad-y)] pl-[var(--d-pad-x)] text-left transition hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer nimbus-density-transition"
         >
           {leading}
           <span className="min-w-[40%] flex-1 truncate text-[var(--d-ui-text)] font-medium text-fg">{label}</span>

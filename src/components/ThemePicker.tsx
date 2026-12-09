@@ -147,7 +147,7 @@ export function ThemePicker({ className = '' }: ThemePickerProps) {
                 title={opt.tooltip}
                 tabIndex={selected ? 0 : -1}
                 onClick={() => pick(opt.id, true)}
-                className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer ${
+                className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer ${
                   selected ? 'text-accent-text' : 'text-fg-muted hover:text-fg'
                 }`}
               >

@@ -403,7 +403,7 @@ export const RightInspector: React.FC<Props> = ({
             aria-label="Resize inspector panel"
             title="Drag to resize panel"
             onPointerDown={startResize}
-            className="hidden min-[900px]:block absolute left-0 inset-y-0 z-20 w-1.5 cursor-col-resize hover:bg-accent/40 active:bg-accent/60 transition-colors"
+            className="hidden min-[900px]:block absolute left-0 inset-y-0 z-20 w-1.5 cursor-col-resize hover:bg-accent/40 active:bg-accent/60 transition"
           />
         )}
 

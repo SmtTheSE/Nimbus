@@ -612,7 +612,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
     return (
       <div
         key={entry.id}
-        className="group/row relative flex min-h-[52px] items-center gap-3 rounded-xl p-2 -mx-2 transition-colors hover:bg-hover"
+        className="group/row relative flex min-h-[52px] items-center gap-3 rounded-xl p-2 -mx-2 transition hover:bg-hover"
         data-connector-id={entry.id}
         data-connector-status={entry.status}
       >
@@ -854,7 +854,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                   setOpenPopover(null);
                   onOpenAddMcp();
                 }}
-                className="group/row flex min-h-[52px] items-center gap-3 rounded-xl p-2 -mx-2 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+                className="group/row flex min-h-[52px] items-center gap-3 rounded-xl p-2 -mx-2 text-left transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
               >
                 <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-dashed border-hairline bg-raised text-fg-muted transition group-hover/row:text-fg">
                   <Plus className="h-4 w-4 stroke-[1.75]" />

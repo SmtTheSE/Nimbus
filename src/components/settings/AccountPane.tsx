@@ -248,7 +248,7 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
               <div
                 role="menu"
                 aria-label="Connection actions"
-                className="absolute right-0 top-full mt-1 z-30 w-52 rounded-2xl border border-hairline bg-surface p-1.5 shadow-lg"
+                className="[--menu-origin:top_right] absolute right-0 top-full mt-1 z-30 w-52 rounded-2xl border border-hairline bg-surface p-1.5 shadow-lg"
               >
                 <button
                   type="button"

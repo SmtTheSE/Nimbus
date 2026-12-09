@@ -38,7 +38,7 @@ export function RoutineSuggestionCard({ suggestion, threadId, messageId, onAdded
   };
 
   return (
-    <section aria-label="Suggested routine" className="mt-3 max-w-md space-y-2.5 rounded-2xl border border-hairline bg-surface p-3">
+    <section aria-label="Suggested routine" className="animate-nimbus-msg-in mt-3 max-w-md space-y-2.5 rounded-2xl border border-hairline bg-surface p-3">
       <div className="flex items-center gap-2 text-sm font-medium text-fg">
         <Clock className="h-4 w-4 shrink-0 text-accent-text" aria-hidden />
         <span>Make {name} a routine?</span>

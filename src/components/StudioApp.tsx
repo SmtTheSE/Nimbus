@@ -147,6 +147,7 @@ import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { buildReplyRewriteRequest, isReplyRewritePrompt, type ReplyRewriteMode } from '../../shared/reply-rewrite';
 import { botTemplate } from '../../shared/bot-templates.ts';
 import { useSmoothText } from '../lib/useSmoothText';
+import { MOTION, createBottomFollower, prefersReducedMotion, usePresence, useLastDefined } from '../lib/motion';
 
 
 function formatBytes(bytes?: number) {
@@ -561,6 +562,13 @@ export const StudioApp: React.FC = () => {
   const inspectorRef = useRef<HTMLDivElement>(null);
 
   const [reportId, setReportId] = useState<string | null>(null);
+  // Exit motion: these stay mounted for a beat after closing so they can fade out (src/lib/motion.ts)
+  const drawerPresence = usePresence(Boolean(drawerTab));
+  const shownDrawerTab = useLastDefined(drawerTab);
+  const reportPresence = usePresence(Boolean(reportId));
+  const shownReportId = useLastDefined(reportId);
+  const deletePresence = usePresence(Boolean(confirmDeleteBot));
+  const shownConfirmDelete = useLastDefined(confirmDeleteBot);
   const [queueByThread, setQueueByThread] = useState<Record<string, QueuedMessage[]>>({});
   const [pausedQueueByThread, setPausedQueueByThread] = useState<Record<string, boolean>>({});
   const [liveSteersByThread, setLiveSteersByThread] = useState<Record<string, SteerNote[]>>({});
@@ -1334,31 +1342,49 @@ export const StudioApp: React.FC = () => {
     setPanelTarget(null);
   }, [panelTarget, drawerTab]);
 
+  // One follower glides the chat to the bottom for new turns and streamed text alike, so a
+  // wrapping line eases into view instead of jumping (src/lib/motion.ts)
+  const bottomFollower = React.useMemo(() => createBottomFollower(() => scrollContainerRef.current), []);
+  const userScrollAtRef = useRef(0);
+  useEffect(() => () => bottomFollower.stop(), [bottomFollower]);
   const scrollToBottom = React.useCallback((behavior: ScrollBehavior = 'auto') => {
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    if (behavior === 'smooth') {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    } else {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, []);
+    bottomFollower.follow(behavior === 'instant');
+  }, [bottomFollower]);
+  // The user taking the wheel (or keys, or a finger) always wins over following
+  const noteUserScroll = (e: React.WheelEvent | React.TouchEvent | React.KeyboardEvent) => {
+    if ('key' in e && !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) return;
+    userScrollAtRef.current = performance.now();
+    if (!('deltaY' in e) || e.deltaY < 0) bottomFollower.stop();
+  };
 
   const handleStreamScroll = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
+    if (bottomFollower.isAuto() && performance.now() - userScrollAtRef.current > 250) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distFromBottom <= 120;
     stickToBottomRef.current = nearBottom;
     setShowLatestBtn(!nearBottom);
   };
 
-  // Opening a chat always jumps to the bottom and resumes following.
-  useEffect(() => {
+  // Opening a chat always jumps to the bottom and resumes following. Done before paint, so the
+  // new chat never shows a frame at the old chat's scroll position; the list then fades up
+  // (transform and opacity only, no remount, cheap for long chats).
+  const switchedThreadRef = useRef<string | undefined>(undefined);
+  React.useLayoutEffect(() => {
+    const previous = switchedThreadRef.current;
+    switchedThreadRef.current = activeThread?.id;
     if (workResult.current && workResult.current.threadId === activeThread?.id) return;
     stickToBottomRef.current = true;
     setShowLatestBtn(false);
-    requestAnimationFrame(() => scrollToBottom('auto'));
+    scrollToBottom('instant');
+    const list = messageListRef.current;
+    if (previous !== undefined && previous !== activeThread?.id && list && !prefersReducedMotion()) {
+      list.animate(
+        [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }],
+        { duration: MOTION.base, easing: MOTION.easeEnter },
+      );
+    }
   }, [activeThread?.id, scrollToBottom]);
 
   useEffect(() => {
@@ -2364,7 +2390,7 @@ export const StudioApp: React.FC = () => {
                   title={isPinnedRow && !q ? `${tooltip} · Drag or Alt+↑/↓ to reorder` : tooltip}
                   aria-label={`${displayNameOf(bot)}${subLine ? `, ${subLine}` : ''}${hasUnread ? ', unread chat' : ''}`}
                   aria-current={active ? 'true' : undefined}
-                  className={`relative flex transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                  className={`nimbus-press-row relative flex transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                     railExpanded
                       ? 'w-full items-center gap-2 rounded-xl px-1.5 py-1.5 pr-6 text-left'
                       : 'h-10 w-10 items-center justify-center rounded-xl leading-none'
@@ -2442,7 +2468,7 @@ export const StudioApp: React.FC = () => {
                         y: Math.max(8, Math.min(r.bottom + 4, window.innerHeight - menuH - 8)),
                       });
                     }}
-                    className={`absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                    className={`absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 items-center justify-center rounded-md text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                       botContextMenu?.botId === bot.id ? 'flex' : 'hidden group-hover/bot:flex group-focus-within/bot:flex'
                     }`}
                   >
@@ -2627,7 +2653,7 @@ export const StudioApp: React.FC = () => {
             aria-label={`Actions for ${displayNameOf(menuBot)}`}
             style={{ left: botContextMenu.x, top: botContextMenu.y }}
             onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setBotContextMenu(null); } }}
-            className="fixed z-50 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg"
+            className="[--menu-origin:top_left] fixed z-50 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg"
           >
             {items.map((item, i) => (
               <button
@@ -2645,18 +2671,18 @@ export const StudioApp: React.FC = () => {
         );
       })()}
 
-      {confirmDeleteBot && (() => {
-        const delBot = state.projects.find((p) => p.id === confirmDeleteBot.botId);
+      {deletePresence.mounted && shownConfirmDelete && (() => {
+        const delBot = state.projects.find((p) => p.id === shownConfirmDelete.botId);
         if (!delBot) return null;
         const name = displayNameOf(delBot);
         return (
-          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40" onMouseDown={(e) => { if (e.target === e.currentTarget) setConfirmDeleteBot(null); }}>
+          <div data-state={deletePresence.closing ? 'closing' : 'open'} className="nimbus-overlay fixed inset-0 z-[60] flex items-center justify-center bg-black/40" onMouseDown={(e) => { if (e.target === e.currentTarget) setConfirmDeleteBot(null); }}>
             <div
               role="alertdialog"
               aria-modal="true"
               aria-label={`Delete ${name}?`}
               onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setConfirmDeleteBot(null); } }}
-              className="nimbus-rollout w-[320px] rounded-2xl border border-hairline bg-surface p-5 shadow-xl"
+              className="nimbus-sheet w-[320px] rounded-2xl border border-hairline bg-surface p-5 shadow-xl"
             >
               <h2 className="text-[15px] font-semibold text-fg">Delete {name}?</h2>
               <p className="mt-1.5 text-[13px] leading-relaxed text-fg-muted">This removes the bot and its chats. It can't be undone.</p>
@@ -2805,7 +2831,7 @@ export const StudioApp: React.FC = () => {
             {pendingApprovals.map((apr) => (
               <div
                 key={apr.id}
-                className="rounded-2xl border-[0.8px] border-warning bg-warning-tint px-4 py-2.5 flex items-center justify-between gap-3"
+                className="nimbus-enter-rise rounded-2xl border-[0.8px] border-warning bg-warning-tint px-4 py-2.5 flex items-center justify-between gap-3"
               >
                 <div className="text-[13px] text-warning-text flex items-center gap-2 truncate">
                   <Shield className="w-3.5 h-3.5 shrink-0" />
@@ -2837,6 +2863,9 @@ export const StudioApp: React.FC = () => {
           ref={scrollContainerRef}
           data-message-stream
           onScroll={handleStreamScroll}
+          onWheel={noteUserScroll}
+          onTouchMove={noteUserScroll}
+          onKeyDown={noteUserScroll}
           className={isEmptyChat ? 'hidden' : 'relative z-10 flex-1 overflow-y-auto px-6 sm:px-10 py-4'}
         >
           <div ref={messageListRef} className="nimbus-message-list max-w-[640px] mx-auto w-full">
@@ -2992,7 +3021,7 @@ export const StudioApp: React.FC = () => {
                             <div
                               role="menu"
                               aria-label="More message actions"
-                              className="nimbus-rollout absolute right-0 top-full z-40 mt-1.5 min-w-[144px] rounded-xl border border-hairline bg-surface p-1 text-fg shadow-lg"
+                              className="[--menu-origin:top_right] absolute right-0 top-full z-40 mt-1.5 min-w-[144px] rounded-xl border border-hairline bg-surface p-1 text-fg shadow-lg"
                             >
                               <button
                                 type="button"
@@ -3166,7 +3195,7 @@ export const StudioApp: React.FC = () => {
                             <div
                               role="menu"
                               aria-label="More reply actions"
-                              className="nimbus-rollout absolute left-0 top-full z-40 mt-1.5 min-w-[144px] rounded-xl border border-hairline bg-surface p-1 text-fg shadow-lg"
+                              className="[--menu-origin:top_left] absolute left-0 top-full z-40 mt-1.5 min-w-[144px] rounded-xl border border-hairline bg-surface p-1 text-fg shadow-lg"
                             >
                               <button
                                 type="button"
@@ -3663,10 +3692,16 @@ export const StudioApp: React.FC = () => {
       </main>
 
       {/* ON-DEMAND SLIDE-OVER DRAWER (MCP, Files, Routines, Project Brain) */}
-      {drawerTab && (
-        <div ref={inspectorRef} className="contents">
+      {drawerPresence.mounted && shownDrawerTab && (
+        <div
+          ref={inspectorRef}
+          className="nimbus-panel-wrap"
+          data-state={drawerPresence.closing ? 'closing' : 'open'}
+          inert={drawerPresence.closing}
+          style={{ '--panel-w': `${drawerWidth}px` } as React.CSSProperties}
+        >
         <RightInspector
-          activeTab={drawerTab}
+          activeTab={shownDrawerTab}
           onTabChange={setDrawerTab}
           onClose={() => setDrawerTab(null)}
           platform={platform}
@@ -3758,7 +3793,7 @@ export const StudioApp: React.FC = () => {
       />
       <ToastStack />
       <PhoneMascotSync bots={state.projects} />
-      {reportId && <ReportViewer id={reportId} onClose={() => setReportId(null)} onToast={showToast} />}
+      {reportPresence.mounted && shownReportId && <ReportViewer id={shownReportId} closing={reportPresence.closing} onClose={() => setReportId(null)} onToast={showToast} />}
       <ShareBotDialog
         bot={state.projects.find((p) => p.id === shareBotId) || null}
         routines={state.routines || []}
@@ -4043,7 +4078,7 @@ export const StudioApp: React.FC = () => {
                         <div
                           role="menu"
                           aria-label={`${displayNameOf(bot)} actions`}
-                          className="absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-hairline bg-surface p-1 shadow-lg"
+                          className="[--menu-origin:top_right] absolute right-0 top-full z-30 mt-1 w-36 rounded-xl border border-hairline bg-surface p-1 shadow-lg"
                         >
                           <button
                             type="button"

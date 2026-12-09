@@ -11,7 +11,7 @@ import type { ReportView } from '../../shared/report-view.ts';
 /** On Windows and Linux the window's own minimize/maximize/close buttons sit in the top-right corner: keep clear of them. */
 const WINDOW_BUTTONS_GAP = { paddingTop: 'calc(env(titlebar-area-height, 36px) + 8px)' };
 
-export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: () => void; onToast: (msg: string) => void }) {
+export function ReportViewer({ id, closing = false, onClose, onToast }: { id: string; closing?: boolean; onClose: () => void; onToast: (msg: string) => void }) {
   const [report, setReport] = useState<ReportView | null | undefined>(undefined);
   const isMac = (window.nimbus?.platform || '') === 'darwin';
   const [shareOpen, setShareOpen] = useState(false);
@@ -166,7 +166,7 @@ export function ReportViewer({ id, onClose, onToast }: { id: string; onClose: ()
 
   return (
     // app-no-drag: the window's title bar is a drag area, and it would swallow clicks on Share and Close
-    <div className="app-no-drag fixed inset-0 z-[80] flex flex-col bg-[#fbfaf7]" role="dialog" aria-modal="true" aria-label={report?.title || 'Report'}>
+    <div data-state={closing ? 'closing' : 'open'} className="nimbus-overlay app-no-drag fixed inset-0 z-[80] flex flex-col bg-[#fbfaf7]" role="dialog" aria-modal="true" aria-label={report?.title || 'Report'}>
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between gap-3 p-3" style={isMac ? undefined : WINDOW_BUTTONS_GAP}>
         <div className="w-24" />
         <div className="pointer-events-auto flex min-w-0 items-center gap-2 rounded-full border-[0.8px] border-hairline bg-white/95 px-4 py-2 text-[13px] font-medium text-[#1f2937] shadow-sm backdrop-blur">

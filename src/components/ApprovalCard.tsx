@@ -62,7 +62,7 @@ export function ApprovalCard({ approval, active, disabled, onDecide }: Props) {
   const meta = classifyApproval(approval);
 
   return (
-    <div className="mt-3 max-w-[380px] rounded-[20px] border border-hairline bg-surface p-4 text-sm text-fg shadow-[0_10px_30px_rgba(15,23,42,0.08)] space-y-2.5">
+    <div className="animate-nimbus-msg-in mt-3 max-w-[380px] rounded-[20px] border border-hairline bg-surface p-4 text-sm text-fg shadow-[0_10px_30px_rgba(15,23,42,0.08)] space-y-2.5">
       {/* Header: Eyebrow + Expiry + Title */}
       <div>
         <div className="flex items-center justify-between gap-3">

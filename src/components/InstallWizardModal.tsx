@@ -693,7 +693,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                   title={`Step ${idx + 1}: ${label}`}
                   disabled={!canVisit}
                   onClick={() => goTo(idx)}
-                  className={`h-1.5 w-8 rounded-full transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 ${
+                  className={`h-1.5 w-8 rounded-full transition duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 ${
                     canVisit ? 'cursor-pointer' : 'cursor-default'
                   } ${
                     isCurrent
@@ -1299,7 +1299,7 @@ export const InstallWizardModal: React.FC<Props> = ({
                       aria-label="Start Nimbus when I sign in"
                       disabled={togglingLogin}
                       onClick={() => void handleToggleLogin()}
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:opacity-60 ${
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:opacity-60 ${
                         loginItemEnabled
                           ? 'border-accent bg-accent'
                           : 'border-hairline bg-surface'
@@ -1868,7 +1868,7 @@ export const InstallWizardModal: React.FC<Props> = ({
             willChange: 'transform',
             zIndex: 9999,
           }}
-          className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-xs font-semibold shadow-2xl backdrop-blur-xl transition-colors ${
+          className={`inline-flex items-center gap-2 rounded-2xl border px-3.5 py-2 text-xs font-semibold shadow-2xl backdrop-blur-xl transition ${
             dragCard.overTarget ? 'border-accent bg-accent text-on-accent' : 'border-hairline bg-canvas/95 text-fg'
           }`}
         >

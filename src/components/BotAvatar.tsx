@@ -32,7 +32,7 @@ export function BotAvatar({ botId, accent, status, size = 40, active = false, ri
 
   return (
     <span
-      className="relative inline-flex shrink-0 items-center justify-center rounded-2xl transition-colors"
+      className="relative inline-flex shrink-0 items-center justify-center rounded-2xl transition"
       style={{
         width: size,
         height: size,
