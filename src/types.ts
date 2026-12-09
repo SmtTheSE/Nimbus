@@ -323,7 +323,7 @@ export type UpdateStatus =
   | { state: 'current'; version: string; checkedAt: string }
   | { state: 'available'; version: string; latest: string; page: string; file: string | null; checkedAt: string }
   | { state: 'downloading'; version: string; latest: string; page: string; checkedAt: string }
-  | { state: 'ready'; version: string; latest: string; page: string; checkedAt: string }
+  | { state: 'ready'; version: string; latest: string; page: string; checkedAt: string; asksAgain?: boolean }
   | { state: 'error'; version: string; error: string; checkedAt: string };
 export interface WorkspaceService {
   id: 'gmail' | 'gcalendar' | 'gdrive' | 'gdocs' | 'gsheets';
@@ -766,8 +766,8 @@ export interface NimbusBridge {
   toggleMascot: (visible?: boolean) => Promise<boolean>;
   openStudio: () => Promise<boolean>;
   checkForUpdate: () => Promise<UpdateStatus>;
-  /** Downloads the installer, checks its SHA-256 against the release, then opens it. */
-  installUpdate: () => Promise<{ version: string; file: string }>;
+  /** Updates in place and relaunches where Nimbus can replace itself; otherwise downloads the checked installer and opens it. */
+  installUpdate: () => Promise<{ version: string; file: string; relaunching?: boolean }>;
   getUpdateStatus?: () => Promise<UpdateStatus | null>;
   /** Puts a downloaded update in place and starts Nimbus again. */
   restartToUpdate?: () => Promise<{ ok: true } | { ok: false; error: string } | undefined>;

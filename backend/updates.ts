@@ -35,7 +35,7 @@ export type UpdateStatus =
   /** Downloading and checking the new version in the background. */
   | { state: 'downloading'; version: string; latest: string; page: string; checkedAt: string }
   /** Downloaded, checked and unpacked: one restart puts it in place. */
-  | { state: 'ready'; version: string; latest: string; page: string; checkedAt: string }
+  | { state: 'ready'; version: string; latest: string; page: string; checkedAt: string; asksAgain?: boolean }
   | { state: 'error'; version: string; error: string; checkedAt: string };
 
 export interface UpdateEnv {

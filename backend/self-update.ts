@@ -3,7 +3,8 @@
  * one restart puts it in place.
  *
  * macOS: the release's app zip is checked against SHA256SUMS.txt, unpacked with ditto, and its bundle
- * id and version are read back before it is offered. On restart a small script waits for Nimbus to
+ * id and version are read back before it is offered. A copy signed differently from this one still goes
+ * in place; the card warns that macOS will ask for permissions again. On restart a small script waits for Nimbus to
  * quit, swaps the app folder and opens it again (see macSwapScript). An app folder Nimbus cannot write
  * to (an admin-owned copy, a translocated copy) falls back to opening the installer.
  * Windows: the setup exe is checked the same way, and on restart runs silently over the current
@@ -41,13 +42,15 @@ export interface SelfUpdaterOptions {
   env?: UpdateEnv;
   /** Tests replace how the swap script or installer is started. */
   launch?: (command: string, args: string[]) => void;
+  /** Tests replace how an app's signing requirement is read (codesign). */
+  readRequirement?: (bundle: string) => Promise<string | null>;
 }
 
 export type ApplyResult = { ok: true; how: 'swap' | 'installer' } | { ok: false; error: string };
 
 export class SelfUpdater extends EventEmitter {
   status: UpdateStatus | null = null;
-  private staged: { version: string; path: string } | null = null;
+  private staged: { version: string; path: string; asksAgain: boolean } | null = null;
   private busy: Promise<UpdateStatus> | null = null;
   private readonly platform: NodeJS.Platform;
   private readonly arch: string;
@@ -96,7 +99,7 @@ export class SelfUpdater extends EventEmitter {
       return this.set(found);
     }
     if (this.staged?.version === found.latest && fs.existsSync(this.staged.path)) {
-      return this.set({ state: 'ready', version: found.version, latest: found.latest, page: found.page, checkedAt: found.checkedAt });
+      return this.set({ state: 'ready', version: found.version, latest: found.latest, page: found.page, checkedAt: found.checkedAt, asksAgain: this.staged.asksAgain });
     }
     const name = selfUpdateFileName(this.platform, this.arch);
     const canSelfUpdate = this.platform === 'win32' ? Boolean(name) : Boolean(name && this.swapTarget());
@@ -106,8 +109,9 @@ export class SelfUpdater extends EventEmitter {
     try {
       fs.rmSync(this.opts.dir, { recursive: true, force: true });
       const { file, version } = await downloadInstaller(this.opts.dir, { platform: this.platform, arch: this.arch, ...this.opts.env }, name);
-      this.staged = { version, path: this.platform === 'darwin' ? await this.unpack(file, version) : file };
-      return this.set({ state: 'ready', version: found.version, latest: version, page: found.page, checkedAt: new Date().toISOString() });
+      const staged = this.platform === 'darwin' ? await this.unpack(file, version) : { path: file, asksAgain: false };
+      this.staged = { version, ...staged };
+      return this.set({ state: 'ready', version: found.version, latest: version, page: found.page, checkedAt: new Date().toISOString(), asksAgain: staged.asksAgain });
     } catch (err) {
       this.staged = null;
       // The download did not work out: still offer the update, through the installer or the release page.
@@ -116,8 +120,12 @@ export class SelfUpdater extends EventEmitter {
     }
   }
 
-  /** Unpacks the app zip and reads back that it is Nimbus at the expected version. */
-  private async unpack(zip: string, version: string): Promise<string> {
+  /**
+   * Unpacks the app zip and reads back that it is Nimbus at the expected version. `asksAgain` is true
+   * when the new app is signed differently (say, a copy built on this Mac), so macOS will ask again
+   * for Accessibility and Screen Recording: the update still goes in place, and the card says so.
+   */
+  private async unpack(zip: string, version: string): Promise<{ path: string; asksAgain: boolean }> {
     const out = path.join(this.opts.dir, 'staged');
     fs.rmSync(out, { recursive: true, force: true });
     await run('/usr/bin/ditto', ['-x', '-k', zip, out]);
@@ -127,15 +135,14 @@ export class SelfUpdater extends EventEmitter {
     const read = async (key: string) => (await run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).stdout.trim();
     if ((await read('CFBundleIdentifier')) !== BUNDLE_ID) throw new Error('The downloaded app is not Nimbus. It was deleted.');
     if ((await read('CFBundleShortVersionString')) !== version) throw new Error(`The downloaded app is not version ${version}. It was deleted.`);
-    // Same signature as this app, or macOS would drop Accessibility and Screen Recording after the swap
-    const requirement = async (bundle: string) =>
-      designatedRequirement(await run('/usr/bin/codesign', ['-d', '-r-', bundle]).then((r) => `${r.stdout}\n${r.stderr}`, () => ''));
+    // A different signature means macOS drops Accessibility and Screen Recording after the swap: say so
+    const requirement =
+      this.opts.readRequirement ??
+      (async (bundle: string) =>
+        designatedRequirement(await run('/usr/bin/codesign', ['-d', '-r-', bundle]).then((r) => `${r.stdout}\n${r.stderr}`, () => '')));
     const current = this.swapTarget();
-    if (current && !keepsPermissions(await requirement(current), await requirement(app))) {
-      fs.rmSync(out, { recursive: true, force: true });
-      throw new Error('The downloaded app is signed differently, so macOS would ask for permissions again. It was not installed.');
-    }
-    return app;
+    const asksAgain = Boolean(current && !keepsPermissions(await requirement(current), await requirement(app)));
+    return { path: app, asksAgain };
   }
 
   /**

@@ -151,7 +151,10 @@ test('macOS: the app zip is checked, unpacked and read back before it is offered
   try {
     const scripts: string[] = [];
     const u = new SelfUpdater({ version: '1.0.0', dir: path.join(dir, 'updates'), exePath, platform: 'darwin', arch: 'arm64', env: good.env, pid: 999_999, launch: (c, a) => scripts.push(a[0]) });
-    assert.equal((await u.check()).state, 'ready');
+    const st = await u.check();
+    assert.equal(st.state, 'ready');
+    // Same signature (here: none on either), so macOS keeps its permissions and nothing extra is said
+    assert.equal(st.state === 'ready' && st.asksAgain, false);
     assert.deepEqual(u.apply(), { ok: true, how: 'swap' });
     // Run the script it wrote, with a stand-in `open`
     const bin = path.join(dir, 'bin');
@@ -161,6 +164,28 @@ test('macOS: the app zip is checked, unpacked and read back before it is offered
     assert.equal(fs.readFileSync(exePath, 'utf8'), '2.0.0', 'the new app is in place');
   } finally {
     good.close();
+  }
+
+  // Signed differently (say, this copy was built on the Mac): still updates in place, and says macOS will ask again
+  const resigned = await fakeGithub('Nimbus-mac-arm64.zip', makeZip(BUNDLE_ID, '2.0.0'));
+  try {
+    const cert = 'identifier "io.github.smtthese.nimbus" and certificate root = H"6adee09600602cb533a0732bd0584b50e5d2ce77"';
+    const u = new SelfUpdater({
+      version: '1.0.0',
+      dir: path.join(dir, 'updates-resigned'),
+      exePath,
+      platform: 'darwin',
+      arch: 'arm64',
+      env: resigned.env,
+      launch: () => {},
+      readRequirement: async (bundle) => (bundle === path.dirname(path.dirname(path.dirname(exePath))) ? cert : cert.replace('6adee', '00000')),
+    });
+    const st = await u.check();
+    assert.equal(st.state, 'ready', 'never falls back to the installer just for a new signature');
+    assert.equal(st.state === 'ready' && st.asksAgain, true);
+    assert.deepEqual(u.apply(), { ok: true, how: 'swap' });
+  } finally {
+    resigned.close();
   }
 
   // A zip that is not Nimbus, or not the version the release says, is refused

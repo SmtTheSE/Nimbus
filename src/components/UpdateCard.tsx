@@ -37,7 +37,7 @@ export function UpdateCard() {
     setNote('');
     try {
       const done = await window.nimbus!.installUpdate();
-      setNote(`Version ${done.version} was downloaded, checked against its published checksum and opened. Close Nimbus when the installer asks.`);
+      if (!done.relaunching) setNote(`Version ${done.version} was downloaded, checked against its published checksum and opened. Close Nimbus when the installer asks.`);
     } catch (err) {
       setNote((err as Error).message);
     } finally {
@@ -53,7 +53,7 @@ export function UpdateCard() {
         {status?.state === 'current' && `Nimbus ${status.version} is the latest.`}
         {status?.state === 'available' && `Nimbus ${status.latest} is available (you have ${status.version}).`}
         {status?.state === 'downloading' && `Getting Nimbus ${status.latest} ready…`}
-        {status?.state === 'ready' && `Nimbus ${status.latest} is downloaded and checked. Relaunch to update.`}
+        {status?.state === 'ready' && `Nimbus ${status.latest} is downloaded and checked. Relaunch to update.${status.asksAgain ? ' macOS will ask again for Accessibility and Screen Recording, because this version is signed differently.' : ''}`}
         {status?.state === 'error' && <span className="text-danger-text">Could not check: {status.error}</span>}
       </div>
       <div className="flex flex-wrap gap-1.5">
@@ -74,7 +74,7 @@ export function UpdateCard() {
         )}
         {status?.state === 'available' && status.file && (
           <button type="button" className={PRIMARY} disabled={busy !== null} onClick={install}>
-            {busy === 'install' ? 'Downloading…' : 'Download and open'}
+            {busy === 'install' ? 'Updating…' : 'Update and relaunch'}
           </button>
         )}
         {status?.state === 'available' && !status.file && (

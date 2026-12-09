@@ -1147,6 +1147,14 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:update:status', () => updater.status);
   ipcMain.handle('nimbus:update:restart', () => restartToUpdate?.());
   ipcMain.handle('nimbus:update:install', async () => {
+    // Like other apps: update in place and relaunch whenever Nimbus can replace itself. The installer
+    // only opens where it can't (an app folder it can't write to, a dev run).
+    const st = await updater.check();
+    if (st.state === 'ready' && restartToUpdate) {
+      const res = (await restartToUpdate()) as { ok: boolean; error?: string };
+      if (!res.ok) throw new Error(res.error ?? 'The update could not be put in place.');
+      return { version: st.latest, file: '', relaunching: true };
+    }
     const { file, version } = await downloadInstaller(path.join(getDataDir(), 'updates-installer'));
     const err = await shell.openPath(file);
     if (err) throw new Error(`The update ${version} was downloaded and checked, but could not be opened: ${err}`);

@@ -29,7 +29,7 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
         if (res && !res.ok) onNote(res.error);
       } else if (status.state === 'available' && status.file) {
         const done = await window.nimbus.installUpdate();
-        onNote(`Nimbus ${done.version} is downloaded and checked. Follow the installer to finish.`);
+        if (!done.relaunching) onNote(`Nimbus ${done.version} is downloaded and checked. Follow the installer to finish.`);
       } else {
         void window.nimbus.openExternal(status.page);
       }
@@ -40,8 +40,10 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
     }
   };
 
-  const action = busy ? (ready ? 'Relaunching…' : 'Downloading…') : ready ? 'Relaunch' : 'Download';
-  const title = ready ? `Nimbus ${status.latest} is ready. Relaunch to update.` : `Nimbus ${status.latest} is available.`;
+  const action = busy ? 'Updating…' : ready ? 'Relaunch' : 'Update';
+  const title = ready
+    ? `Nimbus ${status.latest} is ready. Relaunch to update.${status.asksAgain ? ' macOS will ask again for Accessibility and Screen Recording, because this version is signed differently.' : ''}`
+    : `Nimbus ${status.latest} is available.`;
 
   if (!expanded) {
     return (
@@ -67,7 +69,7 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
         type="button"
         onClick={() => void act()}
         disabled={busy}
-        aria-label={ready ? `Relaunch to update to Nimbus ${status.latest}` : `Download Nimbus ${status.latest}`}
+        aria-label={ready ? `Relaunch to update to Nimbus ${status.latest}` : `Update to Nimbus ${status.latest}`}
         className="h-7 shrink-0 rounded-full bg-fg px-3 text-[12px] font-semibold text-canvas transition hover:opacity-90 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas cursor-pointer disabled:cursor-default disabled:opacity-60"
       >
         {action}
