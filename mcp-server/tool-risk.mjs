@@ -19,6 +19,7 @@ export const SAFE_TOOLS = new Set([
   'os_notify',
   'os_reminder_set',
   'os_show_me',
+  'os_google_read',
   'os_list',
   'os_speak',
   'os_open_app',
@@ -33,6 +34,7 @@ export const SAFE_TOOLS = new Set([
 ]);
 
 export const GUARDED_TOOLS = new Set([
+  'os_google_act',
   'os_fs_write',
   'os_fs_write_csv',
   'os_quit_app',

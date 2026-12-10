@@ -755,6 +755,61 @@ server.tool(
   }
 );
 
+// 10b3. Google accounts signed in in Nimbus (any number): Gmail, Drive, Docs, Sheets, Slides, Calendar
+async function googleCall(path, body) {
+  const gw = readGateway(DATA_DIR);
+  if (!gw) return errText(new Error('Nimbus is not running, so its Google accounts cannot be used right now.'));
+  try {
+    const res = await fetch(`${gw.baseUrl}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { Authorization: `Bearer ${gw.token}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(120_000),
+    });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok || !out.ok) return { content: [{ type: 'text', text: out.error || `Nimbus answered ${res.status}.` }], isError: true };
+    if (!body) {
+      const accts = out.accounts.map((a) => `- ${a.email}: ${a.apps.join(', ') || 'no apps'}`).join('\n') || 'none yet (the user adds them in Nimbus Settings → Connected apps → Google accounts)';
+      const apps = out.apps.map((a) => `${a.id} (${a.label}${a.ready ? '' : ', tool not downloaded yet'})`).join(', ') || 'none installed';
+      return { content: [{ type: 'text', text: `Google accounts in Nimbus:\n${accts}\nApps: ${apps}` }] };
+    }
+    return { content: [{ type: 'text', text: `[${out.account}]\n${out.text}` }] };
+  } catch (e) {
+    return errText(e);
+  }
+}
+
+const GOOGLE_ARGS = {
+  app: z.string().describe('The Google plugin: gmail, gdrive, gdocs, gsheets, gslides or gcalendar'),
+  account: z.string().optional().describe('Which signed-in account (email). Needed when more than one account can use the app; see os_google_accounts'),
+  args: z.array(z.string()).min(1).describe('The command as separate words, exactly as the plugin\'s CLI takes them, e.g. ["readonly","search","is:unread","--max","5","--json"]. ["help"] or [..., "--help"] shows its commands'),
+};
+
+server.tool(
+  'os_google_accounts',
+  'List the Google accounts the user signed in to in Nimbus and which Google apps (Gmail, Drive, Docs, Sheets, Slides, Calendar) each can use. These work even when Antigravity has no Google sign-in, and there can be several accounts. Use it before os_google_read / os_google_act when you do not know the account.',
+  {},
+  async () => googleCall('/api/google/accounts'),
+);
+
+server.tool(
+  'os_google_read',
+  'Read from a Google app as one of the accounts signed in in Nimbus: search or read mail, list Drive files, read a Doc or Sheet, list calendar events. Runs the Google plugin\'s own CLI; only its "readonly" commands are allowed here. Prefer --json output. Use this rather than any other Gmail/Drive/Calendar tool when the user names an account or has several.',
+  GOOGLE_ARGS,
+  async ({ app, account, args }) => {
+    return googleCall('/api/google/run', { app, account, args, mode: 'read' });
+  },
+);
+
+server.tool(
+  'os_google_act',
+  'Change something in a Google app as one of the accounts signed in in Nimbus: send, reply, draft, label, archive or trash mail; upload, share or move Drive files; edit Docs or Sheets; create or change calendar events. The user approves each call. Runs the Google plugin\'s own CLI ("mutate …" commands). Say which account it acts as.',
+  GOOGLE_ARGS,
+  async ({ app, account, args }) => {
+    return googleCall('/api/google/run', { app, account, args, mode: 'act' });
+  },
+);
+
 // 10c. os_list: the user's lists (shopping, to-do, packing ...), the same ones they change in chat and on the phone
 server.tool(
   'os_list',

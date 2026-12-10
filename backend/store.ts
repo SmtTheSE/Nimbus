@@ -88,6 +88,11 @@ export interface McpServerConfig {
   /** Working directory for a stdio server. Empty inherits the app directory. */
   cwd?: string;
   description: string;
+  /**
+   * Which of your accounts this copy signs in as ("work", "personal"…): the same server added again with
+   * its own sign-in, so a bot can use several accounts of one app. Empty: the only account.
+   */
+  account?: string;
 }
 
 /** Input to upsertMcpServer: everything optional, defaults filled in. */
@@ -827,6 +832,7 @@ export class NimbusStore {
       env: serverConfig.env || {},
       cwd: serverConfig.cwd || '',
       description: serverConfig.description || '',
+      ...(serverConfig.account ? { account: String(serverConfig.account).trim().slice(0, 60) } : {}),
     };
     const idx = this.state.mcpServers.findIndex((s) => s.id === id);
     if (idx >= 0) this.state.mcpServers[idx] = record;

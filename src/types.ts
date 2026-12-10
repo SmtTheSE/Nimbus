@@ -400,6 +400,8 @@ export interface McpServerStatus {
   command?: string;
   args?: string[];
   url?: string;
+  /** Set on an extra account of the same app (its own sign-in). */
+  account?: string;
   description?: string;
   status: 'connected' | 'connecting' | 'disconnected' | 'disabled' | 'error';
   error?: string | null;
@@ -762,6 +764,12 @@ export interface NimbusBridge {
   disconnectConnector?: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onConnectorsUpdated?: (cb: () => void) => () => void; // event 'nimbus:connectors:updated'
   getMcpSnapshot: () => Promise<McpSnapshot>;
+  /** Google accounts signed in in Nimbus itself (any number), and the Google plugins they can use. */
+  googleAccounts: () => Promise<GoogleAccountsStatus>;
+  /** Adds another account of a connected web app (same server, own sign-in) and opens its sign-in. */
+  addMcpAccount: (serverId: string, account: string) => Promise<{ ok: boolean; error?: string; serverId?: string; snapshot?: McpSnapshot }>;
+  googleSignIn: (payload: { apps?: string[]; email?: string }) => Promise<({ ok: true; email: string } | { ok: false; error: string }) & { status: GoogleAccountsStatus }>;
+  googleRemove: (email: string) => Promise<GoogleAccountsStatus>;
   addMcpServer: (config: Record<string, unknown>) => Promise<McpSnapshot>;
   removeMcpServer: (serverId: string) => Promise<McpSnapshot>;
   toggleMcpServer: (serverId: string, enabled: boolean) => Promise<McpSnapshot>;
@@ -888,3 +896,8 @@ export interface StandingSnapshot {
   uses: StandingUse[];
 }
 export type { StandingKind };
+
+export interface GoogleAccountsStatus {
+  accounts: { email: string; addedAt: string; apps: string[] }[];
+  apps: { id: string; label: string; ready: boolean }[];
+}

@@ -21,6 +21,8 @@ import type {
 } from '../types';
 import { ConnectorLogo } from './ConnectorLogo';
 import { McpServerSignIn } from './McpServerSignIn';
+import { GoogleAppAccounts, WebAppAccounts } from './ConnectorAccounts';
+import { createPortal } from 'react-dom';
 import { showToast } from './Toast';
 
 /**
@@ -299,7 +301,10 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
   useEffect(() => {
     if (!openPopover) return;
     const onDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Element | null;
+      // The app sheet is drawn in a portal: clicks in it are not "outside"; it closes itself
+      if (target?.closest?.('[data-connector-sheet-root]')) return;
+      if (rootRef.current && !rootRef.current.contains(target as Node)) {
         setOpenPopover(null);
       }
     };
@@ -492,7 +497,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
             ? 'bg-fg-faint'
             : 'bg-success';
 
-    const renderPopoverActions = () => (
+    const renderPopoverActions = (inSheet = false) => (
       <div className="space-y-2.5">
         {isNeedsAttention && (
           <div
@@ -506,7 +511,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
           </div>
         )}
 
-        {srv && <McpServerSignIn server={srv} dense />}
+        {srv && !(inSheet && srv.transport === 'http' && !srv.builtin) && <McpServerSignIn server={srv} dense />}
 
         {!srv && entry.source === 'antigravity' && entry.status === 'needs-sign-in' && bridge?.signInConnector && (
           <button
@@ -726,8 +731,82 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
           )}
         </div>
 
-        {/* Action menu or Details popover */}
-        {isOpen && (
+        {/* An app's sheet: what it is, its accounts, and what you can do with it */}
+        {isDetailsMode &&
+          createPortal(
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${entry.name} details`}
+              data-connector-sheet-root
+              className="nimbus-overlay app-no-drag fixed inset-0 z-[70] flex items-center justify-center bg-fg/20 p-4 backdrop-blur-sm"
+              onMouseDown={(e) => {
+                if (e.target === e.currentTarget) setOpenPopover(null);
+              }}
+            >
+              <div data-connector-sheet className="nimbus-sheet flex max-h-[min(80vh,640px)] w-[min(520px,100%)] flex-col overflow-hidden rounded-[22px] border border-hairline bg-surface text-fg shadow-2xl">
+                <div className="flex items-start gap-3 border-b border-hairline px-5 pb-4 pt-5">
+                  <ConnectorLogo name={entry.name} logo={entry.logo} builtin={entry.source === 'builtin'} size={44} />
+                  <div className="min-w-0 flex-1 pt-0.5">
+                    <div className="flex items-center gap-1.5">
+                      {!isAvailable && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} aria-hidden />}
+                      <h2 className="truncate text-[15px] font-semibold text-fg">{entry.name}</h2>
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-fg-muted">
+                      {(entry.details || entry.description).replace(/\bMCP\b/gi, 'apps')}
+                    </p>
+                    <div className="mt-1 text-[11px] text-fg-faint">
+                      {entry.section}
+                      {srv ? ` · ${srv.toolCount} tools` : ''}
+                      {entry.homepage && (
+                        <>
+                          {' · '}
+                          <button type="button" onClick={() => handleOpenExternal(entry)} className="font-medium text-accent-text hover:underline cursor-pointer">
+                            Homepage
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setOpenPopover(null)}
+                    aria-label="Close"
+                    autoFocus
+                    className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <X className="h-4 w-4 stroke-[1.75]" />
+                  </button>
+                </div>
+                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+                  {entry.source !== 'builtin' && <GoogleAppAccounts appId={entry.id.replace(/^(agy:|plugin:)/, '')} label={entry.name} />}
+                  {srv && srv.transport === 'http' && !srv.builtin && <WebAppAccounts server={srv} servers={mcp.servers} />}
+                  {isAvailable && entry.connectable ? (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setOpenPopover(null);
+                        void handleConnect(entry);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-accent bg-accent px-3.5 py-1.5 text-xs font-semibold text-on-accent transition hover:opacity-90 cursor-pointer disabled:opacity-50"
+                    >
+                      <Plus className="h-3.5 w-3.5 stroke-[2]" /> Add {entry.name}
+                    </button>
+                  ) : !isAvailable ? (
+                    <div className="space-y-1.5">
+                      <h3 className="text-[11px] font-medium uppercase tracking-wider text-fg-faint">Manage</h3>
+                      {renderPopoverActions(true)}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )}
+
+        {/* Action menu */}
+        {isOpen && !isDetailsMode && (
           <div
             role={isDetailsMode ? 'dialog' : 'menu'}
             aria-label={isDetailsMode ? `${entry.name} details` : `${entry.name} options`}

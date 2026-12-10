@@ -668,6 +668,12 @@ export function classifyAgyFast(tool, args = {}, ctx = {}) {
   }
 }
 
+/** "gmail you@x.com: mutate send --to …" as an approval shows it. */
+function googleTarget(a) {
+  const args = Array.isArray(a?.args) ? a.args.map(String).join(' ') : '';
+  return `${a?.app || 'google'}${a?.account ? ` ${a.account}` : ''}: ${args}`.slice(0, 200);
+}
+
 const OS_TOOLS = {
   os_ax_find: (a) => [{ key: 'computer.see', target: a?.app || 'accessibility tree' }],
   os_ax_action: (a) => [{ key: 'computer.control', target: `${a?.action || 'press'} ${a?.label || a?.query || a?.role || 'element'}`.trim() }],
@@ -675,6 +681,9 @@ const OS_TOOLS = {
   os_clipboard_read: () => [{ key: 'computer.see', target: 'clipboard' }],
   os_browser_active_tab: () => [{ key: 'computer.see', target: 'active browser tab' }],
   os_clipboard_write: () => [{ key: 'computer.control', target: 'clipboard' }],
+  // Google accounts signed in in Nimbus: Gmail follows your mail settings; changes elsewhere always ask
+  os_google_read: (a) => (/mail/i.test(String(a?.app || '')) ? [{ key: 'mail.read', target: googleTarget(a) }] : []),
+  os_google_act: (a) => (/mail/i.test(String(a?.app || '')) ? [{ key: 'mail.send', target: googleTarget(a) }] : []),
   os_pointer: (a) => [{ key: 'computer.control', target: `${a?.action || 'pointer'} at ${a?.x ?? '?'},${a?.y ?? '?'}` }],
   os_ui_type: (a) => [{ key: 'computer.control', target: a?.text ? 'typing text' : `key ${a?.key || ''}`.trim() }],
   os_window_manage: () => [{ key: 'computer.control', target: 'windows' }],

@@ -10,6 +10,7 @@
  * server URL, so the same server added twice shares one sign-in. Nothing here
  * logs a token.
  */
+import { signInPage } from '../shared/sign-in-page.ts';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -40,15 +41,25 @@ interface VaultFile {
   servers: Record<string, McpCredential>;
 }
 
-/** The key for one server: its URL without query, hash or trailing slash. Empty when the URL is not http(s). */
+/**
+ * The key for one server: its URL without query, hash or trailing slash, plus "#account=…" for a second
+ * (third…) account of the same server (see accountUrl). Empty when the URL is not http(s).
+ */
 export function credentialKey(url: string): string {
   try {
     const u = new URL(url.trim());
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
-    return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, '')}`;
+    const account = u.hash.startsWith('#account=') ? decodeURIComponent(u.hash.slice(9)).trim().toLowerCase() : '';
+    return `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, '')}${account ? `#account=${encodeURIComponent(account)}` : ''}`;
   } catch {
     return '';
   }
+}
+
+/** Where one server's sign-in is kept: its URL, or its URL and account when it is an extra account. */
+export function accountUrl(server: { url?: string; account?: string }): string {
+  const url = (server.url || '').replace(/#.*$/, '');
+  return server.account?.trim() ? `${url}#account=${encodeURIComponent(server.account.trim())}` : url;
 }
 
 /** True when a header map already carries a credential the person set. */
@@ -233,9 +244,8 @@ export class NimbusOAuthProvider implements OAuthClientProvider {
 
 export type SignInResult = { ok: true } | { ok: false; error: string };
 
-const DONE_PAGE = (ok: boolean, text: string) => `<!doctype html><meta charset="utf-8"><title>Nimbus</title>
-<body style="font:15px -apple-system,Segoe UI,sans-serif;display:grid;place-items:center;height:90vh;color:#0f172a">
-<div style="text-align:center"><h2>${ok ? 'Signed in' : 'Sign-in did not finish'}</h2><p>${text}</p></div></body>`;
+const DONE_PAGE = (ok: boolean, text: string) => signInPage({ ok, text });
+const PAGE_HEADERS = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };
 
 /**
  * Browser sign-in for one server. Opens a loopback listener on 127.0.0.1,
@@ -246,7 +256,7 @@ export async function signInWithBrowser(
   vault: McpCredentialVault,
   serverUrl: string,
   openBrowser: (url: URL) => void | Promise<void>,
-  { timeoutMs = SIGN_IN_TIMEOUT_MS, serverName }: { timeoutMs?: number; serverName?: string } = {},
+  { timeoutMs = SIGN_IN_TIMEOUT_MS, serverName, vaultUrl = serverUrl }: { timeoutMs?: number; serverName?: string; vaultUrl?: string } = {},
 ): Promise<SignInResult> {
   if (!credentialKey(serverUrl)) return { ok: false, error: 'Sign-in needs an http(s) server URL.' };
 
@@ -260,12 +270,12 @@ export async function signInWithBrowser(
     const error = url.searchParams.get('error_description') || url.searchParams.get('error');
     const state = url.searchParams.get('state');
     if (code && expectedState && state !== expectedState) {
-      res.writeHead(400, { 'Content-Type': 'text/html' }).end(DONE_PAGE(false, 'The reply did not match this sign-in. Try again from Nimbus.'));
+      res.writeHead(400, PAGE_HEADERS).end(DONE_PAGE(false, 'The reply did not match this sign-in. Try again from Nimbus.'));
       settle({ error: 'The sign-in reply did not match. Try again.' });
       return;
     }
-    res.writeHead(code ? 200 : 400, { 'Content-Type': 'text/html' })
-      .end(DONE_PAGE(Boolean(code), code ? 'You can close this tab and go back to Nimbus.' : 'Go back to Nimbus and try again.'));
+    res.writeHead(code ? 200 : 400, PAGE_HEADERS)
+      .end(DONE_PAGE(Boolean(code), code ? 'Nimbus has it from here. You can close this tab.' : 'Nothing was saved. Go back to Nimbus and try again.'));
     settle(code ? { code } : { error: error || 'The server did not send a sign-in code.' });
   });
   await new Promise<void>((resolve, reject) => {
@@ -277,8 +287,8 @@ export async function signInWithBrowser(
   const timer = setTimeout(() => settle({ error: 'Sign-in timed out. Try again.' }), timeoutMs);
 
   try {
-    vault.update(serverUrl, { redirectUrl });
-    const provider = new NimbusOAuthProvider(vault, serverUrl, { redirectUrl, openBrowser, serverName });
+    vault.update(vaultUrl, { redirectUrl });
+    const provider = new NimbusOAuthProvider(vault, vaultUrl, { redirectUrl, openBrowser, serverName });
     expectedState = provider.state();
     const first = await auth(provider, { serverUrl });
     if (first === 'AUTHORIZED') return { ok: true };
@@ -286,7 +296,7 @@ export async function signInWithBrowser(
     if (!reply.code) return { ok: false, error: reply.error || 'Sign-in did not finish.' };
     const second = await auth(provider, { serverUrl, authorizationCode: reply.code });
     if (second !== 'AUTHORIZED') return { ok: false, error: 'The server did not accept the sign-in.' };
-    vault.update(serverUrl, { verifier: undefined });
+    vault.update(vaultUrl, { verifier: undefined });
     return { ok: true };
   } catch (err) {
     return { ok: false, error: (err as Error)?.message || String(err) };

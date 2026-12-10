@@ -2,6 +2,8 @@ import { toSecondPerson } from './pronouns.ts';
 import { VERBS, ingOf, pastOf } from './verbs.ts';
 
 /** Plain progress text; raw tool names and arguments remain in the execution trace. */
+const GOOGLE_APP_NAMES: Record<string, string> = { gmail: 'Gmail', gdrive: 'Google Drive', gdocs: 'Google Docs', gsheets: 'Google Sheets', gslides: 'Google Slides', gcalendar: 'Google Calendar' };
+
 export function unwrapToolCall(toolName: string, args?: Record<string, unknown>): { effectiveTool: string; effectiveArgs: Record<string, unknown> } {
   const raw = (toolName || '').trim();
   const a = args && typeof args === 'object' ? args : {};
@@ -207,6 +209,16 @@ export function describeToolStep(toolName: string, args?: Record<string, unknown
       return phrase('Updating your list', 'Updated your list');
     case 'os_show_me':
       return phrase('Showing you on screen', 'Showed you on screen');
+    case 'os_google_accounts':
+      return phrase('Checking your Google accounts', 'Checked your Google accounts');
+    case 'os_google_read': {
+      const what = GOOGLE_APP_NAMES[String(firstString(a, ['app']) || '')] || 'Google';
+      return phrase(`Reading ${what}`, `Read ${what}`);
+    }
+    case 'os_google_act': {
+      const what = GOOGLE_APP_NAMES[String(firstString(a, ['app']) || '')] || 'Google';
+      return phrase(`Working in ${what}`, `Worked in ${what}`);
+    }
     case 'generate_image':
       return phrase('Making the image', 'Made the image');
   }

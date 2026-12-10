@@ -21,6 +21,7 @@ import {
   net,
   webContents,
   clipboard,
+  safeStorage,
 } from 'electron';
 import { runShutdown } from '../shared/shutdown.ts';
 import type { IpcMainEvent, IpcMainInvokeEvent } from 'electron';
@@ -32,6 +33,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { NimbusStore } from '../backend/store.ts';
 import { writeDurable } from '../backend/durable-file.ts';
 import { McpHub } from '../backend/mcp-hub.ts';
+import { accountUrl } from '../backend/mcp-auth.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
@@ -86,6 +88,7 @@ import type { SettingsPatch } from '../backend/store.ts';
 import { startDrivingOverlay } from './driving-overlay.ts';
 import { createShowMe } from './show-me-overlay.ts';
 import { DEFAULT_SHOW_ME_SHORTCUT, plainCloudSvg } from '../shared/show-me.ts';
+import { GoogleAccounts } from '../backend/google-accounts.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { badgeLabel, doneAlert } from '../shared/done-badge.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
@@ -624,7 +627,21 @@ const showMe = createShowMe({
   },
 });
 
-const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists, showMe: (body, ctx) => showMe.start(body, ctx) });
+/** Google accounts signed in in Nimbus itself, any number of them (backend/google-accounts.ts). */
+const googleAccounts = new GoogleAccounts({
+  dataDir: getDataDir(),
+  // Only Google's own sign-in page opens from here
+  openBrowser: (url) => (/^https:\/\/accounts\.google\.com\//.test(url) ? shell.openExternal(url) : Promise.reject(new Error('Not a Google sign-in page.'))),
+  // Tokens at rest are sealed with the system keychain; checked lazily because safeStorage needs the app ready
+  get sealer() {
+    try {
+      return safeStorage.isEncryptionAvailable() ? { encrypt: (t: string) => safeStorage.encryptString(t), decrypt: (b: Buffer) => safeStorage.decryptString(b) } : null;
+    } catch {
+      return null;
+    }
+  },
+});
+const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists, showMe: (body, ctx) => showMe.start(body, ctx), google: googleAccounts });
 const teachRecorder = new TeachSessionManager({
   dataDir: store.dataDir,
   skills: orchestrator.agBot.skills,
@@ -2155,17 +2172,55 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:mcp:snapshot', () => mcpHub.getSnapshot());
 
+  // Another account of an app you already connected: the same server again, with its own sign-in
+  ipcMain.handle('nimbus:mcp:addAccount', async (_e: IpcMainInvokeEvent, { serverId, account }: { serverId: string; account: string }) => {
+    const label = String(account || '').trim().slice(0, 60);
+    const base = store.getState().mcpServers.find((s) => s.id === serverId);
+    if (!base || base.builtin || base.transport !== 'http' || !base.url) return { ok: false, error: 'Only apps that sign in on the web can have more accounts.' };
+    if (!label) return { ok: false, error: 'Name the account, e.g. "work".' };
+    const taken = store.getState().mcpServers.some((s) => s.url === base.url && (s.account || '').toLowerCase() === label.toLowerCase());
+    if (taken) return { ok: false, error: `${base.name} already has an account called "${label}".` };
+    const rootName = base.account ? base.name.replace(/\s*\([^)]*\)\s*$/, '') : base.name;
+    const rec = store.upsertMcpServer({
+      name: `${rootName} (${label})`,
+      transport: 'http',
+      url: base.url,
+      headers: Object.fromEntries(Object.entries(base.headers || {}).filter(([k]) => !/^(authorization|x-api-key|api-key)$/i.test(k))),
+      enabled: true,
+      account: label,
+      description: base.description,
+    });
+    broadcast('nimbus:state:updated', store.getState());
+    const res = await mcpHub.signInServer(rec.id, (url) => shell.openExternal(url.toString()));
+    bringAppToFront();
+    return { ...res, serverId: rec.id, snapshot: mcpHub.getSnapshot() };
+  });
+
+  ipcMain.handle('nimbus:google:status', () => googleAccounts.status());
+  ipcMain.handle('nimbus:google:signIn', async (_e: IpcMainInvokeEvent, { apps, email }: { apps?: unknown; email?: unknown } = {}) => {
+    const res = await googleAccounts.signIn(Array.isArray(apps) ? apps.map(String) : [], typeof email === 'string' ? email : undefined);
+    bringAppToFront();
+    return { ...res, status: googleAccounts.status() };
+  });
+  ipcMain.handle('nimbus:google:remove', async (_e: IpcMainInvokeEvent, email: unknown) => {
+    await googleAccounts.remove(String(email || ''));
+    return googleAccounts.status();
+  });
+
   ipcMain.handle('nimbus:mcp:add', async (_e: IpcMainInvokeEvent, config: any) => {
     // A pasted token goes with Nimbus's sign-ins (mcp-auth.json, 0600), never into the server config.
     const { token, ...serverConfig } = config || {};
     const rec = store.upsertMcpServer(serverConfig);
-    if (typeof token === 'string' && token.trim() && rec.transport === 'http' && rec.url) mcpHub.vault.setBearer(rec.url, token);
+    if (typeof token === 'string' && token.trim() && rec.transport === 'http' && rec.url) mcpHub.vault.setBearer(accountUrl(rec), token);
     if (rec.enabled) await mcpHub.connectServer(rec);
     broadcast('nimbus:state:updated', store.getState());
     return mcpHub.getSnapshot();
   });
 
   ipcMain.handle('nimbus:mcp:remove', async (_e: IpcMainInvokeEvent, serverId: string) => {
+    // An extra account's sign-in goes with it; nothing else of it stays on disk
+    const gone = store.getState().mcpServers.find((s) => s.id === serverId);
+    if (gone?.account && gone.url) mcpHub.vault.forget(accountUrl(gone));
     await mcpHub.disconnectServer(serverId);
     store.removeMcpServer(serverId);
     broadcast('nimbus:state:updated', store.getState());

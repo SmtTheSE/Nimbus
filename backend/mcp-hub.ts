@@ -17,7 +17,7 @@ import { readSignInPause } from '../mcp-server/sign-in-pause.mjs';
 import { getDataDir } from './store.ts';
 import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from './store.ts';
 import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
-import { McpCredentialVault, NimbusOAuthProvider, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
+import { McpCredentialVault, NimbusOAuthProvider, accountUrl, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
 import type { SignInResult } from './mcp-auth.ts';
 import { ghCliToken, isGithubMcpUrl } from './github-token.ts';
 import { isMissingProgramError, missingProgramMessage, resolveLaunch } from './command-path.ts';
@@ -241,7 +241,7 @@ export class McpHub extends EventEmitter {
 
       let transport: Transport;
       if (serverConfig.transport === 'http') {
-        const plan = this.httpCredentials(serverConfig.url || '', serverConfig.headers, serverConfig.name);
+        const plan = this.httpCredentials(serverConfig.url || '', serverConfig.headers, serverConfig.name, serverConfig.account);
         if (plan.blocked) {
           this.connections.set(serverConfig.id, {
             client: null,
@@ -328,7 +328,7 @@ export class McpHub extends EventEmitter {
    * person pasted in Nimbus; then Nimbus's browser sign-in (refreshed by the SDK); then the
    * SUPABASE_ACCESS_TOKEN / POSTMAN_API_KEY fallbacks.
    */
-  httpCredentials(url: string, headers: Record<string, string> | undefined, serverName?: string): {
+  httpCredentials(url: string, headers: Record<string, string> | undefined, serverName?: string, account?: string): {
     headers: Record<string, string>;
     authProvider?: NimbusOAuthProvider;
     blocked: string | null;
@@ -336,11 +336,14 @@ export class McpHub extends EventEmitter {
     const base = { ...(headers || {}) };
     if (hasAuthHeader(base)) return { headers: base, blocked: null };
     this.vault.reload();
-    const saved = this.vault.get(url);
+    const key = accountUrl({ url, account });
+    const saved = this.vault.get(key);
     if (saved?.bearer) return { headers: { ...base, Authorization: bearerHeader(saved.bearer) }, blocked: null };
     if (saved?.tokens?.access_token) {
-      return { headers: base, authProvider: new NimbusOAuthProvider(this.vault, url, { serverName }), blocked: null };
+      return { headers: base, authProvider: new NimbusOAuthProvider(this.vault, key, { serverName }), blocked: null };
     }
+    // An extra account never borrows another account's sign-in or token
+    if (account?.trim()) return { headers: base, blocked: `${serverName || 'This server'} (${account.trim()}) needs a sign-in. Click Sign in.` };
     // GitHub: the GitHub CLI's own login, read now and never stored
     if (isGithubMcpUrl(url) && !process.env.GITHUB_PERSONAL_ACCESS_TOKEN && !process.env.GITHUB_TOKEN && !process.env.GH_TOKEN) {
       return httpAuthForConnect(url, base, { ...process.env, GH_TOKEN: ghCliToken() });
@@ -353,7 +356,7 @@ export class McpHub extends EventEmitter {
     const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
     if (!server) return { ok: false, error: 'That server is not in Nimbus.' };
     if (server.transport !== 'http' || !server.url) return { ok: false, error: 'Only HTTP servers sign in. Add keys for a local server as environment variables.' };
-    const res = await signInWithBrowser(this.vault, server.url, openBrowser, { serverName: server.name });
+    const res = await signInWithBrowser(this.vault, server.url, openBrowser, { serverName: server.name, vaultUrl: accountUrl(server) });
     if (!res.ok) return res;
     if (server.enabled) {
       const connected = await this.connectServer(server);
@@ -367,7 +370,7 @@ export class McpHub extends EventEmitter {
     const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
     if (!server) return { ok: false, error: 'That server is not in Nimbus.' };
     if (server.transport !== 'http' || !server.url) return { ok: false, error: 'Only HTTP servers take a token.' };
-    this.vault.setBearer(server.url, token);
+    this.vault.setBearer(accountUrl(server), token);
     if (!server.enabled) return { ok: true };
     return this.connectServer(server);
   }
@@ -376,7 +379,7 @@ export class McpHub extends EventEmitter {
   async signOutServer(serverId: string): Promise<void> {
     const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
     if (!server?.url) return;
-    this.vault.forget(server.url);
+    this.vault.forget(accountUrl(server));
     if (server.enabled) await this.connectServer(server);
   }
 
@@ -423,7 +426,7 @@ export class McpHub extends EventEmitter {
       const server = servers.get(tool.serverId);
       if (!server || server.builtin) continue;
       const fromAntigravity = server.id.startsWith('agy-') || /imported from antigravity/i.test(server.description || '');
-      if (fromAntigravity && !(server.transport === 'http' && server.url && this.vault.kind(server.url))) continue;
+      if (fromAntigravity && !(server.transport === 'http' && server.url && this.vault.kind(accountUrl(server)))) continue;
       out.push({
         name: bridgeToolName(tool.serverId, tool.name),
         serverId: tool.serverId,
@@ -449,7 +452,7 @@ export class McpHub extends EventEmitter {
           toolCount: conn?.tools?.length || 0,
           tools: conn?.tools || [],
           needsSignIn: Boolean(conn?.needsSignIn),
-          signIn: s.transport === 'http' && s.url ? this.vault.kind(s.url) : null,
+          signIn: s.transport === 'http' && s.url ? this.vault.kind(accountUrl(s)) : null,
         };
       }),
       totalTools: this.getAllTools().length,

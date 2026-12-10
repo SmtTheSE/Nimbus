@@ -87,6 +87,7 @@ const SETTING_ROWS: { section: SettingsSection; label: string; words?: string }[
   { section: 'bots', label: 'On its own', words: 'standing permission send email messages calendar invites daily limit without asking' },
   { section: 'bots', label: 'Done on its own today', words: 'log history sent' },
   { section: 'mcp', label: 'Connected apps', words: 'mcp servers tools gmail docs calendar drive' },
+  { section: 'mcp', label: 'Accounts for Gmail, Drive and other apps', words: 'gmail drive calendar docs sheets google account sign in multiple second another add' },
   { section: 'mcp', label: 'Add an app', words: 'mcp server connect import' },
   { section: 'routines', label: 'New routine', words: 'schedule daily weekdays every hour folder' },
   { section: 'routines', label: 'Keep working when Nimbus is closed', words: 'background runner' },

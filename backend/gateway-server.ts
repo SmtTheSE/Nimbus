@@ -1,3 +1,4 @@
+import type { GoogleAccounts } from './google-accounts.ts';
 import { ListStore } from './lists.ts';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -54,6 +55,8 @@ export interface GatewayServerOptions {
   routines: RoutineScheduler;
   /** The user's lists, for the bot's os_list tool. */
   lists?: ListStore;
+  /** The bot's google_read / google_act tools: Google accounts signed in in Nimbus (google-accounts.ts). */
+  google?: Pick<GoogleAccounts, 'status' | 'run'>;
   /** The bot's os_show_me tool: point at the screen (electron/show-me-overlay.ts). Missing: not available. */
   showMe?: (body: unknown, ctx: { projectId?: string; threadId?: string }) => { ok: boolean; text: string };
   preferredPort?: number;
@@ -103,10 +106,12 @@ export class NimbusGatewayServer {
 
   private lists: ListStore;
   private showMe: GatewayServerOptions['showMe'];
+  private google: GatewayServerOptions['google'];
 
-  constructor({ store, mcpHub, orchestrator, routines, lists, showMe, preferredPort = 47821, dataDir = getDataDir() }: GatewayServerOptions) {
+  constructor({ store, mcpHub, orchestrator, routines, lists, showMe, google, preferredPort = 47821, dataDir = getDataDir() }: GatewayServerOptions) {
     this.lists = lists ?? new ListStore(dataDir);
     this.showMe = showMe;
+    this.google = google;
     this.store = store;
     this.mcpHub = mcpHub;
     this.orchestrator = orchestrator;
@@ -390,6 +395,24 @@ export class NimbusGatewayServer {
         const projectId = thread?.projectId || state.activeProjectId;
         const out = this.routines.reminderFromTool({ when: String(body.when || ''), text: String(body.text || ''), projectId, threadId: thread?.id });
         return this._sendJson(res, out.ok ? 200 : 400, { ok: out.ok, text: out.text, error: out.ok ? undefined : out.text });
+      }
+
+      // The bot's google_* tools: Gmail, Drive, Calendar… for any Google account signed in in Nimbus
+      if (req.method === 'GET' && p === '/api/google/accounts') {
+        if (!this.google) return this._sendJson(res, 400, { ok: false, error: 'Google accounts need the Nimbus app open.' });
+        return this._sendJson(res, 200, { ok: true, ...this.google.status() });
+      }
+      if (req.method === 'POST' && p === '/api/google/run') {
+        const body = await this._readJson(req);
+        if (!this.google) return this._sendJson(res, 400, { ok: false, error: 'Google accounts need the Nimbus app open.' });
+        const out = await this.google.run({
+          app: String(body.app || ''),
+          account: typeof body.account === 'string' ? body.account : undefined,
+          args: Array.isArray(body.args) ? body.args.map(String) : [],
+          // Only the approval-guarded google_act may change anything
+          readOnly: body.mode !== 'act',
+        });
+        return this._sendJson(res, out.ok ? 200 : 400, out.ok ? { ok: true, text: out.text, account: out.account } : { ok: false, error: out.error });
       }
 
       // The bot's os_show_me tool: the bot's cloud points at the screen, in the chat the bot is answering
