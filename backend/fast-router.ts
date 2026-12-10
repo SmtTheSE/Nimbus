@@ -123,7 +123,8 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
   }
 
   // 4. Safety mode quick toggles
-  if (lower === '/auto' || lower === 'auto mode' || lower.includes('full auto') || lower.includes('god mode')) {
+  // The whole message must ask for it: "don't use full auto" or a pasted page must not turn approvals off
+  if (/^(?:\/auto|auto mode|(?:(?:please )?(?:turn on|switch to|enable|use|go) )?(?:full auto|god mode)(?: mode)?(?: on)?)[.!]*$/.test(lower)) {
     store.updateSettings({ safetyMode: 'auto' });
     return 'Full Auto is on. Actions will run without asking you first.';
   }
@@ -406,13 +407,15 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
       : cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
-  const runMatch = raw.match(/^(?:run|exec|shell|\$)\s+`?([^`]+)`?$/i);
+  // Only what is plainly typed as a command: `$ ls`, or run `ls` in backticks. "Run my business week…" is a
+  // request in plain words and goes to the bot; it must never reach the shell.
+  const runMatch = raw.match(/^\$[ \t]+([^\r\n]+)$/) || raw.match(/^(?:run|exec|shell)\s+`([^`\r\n]+)`$/i);
   if (runMatch) {
     const res = await execTool('nimbus-os-control', 'os_shell_exec', { command: runMatch[1].trim() });
     if (res.denied) return cloud('oops', res.text);
     const d = res.parsed;
     return d
-      ? cloud(res.isError ? 'oops' : 'agree', `**Shell** (\`${d.cwd}\`)\n\`\`\`\n${d.stdout || d.stderr || '(no output)'}\n\`\`\``)
+      ? cloud(res.isError ? 'oops' : 'agree', `**Shell**${d.cwd ? ` (\`${d.cwd}\`)` : ''}\n\`\`\`\n${d.stdout || d.stderr || '(no output)'}\n\`\`\``)
       : cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 

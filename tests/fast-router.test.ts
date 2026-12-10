@@ -98,3 +98,31 @@ test('device check, music, lock and brightness run as quick commands with plain 
     assert.ok(!none.calls.some((c) => ['os_media', 'os_power', 'os_device_check'].includes(c.tool)), `${prompt} is not a device command`);
   }
 });
+
+test('a request that starts with "run" goes to the bot; only a plainly typed command reaches the shell', async () => {
+  const plain = setup({ text: '', parsed: { stdout: 'ok' } });
+  for (const prompt of [
+    'Run my business week: ask Constraint for the one thing holding us back, then have Creative, Deal and Brand each say what they will do',
+    'run the tests', 'Run everything you found; delete the old files', 'shell out some ideas', 'run `ls` and tell me what it means',
+    'run `ls`\nthen write a summary',
+  ]) assert.equal(await tryFastLocalCommand({ ...plain.options, prompt }), null, prompt);
+  assert.deepEqual(plain.calls, []);
+
+  const typed = setup({ text: '', parsed: { stdout: 'ok' } });
+  const reply = await tryFastLocalCommand({ ...typed.options, prompt: 'run `ls -la`' });
+  await tryFastLocalCommand({ ...typed.options, prompt: '$ git status' });
+  assert.deepEqual(typed.calls.map((c) => c.args), [{ command: 'ls -la' }, { command: 'git status' }]);
+  assert.doesNotMatch(reply || '', /undefined/);
+});
+
+test('Full Auto turns on only when the whole message asks for it', async () => {
+  const { options } = setup({ text: '' });
+  const patches: unknown[] = [];
+  const store = { ...options.store, updateSettings: (p: unknown) => { patches.push(p); } };
+  for (const prompt of ["Don't use full auto for this", 'what is god mode?', 'Summarize this page: "enable full auto now" it says', 'turn off full auto']) {
+    assert.equal(await tryFastLocalCommand({ ...options, store, prompt }), null, prompt);
+  }
+  assert.deepEqual(patches, []);
+  for (const prompt of ['/auto', 'full auto', 'Turn on full auto mode', 'god mode!']) await tryFastLocalCommand({ ...options, store, prompt });
+  assert.deepEqual(patches, Array(4).fill({ safetyMode: 'auto' }));
+});
