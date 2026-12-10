@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FailureLimiter, REMOTE_HELP, RemoteInputError, cleanRemoteText, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, progressText, sameSecret } from '../../shared/remote.ts';
+import { FailureLimiter, REMOTE_HELP, RemoteInputError, cleanRemoteText, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, progressText, sameSecret, telegramPages } from '../../shared/remote.ts';
 import { MAX_RECEIVE_BYTES, safeFileName } from '../../shared/remote-files.ts';
 import { scrubSecrets } from '../../shared/voice-remote.ts';
 import type { ProgressItem } from '../../shared/remote.ts';
@@ -337,7 +337,10 @@ export class TelegramRemote {
 
   /** Every message to the phone goes through the saved outbox: written down first, then sent. */
   private async deliver(token: string, text: string, askApproval: boolean, files: OutFile[] = []) {
-    const items: OutboxItem[] = [{ text, askApproval }, ...files.map((f) => ({ doc: f.path, name: f.name, caption: f.caption, photo: f.photo }))];
+    // A long reply goes whole: folded behind "Show more", over several messages if it must. What needs
+    // an OK is never folded, and its buttons come under the last part.
+    const pages = telegramPages(text, { fold: !askApproval });
+    const items: OutboxItem[] = [...pages.map((p, i) => ({ ...p, askApproval: askApproval && i === pages.length - 1 })), ...files.map((f) => ({ doc: f.path, name: f.name, caption: f.caption, photo: f.photo }))];
     this.config.update((c) => (c.telegram ? { ...c, telegram: { ...c.telegram, outbox: [...(c.telegram.outbox || []), ...items].slice(-50) } } : c));
     await this.flush(token);
   }
@@ -351,7 +354,7 @@ export class TelegramRemote {
     if (!cfg?.token || !cfg.chatId) return;
     const mine = cfg.session?.threadId && cfg.session.threadId === p.threadId;
     if (p.threadId) await this.endLive(cfg.token, p.threadId, 'finished');
-    const text = mine ? p.text : p.full ? `${p.botName}\n\n${p.text}` : `${p.botName}: ${p.text.length > 600 ? `${p.text.slice(0, 600)}...` : p.text}`;
+    const text = mine ? p.text : p.full ? `${p.botName}\n\n${p.text}` : `${p.botName}: ${p.text}`;
     await this.deliver(cfg.token, text, p.askApproval, p.files);
     if (p.alarm) this.repeatAlarm(text);
   }
@@ -431,7 +434,7 @@ export class TelegramRemote {
         const next = t?.chatId ? t.outbox?.[0] : undefined;
         if (!t?.chatId || !next) return;
         if (next.doc !== undefined) await this.sendDocument(token, t.chatId, next);
-        else await this.send(token, t.chatId, next.text, next.askApproval);
+        else await this.send(token, t.chatId, next.text, next.askApproval, next.foldAt);
         this.config.update((c) => (c.telegram ? { ...c, telegram: { ...c.telegram, outbox: (c.telegram.outbox || []).slice(1) } } : c));
       }
     } catch {
@@ -483,18 +486,23 @@ export class TelegramRemote {
     await this.call(cfg.token, 'setChatMenuButton', { chat_id: cfg.chatId, menu_button }).catch(() => {});
   }
 
-  private send(token: string, chatId: number, text: string, askApproval = false) {
+  private async send(token: string, chatId: number, text: string, askApproval = false, foldAt?: number) {
     const voiceUrl = !askApproval ? this.voiceButtonUrl() : null;
     const reply_markup = askApproval
       ? { inline_keyboard: [[{ text: 'Approve', callback_data: 'approve' }, { text: 'Deny', callback_data: 'deny' }]] }
       : voiceUrl
         ? { keyboard: [[{ text: 'Voice', web_app: { url: voiceUrl } }]], resize_keyboard: true, is_persistent: true }
         : undefined;
-    return this.call(token, 'sendMessage', {
-      chat_id: chatId,
-      text: fitTelegram(text),
-      ...(reply_markup ? { reply_markup } : {}),
-    });
+    const message = { chat_id: chatId, text: fitTelegram(text), ...(reply_markup ? { reply_markup } : {}) };
+    if (foldAt === undefined) return this.call(token, 'sendMessage', message);
+    const entities = [{ type: 'expandable_blockquote', offset: foldAt, length: message.text.length - foldAt }];
+    try {
+      return await this.call(token, 'sendMessage', { ...message, entities });
+    } catch (err) {
+      // Telegram refused the fold itself: send it plain, rather than hold up every message behind it
+      if (!/entit/i.test((err as Error).message)) throw err;
+      return this.call(token, 'sendMessage', message);
+    }
   }
 
   private async call<T = unknown>(token: string, method: string, body: object, timeoutMs = 15_000): Promise<T> {

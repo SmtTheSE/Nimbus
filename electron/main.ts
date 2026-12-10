@@ -1,3 +1,4 @@
+import { cleanAppRequest } from '../shared/bot-app-access.ts';
 import { signInOf } from '../shared/sign-in.ts';
 import { startSignInPause } from '../mcp-server/sign-in-pause.mjs';
 import {
@@ -2123,6 +2124,14 @@ function registerIpc(): void {
     const res = store.updateProject(projectId, patch);
     broadcast('nimbus:state:updated', store.getState());
     return res;
+  });
+
+  ipcMain.handle('nimbus:bots:setApps', (_e: IpcMainInvokeEvent, raw: unknown) => {
+    const { botIds, apps, on } = cleanAppRequest(raw);
+    if (!botIds.length || !apps.length) return { ok: false, changed: 0, error: 'Choose at least one app and one bot.' };
+    const changed = store.setAppsForBots(botIds, apps, on);
+    broadcast('nimbus:state:updated', store.getState());
+    return { ok: true, changed };
   });
 
   ipcMain.handle('nimbus:project:delete', (_e: IpcMainInvokeEvent, projectId: string) => {

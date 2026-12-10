@@ -243,7 +243,7 @@ test('a collecting job wakes the lead once after every sibling finishes, not aft
   assert.equal(t.handoffs.listJobs()[0].status, 'done');
   assert.deepEqual(t.collected[0].texts.sort(), ['Emailed Ann.', 'Filed it.']);
   const asking = t.messages(t.files.thread.id).map((m) => m.content).join('\n');
-  assert.doesNotMatch(asking, /replied:/, 'the lead thread gets a short milestone, not the full reply');
+  assert.doesNotMatch(asking, /replied:/, 'the lead thread names the bot and gives its reply');
   assert.match(asking, /Inbox Bot: Emailed Ann/);
   assert.match(asking, /Docs Bot: Filed it/);
 });
@@ -412,4 +412,21 @@ test('stopping a lead also stops helpers that those helpers started', async () =
 test('cancelSummary is empty when no helpers were running', () => {
   assert.equal(cancelSummary({ jobs: [], handoffs: [], threadIds: ['t'] }), '');
   assert.equal(cancelSummary({ jobs: [], handoffs: [{ id: 'h1' } as never], threadIds: ['t'] }), 'Stopped 1 helper bot.');
+});
+
+test('a bot’s reply to its lead is kept whole, and one an older version cut gets its text back', async () => {
+  const t = await setup();
+  const long = `Here is the plan.\n\n${'A full sentence of the plan. '.repeat(40)}The end.`;
+  t.answer(async () => ({ kind: 'reply', text: long }));
+  t.handoffs.fromReply({ threadId: t.files.thread.id, projectId: t.files.project.id, requests: [{ to: 'Inbox Bot', task: 'Plan it.' }], messageId: 'c9', collect: true, goal: 'Plan.' });
+  await t.settle();
+  const message = t.messages(t.files.thread.id).find((m) => m.content.startsWith('Inbox Bot:'))!;
+  assert.equal(message.content, `Inbox Bot:\n\n${long}`);
+
+  message.content = `Inbox Bot: ${long.replace(/\s+/g, ' ').trim().slice(0, 159)}…`;
+  t.handoffs.reconcile();
+  assert.equal(message.content, `Inbox Bot:\n\n${long}`);
+  message.content = 'Inbox Bot: something you had rewritten…';
+  t.handoffs.reconcile();
+  assert.equal(message.content, 'Inbox Bot: something you had rewritten…', 'anything else is left alone');
 });

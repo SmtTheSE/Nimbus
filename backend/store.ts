@@ -1,3 +1,4 @@
+import { withApps, type AppRef } from '../shared/bot-app-access.ts';
 import fs from 'node:fs/promises';
 import type { PageSnapshot } from '../shared/page-watch.ts';
 import { readDurable, sweepTemps, writeDurable, type DurableSource } from './durable-file.ts';
@@ -651,6 +652,16 @@ export class NimbusStore {
     };
     this.scheduleSave();
     return this.state.projects[idx];
+  }
+
+  /** Turns connected apps on or off for many bots at once. Returns how many bots changed. */
+  setAppsForBots(botIds: readonly string[], apps: readonly AppRef[], on: boolean): number {
+    let changed = 0;
+    for (const project of this.state.projects.filter((p) => botIds.includes(p.id))) {
+      const patch = withApps(project, apps, on);
+      if (patch && this.updateProject(project.id, patch)) changed++;
+    }
+    return changed;
   }
 
   deleteProject(projectId: string): boolean {

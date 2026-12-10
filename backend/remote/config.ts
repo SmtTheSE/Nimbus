@@ -4,7 +4,7 @@ import type { RemoteSession } from './core.ts';
 
 /** What the phone remote keeps between launches. Holds secrets, so the file is 0600 and never logged. */
 /** One message to the phone: text (with Approve/Deny when asked), or a file sent as a document. */
-export type OutboxItem = { text: string; askApproval: boolean; doc?: undefined } | { doc: string; name: string; caption?: string; photo?: boolean };
+export type OutboxItem = { text: string; askApproval: boolean; foldAt?: number; doc?: undefined } | { doc: string; name: string; caption?: string; photo?: boolean };
 
 export interface RemoteConfig {
   telegram?: {

@@ -36,6 +36,8 @@ main{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:8px 18px 20px}
 .a .h{display:flex;align-items:center;gap:8px;margin-bottom:4px;color:var(--mut);font-size:13px;font-weight:500}
 .a .h svg{display:block}
 .a .t{word-break:break-word}
+.fold{max-height:340px;overflow:hidden;-webkit-mask-image:linear-gradient(#000 calc(100% - 64px),transparent);mask-image:linear-gradient(#000 calc(100% - 64px),transparent)}
+.more{margin-top:8px;min-height:36px;font-size:14px;font-weight:600;padding:6px 14px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--line)}
 .t>*+*{margin-top:10px}
 .t h3,.t h4,.t h5,.t h6{font-size:17px;font-weight:600;letter-spacing:-.01em;margin-top:18px}
 .t ul,.t ol{padding-left:22px}
@@ -130,7 +132,10 @@ function reply(bot,name,text,thinking,progress,now){var a=document.createElement
   if(thinking){var see=txt('button','see','See screen');see.type='button';see.addEventListener('click',screen);hd.append(see)}
   a.append(hd);
   if(progress&&progress.length){var ul=document.createElement('ul');ul.className='pg';progress.slice(0,12).forEach(function(p){var li=document.createElement('li');li.className=p.status==='in_progress'?'now':p.status==='completed'?'done':'';li.append(txt('i','',MARK[p.status]||MARK.pending),txt('span','',p.content));ul.append(li)});a.append(ul)}
-  if(text)a.append(md(text));return a}
+  if(text){var body=md(text);a.append(body);a.fold={body:body,id:bot+text}}return a}
+// Long replies show their start and See more; what you opened stays open when the chat refreshes
+var opened={};
+function fold(a){var f=a.fold;if(!f||f.body.scrollHeight<500)return;var b=txt('button','more','');b.type='button';function draw(){var o=!!opened[f.id];f.body.classList.toggle('fold',!o);b.textContent=o?'See less':'See more';b.setAttribute('aria-expanded',String(o))}b.addEventListener('click',function(){opened[f.id]=!opened[f.id];draw();if(!opened[f.id])a.scrollIntoView({block:'nearest'})});draw();a.append(b)}
 var shotUrl='';
 function screen(){close();var o=$('shot'),im=$('shotimg'),cap=$('shotcap');o.classList.add('on');im.style.display='none';cap.textContent='Looking at your screen\u2026';
   fetch('/api/screen',{headers:{authorization:'Bearer '+key},cache:'no-store'}).then(function(r){if(!r.ok)return r.json().then(function(j){throw new Error(j.error||'Could not see the screen.')});return r.blob()}).then(function(b){if(shotUrl)URL.revokeObjectURL(shotUrl);shotUrl=URL.createObjectURL(b);im.src=shotUrl;im.style.display='block';cap.textContent='Your screen now. Tap to close.'}).catch(function(e){cap.textContent=e.message+' Tap to close.'})}
@@ -149,7 +154,7 @@ function render(s){
   var k=JSON.stringify([bid,s.messages,s.running,sending,s.progress||[],s.now||'']);
   if(k!==last){last=k;var end=main.scrollHeight-main.scrollTop-main.clientHeight<120;main.innerHTML='';
     if(!s.messages.length&&!sending&&!s.running){var e=document.createElement('div');e.className='empty';e.append(svg(face(bid).idle,'float'),txt('h1','','Hi, I\\u2019m '+name),txt('p','','Ask me anything. I do the work on your computer and answer here.'));main.append(e)}
-    s.messages.forEach(function(m){if(m.role==='user'){var u=document.createElement('div');u.className='u';u.append(txt('div','',m.content));main.append(u)}else main.append(reply(bid,name,m.content))});
+    s.messages.forEach(function(m){if(m.role==='user'){var u=document.createElement('div');u.className='u';u.append(txt('div','',m.content));main.append(u)}else{var r=reply(bid,name,m.content);main.append(r);fold(r)}});
     if(s.running||sending)main.append(reply(bid,name,'',true,s.running?s.progress:null,s.running?s.now:''));
     if(end||sending)main.scrollTop=main.scrollHeight}
   if(s.ask){ask.style.display='block';$('q').textContent=s.ask}else ask.style.display='none';

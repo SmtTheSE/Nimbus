@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 export interface ToastAction {
@@ -100,12 +101,13 @@ export const ToastStack: React.FC = () => {
   const items = useToasts();
   if (items.length === 0) return null;
 
-  return (
+  // Over every sheet and dialog: a notice about what you did there must not sit behind it
+  return createPortal(
     <div
       role="region"
       aria-label="Notifications"
       aria-live="polite"
-      className="pointer-events-none fixed bottom-5 left-1/2 z-50 flex -translate-x-1/2 flex-col items-center gap-2 px-4"
+      className="pointer-events-none fixed bottom-5 left-1/2 z-[110] flex -translate-x-1/2 flex-col items-center gap-2 px-4"
     >
       {items.map((item) => {
         const tone = item.tone ?? 'neutral';
@@ -144,6 +146,7 @@ export const ToastStack: React.FC = () => {
           </div>
         );
       })}
-    </div>
+    </div>,
+    document.body,
   );
 };

@@ -701,6 +701,8 @@ export interface NimbusBridge {
     instructions?: string;
   }) => Promise<{ project: Project; thread: Thread }>;
   updateProject: (projectId: string, patch: Partial<Project>) => Promise<Project>;
+  /** Turns connected apps on or off for many bots at once. */
+  setAppsForBots?: (request: { botIds: string[]; apps: { integrationIds: string[]; serverIds: string[] }[]; on: boolean }) => Promise<{ ok: boolean; changed: number; error?: string }>;
   deleteProject: (projectId: string) => Promise<boolean>;
   createThread: (projectId?: string, title?: string) => Promise<Thread>;
   deleteThread: (threadId: string) => Promise<boolean>;

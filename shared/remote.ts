@@ -136,6 +136,46 @@ export function fitTelegram(text: string, max = 4000): string {
   return t.length <= max ? t : `${t.slice(0, max - 40).trimEnd()}\n\n(cut short; open Nimbus for the rest)`;
 }
 
+/** A longer message shows its start; the rest folds into Telegram's own "Show more" block. */
+export const TELEGRAM_FOLD = 900;
+const TELEGRAM_LEAD = 600;
+
+export interface TelegramPage {
+  text: string;
+  /** Everything from here on (UTF-16 index, as Telegram counts) folds away. */
+  foldAt?: number;
+}
+
+/** Where to break `t` at or before `max`: after a paragraph, a line, a sentence or a word, never inside one. */
+function breakAt(t: string, max: number): number {
+  if (t.length <= max) return t.length;
+  for (const sep of ['\n\n', '\n', '. ', ' ']) {
+    const at = t.lastIndexOf(sep, max - sep.length);
+    if (at > max / 2) return at + sep.length;
+  }
+  // No good place: at least not through the middle of an emoji
+  return /[\uD800-\uDBFF]/.test(t[max - 1]) ? max - 1 : max;
+}
+
+/** The whole of `text` as Telegram messages (at most 4000 characters each). Nothing is cut off. */
+export function telegramPages(text: string, { fold = true, max = 4000 }: { fold?: boolean; max?: number } = {}): TelegramPage[] {
+  let rest = text.trim() || '(empty reply)';
+  const folds = fold && rest.length > TELEGRAM_FOLD;
+  const pages: TelegramPage[] = [];
+  while (rest) {
+    const page = rest.slice(0, breakAt(rest, max));
+    rest = rest.slice(page.length).trimStart();
+    const shown = page.trimEnd();
+    if (!folds) pages.push({ text: shown });
+    else {
+      // Only the first message keeps some plain text; a later one is all fold
+      const lead = pages.length ? 0 : breakAt(shown, TELEGRAM_LEAD);
+      pages.push(lead < shown.length ? { text: shown, foldAt: lead } : { text: shown });
+    }
+  }
+  return pages;
+}
+
 export const REMOTE_HELP = [
   'Write anything and the current bot does it on your computer.',
   '/bots  list your bots',

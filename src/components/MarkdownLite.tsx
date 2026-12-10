@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Check, ExternalLink, ChevronDown, ChevronUp, ChartColumn } from 'lucide-react';
 
 const openLink = (e: React.MouseEvent, url: string) => {
@@ -133,7 +133,7 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
             className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium text-accent-text hover:bg-hover transition cursor-pointer"
           >
             {expanded ? <ChevronUp className="h-3.5 w-3.5 stroke-[1.75]" /> : <ChevronDown className="h-3.5 w-3.5 stroke-[1.75]" />}
-            <span>{expanded ? 'Show less' : `Show more (${lines.length - COLLAPSE_LINES} more lines)`}</span>
+            <span>{expanded ? 'See less' : 'See more'}</span>
           </button>
         </div>
       )}
@@ -330,23 +330,76 @@ function extractPreviewLinks(content: string): { url: string; host: string; isIm
   return out;
 }
 
-export const MarkdownLite: React.FC<{ content: string; streaming?: boolean }> = ({ content, streaming = false }) => {
-  const [expandedLong, setExpandedLong] = useState(false);
-  const allLines = useMemo(() => content.split('\n'), [content]);
-  const hasCodeFence = content.includes('```');
-  const isVeryLongProse = !hasCodeFence && allLines.length > COLLAPSE_LINES + 4;
-  const visibleContent = isVeryLongProse && !expandedLong ? allLines.slice(0, COLLAPSE_LINES).join('\n') : content;
+/** A reply taller than this (plus some slack, so "See more" never hides just a line or two) is folded. */
+const FOLD_HEIGHT = 420;
+const FOLD_SLACK = 160;
+
+/** A long reply: the top of it, then See more. Nothing is removed, so finding and copying still see it all. */
+const Foldable: React.FC<{ fold: boolean; children: React.ReactNode }> = ({ fold, children }) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const [long, setLong] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !fold) return;
+    const measure = () => setLong(el.scrollHeight > FOLD_HEIGHT + FOLD_SLACK);
+    measure();
+    const seen = new ResizeObserver(measure);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [fold]);
+
+  const folded = fold && long && !open;
+  return (
+    <>
+      <div
+        data-reply-fold={folded ? 'closed' : 'open'}
+        // A link reached with Tab below the fold opens the reply, so focus is never out of sight
+        onFocus={(e) => {
+          if (folded && e.target !== e.currentTarget && e.target.offsetTop > FOLD_HEIGHT - 40) setOpen(true);
+        }}
+        style={
+          folded
+            ? { position: 'relative', maxHeight: FOLD_HEIGHT, overflow: 'hidden', maskImage: 'linear-gradient(to bottom, #000 calc(100% - 72px), transparent)', WebkitMaskImage: 'linear-gradient(to bottom, #000 calc(100% - 72px), transparent)' }
+            : undefined
+        }
+      >
+        <div ref={ref}>{children}</div>
+      </div>
+      {fold && long && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={(e) => {
+            const top = e.currentTarget.parentElement;
+            setOpen(!open);
+            // Closing a long reply: stay at that reply instead of somewhere far below it
+            if (open) requestAnimationFrame(() => top?.scrollIntoView({ block: 'nearest' }));
+          }}
+          className="inline-flex items-center gap-1 rounded-full border border-hairline bg-raised px-3 py-1 text-xs font-medium text-accent-text hover:bg-hover transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          {open ? <ChevronUp className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />}
+          <span>{open ? 'See less' : 'See more'}</span>
+        </button>
+      )}
+    </>
+  );
+};
+
+/** `whole` shows a long reply without See more, e.g. one that asks for an OK. */
+export const MarkdownLite: React.FC<{ content: string; streaming?: boolean; whole?: boolean }> = ({ content, streaming = false, whole = false }) => {
   const links = useMemo(() => extractPreviewLinks(content), [content]);
   const imageLinks = links.filter((l) => l.isImage);
   const webLinks = links.filter((l) => !l.isImage);
 
-  const segments = visibleContent.split(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g);
+  const segments = content.split(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g);
   const blocks: React.ReactNode[] = [];
 
   for (let i = 0; i < segments.length; i += 3) {
     const prose = segments[i] || '';
     if (prose.trim()) {
-      blocks.push(...renderProseLines(prose, `p-${i}`, !streaming && i === segments.length - 1 && visibleContent === content));
+      blocks.push(...renderProseLines(prose, `p-${i}`, !streaming && i === segments.length - 1));
     }
     if (i + 2 < segments.length) {
       blocks.push(<CodeBlock key={`c-${i}`} lang={segments[i + 1]} code={segments[i + 2].replace(/\n$/, '')} />);
@@ -356,18 +409,10 @@ export const MarkdownLite: React.FC<{ content: string; streaming?: boolean }> = 
   return (
     <div className="nimbus-density-transition text-fg space-y-2" style={{ fontFamily: 'var(--d-chat-font)', fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.52)' }}>
       <StreamingWords.Provider value={streaming}>
-        <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-1">{blocks}</div>
+        <Foldable fold={!streaming && !whole}>
+          <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-1">{blocks}</div>
+        </Foldable>
       </StreamingWords.Provider>
-      {isVeryLongProse && (
-        <button
-          type="button"
-          onClick={() => setExpandedLong((v) => !v)}
-          className="inline-flex items-center gap-1 rounded-full border border-hairline bg-raised px-3 py-1 text-xs font-medium text-accent-text hover:bg-hover transition cursor-pointer"
-        >
-          {expandedLong ? <ChevronUp className="h-3.5 w-3.5 stroke-[1.75]" /> : <ChevronDown className="h-3.5 w-3.5 stroke-[1.75]" />}
-          <span>{expandedLong ? 'Show less' : `Show more (${allLines.length - COLLAPSE_LINES} more lines)`}</span>
-        </button>
-      )}
       {imageLinks.length > 0 && (
         <div className="flex flex-wrap gap-2 pt-1">
           {imageLinks.map((img) => (

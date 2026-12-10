@@ -138,7 +138,7 @@ export interface RemotePush {
   text: string;
   askApproval: boolean;
   files?: OutFile[];
-  /** Send the whole reply (a task result), not a short preview. */
+  /** A task result: the name goes on its own line above it. */
   full?: boolean;
   /** An alarm, timer or wake-up: Telegram repeats it until you answer; the Wi-Fi page rings. */
   alarm?: boolean;
@@ -324,7 +324,7 @@ export class RemoteCore extends EventEmitter {
         if (tools.length) return { text: `${tools[0].agentName || 'A bot'} wants to use ${tools[0].toolName}. Allow it?`, askApproval: true };
         if (this.running(session)) return { text: `${bot.name} is working on it.` };
         const last = this.thread(session)?.messages.filter((m) => m.role === 'assistant').at(-1);
-        return { text: last ? `${bot.name} is free. Last reply:\n${last.content.slice(0, 600)}` : `${bot.name} is free.` };
+        return { text: last ? `${bot.name} is free. Last reply:\n${last.content}` : `${bot.name} is free.` };
       }
       case 'stop': {
         const id = this.thread(session)?.id;

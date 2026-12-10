@@ -310,7 +310,8 @@ const ReplyBodyWithSteers: React.FC<{
   content: string;
   steers: SteerNote[];
   streaming?: boolean;
-}> = ({ content, steers, streaming = false }) => {
+  whole?: boolean;
+}> = ({ content, steers, streaming = false, whole = false }) => {
   const redirectSteers = steers.filter((s) => resolveSteerKind(s) === 'redirect');
   const addSteers = steers.filter((s) => resolveSteerKind(s) === 'add');
   const segments = splitContentByAddSteers(content, addSteers);
@@ -331,11 +332,11 @@ const ReplyBodyWithSteers: React.FC<{
           </div>
         ))}
       {segments.length === 0 && content ? (
-        <MarkdownLite content={content} streaming={streaming} />
+        <MarkdownLite content={content} streaming={streaming} whole={whole} />
       ) : (
         segments.map((seg, idx) =>
           seg.type === 'text' ? (
-            <MarkdownLite key={`t-${idx}`} content={seg.content} streaming={streaming && idx === lastTextIdx} />
+            <MarkdownLite key={`t-${idx}`} content={seg.content} streaming={streaming && idx === lastTextIdx} whole={whole} />
           ) : (
             <div key={seg.steer.clientId || `${seg.steer.at}-a-${idx}`} className="nimbus-steer-note">
               <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-fg-muted self-center" aria-hidden />
@@ -3122,6 +3123,7 @@ export const StudioApp: React.FC = () => {
                           return (
                             <ReplyBodyWithSteers
                               content={effectiveContent}
+                              whole={Boolean(msg.orchestration?.antigravity?.approval)}
                               steers={combinedSteers}
                               streaming={isInProgressAssistant}
                             />

@@ -41,6 +41,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   removeReport: (id: string) => ipcRenderer.invoke('nimbus:reports:remove', id),
   shareReport: (id: string) => ipcRenderer.invoke('nimbus:reports:share', id),
   unshareReport: (id: string) => ipcRenderer.invoke('nimbus:reports:unshare', id),
+  setAppsForBots: (request: Payload) => ipcRenderer.invoke('nimbus:bots:setApps', request),
   updateProject: (projectId: string, patch: Payload) => ipcRenderer.invoke('nimbus:project:update', { projectId, patch }),
   deleteProject: (projectId: string) => ipcRenderer.invoke('nimbus:project:delete', projectId),
   createThread: (projectId: string, title?: string) => ipcRenderer.invoke('nimbus:thread:create', { projectId, title }),

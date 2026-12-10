@@ -18,12 +18,15 @@ import type {
   AntigravityMcpOption,
   McpServerStatus,
   McpSnapshot,
+  Project,
 } from '../types';
 import { ConnectorLogo } from './ConnectorLogo';
 import { McpServerSignIn } from './McpServerSignIn';
 import { GoogleAppAccounts, WebAppAccounts } from './ConnectorAccounts';
 import { createPortal } from 'react-dom';
 import { showToast } from './Toast';
+import { GiveAppsDialog, setAppsForBots, type GiveableApp } from './GiveAppsDialog';
+import { appIsOn } from '../../shared/bot-app-access';
 
 /**
  * Matches section 28 C3's ConnectorCatalogEntry contract (plus optional author if present).
@@ -208,6 +211,7 @@ export interface ConnectorDirectoryProps {
   mcp: McpSnapshot;
   integrations: AntigravityIntegration[];
   mcpOptions: AntigravityMcpOption[];
+  bots: Project[];
   disabledIntegrationIds: string[];
   busyId: string | null;
   onToggleServer: (serverId: string, enabled: boolean) => Promise<void>;
@@ -229,6 +233,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
   mcp,
   integrations,
   mcpOptions,
+  bots,
   disabledIntegrationIds,
   busyId,
   onToggleServer,
@@ -249,6 +254,8 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [openPopover, setOpenPopover] = useState<{ id: string; mode: 'menu' | 'details' } | null>(null);
   const [connectingId, setConnectingId] = useState<string | null>(null);
+  /** Give apps to bots, with these apps already chosen. */
+  const [giving, setGiving] = useState<string[] | null>(null);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -356,6 +363,30 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
     [integrations],
   );
 
+  /** Connected apps that can be given to bots (this computer's own tools are every bot's already). */
+  const giveable = useMemo<GiveableApp[]>(
+    () =>
+      entries
+        .filter((e) => e.source !== 'builtin' && (e.status === 'connected' || e.status === 'needs-sign-in') && !/nimbus-?(hub|os-control)/i.test(`${e.id} ${e.name.replace(/\s+/g, '-')}`))
+        .map((e) => {
+          const bare = e.id.replace(/^(mcp:|agy:|plugin:)/, '');
+          const same = integrations.filter((i) => [e.id, bare, `plugin:${bare}`, `mcp:${bare}`].includes(i.id) || norm(i.name) === norm(e.name));
+          const srv = findServer(e);
+          // Every signed-in account of a web app is its own server
+          const family = srv ? mcp.servers.filter((s) => s.id === srv.id || (srv.url && s.transport === 'http' && s.url === srv.url)) : [];
+          return {
+            id: e.id,
+            name: e.name,
+            logo: e.logo,
+            needsSignIn: e.status === 'needs-sign-in',
+            integrationIds: [...new Set([resolveBotIntegrationId(e), ...same.map((i) => i.id)])],
+            serverIds: family.map((s) => s.id),
+          };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [entries, integrations, mcp.servers, findServer, resolveBotIntegrationId],
+  );
+
   const handleConnect = async (entry: CatalogEntry) => {
     setConnectingId(entry.id);
     try {
@@ -433,6 +464,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
     showToast({ text: `Install ${entry.name} in Antigravity to use it here.` });
   };
 
+  const closeGiving = useCallback(() => setGiving(null), []);
   const trimmedQuery = query.trim().toLowerCase();
 
   const searchResults = useMemo(() => {
@@ -781,6 +813,44 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                 <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
                   {entry.source !== 'builtin' && <GoogleAppAccounts appId={entry.id.replace(/^(agy:|plugin:)/, '')} label={entry.name} />}
                   {srv && srv.transport === 'http' && !srv.builtin && <WebAppAccounts server={srv} servers={mcp.servers} />}
+                  {(() => {
+                    const app = giveable.find((a) => a.id === entry.id);
+                    if (!app || !bots.length) return null;
+                    const on = bots.filter((b) => appIsOn(b, app)).length;
+                    return (
+                      <section aria-label="Bots" className="space-y-1.5">
+                        <h3 className="text-[11px] font-medium uppercase tracking-wider text-fg-faint">Bots</h3>
+                        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-hairline bg-raised px-3.5 py-2.5">
+                          <span className="min-w-0 flex-1 text-[13px] font-medium text-fg">
+                            {on === bots.length ? 'On for every bot' : `On for ${on} of ${bots.length} bots`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenPopover(null);
+                              setGiving([app.id]);
+                            }}
+                            className="rounded-full border border-hairline bg-surface px-3 py-1 text-xs font-medium text-fg transition hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                          >
+                            Choose bots
+                          </button>
+                          {on < bots.length && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                // Closed so the notice with Undo is in reach
+                                setOpenPopover(null);
+                                void setAppsForBots([app], bots, true);
+                              }}
+                              className="rounded-full bg-accent px-3 py-1 text-xs font-semibold text-on-accent transition hover:opacity-90 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                            >
+                              Give to all bots
+                            </button>
+                          )}
+                        </div>
+                      </section>
+                    );
+                  })()}
                   {isAvailable && entry.connectable ? (
                     <button
                       type="button"
@@ -857,6 +927,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
 
   return (
     <div ref={rootRef} className="space-y-4" data-catalog-source={catalog !== null ? 'api' : 'fallback'}>
+      {giving && <GiveAppsDialog apps={giveable} bots={bots} initialApps={giving} onClose={closeGiving} />}
       {catalogLoading && catalog === null && fallbackEntries.length === 0 && <Skeleton avatar lines={4} label="Loading connected apps" />}
       {/* Sticky 40px rounded-xl search bar with subtle bottom fade (P3) */}
       <div className="sticky top-0 z-20 -mx-2 bg-surface px-2 pt-0.5 pb-2">
@@ -914,6 +985,19 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
           <section className="space-y-3 border-b border-hairline pb-7" aria-label="Connected connectors">
             <div className="flex items-center justify-between gap-2">
               <div className="text-[13px] font-semibold text-fg-muted">Connected</div>
+              <div className="ml-auto" />
+              {giveable.length > 0 && bots.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenPopover(null);
+                    setGiving([]);
+                  }}
+                  className="rounded-full bg-accent-tint px-3 py-1 text-xs font-medium text-accent-text transition hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                >
+                  Give apps to bots
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void onImportMcp('antigravity')}

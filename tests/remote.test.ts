@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FailureLimiter, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, parseRemoteRequest, progressText, sameSecret } from '../shared/remote.ts';
+import { FailureLimiter, fitTelegram, isTelegramToken, pairingCode, parseRemoteCommand, parseRemoteRequest, progressText, sameSecret, telegramPages } from '../shared/remote.ts';
 import { RemoteCore } from '../backend/remote/core.ts';
 import { RemoteConfigFile } from '../backend/remote/config.ts';
 import { TelegramRemote, scrub } from '../backend/remote/telegram.ts';
@@ -811,4 +811,45 @@ test('Telegram: a job that ends quickly never posts a live message', async () =>
   } finally {
     TelegramRemote.liveFirstMs = prev;
   }
+});
+
+test('telegram: a long reply is sent whole, folded, over as many messages as it needs', async () => {
+  const long = Array.from({ length: 400 }, (_, i) => `Line ${i}: some words here 🐶`).join('\n');
+  const squash = (t: string) => t.replace(/\s+/g, '');
+  const pages = telegramPages(long);
+  assert.ok(pages.length > 1 && pages.every((p) => p.text.length <= 4000));
+  assert.equal(squash(pages.map((p) => p.text).join('')), squash(long), 'nothing is cut');
+  assert.ok(pages[0].foldAt! > 0 && pages[1].foldAt === 0);
+  assert.deepEqual(telegramPages('Short.'), [{ text: 'Short.' }]);
+  assert.ok(telegramPages(long, { fold: false }).every((p) => p.foldAt === undefined));
+  assert.equal(telegramPages('🐶'.repeat(3000)).map((p) => p.text).join(''), '🐶'.repeat(3000), 'emoji are not split');
+
+  const a = app();
+  a.config.update((c) => ({ ...c, telegram: { token: TOKEN, chatId: 10, session: {} } }));
+  const calls: any[] = [];
+  let refuse = true;
+  const remote = new TelegramRemote(a.core, a.config, (async (_url: string, init: any) => {
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    if (body.entities && refuse) { refuse = false; return new Response(JSON.stringify({ ok: false, description: "Bad Request: can't parse entities" }), { status: 400 }); }
+    return new Response(JSON.stringify({ ok: true, result: { message_id: 1 } }));
+  }) as any);
+  const settle = async () => { for (let i = 0; i < 60; i++) await new Promise((r) => setImmediate(r)); };
+  a.core.emit('push', { threadId: 'x', botName: 'Deal', text: long, askApproval: false });
+  await settle();
+  const sent = calls.filter((c) => c.text);
+  assert.ok(sent[0].entities && !sent[1].entities && sent[1].text === sent[0].text, 'a refused fold is sent plain');
+  const last = sent.at(-1);
+  assert.deepEqual(last.entities, [{ type: 'expandable_blockquote', offset: 0, length: last.text.length }]);
+  assert.ok(sent.map((c) => c.text).join('').includes('Line 399'));
+
+  calls.length = 0;
+  a.core.emit('push', { threadId: 'x', botName: 'Deal', text: long, askApproval: true });
+  await settle();
+  const ask = calls.filter((c) => c.text);
+  assert.ok(ask.length > 1 && ask.every((c) => !c.entities), 'what needs an OK is never folded');
+  const buttons = ask.map((c) => JSON.stringify(c.reply_markup || '').includes('approve'));
+  assert.deepEqual(buttons, ask.map((_, i) => i === ask.length - 1), 'the buttons come after all of it');
+  assert.deepEqual(a.config.read().telegram!.outbox, []);
+  remote.disconnect();
 });

@@ -449,6 +449,7 @@ export class Handoffs {
 
   /** At startup: a handoff still running was cut off by a restart. */
   reconcile(): void {
+    this._restoreCutReplies();
     for (const h of this.list()) {
       if (h.status !== 'running') continue;
       this._finish(h, { kind: 'failed', error: 'Nimbus closed before it finished. Open its thread to try again.' });
@@ -553,7 +554,7 @@ export class Handoffs {
     const thread = this.store.createThread(plan.to.id, `From ${from} · ${oneLine(input.task, 40)}`, { activate: false });
     h.toThreadId = thread.id;
     this._thread(thread.id)!.handoffId = h.id;
-    this._post(h.fromThreadId, `Handed to ${to}: ${oneLine(input.task, 200)}`, { id: h.id, event: 'sent', from, to, otherThreadId: thread.id });
+    this._post(h.fromThreadId, `Handed to ${to}: ${input.task.trim()}`, { id: h.id, event: 'sent', from, to, otherThreadId: thread.id });
     this.store.scheduleSave();
     this.log(`${from} -> ${to} (${h.id}, chain ${h.chain.length})`);
 
@@ -590,7 +591,8 @@ export class Handoffs {
       h.waitingOn = undefined;
       h.result = res.text.trim();
       h.finishedAt = new Date(this.now()).toISOString();
-      const line = brief ? `${to}: ${oneLine(h.result || h.task, 160)}` : `${to} replied:\n\n${res.text.trim()}`;
+      // The whole reply: a long one folds behind "See more" where it is shown, it is never cut here
+      const line = brief ? namedReply(to, h.result || h.task) : `${to} replied:\n\n${res.text.trim()}`;
       this._post(h.fromThreadId, line, note('reply'));
     } else {
       h.status = 'failed';
@@ -602,6 +604,19 @@ export class Handoffs {
     this.store.scheduleSave();
     if (job && job.status !== 'canceled') this._advanceJob(job);
     this.deps.changed?.();
+  }
+
+  /** Replies older versions cut to one line ("Deal: Here is the plan…") get their whole text back. */
+  private _restoreCutReplies(): void {
+    for (const h of this.list()) {
+      if (!h.result) continue;
+      for (const m of this._thread(h.fromThreadId)?.messages ?? []) {
+        const note = m.handoff;
+        if (note?.id !== h.id || note.event !== 'reply' || m.content !== `${note.to}: ${oneLine(h.result, 160)}`) continue;
+        m.content = namedReply(note.to, h.result);
+        this.store.scheduleSave();
+      }
+    }
   }
 
   private _post(threadId: string, content: string, handoff: HandoffNote): void {
@@ -632,6 +647,9 @@ export class Handoffs {
     return h && h.toProjectId === projectId ? h.chain : [projectId];
   }
 }
+
+/** "Deal: Sent it."; a longer reply starts on its own line, so its headings and lists stay whole. */
+const namedReply = (name: string, text: string): string => `${name}:${text.includes('\n') ? '\n\n' : ' '}${text}`;
 
 const oneLine = (s: string, max: number): string => {
   const t = s.replace(/\s+/g, ' ').trim();
