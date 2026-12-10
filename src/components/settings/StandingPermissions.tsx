@@ -48,7 +48,7 @@ export const StandingPermissions: React.FC<{ projects: Project[] }> = ({ project
   return (
     <div className="space-y-3 pt-4">
       <PaneHeader title="On its own" hint="Bots ask before anything leaves this computer." />
-      <div className={groupClass}>
+      <div className={`${groupClass} overflow-hidden`}>
         {projects.map((bot) => {
           const orders = snap.orders[bot.name];
           const status = standingStatus(orders);

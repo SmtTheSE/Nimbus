@@ -651,14 +651,14 @@ export function DetailRow({
           : 'text-fg-muted';
   return (
     <div>
-      <div className="flex items-center gap-2 pr-[var(--d-pad-x)]">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           aria-expanded={open}
           aria-controls={panelId}
           onClick={onToggle}
           title={title}
-          className="flex min-h-[calc(var(--d-row-h)+14px)] min-w-0 flex-1 items-center gap-3 py-[var(--d-pad-y)] pl-[var(--d-pad-x)] text-left transition hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer nimbus-density-transition"
+          className="flex min-h-[calc(var(--d-row-h)+14px)] min-w-0 flex-1 items-center gap-3 py-[var(--d-pad-y)] pl-[var(--d-pad-x)] last:pr-[var(--d-pad-x)] text-left transition hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer nimbus-density-transition"
         >
           {leading}
           <span className="min-w-[40%] flex-1 truncate text-[var(--d-ui-text)] font-medium text-fg">{label}</span>
@@ -670,7 +670,7 @@ export function DetailRow({
             className={`h-3.5 w-3.5 shrink-0 text-fg-faint transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
           />
         </button>
-        {trailing && <div className="flex shrink-0 items-center gap-2">{trailing}</div>}
+        {trailing && <div className="flex shrink-0 items-center gap-2 pr-[var(--d-pad-x)]">{trailing}</div>}
       </div>
       {open && (
         <div id={panelId} className="space-y-3 border-t border-hairline bg-subtle/40 px-[var(--d-pad-x)] py-3">
