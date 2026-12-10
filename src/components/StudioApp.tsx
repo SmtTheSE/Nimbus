@@ -32,6 +32,8 @@ import { SeasonalBackdrop } from './SeasonalEffects';
 import { TitleStrip } from './TitleStrip';
 import { SettingsPage, type SettingsSection } from './SettingsPage';
 import { BotAvatar } from './BotAvatar';
+import { HandoffLine, type LineBot } from './HandoffLine';
+import { handoffGroups, handoffWords } from '../lib/handoffLines';
 import { botStatus } from '../lib/botStatus';
 import { useBackgroundThreads, useRunningThreads } from '../lib/useRunningThreads';
 import {
@@ -80,15 +82,9 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
-  classifySteerLocal,
-  filterUnpersistedSteers,
   forkThread,
-  makeClientId,
-  makeQueuedMessage,
   resolveSteerKind,
   splitContentByAddSteers,
-  steerTurn,
-  type QueuedMessage,
   type SteerNote,
   type ThreadMessageWithSteers,
   type ThreadWithBranch,
@@ -119,7 +115,6 @@ import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
 import { setMascotLook, useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
-import { HandoffChip } from './HandoffChip';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { RoutineSuggestionCard } from './RoutineSuggestionCard';
@@ -577,28 +572,11 @@ export const StudioApp: React.FC = () => {
   const shownReportId = useLastDefined(reportId);
   const deletePresence = usePresence(Boolean(confirmDeleteBot));
   const shownConfirmDelete = useLastDefined(confirmDeleteBot);
-  const [queueByThread, setQueueByThread] = useState<Record<string, QueuedMessage[]>>({});
-  const [pausedQueueByThread, setPausedQueueByThread] = useState<Record<string, boolean>>({});
-  const [liveSteersByThread, setLiveSteersByThread] = useState<Record<string, SteerNote[]>>({});
-  const [stubSteersByMsgId, setStubSteersByMsgId] = useState<Record<string, SteerNote[]>>({});
   const [stubThreads, setStubThreads] = useState<ThreadWithBranch[]>([]);
   const [activeStubThreadId, setActiveStubThreadId] = useState<string | null>(null);
-  const drainingQueueRef = useRef<Set<string>>(new Set());
-  const pausedQueueRef = useRef<Set<string>>(new Set());
   const wasRunningByThreadRef = useRef<Record<string, boolean>>({});
   const runStartMsgCountRef = useRef<Record<string, number>>({});
   const savedRunUserMsgIdRef = useRef<Record<string, string>>({});
-  const steeredMsgIdByThreadRef = useRef<Record<string, string>>({});
-  const [awaitingRedirectByThread, setAwaitingRedirectByThread] = useState<Record<string, boolean>>({});
-  // A steer note that was sent but has not visibly taken effect yet (shown as "Steering: …").
-  const [steeringByThread, setSteeringByThread] = useState<Record<string, { text: string; kind: 'redirect' | 'add'; offset: number }>>({});
-  const clearSteering = (threadId: string) =>
-    setSteeringByThread((cur) => {
-      if (!cur[threadId]) return cur;
-      const next = { ...cur };
-      delete next[threadId];
-      return next;
-    });
   const showToast = (msg: string) => {
     pushToast({ text: msg });
   };
@@ -1546,13 +1524,6 @@ export const StudioApp: React.FC = () => {
       const targetThread = allThreads.find((t) => t.id === targetThreadId);
       runStartMsgCountRef.current[targetThreadId] = targetThread?.messages.length ?? 0;
       delete savedRunUserMsgIdRef.current[targetThreadId];
-      delete steeredMsgIdByThreadRef.current[targetThreadId];
-      setAwaitingRedirectByThread((cur) => {
-        if (!cur[targetThreadId]) return cur;
-        const next = { ...cur };
-        delete next[targetThreadId];
-        return next;
-      });
       inFlightThreadsRef.current.add(targetThreadId);
       setRunsByThread((cur) => startThreadRun(cur, targetThreadId, optimisticLabel, Date.now(), hideOptimisticUser ? [] : attachedFiles));
     }
@@ -1621,203 +1592,30 @@ export const StudioApp: React.FC = () => {
     }
   };
 
-  const activeQueue = activeThread?.id ? queueByThread[activeThread.id] || [] : [];
-  const activeLiveSteers = activeThread?.id ? liveSteersByThread[activeThread.id] || [] : [];
-
-  const handleSteer = async (overrideText?: string) => {
+  /** A message while the bot works: it answers right away and takes it into the job. */
+  const handleFollowUp = async () => {
     const threadId = activeThread?.id;
-    const isFromComposer = overrideText === undefined;
-    const text = (overrideText ?? promptInput).trim();
-    if (!threadId || !text || !isThreadRunning(threadId)) return;
-    if (isFromComposer) setPromptInput('', activeDraftKey);
-    const clientId = makeClientId();
-    const kind = classifySteerLocal(text);
-    const offset = kind === 'redirect' ? 0 : liveStreamText.length;
-    const optimisticNote: SteerNote = {
-      text,
-      at: new Date().toISOString(),
-      clientId,
-      kind,
-      offset,
-    };
-    if (kind === 'redirect') {
-      setAwaitingRedirectByThread((cur) => ({ ...cur, [threadId]: true }));
-      // Clear stale stream text immediately so the old answer disappears until the new answer starts
-      setRunsByThread((cur) =>
-        cur[threadId] ? { ...cur, [threadId]: { ...cur[threadId], streamText: '' } } : cur,
-      );
-    }
-    setLiveSteersByThread((cur) => ({
-      ...cur,
-      [threadId]: [...(cur[threadId] || []), optimisticNote],
-    }));
-    setSteeringByThread((cur) => ({ ...cur, [threadId]: { text, kind: kind === 'redirect' ? 'redirect' : 'add', offset } }));
-    try {
-      const result = await steerTurn(threadId, text, { clientId, offset });
-      if (!result.ok) {
-        clearSteering(threadId);
-        setLiveSteersByThread((cur) => ({
-          ...cur,
-          [threadId]: (cur[threadId] || []).filter((n) => n.clientId !== clientId),
-        }));
-        setAwaitingRedirectByThread((cur) => {
-          if (!cur[threadId]) return cur;
-          const next = { ...cur };
-          delete next[threadId];
-          return next;
-        });
-        if (isFromComposer) setPromptInput((current) => current || text, activeDraftKey);
-        const msg =
-          result.reason === 'finishing'
-            ? 'Reply is finishing — queued instead.'
-            : result.reason === 'unsupported'
-              ? 'Redirecting mid-reply isn’t supported right now.'
-              : 'No active reply to steer.';
-        showToast(msg);
-        return;
-      }
-      if (result.messageId) {
-        steeredMsgIdByThreadRef.current[threadId] = result.messageId;
-      }
-      if (resolveSteerKind(result.note) === 'redirect') {
-        setAwaitingRedirectByThread((cur) => ({ ...cur, [threadId]: true }));
-      }
-      setLiveSteersByThread((cur) => ({
-        ...cur,
-        [threadId]: (cur[threadId] || []).map((n) => (n.clientId === clientId ? result.note : n)),
-      }));
-    } catch {
-      clearSteering(threadId);
-      setLiveSteersByThread((cur) => ({
-        ...cur,
-        [threadId]: (cur[threadId] || []).filter((n) => n.clientId !== clientId),
-      }));
-      setAwaitingRedirectByThread((cur) => {
-        if (!cur[threadId]) return cur;
-        const next = { ...cur };
-        delete next[threadId];
-        return next;
-      });
-      if (isFromComposer) setPromptInput((current) => current || text, activeDraftKey);
-      showActionError('Could not send steer note. Try again.');
-    }
-  };
-
-  const handleSteerQueued = (id: string, text: string) => {
-    handleRemoveQueued(id);
-    void handleSteer(text);
-  };
-
-  // Clear the "Steering: …" indicator once new text shows the note took effect.
-  useEffect(() => {
-    const threadId = activeThread?.id;
-    const steering = threadId ? steeringByThread[threadId] : undefined;
-    if (!threadId || !steering) return;
-    const grown = steering.kind === 'redirect' ? liveStreamText.trim().length > 0 : liveStreamText.length > steering.offset + 40;
-    if (grown) clearSteering(threadId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeThread?.id, liveStreamText, steeringByThread]);
-
-  // Clear "Switching…" state once new streaming text arrives for a redirected turn.
-  useEffect(() => {
-    const threadId = activeThread?.id;
-    if (!threadId || !awaitingRedirectByThread[threadId]) return;
-    if (liveStreamText.trim()) {
-      setAwaitingRedirectByThread((cur) => {
-        if (!cur[threadId]) return cur;
-        const next = { ...cur };
-        delete next[threadId];
-        return next;
-      });
-    }
-  }, [activeThread?.id, liveStreamText, awaitingRedirectByThread]);
-
-  const handleQueue = () => {
-    const threadId = activeThread?.id;
+    const key = activeDraftKey;
+    const files = pendingFiles;
     const text = promptInput.trim();
-    if (!threadId || !text) return;
-    setPromptInput('', activeDraftKey);
-    const item = makeQueuedMessage(text);
-    setQueueByThread((cur) => ({
-      ...cur,
-      [threadId]: [...(cur[threadId] || []), item],
-    }));
-    pausedQueueRef.current.delete(threadId);
-    setPausedQueueByThread((cur) => {
-      if (!cur[threadId]) return cur;
-      const next = { ...cur };
-      delete next[threadId];
-      return next;
-    });
-  };
-
-  const handleEditQueued = (id: string, nextText: string) => {
-    const threadId = activeThread?.id;
-    if (!threadId) return;
-    setQueueByThread((cur) => ({
-      ...cur,
-      [threadId]: (cur[threadId] || []).map((item) => (item.id === id ? { ...item, text: nextText } : item)),
-    }));
-  };
-
-  const handleRemoveQueued = (id: string) => {
-    const threadId = activeThread?.id;
-    if (!threadId) return;
-    setQueueByThread((cur) => {
-      const remaining = (cur[threadId] || []).filter((item) => item.id !== id);
-      if (remaining.length === 0) {
-        pausedQueueRef.current.delete(threadId);
-        setPausedQueueByThread((p) => {
-          if (!p[threadId]) return p;
-          const next = { ...p };
-          delete next[threadId];
-          return next;
-        });
-      }
-      return { ...cur, [threadId]: remaining };
-    });
+    if (!threadId || !window.nimbus || (!text && !files.length)) return;
+    setPromptInput('', key);
+    setPendingFiles([], key);
+    stickToBottomRef.current = true;
+    setShowLatestBtn(false);
+    try {
+      const res = await window.nimbus.runPrompt({ prompt: `${attachedFilesLine(files)}${text || 'Look at the attached file(s).'}`.trim(), projectId: activeBot?.id, threadId, source: 'studio' });
+      if (!res.ok) throw new Error(res.error || '');
+    } catch {
+      setPromptInput((cur) => cur || text, key);
+      setPendingFiles((cur) => [...files, ...cur], key);
+      showActionError('That message didn’t get through. Try again.');
+    }
   };
 
   const handleStop = () => {
     const threadId = activeThread?.id;
-    if (threadId && (queueByThread[threadId]?.length || 0) > 0) {
-      pausedQueueRef.current.add(threadId);
-      setPausedQueueByThread((cur) => ({ ...cur, [threadId]: true }));
-    }
     window.nimbus?.cancelRun(threadId).then((res) => { if (res?.message) showToast(res.message); }).catch(() => showToast('Could not stop the reply. Try again.'));
-  };
-
-  const handleSendQueuedNow = () => {
-    const threadId = activeThread?.id;
-    const projectId = activeBot?.id;
-    if (!threadId || isThreadRunning(threadId)) return;
-    const currentQueue = queueByThread[threadId] || [];
-    if (!currentQueue.length) return;
-    const [nextItem, ...rest] = currentQueue;
-    pausedQueueRef.current.delete(threadId);
-    setPausedQueueByThread((cur) => {
-      const next = { ...cur };
-      delete next[threadId];
-      return next;
-    });
-    setQueueByThread((cur) => ({ ...cur, [threadId]: rest }));
-    void sendPrompt(nextItem.text, { threadId, projectId, preserveDraft: true });
-  };
-
-  const handleClearQueue = () => {
-    const threadId = activeThread?.id;
-    if (!threadId) return;
-    pausedQueueRef.current.delete(threadId);
-    setQueueByThread((cur) => {
-      const next = { ...cur };
-      delete next[threadId];
-      return next;
-    });
-    setPausedQueueByThread((cur) => {
-      const next = { ...cur };
-      delete next[threadId];
-      return next;
-    });
   };
 
   const handleBranch = async (messageId: string) => {
@@ -1839,66 +1637,12 @@ export const StudioApp: React.FC = () => {
     }
   };
 
-  // Persist live steer notes onto the finished assistant reply (for stubbed backend) & auto-send queued messages when a turn finishes.
   useEffect(() => {
     const threadId = activeThread?.id;
     if (!threadId) return;
-    const wasRunning = Boolean(wasRunningByThreadRef.current[threadId]);
+    if (wasRunningByThreadRef.current[threadId] && !isRunning) delete savedRunUserMsgIdRef.current[threadId];
     wasRunningByThreadRef.current[threadId] = isRunning;
-
-    if (wasRunning && !isRunning) {
-      const pendingSteers = liveSteersByThread[threadId];
-      if (pendingSteers && pendingSteers.length > 0) {
-        const lastAssistant = [...(activeThread.messages || [])].reverse().find((m) => m.role === 'assistant');
-        if (lastAssistant) {
-          const alreadyPersisted = ((lastAssistant as ThreadMessageWithSteers).steers || []);
-          const unpersisted = filterUnpersistedSteers(pendingSteers, alreadyPersisted);
-          if (unpersisted.length > 0) {
-            setStubSteersByMsgId((cur) => ({
-              ...cur,
-              [lastAssistant.id]: [...(cur[lastAssistant.id] || []), ...unpersisted],
-            }));
-          }
-        }
-        setLiveSteersByThread((cur) => {
-          const next = { ...cur };
-          delete next[threadId];
-          return next;
-        });
-      }
-      delete steeredMsgIdByThreadRef.current[threadId];
-      delete savedRunUserMsgIdRef.current[threadId];
-      clearSteering(threadId);
-      setAwaitingRedirectByThread((cur) => {
-        if (!cur[threadId]) return cur;
-        const next = { ...cur };
-        delete next[threadId];
-        return next;
-      });
-
-      const queued = queueByThread[threadId] || [];
-      if (
-        queued.length > 0 &&
-        !pausedQueueByThread[threadId] &&
-        !pausedQueueRef.current.has(threadId) &&
-        !drainingQueueRef.current.has(threadId)
-      ) {
-        const [nextItem, ...rest] = queued;
-        const targetProjectId = activeThread.projectId || activeBot?.id;
-        drainingQueueRef.current.add(threadId);
-        setQueueByThread((cur) => ({ ...cur, [threadId]: rest }));
-        window.setTimeout(() => {
-          drainingQueueRef.current.delete(threadId);
-          void sendPrompt(nextItem.text, {
-            threadId,
-            projectId: targetProjectId,
-            preserveDraft: true,
-          });
-        }, 80);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeThread?.id, isRunning, queueByThread, pausedQueueByThread, liveSteersByThread]);
+  }, [activeThread?.id, isRunning]);
 
   const handleRegisterAntigravity = async () => {
     if (!window.nimbus) return;
@@ -2112,6 +1856,11 @@ export const StudioApp: React.FC = () => {
   const messages = (activeThread?.messages || []).filter(
     (m) => !(m.role === 'user' && isReplyRewritePrompt(m.content || '')),
   );
+  const handoffScenes = handoffGroups(messages);
+  const lineBot = (name: string, threadId: string | null): LineBot => {
+    const p = state?.projects.find((x) => x.name === name);
+    return { id: p?.id, name, accent: p?.accent, threadId };
+  };
   const effectiveMascotMood: MascotState['mood'] = isRunning
     ? liveStreamText
       ? 'speaking'
@@ -2922,8 +2671,19 @@ export const StudioApp: React.FC = () => {
                 !prev ||
                 new Date(msg.createdAt).getTime() - new Date(prev.createdAt).getTime() > 60 * 60 * 1000;
 
+              if (handoffScenes.hidden.has(msg.id)) return null;
+              const scene = handoffScenes.scenes.get(msg.id);
+              if (scene) {
+                return (
+                  <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1} className={entranceFor(msg)}>
+                    <HandoffLine before="Asked" bots={scene.map((m) => lineBot(m.handoff!.to, m.handoff!.otherThreadId))} />
+                  </div>
+                );
+              }
+              const note = msg.handoff;
+
               // Strip internal `[Attached files: ...]` prefix from rendered user bubble and show clean FileCards
-              let displayContent = msg.content;
+              let displayContent = note ? handoffWords(msg.content, note) : msg.content;
               let attachedCards: FileAttachment[] = msg.attachments || [];
               const attachMatch = msg.content.match(/^\[Attached files:\s*([^\]]+)\]\n?/);
               if (attachMatch) {
@@ -2954,9 +2714,9 @@ export const StudioApp: React.FC = () => {
                 isRunning &&
                 msg.role === 'assistant' &&
                 Boolean(activeThread?.id) &&
-                (msg.id === steeredMsgIdByThreadRef.current[activeThread!.id] ||
-                  (runStartMsgCountRef.current[activeThread!.id] !== undefined &&
-                    (activeThread?.messages || []).slice(runStartMsgCountRef.current[activeThread!.id]).some((m) => m.id === msg.id)));
+                !msg.aside &&
+                (runStartMsgCountRef.current[activeThread!.id] !== undefined &&
+                    (activeThread?.messages || []).slice(runStartMsgCountRef.current[activeThread!.id]).some((m) => m.id === msg.id));
               const isLatestUser = msg.role === 'user' && !messages.slice(idx + 1).some((m) => m.role === 'user');
               let prevUserPrompt = '';
               if (msg.role === 'assistant') {
@@ -2986,7 +2746,11 @@ export const StudioApp: React.FC = () => {
                       {attachedCards.map((f, i) => (
                         <AttachmentCard key={i} file={f} />
                       ))}
-                      {msg.handoff && <HandoffChip note={msg.handoff} />}
+                      {note && (
+                        <div className="self-center">
+                          <HandoffLine bots={[lineBot(note.from, note.otherThreadId)]} after="asked" />
+                        </div>
+                      )}
                       {displayContent && (
                         <div
                           className="nimbus-density-transition nimbus-bubble-tail min-w-0 max-w-[82%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[18px] px-3.5 py-2"
@@ -3103,31 +2867,29 @@ export const StudioApp: React.FC = () => {
                           lineHeight: 'var(--d-leading, 1.52)',
                         }}
                       >
-                        {msg.handoff && <HandoffChip note={msg.handoff} />}
+                        {note && (
+                          <HandoffLine
+                            bots={[lineBot(note.to, note.otherThreadId)]}
+                            after={note.event === 'waiting' ? 'needs you' : note.event === 'failed' ? 'couldn’t finish' : note.event === 'refused' ? 'wasn’t asked' : 'replied'}
+                            mood={note.event === 'waiting' ? 'approval' : note.event === 'failed' ? 'error' : 'idle'}
+                          />
+                        )}
                         {(() => {
-                          const steeredId = activeThread?.id ? steeredMsgIdByThreadRef.current[activeThread.id] : undefined;
                           const runStartIdx = activeThread?.id ? runStartMsgCountRef.current[activeThread.id] : undefined;
                           const inThisRun =
                             runStartIdx !== undefined &&
                             (activeThread?.messages || []).slice(runStartIdx).some((m) => m.id === msg.id);
                           const isInProgressAssistant = Boolean(
-                            isRunning && (msg.id === steeredId || (inThisRun && idx === messages.length - 1)),
+                            isRunning && !msg.aside && inThisRun && idx === messages.length - 1,
                           );
                           const backendSteers = (msg as ThreadMessageWithSteers).steers || [];
-                          const localSteers = isInProgressAssistant
-                            ? activeLiveSteers
-                            : stubSteersByMsgId[msg.id] || [];
-                          const combinedSteers = [
-                            ...backendSteers,
-                            ...filterUnpersistedSteers(localSteers, backendSteers),
-                          ];
-                          const effectiveContent = isInProgressAssistant ? (liveStreamText || msg.content) : msg.content;
+                          const effectiveContent = isInProgressAssistant ? (liveStreamText || msg.content) : displayContent;
                           if (isInProgressAssistant && !effectiveContent.trim()) return null;
                           return (
                             <ReplyBodyWithSteers
                               content={effectiveContent}
                               whole={Boolean(msg.orchestration?.antigravity?.approval)}
-                              steers={combinedSteers}
+                              steers={backendSteers}
                               streaming={isInProgressAssistant}
                             />
                           );
@@ -3409,13 +3171,7 @@ export const StudioApp: React.FC = () => {
                 const threadId = activeThread?.id;
                 const runStartIdx = threadId ? runStartMsgCountRef.current[threadId] : undefined;
                 const turnMsgs = runStartIdx !== undefined ? (activeThread?.messages || []).slice(runStartIdx) : [];
-                const steeredId = threadId ? steeredMsgIdByThreadRef.current[threadId] : undefined;
-                const persistedRunAssistant =
-                  (steeredId ? messages.find((m) => m.id === steeredId) : undefined) ||
-                  [...turnMsgs].reverse().find((m) => m.role === 'assistant');
-                const persistedRunSteers = ((persistedRunAssistant as ThreadMessageWithSteers | undefined)?.steers || []);
-                const visibleLiveSteers = filterUnpersistedSteers(activeLiveSteers, persistedRunSteers);
-                const awaitingRedirect = Boolean(threadId && awaitingRedirectByThread[threadId] && !liveStreamText.trim());
+                const persistedRunAssistant = [...turnMsgs].reverse().find((m) => m.role === 'assistant' && !m.aside);
                 const alreadyRenderedInList = Boolean(persistedRunAssistant);
                 if (liveStreamText.trim()) liveShownRef.current.assistant = liveStreamText.trim().slice(0, 60);
 
@@ -3425,31 +3181,21 @@ export const StudioApp: React.FC = () => {
                   Boolean(liveTrace?.checklist?.some((i) => i.status === 'in_progress'));
                 const stepHint = `${runningStep?.label ?? ''} ${runningStep?.toolName ?? ''}`.toLowerCase();
                 const isSearching = /\b(search|web|fetch|browse|read|find|grep|glob|lookup|look up|query)\b/.test(stepHint);
-                const liveMascotMood: MascotState['mood'] = awaitingRedirect
-                  ? 'thinking'
-                  : isSearching
+                const liveMascotMood: MascotState['mood'] = isSearching
                     ? 'thinking'
                     : liveWorking
                       ? 'orchestrating'
                       : liveStreamText
                         ? 'speaking'
                         : 'thinking';
-                const steering = threadId ? steeringByThread[threadId] : undefined;
-                const steerPreview = steering ? (steering.text.length > 40 ? `${steering.text.slice(0, 40)}…` : steering.text) : '';
-                const liveStatusPhrase = steering
-                  ? steering.kind === 'redirect'
-                    ? `Switching to: ${steerPreview}`
-                    : 'Adding your note…'
-                  : awaitingRedirect
-                  ? 'Switching…'
-                  : liveProgressLine({
+                const liveStatusPhrase = liveProgressLine({
                       checklist: liveTrace?.checklist,
                       steps: liveTrace?.steps,
-                      prompt: optimisticUserText || [...turnMsgs].reverse().find((m) => m.role === 'user')?.content || [...(activeThread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '',
+                      prompt: optimisticUserText || turnMsgs.find((m) => m.role === 'user' && !m.aside)?.content || [...(activeThread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '',
                     });
                 return (
                   <div className="nimbus-density-transition flex flex-col items-start gap-2 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'var(--d-intra-turn-gap, 12px)' : 'calc(var(--d-intra-turn-gap, 12px) * .75)' }}>
-                    {!alreadyRenderedInList && !awaitingRedirect && (liveStreamText || visibleLiveSteers.length > 0) && (
+                    {!alreadyRenderedInList && liveStreamText && (
                       <div
                         className="nimbus-density-transition nimbus-reply-settle relative w-full space-y-1 bg-transparent p-0 text-fg"
                         style={{
@@ -3457,25 +3203,17 @@ export const StudioApp: React.FC = () => {
                           lineHeight: 'var(--d-leading, 1.52)',
                         }}
                       >
-                        <ReplyBodyWithSteers content={smoothLiveText} steers={visibleLiveSteers} streaming />
+                        <ReplyBodyWithSteers content={smoothLiveText} steers={[]} streaming />
                         {smoothLiveText && (
                           <span className="absolute -right-2 bottom-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
                         )}
                       </div>
                     )}
-                    {!alreadyRenderedInList && !steering && !smoothLiveText.trim() && visibleLiveSteers.length === 0 && (
+                    {!alreadyRenderedInList && !smoothLiveText.trim() && (
                       <div className="nimbus-typing-bubble nimbus-bubble-tail nimbus-bubble-tail--left" aria-hidden>
                         <span />
                         <span />
                         <span />
-                      </div>
-                    )}
-                    {steering && (
-                      <div className="nimbus-steering-live" role="status" aria-live="polite">
-                        <CornerDownRight className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                        <span className="shrink-0 font-medium">Steering</span>
-                        <span className="min-w-0 truncate">{steering.text}</span>
-                        <span className="nimbus-steering-spinner" aria-hidden />
                       </div>
                     )}
                     <div className="flex items-center gap-2 text-[13px] text-fg-muted">
@@ -3663,23 +3401,12 @@ export const StudioApp: React.FC = () => {
               dragging={isDraggingFile}
               onSend={() => {
                 setSendShakeCount((c) => c + 1);
-                void sendPrompt();
-              }}
-              onSteer={() => void handleSteer()}
-              onQueue={() => {
-                setSendShakeCount((c) => c + 1);
-                handleQueue();
+                if (isRunning) void handleFollowUp();
+                else void sendPrompt();
               }}
               seasonalEffects={seasonalEffects}
               sendShakeCount={sendShakeCount}
-              onSteerQueued={handleSteerQueued}
               onStop={handleStop}
-              queue={activeQueue}
-              onEditQueued={handleEditQueued}
-              onRemoveQueued={handleRemoveQueued}
-              pausedQueuePrompt={Boolean(activeThread?.id && pausedQueueByThread[activeThread.id])}
-              onSendQueuedNow={handleSendQueuedNow}
-              onClearQueue={handleClearQueue}
               model={state.settings.model}
               models={state.settings.provider === 'antigravity-pro' ? [
                 { id: 'auto', label: 'Auto' },

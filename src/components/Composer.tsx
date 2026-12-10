@@ -2,7 +2,6 @@ import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } f
 import { ArrowUp, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Folder, Gauge, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton, type VoicePhase } from './DictateButton';
 import type { BotSkill, FileAttachment, TeachSessionStatus } from '../types';
-import type { QueuedMessage } from '../lib/turnControls';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
 import { ComposerSnowCap } from './SeasonalEffects';
 
@@ -25,16 +24,7 @@ interface Props {
   onStopBackground?: () => void;
   dragging: boolean;
   onSend: () => void;
-  onSteer?: () => void;
-  onQueue?: () => void;
-  onSteerQueued?: (id: string, text: string) => void;
   onStop: () => void;
-  queue?: QueuedMessage[];
-  onEditQueued?: (id: string, nextText: string) => void;
-  onRemoveQueued?: (id: string) => void;
-  pausedQueuePrompt?: boolean;
-  onSendQueuedNow?: () => void;
-  onClearQueue?: () => void;
   modelBusy: boolean;
   /** Reply speed (Auto/Fast/Max), offered inside the + menu. */
   model?: string;
@@ -273,16 +263,7 @@ export function Composer({
   onStopBackground,
   dragging,
   onSend,
-  onSteer,
-  onQueue,
-  onSteerQueued,
   onStop,
-  queue = [],
-  onEditQueued,
-  onRemoveQueued,
-  pausedQueuePrompt = false,
-  onSendQueuedNow,
-  onClearQueue,
   modelBusy,
   model,
   models = [],
@@ -301,16 +282,12 @@ export function Composer({
 }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const folderRef = useRef<HTMLInputElement>(null);
-  const queueEditRef = useRef<HTMLInputElement>(null);
   const [voicePhase, setVoicePhase] = useState<VoicePhase>('idle');
   const prevVoicePhaseRef = useRef<VoicePhase>('idle');
   const isVoiceActive = voicePhase !== 'idle';
   const [skills, setSkills] = useState<Pick<BotSkill, 'name' | 'description'>[]>([]);
   const [slashIndex, setSlashIndex] = useState(0);
   const [slashDismissed, setSlashDismissed] = useState(false);
-  const [queueExpanded, setQueueExpanded] = useState(false);
-  const [editingQueueId, setEditingQueueId] = useState<string | null>(null);
-  const [editingQueueText, setEditingQueueText] = useState('');
   // iMessage-style squeeze on the send button each time a message leaves
   const [sendPop, setSendPop] = useState(false);
   useEffect(() => {
@@ -339,21 +316,6 @@ export function Composer({
       }
     }
   }, [value]);
-
-  useEffect(() => {
-    if (queue.length <= 1) setQueueExpanded(false);
-    if (editingQueueId && !queue.some((item) => item.id === editingQueueId)) {
-      setEditingQueueId(null);
-      setEditingQueueText('');
-    }
-  }, [queue, editingQueueId]);
-
-  useEffect(() => {
-    if (editingQueueId) {
-      queueEditRef.current?.focus();
-      queueEditRef.current?.select();
-    }
-  }, [editingQueueId]);
 
   const slashSuggestions = useMemo(
     () => (running || slashDismissed ? [] : matchSlashSuggestions(value, skills)),
@@ -389,132 +351,7 @@ export function Composer({
   }, [value, inputRef]);
 
   const hasText = Boolean(value.trim());
-  const canSendIdle = !running && !modelBusy && (hasText || files.length > 0);
-  const canQueueWhileRunning = running && hasText;
-
-  const startQueueEdit = (item: QueuedMessage) => {
-    setEditingQueueId(item.id);
-    setEditingQueueText(item.text);
-  };
-
-  const closeQueueEdit = () => {
-    setEditingQueueId(null);
-    setEditingQueueText('');
-    requestAnimationFrame(() => inputRef.current?.focus());
-  };
-
-  const saveQueueEdit = (id: string) => {
-    const trimmed = editingQueueText.trim();
-    if (!trimmed) {
-      onRemoveQueued?.(id);
-    } else {
-      onEditQueued?.(id, trimmed);
-    }
-    setEditingQueueId(null);
-    setEditingQueueText('');
-    requestAnimationFrame(() => inputRef.current?.focus());
-  };
-
-  const renderQueueItemRow = (item: QueuedMessage, showPrefixLabel: boolean) => {
-    const isEditing = editingQueueId === item.id;
-    return (
-      <div
-        key={item.id}
-        data-queue-chip={item.id}
-        className="nimbus-queue-chip flex min-h-8 w-full items-center gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1 text-[13px] text-fg shadow-xs"
-      >
-        <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-        {showPrefixLabel && (
-          <span className="shrink-0 text-xs font-medium text-fg-muted">Up next</span>
-        )}
-        {isEditing ? (
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-            <input
-              ref={queueEditRef}
-              type="text"
-              aria-label="Edit queued message"
-              value={editingQueueText}
-              onChange={(event) => setEditingQueueText(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing) return;
-                if (event.key === 'Escape') {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  closeQueueEdit();
-                } else if (event.key === 'Enter') {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  saveQueueEdit(item.id);
-                }
-              }}
-              className="min-w-0 flex-1 rounded-lg border border-accent bg-input px-2 py-0.5 text-[13px] text-fg focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => saveQueueEdit(item.id)}
-              aria-label="Save queued message"
-              title="Save (Enter)"
-              className={`inline-flex h-6 items-center rounded-full bg-accent px-2.5 text-xs font-medium text-on-accent transition hover:opacity-90 cursor-pointer ${focus}`}
-            >
-              Save
-            </button>
-            <button
-              type="button"
-              onClick={closeQueueEdit}
-              aria-label="Cancel editing queued message"
-              title="Cancel (Esc)"
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
-            >
-              <X aria-hidden className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        ) : (
-          <>
-            <button
-              type="button"
-              onClick={() => startQueueEdit(item)}
-              title={`Click to edit: ${item.text}`}
-              className={`min-w-0 flex-1 truncate rounded-md px-1 py-0.5 text-left text-[13px] text-fg transition hover:bg-hover cursor-text ${focus}`}
-            >
-              {item.text}
-            </button>
-            <div className="flex shrink-0 items-center gap-1">
-              {running && onSteerQueued && (
-                <button
-                  type="button"
-                  onClick={() => onSteerQueued(item.id, item.text)}
-                  title="Steer the current reply with this message now"
-                  className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-accent-tint px-2.5 text-[11.5px] font-medium text-accent-text transition hover:opacity-90 active:scale-95 cursor-pointer ${focus}`}
-                >
-                  <CornerDownRight aria-hidden className="h-3 w-3 stroke-[1.75]" />
-                  <span>Steer now</span>
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => startQueueEdit(item)}
-                aria-label="Edit queued message"
-                title="Edit"
-                className={`flex h-6 w-6 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
-              >
-                <Pencil aria-hidden className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onRemoveQueued?.(item.id)}
-                aria-label="Remove queued message"
-                title="Remove"
-                className={`flex h-6 w-6 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
-              >
-                <X aria-hidden className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    );
-  };
-
+  const canSend = !modelBusy && (hasText || files.length > 0);
   return (
     <div className="mx-auto w-full max-w-[640px] space-y-1.5">
       {(teachStatus?.state === 'recording' || teachStatus?.state === 'paused') && (
@@ -573,69 +410,6 @@ export function Composer({
         </div>
       )}
 
-      {/* Up next queue chips — full width, 32px tall, with Steer now + inline edit + remove */}
-      {queue.length > 0 && (
-        <div role="region" aria-label="Queued messages" className="w-full space-y-1">
-          {pausedQueuePrompt && !running && (
-            <div
-              role="status"
-              className="flex min-h-8 w-full items-center justify-between gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1 text-[13px] text-fg"
-            >
-              <span className="flex items-center gap-1.5 text-fg-muted">
-                <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-                <span>Send queued?</span>
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onSendQueuedNow?.()}
-                  className={`rounded-full bg-accent px-2.5 py-0.5 text-xs font-medium text-on-accent transition hover:opacity-90 cursor-pointer ${focus}`}
-                >
-                  Yes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onClearQueue?.()}
-                  className={`rounded-full border border-hairline bg-raised px-2.5 py-0.5 text-xs font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
-                >
-                  Clear
-                </button>
-              </div>
-            </div>
-          )}
-
-          {queue.length === 1 ? (
-            renderQueueItemRow(queue[0], true)
-          ) : !queueExpanded ? (
-            <button
-              type="button"
-              aria-expanded={false}
-              onClick={() => setQueueExpanded(true)}
-              className={`nimbus-queue-chip flex min-h-8 w-full items-center gap-2 rounded-2xl border border-hairline bg-surface px-3 py-1 text-left text-[13px] text-fg transition hover:bg-hover cursor-pointer ${focus}`}
-            >
-              <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-              <span className="shrink-0 text-xs font-medium text-fg-muted">Up next · {queue.length}</span>
-              <span className="min-w-0 flex-1 truncate text-fg">{queue[0].text}</span>
-              <ChevronDown aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
-            </button>
-          ) : (
-            <div className="space-y-1">
-              <button
-                type="button"
-                aria-expanded={true}
-                onClick={() => setQueueExpanded(false)}
-                className={`flex min-h-8 w-full items-center gap-2 rounded-xl px-2.5 py-1 text-left text-xs font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer ${focus}`}
-              >
-                <Clock aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-                <span>Up next · {queue.length}</span>
-                <ChevronDown aria-hidden className="ml-auto h-3.5 w-3.5 shrink-0 rotate-180" />
-              </button>
-              {queue.map((item) => renderQueueItemRow(item, false))}
-            </div>
-          )}
-        </div>
-      )}
-
       <form
         aria-label="Message composer"
         onKeyDown={(event) => {
@@ -647,11 +421,7 @@ export function Composer({
         onSubmit={(event) => {
           event.preventDefault();
           if (isVoiceActive) return;
-          if (running) {
-            if (canQueueWhileRunning) onQueue?.();
-          } else if (canSendIdle) {
-            onSend();
-          }
+          if (canSend) onSend();
         }}
         className={`nimbus-composer-form nimbus-composer-pill nimbus-density-transition relative w-full border transition-[border-color,box-shadow] ${
           isVoiceActive
@@ -771,19 +541,14 @@ export function Composer({
               event.preventDefault();
               onPasteFiles(files);
             }}
-            aria-label={running ? 'Add a message' : `Message ${botName}`}
-            placeholder={isVoiceActive ? 'Listening…' : running ? 'Add a message…' : 'Send a message'}
+            aria-label={`Message ${botName}`}
+            placeholder={isVoiceActive ? 'Listening…' : 'Send a message'}
             title={
               running
-                ? 'Enter to queue · Shift+Enter for a new line'
+                ? 'Enter to send · Shift+Enter for a new line'
                 : 'Enter to send · Shift+Enter for a new line · / for skills'
             }
             onKeyDown={(event) => {
-              if (event.key === 'Escape' && editingQueueId) {
-                event.preventDefault();
-                closeQueueEdit();
-                return;
-              }
               if (slashSuggestions.length > 0 && !event.nativeEvent.isComposing) {
                 if (event.key === 'ArrowDown') {
                   event.preventDefault();
@@ -807,17 +572,9 @@ export function Composer({
                 }
               }
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                if (running) {
+                if (!event.altKey) {
                   event.preventDefault();
-                  if (!hasText) return;
-                  if (event.altKey) {
-                    onSteer?.();
-                  } else {
-                    onQueue?.();
-                  }
-                } else if (!event.altKey) {
-                  event.preventDefault();
-                  if (canSendIdle) onSend();
+                  if (canSend) onSend();
                 }
               }
             }}
@@ -854,9 +611,9 @@ export function Composer({
                 <>
                   <button
                     type="submit"
-                    disabled={!canQueueWhileRunning}
-                    aria-label="Queue message"
-                    title="Add to queue"
+                    disabled={!canSend}
+                    aria-label="Send"
+                    title="Send message"
                     data-pop={sendPop ? 'true' : undefined}
                     className={`flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center nimbus-pill-send rounded-full bg-accent text-on-accent nimbus-density-transition disabled:opacity-45 cursor-pointer disabled:cursor-default ${focus}`}
                   >
@@ -878,7 +635,7 @@ export function Composer({
               ) : (
                 <button
                   type="submit"
-                  disabled={!canSendIdle}
+                  disabled={!canSend}
                   aria-label="Send"
                   title="Send message"
                   data-pop={sendPop ? 'true' : undefined}

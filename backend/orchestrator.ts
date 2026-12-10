@@ -57,7 +57,8 @@ import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts
 import { openingLine } from '../shared/progress-line.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
-import { classifySteer, buildSteerPrompt } from '../shared/classify-steer.ts';
+import { classifySteer, buildSteerPrompt, type SteerKind } from '../shared/classify-steer.ts';
+import { asksToStop, followUpPrompt, parseFollowUp, plainFollowUp, type FollowUpJob } from '../shared/follow-up.ts';
 
 const FACTUAL_QUERY_RE =
   /\b(?:news|weather|forecast|temperature|price|stock|market|today|tonight|latest|current|currently|recent|score|winner|election|exchange rate|who is|what is|when did|how much|where is)\b/i;
@@ -215,6 +216,11 @@ interface SteeredRun {
   interrupted: boolean;
   prefix: string;
   suppressOutput: boolean;
+  /** What the user asked this run to do, and where they asked it. */
+  request: string;
+  source: string;
+  /** What the reply said when a follow-up came in; the reply is then written again, whole. */
+  draft?: string;
   interrupt?: () => void;
 }
 
@@ -226,6 +232,8 @@ export interface RunPromptOptions {
   prompt: string;
   threadId?: string | null;
   projectId?: string | null;
+  /** The user's message is already in the chat (a follow-up that came too late for its run). */
+  sentMessageId?: string;
   source?: string;
   routineRunId?: string;
   leadJobId?: string;
@@ -497,6 +505,88 @@ export class NimbusOrchestrator extends EventEmitter {
     return { ok: true, messageId: turn.message.id, steer };
   }
 
+  /** Takes a message sent mid-run into the running job: its work pauses, reads the note and goes on. */
+  private _noteForRun(turn: SteeredRun, threadId: string, message: Message, kind: SteerKind): void {
+    turn.pending.push({ text: message.content, at: message.createdAt, clientId: message.id, kind });
+    if (!turn.accepting) return; // finishing: _finishRun picks it up
+    // The half-written reply is not kept as it stands: the whole reply comes again with the note in it
+    turn.draft = kind === 'redirect' ? undefined : turn.text || turn.draft || '';
+    turn.prefix = '';
+    turn.text = '';
+    if (turn.message) turn.message.content = '';
+    turn.suppressOutput = true;
+    this.emit('orchestrator:event', { type: 'stream', threadId, text: '', trace: turn.trace });
+    this._interruptForSteer(threadId);
+  }
+
+  /** What the job in this chat has done so far, as the follow-up reader needs it. */
+  private _jobSoFar(thread: OrchestratorThread, request: string, trace: OrchestrationTrace | null, draft = ''): FollowUpJob {
+    const projects = this.store.getState().projects;
+    return {
+      request,
+      startedAt: trace?.startedAt ? Date.parse(trace.startedAt) : Date.now(),
+      checklist: trace?.checklist,
+      steps: trace?.steps,
+      draft,
+      chat: recentChat(thread.messages.slice(0, -1)),
+      helpers: this.handoffs.list().filter((h) => h.fromThreadId === thread.id).slice(-6)
+        .map((h) => `${projects.find((p) => p.id === h.toProjectId)?.name || 'A bot'} (${h.status}): ${h.task.slice(0, 200)}${h.result ? `\nTheir reply: ${h.result.slice(0, 600)}` : ''}`),
+    };
+  }
+
+  /**
+   * A message sent while the bot is working. It is answered at once, every time, from what the job has
+   * really done, and the job takes it in, switches, stops or carries on untouched.
+   */
+  private async _followUp(prompt: string, thread: OrchestratorThread, project: OrchestratorProject, source: string): Promise<RunPromptResult> {
+    const turn = this._steersMap().get(thread.id);
+    const trace = this._runsMap().get(thread.id) ?? null;
+    const running = (): boolean => Boolean(turn && !turn.stopped && this._runsMap().get(thread.id) === turn.trace);
+    const userMsg = this.store.appendMessage(thread.id, { role: 'user', content: prompt, aside: true });
+    this.emit('work:updated');
+    const request = turn?.request || this.leadGoals.get(thread.id) || '';
+    const job = this._jobSoFar(thread, request, trace, turn?.text);
+    const plain = plainFollowUp(job, prompt);
+    const answer = asksToStop(prompt)
+      ? plain
+      : parseFollowUp(await this._quickText({ key: `follow-up:${thread.id}`, prompt: followUpPrompt(project.name || 'Nimbus', job, prompt), project, settings: this.store.getState().settings, title: 'Follow-up', timeoutMs: 25_000 })) ?? plain;
+    let reply = plainReply(answer.reply);
+    const last = thread.messages.filter((m) => m.role === 'assistant').at(-1)?.orchestration as OrchestrationTrace | null | undefined;
+    const held = !running() && Boolean(last?.antigravity?.approval || last?.antigravity?.question || last?.antigravity?.signIn);
+    if (answer.action !== 'answer' && held) reply = 'I need your answer to the question above first. Then send this again.';
+    const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: reply, aside: true });
+    this.emit('work:updated');
+    let pending = running();
+    if (answer.action === 'stop') {
+      this.cancelActiveRun(thread.id);
+      pending = false;
+    } else if (answer.action !== 'answer' && userMsg && !held) {
+      if (running() && turn) this._noteForRun(turn, thread.id, userMsg, answer.action === 'change' ? 'redirect' : 'add');
+      else if (turn && !turn.stopped) this._resumeWith(thread.id, [userMsg], source);
+      else if (!turn && this.leadGoals.has(thread.id)) {
+        // The other bots are at work; the lead reads this when their parts come back
+        const note = `\nThe user then said: ${prompt}`;
+        this.leadGoals.set(thread.id, request + note);
+        for (const j of this.handoffs.listJobs()) if (j.leadThreadId === thread.id && (j.status === 'in_progress' || j.status === 'for_review')) j.goal += note;
+      }
+    }
+    this.store.scheduleSave();
+    return { ok: true, pending, threadId: thread.id, userMsg, assistantMsg, trace: trace ?? undefined } as RunPromptResult;
+  }
+
+  /** Messages that came too late for the run they were sent to get a turn of their own. */
+  private _resumeWith(threadId: string, messages: Message[], source: string): void {
+    setTimeout(() => {
+      const thread = this.store.getState().threads.find((t) => t.id === threadId);
+      const last = thread?.messages.filter((m) => m.role === 'assistant' && !m.aside).at(-1)?.orchestration as OrchestrationTrace | null | undefined;
+      // A step or question is waiting: these words were not written as its answer
+      if (!thread || !messages.length || last?.antigravity?.approval || last?.antigravity?.question || last?.antigravity?.signIn) return;
+      void this.runPrompt({ prompt: messages.map((m) => m.content).join('\n'), threadId, source, sentMessageId: messages.at(-1)!.id })
+        .then(() => this.emit('work:updated'))
+        .catch((err: Error) => console.warn('[orchestrator] follow-up could not start:', err.message));
+    }, 50);
+  }
+
   private _registerCancel(threadId: string, trace: OrchestrationTrace, cancel: () => void): void {
     const turn = this._steersMap().get(threadId);
     if (!turn || turn.trace !== trace) return;
@@ -536,7 +626,12 @@ export class NimbusOrchestrator extends EventEmitter {
     this._runsMap().delete(threadId);
     this.runLedger?.finish(threadId);
     this._cancelsMap().delete(threadId);
+    const turn = this._steersMap().get(threadId);
     this._steersMap().delete(threadId);
+    if (turn && !turn.stopped && turn.pending.length) {
+      const late = this.store.getState().threads.find((t) => t.id === threadId)?.messages.filter((m) => m.aside && turn.pending.some((note) => note.clientId === m.id)) ?? [];
+      if (late.length) this._resumeWith(threadId, late, turn.source);
+    }
   }
 
   /**
@@ -655,7 +750,7 @@ export class NimbusOrchestrator extends EventEmitter {
     return { ok: true, threadId: thread.id, assistantMsg };
   }
 
-  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, leadJobId, handoff, replaceMessageId, rewriteMode }: RunPromptOptions): Promise<RunPromptResult> {
+  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, leadJobId, handoff, replaceMessageId, rewriteMode, sentMessageId }: RunPromptOptions): Promise<RunPromptResult> {
     const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
     const resolvedThread =
@@ -672,7 +767,12 @@ export class NimbusOrchestrator extends EventEmitter {
       state.projects[0];
 
     const settings = state.settings;
-    if (this._runsMap().has(thread.id)) throw new Error('A reply is already running in this chat. Add a note or queue your message.');
+    if (this._runsMap().has(thread.id)) {
+      if (!rewriteOnly && !sentMessageId && (USER_SOURCES.has(source) || source === 'remote')) return this._followUp(prompt, thread, project, source);
+      throw new Error('A reply is already running in this chat. Wait for it to finish.');
+    }
+    // A team lead whose other bots are still at work: answered from where they are
+    if (!rewriteOnly && !sentMessageId && this.leadThreads.has(thread.id) && this.leadGoals.has(thread.id) && (USER_SOURCES.has(source) || source === 'remote')) return this._followUp(prompt, thread, project, source);
     const openRoutine = (state.routines ?? []).map((routine) => routine.history?.[0])
       .find((run) => run?.threadId === thread.id && isOpenRoutineRun(run.status) && run.id !== routineRunId);
     const userTurn = USER_SOURCES.has(source) || source === 'remote';
@@ -714,7 +814,7 @@ export class NimbusOrchestrator extends EventEmitter {
     const visible = source !== 'collect';
     const userMsg = rewriteOnly || !visible
       ? null
-      : this.store.appendMessage(thread.id, {
+      : sentMessageId ? thread.messages.find((m) => m.id === sentMessageId) ?? null : this.store.appendMessage(thread.id, {
           role: 'user',
           content: prompt,
           ...(handoff ? { handoff } : {}),
@@ -742,7 +842,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this._runsMap().set(thread.id, trace);
     if (USER_SOURCES.has(source) || source === 'remote') this.runLedger?.start({ threadId: thread.id, prompt, source });
     const steered: SteeredRun = {
-      trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false, prefix: '', suppressOutput: false,
+      trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false, prefix: '', suppressOutput: false, request: prompt, source,
       supported: settings.provider === 'antigravity-pro' || String(settings.provider).startsWith('cli-') || settings.provider === 'ollama' || (settings.provider !== 'local' && Boolean(settings.apiKeys?.[settings.provider as keyof typeof settings.apiKeys])),
     };
     this._steersMap().set(thread.id, steered);
@@ -817,19 +917,6 @@ export class NimbusOrchestrator extends EventEmitter {
         prompt,
         source,
       });
-
-    if (leadRun && this.leadThreads.has(thread.id)) {
-      this._finishRun(thread.id, trace);
-      const assistantMsg = this.store.appendMessage(thread.id, {
-        role: 'assistant',
-        content: "I'm still working on the last one. Hit Stop if you want me to drop it and take this instead.",
-        proactive: true,
-      });
-      this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
-      this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
-      this.setMascotState({ mood: 'idle', statusText: 'Still working', activeTool: null });
-      return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
-    }
 
     const collect = leadRun || source === 'collect' || this.leadGoals.has(thread.id);
 
@@ -1005,7 +1092,7 @@ export class NimbusOrchestrator extends EventEmitter {
         const hold = trace.antigravity;
         if (!steered.pending.length || steered.stopped || hold?.pending || hold?.approval || hold?.question || hold?.signIn) return false;
         const notes = steered.pending.splice(0);
-        effectivePrompt = buildSteerPrompt(notes, prompt, steered.prefix);
+        effectivePrompt = buildSteerPrompt(notes, prompt, steered.prefix, steered.draft);
         steered.suppressOutput = false;
         continuing = true;
         trace.antigravity = undefined;
@@ -1880,48 +1967,38 @@ export class NimbusOrchestrator extends EventEmitter {
     thread: OrchestratorThread;
     settings: Settings;
   }): Promise<string | null> {
-    const rewritePrompt = buildJargonRewritePrompt(reply, jargon);
-    try {
+    const text = await this._quickText({ key: `jargon-rewrite:${thread.id}`, prompt: buildJargonRewritePrompt(reply, jargon), project, settings, title: `Plain rewrite · ${project.name || 'Nimbus'}` });
+    return text ? plainReply(text) : null;
+  }
+
+  /** One short answer from the user's own provider, off to the side of the chat. Null when there is none. */
+  private async _quickText({ key, prompt, project, settings, title, timeoutMs }: { key: string; prompt: string; project: OrchestratorProject; settings: Settings; title: string; timeoutMs?: number }): Promise<string | null> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stop: (() => void) | undefined;
+    const ask = async (): Promise<string | null> => {
       if (settings.provider === 'antigravity-pro' && this.agBot && typeof this.agBot.runTurn === 'function') {
-        const res = await this.agBot.runTurn({
-          threadKey: `jargon-rewrite:${thread.id}`,
-          prompt: rewritePrompt,
-          botName: project.name || 'Nimbus',
-          routing: 'fast',
-          title: `Plain rewrite · ${project.name || 'Nimbus'}`,
-        });
-        return res.text && !res.silent ? plainReply(res.text) : null;
+        const res = await this.agBot.runTurn({ threadKey: key, prompt, botName: project.name || 'Nimbus', routing: 'fast', title, registerCancel: (fn) => { stop = fn; } });
+        return res.text && !res.silent ? res.text : null;
       }
       if (String(settings.provider || '').startsWith('cli-')) {
-        const cliRes = await runNativeCliAgent({
-          engineId: settings.provider,
-          prompt: rewritePrompt,
-          systemInstructions: CLOUD_VOICE_RULE,
-          safetyMode: 'strict',
-          model: settings.model || 'default',
-        });
-        return cliRes.text ? plainReply(cliRes.text) : null;
+        const cliRes = await runNativeCliAgent({ engineId: settings.provider, prompt, systemInstructions: CLOUD_VOICE_RULE, safetyMode: 'strict', model: settings.model || 'default' });
+        return cliRes.text || null;
       }
-      const hasLlmKey =
-        settings.provider === 'ollama' ||
-        (settings.provider !== 'local' && Boolean((settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider]));
-      if (hasLlmKey) {
-        const res = await callLLMWithTools({
-          provider: settings.provider,
-          model: settings.model,
-          apiKey: (settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider],
-          ollamaBaseUrl: settings.ollamaBaseUrl,
-          systemPrompt: CLOUD_VOICE_RULE,
-          messages: [{ role: 'user', content: rewritePrompt }],
-          tools: [],
-          temperature: 0.2,
-        });
-        return res.text ? plainReply(res.text) : null;
-      }
+      const apiKey = (settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider];
+      if (settings.provider !== 'ollama' && (settings.provider === 'local' || !apiKey)) return null;
+      const res = await callLLMWithTools({ provider: settings.provider, model: settings.model, apiKey, ollamaBaseUrl: settings.ollamaBaseUrl, systemPrompt: CLOUD_VOICE_RULE, messages: [{ role: 'user', content: prompt }], tools: [], temperature: 0.2 });
+      return res.text || null;
+    };
+    try {
+      const asked = ask();
+      asked.catch(() => {});
+      if (!timeoutMs) return await asked;
+      return await Promise.race([asked, new Promise<null>((resolve) => { timer = setTimeout(() => { stop?.(); resolve(null); }, timeoutMs); })]);
     } catch {
-      // Quiet fallback: keep the cleaned original reply if the one-time rewrite fails.
+      return null; // the caller has a plain fallback
+    } finally {
+      clearTimeout(timer);
     }
-    return null;
   }
 
   async _runAutonomousLlmLoop({ prompt, thread, project, settings, availableTools, trace, onPartialText, prepNote = '' }: LlmLoopOptions): Promise<string> {
@@ -1946,7 +2023,7 @@ export class NimbusOrchestrator extends EventEmitter {
       if (steered?.stopped) return 'Stopped.';
       const notes = steered?.pending.splice(0) || [];
       if (notes.length) {
-        const instruction: LlmMessage = { role: 'user', content: buildSteerPrompt(notes, prompt, steered?.prefix) };
+        const instruction: LlmMessage = { role: 'user', content: buildSteerPrompt(notes, prompt, steered?.prefix, steered?.draft) };
         if (notes.some((note) => (note.kind || classifySteer(note.text)) === 'redirect')) convMessages.splice(0, convMessages.length, instruction);
         else convMessages.push(instruction);
         steered!.suppressOutput = false;

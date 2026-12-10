@@ -1693,23 +1693,6 @@ dialog.nimbus-dialog::backdrop {
 }
 
 /* Live "Steering: …" line while a steer note is being applied */
-.nimbus-steering-live {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  color: var(--fg-muted);
-  font-size: 13px;
-  line-height: 1.4;
-}
-.nimbus-steering-spinner {
-  width: 7px;
-  height: 7px;
-  flex-shrink: 0;
-  border-radius: 9999px;
-  background: currentColor;
-  animation: nimbus-breathe 1.6s var(--ease-move) infinite;
-}
 @keyframes nimbus-breathe {
   0%, 100% { opacity: 0.35; transform: scale(0.85); }
   50% { opacity: 1; transform: scale(1); }
@@ -1811,8 +1794,6 @@ dialog.nimbus-dialog::backdrop {
   .nimbus-skeleton,
   .landing-drift,
   .nimbus-brand-ring,
-  .nimbus-steering-live,
-  .nimbus-steering-spinner,
   .nimbus-bot-rail-avatar .animate-ping,
   .nimbus-enter-fade,
   .nimbus-enter-rise,

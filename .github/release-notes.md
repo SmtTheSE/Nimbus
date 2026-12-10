@@ -1,6 +1,8 @@
 ## What's new
 
-- **Bot settings hover.** Rows in **Settings → Bots → On its own** highlight across their full width, and the clickable area reaches the right edge. The highlight follows the list's rounded corners.
+- **Keep talking while a bot works.** Send as many messages as you like. The bot answers each one right away, tells you how far it is, and adds to the job, switches or stops when you ask. The old steering strip and message queue are gone.
+- **Simpler hand-offs.** When one bot asks another, the chat shows one small line with the bots' names. Click a name to open that bot's chat.
+- **Files open inside Nimbus.** Since 1.13, screenshots and files appear in the chat, and PDFs, Office documents, sheets, web pages and archives open without leaving Nimbus.
 
 ## Download
 

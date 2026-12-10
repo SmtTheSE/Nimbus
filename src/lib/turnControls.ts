@@ -4,31 +4,11 @@ export type SteerKind = 'redirect' | 'add';
 
 export type SteerNote = NonNullable<ThreadMessage['steers']>[number];
 
-export interface QueuedMessage {
-  id: string;
-  text: string;
-  createdAt: string;
-}
-
 export type ThreadMessageWithSteers = ThreadMessage;
 
 export type ThreadWithBranch = Thread;
 
-export type SteerTurnResult =
-  | { ok: true; stubbed: boolean; messageId?: string; note: SteerNote }
-  | { ok: false; stubbed: false; reason: 'not_running' | 'finishing' | 'unsupported' | string };
-
-type RawSteerResponse =
-  | { ok: true; messageId?: string; steer: SteerNote }
-  | { ok: false; reason?: string }
-  | void;
-
 type NimbusTurnApi = {
-  steerTurn?: (
-    threadId: string,
-    text: string,
-    options?: { clientId?: string; offset?: number },
-  ) => Promise<RawSteerResponse>;
   forkThread?: (
     threadId: string,
     messageId: string,
@@ -38,15 +18,6 @@ type NimbusTurnApi = {
 function getTurnApi(): NimbusTurnApi | undefined {
   if (typeof window === 'undefined') return undefined;
   return window.nimbus as unknown as NimbusTurnApi | undefined;
-}
-
-export function makeClientId(): string {
-  return `st_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-}
-
-export function makeQueuedMessage(text: string): QueuedMessage {
-  const id = `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  return { id, text: text.trim(), createdAt: new Date().toISOString() };
 }
 
 /**
@@ -73,32 +44,6 @@ export function resolveSteerKind(steer: SteerNote): SteerKind {
   return steer.kind === 'add' || steer.kind === 'redirect'
     ? steer.kind
     : classifySteerLocal(steer.text);
-}
-
-/**
- * Returns only those local/live steer notes that have NOT yet appeared in `persisted`.
- * Matches by `clientId` first, then by trimmed text (allowing timestamp differences).
- */
-export function filterUnpersistedSteers(local: SteerNote[], persisted: SteerNote[]): SteerNote[] {
-  if (!local.length || !persisted.length) return local;
-  const persistedIds = new Set(persisted.map((s) => s.clientId).filter(Boolean));
-  const persistedTextCounts = new Map<string, number>();
-  for (const s of persisted) {
-    const key = s.text.trim();
-    persistedTextCounts.set(key, (persistedTextCounts.get(key) || 0) + 1);
-  }
-  const out: SteerNote[] = [];
-  for (const note of local) {
-    if (note.clientId && persistedIds.has(note.clientId)) continue;
-    const key = note.text.trim();
-    const remaining = persistedTextCounts.get(key) || 0;
-    if (remaining > 0) {
-      persistedTextCounts.set(key, remaining - 1);
-      continue;
-    }
-    out.push(note);
-  }
-  return out;
 }
 
 export type ReplySegment =
@@ -140,67 +85,6 @@ export function splitContentByAddSteers(content: string, addSteers: SteerNote[])
     if (tail) segments.push({ type: 'text', content: tail });
   }
   return segments;
-}
-
-/**
- * Calls Codex's `steerTurn(threadId, text)` IPC when available.
- * Honors `{ ok: false, reason }` and uses backend-returned `messageId` and `steer.at`.
- */
-export async function steerTurn(
-  threadId: string,
-  text: string,
-  opts?: { clientId?: string; offset?: number },
-): Promise<SteerTurnResult> {
-  const trimmed = text.trim();
-  const clientId = opts?.clientId || makeClientId();
-  const fallbackKind = classifySteerLocal(trimmed);
-  const api = getTurnApi();
-
-  if (api?.steerTurn) {
-    const offset = typeof opts?.offset === 'number' && Number.isSafeInteger(opts.offset) && opts.offset >= 0 ? opts.offset : undefined;
-    const res = await api.steerTurn(threadId, trimmed, { clientId, offset });
-    if (res && typeof res === 'object' && 'ok' in res) {
-      if (!res.ok) {
-        return { ok: false, stubbed: false, reason: res.reason || 'unsupported' };
-      }
-      const s = res.steer;
-      return {
-        ok: true,
-        stubbed: false,
-        messageId: res.messageId,
-        note: {
-          text: s?.text ?? trimmed,
-          at: s?.at ?? new Date().toISOString(),
-          clientId: s?.clientId ?? clientId,
-          kind: s?.kind ?? fallbackKind,
-          offset: typeof s?.offset === 'number' ? s.offset : opts?.offset,
-        },
-      };
-    }
-    return {
-      ok: true,
-      stubbed: false,
-      note: {
-        text: trimmed,
-        at: new Date().toISOString(),
-        clientId,
-        kind: fallbackKind,
-        offset: opts?.offset,
-      },
-    };
-  }
-
-  return {
-    ok: true,
-    stubbed: true,
-    note: {
-      text: trimmed,
-      at: new Date().toISOString(),
-      clientId,
-      kind: fallbackKind,
-      offset: fallbackKind === 'redirect' ? 0 : opts?.offset,
-    },
-  };
 }
 
 /**

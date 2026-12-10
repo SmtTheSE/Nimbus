@@ -153,6 +153,8 @@ export interface Message {
   orchestration: unknown;
   attachments?: unknown[];
   proactive?: true;
+  /** Sent or answered while a job was running; the job's own reply comes after. */
+  aside?: true;
   /** This message sends, receives or reports a handoff between bots. */
   handoff?: HandoffNote;
   prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
@@ -171,6 +173,7 @@ export interface MessageInput {
   orchestration?: unknown;
   attachments?: unknown[];
   proactive?: boolean;
+  aside?: boolean;
   handoff?: HandoffNote;
   prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
 }
@@ -782,6 +785,7 @@ export class NimbusStore {
       orchestration: message.orchestration || null,
       ...(message.attachments ? { attachments: message.attachments } : {}),
       ...(message.proactive ? { proactive: true } : {}),
+      ...(message.aside ? { aside: true } : {}),
       ...(message.handoff ? { handoff: message.handoff } : {}),
       ...(message.prWatch ? { prWatch: message.prWatch } : {}),
     };

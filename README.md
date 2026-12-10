@@ -89,7 +89,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Questions the bot needs answered come back as normal chat messages; your next message answers them |
 | Done | Always-on inbox: results from subagents, background tasks, scheduled wake-ups and slow turns are delivered, and non-news stays silent |
 | Done | Editable per-bot memory file (preferences, rules, facts, dated work log), updated when you say "remember" or correct it |
-| Done | Messages queue while the bot is busy; reconnects if Antigravity restarts; bot log at `logs/antigravity-bot.log` |
+| Done | Messages sent while the bot is busy are answered at once; reconnects if Antigravity restarts; bot log at `logs/antigravity-bot.log` |
 | Done | Scenario test suite against a fake Antigravity server, run in CI on every push (no plan tokens used) |
 | Done | Approval gate enforced inside Antigravity: a PreToolUse hook (opt-in: Studio toggle or `npm run approval-gate -- on`) holds the bot's email sends, calendar invites, Drive sharing, git push, publishing and bulk deletes; Antigravity's own permission pauses become Allow once / Always allow / Deny cards; unanswered approvals expire as "no" |
 | Done | Skills: save a corrected workflow as a skill, then create a routine pinned to that skill version. Test the routine and review its result before turning it on. |
@@ -454,7 +454,7 @@ npm run dev
 - **Paste images**: paste a screenshot or a copied picture straight into the message box and it is attached like a dropped file. Images with no file are saved privately in Nimbus data (`pasted`, the newest 200 kept) after a check that the bytes really are a PNG, JPEG, GIF or WebP up to 20 MB (`shared/paste.ts`). Files show with your message the moment you send it, not when the bot finishes.
 - **Questions**: when the bot needs a decision, it asks in the chat with its options and a recommendation; your next message answers it.
 - **Memory you can edit**: each bot keeps a memory file in Nimbus's data folder (`memory/<bot>.md`) with preferences, rules, facts and a dated work log. Say "remember…", correct it, or ask it to forget something.
-- **Queue, reconnect, log**: messages sent while the bot is busy wait their turn; if Antigravity restarts mid-task the bot reconnects; events (no message text) are logged to `logs/antigravity-bot.log`.
+- **Follow-ups, reconnect, log**: messages sent while the bot is busy are answered at once, and added to the running job, switch it or stop it; if Antigravity restarts mid-task the bot reconnects; events (no message text) are logged to `logs/antigravity-bot.log`.
 - **Plan meter**: each reply shows the plan tokens it used; today's total is at `GET /api/antigravity/status`.
 - **Routines**: run every N minutes or **daily at HH:MM** (e.g. a morning briefing).
 - **Long jobs**: a live checklist of the parts of the job, with one line showing the part in progress. Tool calls stay off the screen. A one-step job has no list.

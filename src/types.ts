@@ -261,6 +261,8 @@ export interface ThreadMessage {
   proactive?: boolean;
   /** This message sends, receives or reports a handoff between bots. */
   handoff?: HandoffNote;
+  /** Sent or answered while a job was running. */
+  aside?: boolean;
   /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
   previousContent?: string;
   rewriteMode?: 'shorter' | 'detail';
@@ -710,10 +712,6 @@ export interface NimbusBridge {
   deleteThread: (threadId: string) => Promise<boolean>;
   setThreadUnread: (threadId: string, unread: boolean, seenReplyId?: string) => Promise<boolean>;
   forkThread: (threadId: string, messageId: string) => Promise<string>;
-  steerTurn: (threadId: string, text: string, options?: { clientId?: string; offset?: number }) => Promise<
-    | { ok: true; messageId: string; steer: { text: string; at: string; clientId: string; kind: 'redirect' | 'add'; offset: number } }
-    | { ok: false; reason: 'not_running' | 'finishing' | 'unsupported' }
-  >;
   runPrompt: (payload: {
     prompt: string;
     threadId?: string;

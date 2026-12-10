@@ -2168,12 +2168,6 @@ function registerIpc(): void {
     return result;
   });
 
-  ipcMain.handle('nimbus:orchestrator:steer', (_e: IpcMainInvokeEvent, threadId: string, text: string, options?: { clientId?: string; offset?: number }) => {
-    const result = orchestrator.steerTurn(threadId, text, options);
-    broadcast('nimbus:state:updated', store.getState());
-    return result;
-  });
-
   ipcMain.handle('nimbus:thread:fork', (_e: IpcMainInvokeEvent, threadId: string, messageId: string) => {
     if (typeof threadId !== 'string' || typeof messageId !== 'string') throw new Error('Choose a chat and message to branch.');
     const newThreadId = store.forkThread(threadId, messageId);
