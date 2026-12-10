@@ -196,7 +196,7 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
 
   // 9. Screenshot
   if (lower === '/snap' || /^(take\s+a\s+)?(screenshot|capture\s+screen|snap\s+screen|screen\s*shot)$/i.test(raw)) {
-    const res = await execTool('nimbus-os-control', 'os_screenshot', { includeBase64: true });
+    const res = await execTool('nimbus-os-control', 'os_screenshot', {});
     return res.parsed?.filePath ? cloud('agree', "Here's the screenshot.") : cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 

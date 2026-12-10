@@ -1,3 +1,5 @@
+import { ReplyFile } from './ReplyFile';
+import { copyText } from '../lib/copyText';
 import { ApprovalCard } from './ApprovalCard';
 import { OfferChoices } from './OfferChoices';
 import { SignInCard } from './SignInCard';
@@ -2131,13 +2133,12 @@ export const StudioApp: React.FC = () => {
   ];
 
   const handleCopyMessage = async (msgId: string, content: string) => {
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopiedMsgId(msgId);
-      window.setTimeout(() => setCopiedMsgId((cur) => (cur === msgId ? null : cur)), 1600);
-    } catch {
-      // ignore clipboard errors
+    if (!(await copyText(content))) {
+      pushToast({ text: 'Could not copy. Select the text and copy it instead.', tone: 'danger' });
+      return;
     }
+    setCopiedMsgId(msgId);
+    window.setTimeout(() => setCopiedMsgId((cur) => (cur === msgId ? null : cur)), 1600);
   };
   const isEmptyChat = messages.length === 0 && !optimisticUserText && !isRunning;
   const commands: PaletteCommand[] = [
@@ -2937,7 +2938,8 @@ export const StudioApp: React.FC = () => {
                   });
               }
 
-              const outputFiles = msg.role === 'assistant' ? extractFileCardsFromText(msg.content) : [];
+              // Files found when the reply was made; replies from older versions only have the paths in their text
+              const outputFiles = msg.role !== 'assistant' ? [] : msg.attachments?.length ? msg.attachments : extractFileCardsFromText(msg.content);
 
               const ag = msg.orchestration?.antigravity;
               const notes = [
@@ -2980,7 +2982,7 @@ export const StudioApp: React.FC = () => {
                   )}
 
                   {msg.role === 'user' ? (
-                    <div className={`group/msg flex flex-col items-end gap-1 ${entranceFor(msg)}`}>
+                    <div className={`group/msg flex flex-col items-end gap-2 ${entranceFor(msg)}`}>
                       {attachedCards.map((f, i) => (
                         <AttachmentCard key={i} file={f} />
                       ))}
@@ -3014,7 +3016,7 @@ export const StudioApp: React.FC = () => {
                         )}
                         <button
                           type="button"
-                          onClick={() => handleCopyMessage(msg.id, msg.content)}
+                          onClick={() => handleCopyMessage(msg.id, displayContent || msg.content)}
                           title={copiedMsgId === msg.id ? 'Copied' : 'Copy'}
                           aria-label={copiedMsgId === msg.id ? 'Copied' : 'Copy message'}
                           className={`nimbus-reply-action-btn ${copiedMsgId === msg.id ? 'nimbus-reply-action-btn--copied' : ''}`}
@@ -3101,9 +3103,6 @@ export const StudioApp: React.FC = () => {
                           lineHeight: 'var(--d-leading, 1.52)',
                         }}
                       >
-                        {outputFiles.map((f, i) => (
-                          <AttachmentCard key={i} file={f} />
-                        ))}
                         {msg.handoff && <HandoffChip note={msg.handoff} />}
                         {(() => {
                           const steeredId = activeThread?.id ? steeredMsgIdByThreadRef.current[activeThread.id] : undefined;
@@ -3133,6 +3132,13 @@ export const StudioApp: React.FC = () => {
                             />
                           );
                         })()}
+                        {!replyStillWorking && outputFiles.length > 0 && (
+                          <div className="flex flex-col gap-4 py-2 empty:hidden">
+                            {outputFiles.map((f) => (
+                              <ReplyFile key={f.path || f.name} file={f} quietIfMissing={!msg.attachments?.length} />
+                            ))}
+                          </div>
+                        )}
                         {!replyStillWorking && <SourceList sources={sourcesOf(msg.orchestration)} />}
                         {!replyStillWorking && <FinishedStepsChip trace={msg.orchestration} />}
                         {msg.orchestration?.antigravity?.approval && (

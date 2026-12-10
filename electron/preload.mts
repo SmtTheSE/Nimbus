@@ -190,6 +190,10 @@ contextBridge.exposeInMainWorld('nimbus', {
   /** The real path of a dropped or picked file (File.path was removed in Electron 32). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
   savePasted: (type: string, bytes: Uint8Array) => ipcRenderer.invoke('nimbus:files:savePasted', type, bytes),
+  filePreview: (file: string) => ipcRenderer.invoke('nimbus:files:preview', file),
+  openFile: (file: string) => ipcRenderer.invoke('nimbus:files:open', file),
+  revealFile: (file: string) => ipcRenderer.invoke('nimbus:files:reveal', file),
+  saveFile: (file: string) => ipcRenderer.invoke('nimbus:files:save', file),
   imagePreview: (file: string): Promise<string | null> => ipcRenderer.invoke('nimbus:files:imagePreview', file),
   setMascotIgnoreMouse: (ignore: boolean) => ipcRenderer.send('nimbus:mascot:ignoreMouse', ignore),  moveMascotBy: (dx: number, dy: number) => ipcRenderer.send('nimbus:mascot:moveBy', { dx, dy }),
   mascotDragStart: () => ipcRenderer.send('nimbus:mascot:dragStart'),

@@ -565,12 +565,11 @@ function computePresetBounds(sx, sy, sw, sh, preset, custom) {
 // 7. os_screenshot
 server.tool(
   'os_screenshot',
-  'Capture a desktop screenshot on macOS or Windows and return the saved file path and base64 preview.',
+  'Capture the screen on macOS or Windows. Returns filePath, the saved PNG: open that file to see it. If the user asked for the screenshot, list filePath in a <nimbus-file> line at the end of your reply.',
   {
-    includeBase64: z.boolean().default(true).describe('Include base64 data URL preview'),
     savePath: z.string().optional().describe('Optional custom output PNG path'),
   },
-  async ({ includeBase64, savePath }) => {
+  async ({ savePath }) => {
     try {
       const dir = path.join(os.tmpdir(), 'nimbus-screenshots');
       await fs.mkdir(dir, { recursive: true });
@@ -598,10 +597,6 @@ server.tool(
 
       const stat = await fs.stat(filePath);
       const result = { status: 'captured', filePath, bytes: stat.size, note: 'To click something in this image, pass its x, y in these pixels to os_pointer.' };
-      if (includeBase64 && stat.size < 8 * 1024 * 1024) {
-        const buf = await fs.readFile(filePath);
-        result.dataUrl = `data:image/png;base64,${buf.toString('base64')}`;
-      }
       return okText(result);
     } catch (e) {
       return errText(e);

@@ -135,6 +135,9 @@ const brainDir = () => path.join(agHome(), 'brain');
 export const engineHome = (): string =>
   process.env.NIMBUS_ANTIGRAVITY_CLI_HOME || (process.env.NIMBUS_ANTIGRAVITY_HOME ? path.join(agHome(), 'cli') : path.join(os.homedir(), '.gemini', 'antigravity-cli'));
 /** The brain folder a conversation lives in: the app's, or the engine's when only the engine has it. */
+/** Where a conversation keeps its own files. */
+export const conversationDir = (conversationId: string): string => path.join(brainOf(conversationId), conversationId);
+
 function brainOf(conversationId: string): string {
   const app = brainDir();
   if (existsSync(path.join(app, conversationId))) return app;

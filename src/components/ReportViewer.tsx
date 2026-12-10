@@ -1,3 +1,4 @@
+import { copyText } from '../lib/copyText';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChartColumn, Check, Copy, ExternalLink, FileDown, Globe, Link2, Lock, X } from 'lucide-react';
 import { Segmented } from './settings/ui';
@@ -89,13 +90,12 @@ export function ReportViewer({ id, closing = false, onClose, onToast }: { id: st
   };
 
   const copy = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
+    if (await copyText(url)) {
       setCopied(true);
       clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopied(false), 2000);
       onToast('Link copied. Anyone with it can view this report.');
-    } catch {
+    } else {
       onToast(url);
     }
   };

@@ -7,6 +7,7 @@
 
 import { stripNextSteps } from './next-steps.ts';
 import { stripPluginCards } from './plugin-auth.ts';
+import { stripFileTags } from './output-files.ts';
 import { stripSignIn } from './sign-in.ts';
 import { stripCuteOpener } from './voice.ts';
 
@@ -47,6 +48,8 @@ export function plainReply(text: string): string {
   text = stripNextSteps(text);
   // A sign-in request is shown as a card (shared/sign-in.ts)
   text = stripSignIn(text);
+  // Files the bot made are shown under the reply (shared/output-files.ts)
+  text = stripFileTags(text);
   // Antigravity's connector cards are shown as Nimbus cards (shared/plugin-auth.ts)
   text = stripPluginCards(text);
   const slots: string[] = [];

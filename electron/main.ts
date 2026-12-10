@@ -72,6 +72,7 @@ import { Initiative } from '../backend/initiative.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { PhoneRemote } from '../backend/remote/index.ts';
 import { isWebLink } from '../shared/sources.ts';
+import { registerFilePreviews, registerMediaScheme } from './file-previews.ts';
 import { imagePreview, savePastedImage } from '../backend/pasted.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { existsSync } from 'node:fs';
@@ -1972,7 +1973,7 @@ function registerIpc(): void {
     return { ...res, app: lastPasteTarget.app };
   });
   ipcMain.handle('nimbus:context:copy', (_e: IpcMainInvokeEvent, text: unknown) => {
-    if (typeof text !== 'string' || text.length > 20_000) return false;
+    if (typeof text !== 'string' || text.length > 5_000_000) return false;
     clipboard.writeText(text);
     return true;
   });
@@ -2433,6 +2434,7 @@ function registerIpc(): void {
       return { ok: false, error: (err as Error).message };
     }
   });
+  registerFilePreviews();
   ipcMain.handle('nimbus:files:imagePreview', (_e: IpcMainInvokeEvent, file: unknown) => imagePreview(file));
   // Only web and mail links: a link in a reply must never open a file or another app
   ipcMain.handle('nimbus:openExternal', (_e: IpcMainInvokeEvent, url: unknown) => (isWebLink(url) ? shell.openExternal(url) : undefined));
@@ -2619,6 +2621,7 @@ if (!primaryInstance) {
   });
 }
 
+registerMediaScheme();
 app.whenReady().then(async () => {
   if (!primaryInstance) return;
   // Allow Nimbus's own windows to use the microphone when the user clicks Voice in the prompt box.

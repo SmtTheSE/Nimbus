@@ -131,7 +131,7 @@ export interface OrchestrationTrace {
   steps: TraceStep[];
   /** Parts of a long job. When present, this is the progress UI and the tool steps stay hidden. */
   checklist?: ChecklistItem[];
-  screenshots: { filePath: string; dataUrl: string }[];
+  screenshots: { filePath: string }[];
   qc: {
     status: 'running' | 'verified' | 'warn' | 'error';
     score: number;
@@ -819,6 +819,11 @@ export interface NimbusBridge {
   onUpdateStatus?: (cb: (status: UpdateStatus) => void) => () => void;
   pathForFile: (file: File) => string;
   /** Saves an image pasted into the chat (it has no file on disk) and returns where. */
+  /** What to show for a file a bot made, and opening, finding or saving a copy of it. */
+  filePreview?: (file: string) => Promise<import('../shared/output-files.ts').FilePreview>;
+  openFile?: (file: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  revealFile?: (file: string) => Promise<{ ok: true } | { ok: false; error: string }>;
+  saveFile?: (file: string) => Promise<{ ok: true; path: string } | { ok: false; error?: string; canceled?: boolean }>;
   /** A local image as a data URL for showing inline, or null when it can't be shown. */
   imagePreview?: (file: string) => Promise<string | null>;
   savePasted?: (type: string, bytes: Uint8Array) => Promise<{ ok: true; path: string; name: string; size: number } | { ok: false; error: string }>;

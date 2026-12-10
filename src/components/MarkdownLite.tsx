@@ -1,3 +1,4 @@
+import { copyText } from '../lib/copyText.ts';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Check, ExternalLink, ChevronDown, ChevronUp, ChartColumn } from 'lucide-react';
 
@@ -105,9 +106,11 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
   const shownCode = isLong && !expanded ? lines.slice(0, COLLAPSE_LINES).join('\n') : code;
 
   const copy = () => {
-    navigator.clipboard.writeText(code).catch(() => {});
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1600);
+    void copyText(code).then((ok) => {
+      if (!ok) return;
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1600);
+    });
   };
   return (
     <div className="my-2 overflow-hidden rounded-[10px] border border-hairline bg-canvas">

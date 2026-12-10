@@ -1,3 +1,7 @@
+import { collectOutputFiles, type TurnWork } from './output-files.ts';
+import { conversationDir } from './antigravity-bot/ls-client.ts';
+import type { BotWork } from './antigravity-bot/bot.ts';
+import type { FileAttachment } from '../shared/drop-files.ts';
 import { signInOf } from '../shared/sign-in.ts';
 import { PrFollowThrough } from './pr-follow-through.ts';
 import { followUpsReply } from './follow-ups.ts';
@@ -131,7 +135,6 @@ export interface QcResult {
 
 export interface TraceScreenshot {
   filePath: string;
-  dataUrl: string;
 }
 
 /** Antigravity Bot details recorded on a trace (from a TurnResult, or a work-landed event). */
@@ -888,6 +891,8 @@ export class NimbusOrchestrator extends EventEmitter {
       });
 
       let finalReply = '';
+      let botReply = '';
+      let work = null as BotWork | null;
       let continuing = false;
       let currentText = '';
       let ag = trace.antigravity;
@@ -1316,6 +1321,7 @@ export class NimbusOrchestrator extends EventEmitter {
           }
         }
         if (agyRes.checklist.length) trace.checklist = agyRes.checklist.map((item) => ({ ...item, content: plainProgressLabel(item.content, item.status !== 'completed') }));
+        work = agyRes.work ?? null;
         finalReply = agyRes.silent ? 'Checked: nothing needs your attention.' : agyRes.text;
         trace.antigravity = {
           conversationId: agyRes.conversationId,
@@ -1359,6 +1365,8 @@ export class NimbusOrchestrator extends EventEmitter {
 
       if (continueWithSteers()) continue;
       if (steered.interrupted && !steered.stopped) finalReply = currentText;
+      // What the bot wrote, before any clean-up: its file tags and paths are read from here
+      botReply = work?.reply || finalReply;
       // Quality Guardian verification pass
       this._runQualityGuardian(trace, startedAt);
 
@@ -1392,6 +1400,12 @@ export class NimbusOrchestrator extends EventEmitter {
       }
       if (!continueWithSteers()) break;
       } while (true);
+      const files = rewriteOnly ? [] : this._outputFiles({
+        // A reply asking for an OK quotes what it wants to run; the paths in that are not results
+        reply: ag?.approval ? '' : [botReply, finalReply].join('\n'), prompt, sinceMs: startedAt, conversationId: ag?.conversationId,
+        calls: [...trace.steps.filter((s) => s.status === 'done').map((s) => ({ name: s.toolName, args: s.args })), ...(work?.calls ?? [])],
+        results: [...trace.screenshots.map((s) => s.filePath), ...trace.steps.filter((s) => s.status === 'done').map((s) => s.outputPreview), ...(work?.results ?? [])],
+      });
       steered.accepting = false;
       finalReply = [steered.prefix, finalReply].filter(Boolean).join('\n\n');
       if (steered.stopped) trace.cancelled = true;
@@ -1408,6 +1422,7 @@ export class NimbusOrchestrator extends EventEmitter {
       if (steered.message) {
         steered.message.content = finalReply;
         steered.message.orchestration = trace;
+        if (files.length) steered.message.attachments = files;
         this.store.scheduleSave();
       }
       const assistantMsg =
@@ -1416,6 +1431,7 @@ export class NimbusOrchestrator extends EventEmitter {
           role: 'assistant',
           content: finalReply,
           orchestration: trace,
+          ...(files.length ? { attachments: files } : {}),
         });
       if (activeSkillName && trace.skillReplay) {
         const hadStepError = trace.steps.some((s) => s.status === 'error');
@@ -1563,6 +1579,20 @@ export class NimbusOrchestrator extends EventEmitter {
     }
   }
 
+  /** Files from work that finished after its turn: the ones made since the thread last heard from it. */
+  private _landedFiles(event: Pick<WorkLandedEvent, 'text' | 'conversationId' | 'approval' | 'work'>, since: Message | undefined, prompt = ''): FileAttachment[] {
+    const { text, conversationId, approval, work } = event;
+    return this._outputFiles({
+      reply: approval ? '' : [work?.reply, text].join('\n'), prompt, calls: work?.calls, results: work?.results, conversationId,
+      sinceMs: since ? Date.parse(since.createdAt) : Date.now(),
+    });
+  }
+
+  /** The files a turn made for the user, to show under its reply. */
+  private _outputFiles({ conversationId, ...work }: Omit<TurnWork, 'dataDir' | 'brainDir'> & { conversationId?: string | null }): FileAttachment[] {
+    return collectOutputFiles({ ...work, dataDir: this.store.dataDir, brainDir: conversationId ? conversationDir(conversationId) : null });
+  }
+
   private _isAutonomous(): boolean {
     try {
       return isAutonomous(this.store.dataDir);
@@ -1597,7 +1627,7 @@ export class NimbusOrchestrator extends EventEmitter {
    * Background work finished after the turn ended ("work landed"): post it into the thread
    * like a human colleague following up, and ask the host to notify the user.
    */
-  _onWorkLanded({ threadKey, botName, text, tokens, conversationId, approval, question, signIn, failed, checklist }: WorkLandedEvent): void {
+  _onWorkLanded({ threadKey, botName, text, tokens, conversationId, approval, question, signIn, failed, checklist, work }: WorkLandedEvent): void {
     const state = this.store.getState();
     const thread = state.threads.find((t) => t.id === threadKey);
     if (!thread || !text) return;
@@ -1614,10 +1644,12 @@ export class NimbusOrchestrator extends EventEmitter {
     const content = approval ? rawContent : plainReply(rawContent);
     const last = thread.messages[thread.messages.length - 1];
     if (last?.role === 'assistant' && last.content === content) return;
+    const files = rewriteOnly ? [] : this._landedFiles({ text, conversationId, approval, work }, origin, request?.content);
     const assistantMsg = this.store.appendMessage(thread.id, {
       role: 'assistant',
       content,
       proactive: true,
+      ...(files.length ? { attachments: files } : {}),
       orchestration: {
         runId: `landed_${crypto.randomBytes(3).toString('hex')}`,
         ...(originTrace?.leadJobId ? { leadJobId: originTrace.leadJobId } : {}),
@@ -1636,7 +1668,7 @@ export class NimbusOrchestrator extends EventEmitter {
     if (!waiting && !failed && requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id, collect: this.leadGoals.has(thread.id), goal: this.leadGoals.get(thread.id) || shown });
     if (!rewriteOnly && shown) {
       const outcome: HandoffRunResult = waiting ? { kind: 'waiting', on: approval ? 'approval' : 'question', text: shown }
-        : failed ? { kind: 'failed', error: shown } : { kind: 'reply', text: shown };
+        : failed ? { kind: 'failed', error: shown } : { kind: 'reply', text: shown, files: assistantMsg?.attachments };
       this.handoffs.landed(thread.id, outcome);
     }
     const preview = content.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Done';
@@ -1696,7 +1728,9 @@ export class NimbusOrchestrator extends EventEmitter {
     const content = silent ? 'Checked: nothing needs your attention.'
       : run.reportId ? this._refreshRoutineReport(run, text, thread.projectId, trace, waiting || Boolean(failed), requests.length > 0)
       : this._publishReports(text, thread.projectId, thread.id) || (requests.length && !waiting && !failed ? 'Passing this on.' : 'The routine could not confirm an outcome.');
-    const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content, proactive: true, orchestration: trace });
+    const before = thread.messages.findLast((m) => (m.orchestration as OrchestrationTrace | undefined)?.antigravity?.conversationId === conversationId);
+    const files = this._landedFiles(event, before, thread.messages.findLast((m) => m.role === 'user')?.content);
+    const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content, proactive: true, orchestration: trace, ...(files.length ? { attachments: files } : {}) });
     this.routineResult?.(routineRunId, { ok: !failed, proactive: true, threadId: thread.id, assistantMsg, trace });
     await this.store.saveNow();
     if (signIn) this._startSignInPause(thread.id, signIn.site);
@@ -2033,16 +2067,8 @@ export class NimbusOrchestrator extends EventEmitter {
       step.durationMs = res.durationMs || 0;
       step.status = res.denied ? 'denied' : res.isError ? 'error' : 'done';
       step.label = res.denied ? 'Not approved' : res.isError ? 'Could not finish this step' : describeToolStep(toolName, args, false);
-      if (res.parsed?.dataUrl) {
-        trace.screenshots.push({
-          filePath: res.parsed.filePath,
-          dataUrl: res.parsed.dataUrl,
-        });
-        const { dataUrl, ...rest } = res.parsed;
-        step.outputPreview = JSON.stringify(rest, null, 2);
-      } else {
-        step.outputPreview = (res.text || '').slice(0, 2400);
-      }
+      if (!res.isError && toolName === 'os_screenshot' && typeof res.parsed?.filePath === 'string') trace.screenshots.push({ filePath: res.parsed.filePath });
+      step.outputPreview = (res.text || '').slice(0, 2400);
       if (step.status === 'done') {
         this.recorder.record({ toolName: step.toolName, label: step.label, args: step.args, risk: step.risk });
       }
@@ -2099,5 +2125,5 @@ export function handoffOutcome(res: RunPromptResult): HandoffRunResult {
   if (ag?.question || ag?.signIn) return { kind: 'waiting', on: 'question', text };
   if (ag?.pending) return { kind: 'waiting', on: 'background', text };
   if (res.trace.cancelled || ag?.cancelled || ag?.failed) return { kind: 'failed', error: text || 'The worker could not finish.' };
-  return { kind: 'reply', text };
+  return { kind: 'reply', text, files: res.assistantMsg?.attachments };
 }

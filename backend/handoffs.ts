@@ -196,7 +196,7 @@ export function planHandoff({
 
 /** How the receiving bot's run ended, as the coordinator needs it. */
 export type HandoffRunResult =
-  | { kind: 'reply'; text: string }
+  | { kind: 'reply'; text: string; files?: unknown[] }
   | { kind: 'waiting'; on: 'background' | 'approval' | 'question'; text: string }
   | { kind: 'failed'; error: string };
 
@@ -593,7 +593,7 @@ export class Handoffs {
       h.finishedAt = new Date(this.now()).toISOString();
       // The whole reply: a long one folds behind "See more" where it is shown, it is never cut here
       const line = brief ? namedReply(to, h.result || h.task) : `${to} replied:\n\n${res.text.trim()}`;
-      this._post(h.fromThreadId, line, note('reply'));
+      this._post(h.fromThreadId, line, note('reply'), res.files);
     } else {
       h.status = 'failed';
       h.waitingOn = undefined;
@@ -619,8 +619,8 @@ export class Handoffs {
     }
   }
 
-  private _post(threadId: string, content: string, handoff: HandoffNote): void {
-    const message = this.store.appendMessage(threadId, { role: 'assistant', content, proactive: true, handoff });
+  private _post(threadId: string, content: string, handoff: HandoffNote, files?: unknown[]): void {
+    const message = this.store.appendMessage(threadId, { role: 'assistant', content, proactive: true, handoff, ...(files?.length ? { attachments: files } : {}) });
     this.deps.posted?.(threadId, message);
   }
 

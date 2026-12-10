@@ -1,3 +1,4 @@
+import { copyText } from '../lib/copyText';
 import { useEffect, useMemo, useState } from 'react';
 import qrcode from 'qrcode-generator';
 import { Check, Copy, Mic, RefreshCw } from 'lucide-react';
@@ -254,7 +255,7 @@ export function PhoneRemotePanel() {
                   type="button"
                   className={`${quiet} -ml-3 inline-flex items-center gap-1.5`}
                   onClick={async () => {
-                    await navigator.clipboard.writeText(wifi.url!).catch(() => {});
+                    if (!(await copyText(wifi.url!))) return;
                     setCopied(true);
                     setTimeout(() => setCopied(false), 2000);
                   }}

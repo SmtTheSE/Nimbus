@@ -1,3 +1,4 @@
+import { copyText } from '../lib/copyText';
 import { DetailRow, Switch as RowSwitch } from './settings/ui';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Clock, Play, Trash2, FlaskConical, ChevronDown, ChevronRight, Copy, Check, Eye, EyeOff, X, Pencil, Pause, RefreshCw } from 'lucide-react';
@@ -70,7 +71,7 @@ function Switch({ on, label, onChange }: { on: boolean; label: string; onChange:
 function useCopied(): [string, (key: string, text: string) => void] {
   const [copied, setCopied] = useState('');
   const copy = useCallback((key: string, text: string) => {
-    void navigator.clipboard?.writeText(text).then(() => { setCopied(key); window.setTimeout(() => setCopied(c => c === key ? '' : c), 1600); }).catch(() => setCopied(''));
+    void copyText(text).then((ok) => { if (!ok) return setCopied(''); setCopied(key); window.setTimeout(() => setCopied(c => c === key ? '' : c), 1600); });
   }, []);
   return [copied, copy];
 }

@@ -1,3 +1,4 @@
+import { copyText } from '../lib/copyText';
 import { MadeByBotsShelf } from './MadeByBotsShelf';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -761,11 +762,9 @@ export const RightInspector: React.FC<Props> = ({
                                 onClick={() => {
                                   // Single-quote the path for the shell (it can contain spaces, e.g. Application Support)
                                   const tokenFile = `'${gateway.tokenFile.replace(/'/g, `'\\''`)}'`;
-                                  navigator.clipboard
-                                    .writeText(
+                                  void copyText(
                                       `curl -s -X POST ${gateway.baseUrl}/api/run -H "Authorization: Bearer $(cat ${tokenFile})" -H "Content-Type: application/json" -d '{"prompt":"system status"}'`
-                                    )
-                                    .catch(() => {});
+                                  );
                                 }}
                                 className="rounded-xl border border-hairline bg-raised hover:bg-hover py-1.5 text-[11px] font-medium text-fg-muted transition cursor-pointer"
                               >
@@ -777,7 +776,7 @@ export const RightInspector: React.FC<Props> = ({
                                 onClick={() => {
                                   window.nimbus
                                     ?.getGatewayToken()
-                                    .then(({ token }) => navigator.clipboard.writeText(token))
+                                    .then(({ token }) => copyText(token))
                                     .catch(() => {});
                                 }}
                                 className="rounded-xl border border-hairline bg-raised hover:bg-hover py-1.5 text-[11px] font-medium text-fg-muted transition cursor-pointer"

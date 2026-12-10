@@ -1,3 +1,4 @@
+import { ImagePreview } from './ImagePreview';
 import React, { useEffect, useState } from 'react';
 import { Check, ChevronRight, X } from 'lucide-react';
 import type { MascotMood, OrchestrationTrace, TraceStep } from '../types';
@@ -224,7 +225,7 @@ const ScreenshotList: React.FC<{ shots: OrchestrationTrace['screenshots'] }> = (
   <div className="mt-2.5 space-y-1.5">
     {shots.map((shot, idx) => (
       <div key={idx} className="overflow-hidden rounded-2xl border-[0.8px] border-hairline bg-raised">
-        <img src={shot.dataUrl} alt="Desktop capture" className="w-full max-h-80 object-contain bg-subtle" />
+        <ImagePreview path={shot.filePath} name="Screenshot" fallback={null} />
       </div>
     ))}
   </div>

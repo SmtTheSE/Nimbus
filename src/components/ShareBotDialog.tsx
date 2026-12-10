@@ -1,3 +1,4 @@
+import { copyText } from '../lib/copyText';
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Copy, ExternalLink, Globe, Link2, X } from 'lucide-react';
 import { useModalRef } from './Modals';
@@ -57,13 +58,12 @@ export function ShareBotDialog({
   }, [bot?.id, bot?.updatedAt]);
 
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(link);
+    if (await copyText(link)) {
       setCopied(true);
       clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopied(false), 2000);
       onToast('Link copied. Anyone with it can add this bot.');
-    } catch {
+    } else {
       onToast('Could not copy. Click the link to select it, then copy it.');
     }
   };

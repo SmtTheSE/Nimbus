@@ -48,6 +48,7 @@ import type { ChecklistItem } from './checklist.ts';
 import { parsePlanUsage, planNameFromStatus, usageHasPercent } from '../../shared/plan-usage.ts';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { plainReply } from '../../shared/plain-reply.ts';
+import { taggedFiles } from '../../shared/output-files.ts';
 import { splitNextSteps } from '../../shared/next-steps.ts';
 import { splitSignIn } from '../../shared/sign-in.ts';
 import type { SignInRequest } from '../../shared/sign-in.ts';
@@ -287,7 +288,28 @@ export interface TurnResult {
   signIn?: SignInRequest | null;
   /** Antigravity plugins the engine pointed at with a `<plugin-card>` tag (shared/plugin-auth.ts). */
   plugins?: string[];
+  work?: BotWork;
 }
+
+/** What the files of a reply are found from (backend/output-files.ts). */
+export interface BotWork {
+  /** The reply as the bot wrote it, with its file tags. */
+  reply: string;
+  calls: { name: string; args: Record<string, unknown> }[];
+  results: string[];
+}
+
+const workOf = (t: { reply: string; toolCalls: TranscriptToolCall[]; toolResults: TranscriptToolResult[] }): BotWork => ({
+  reply: t.reply,
+  calls: t.toolCalls.map(({ name, args }) => ({ name, args })),
+  results: t.toolResults.filter((r) => r.status === 'done').map((r) => r.output),
+});
+
+/** What a reply that is nothing but files says. */
+const filesOnly = (reply: string): string => {
+  const files = taggedFiles(reply).length;
+  return files > 1 ? 'Here they are.' : files ? 'Here it is.' : '';
+};
 
 export interface TurnRouting {
   route: Route;
@@ -353,6 +375,7 @@ export interface WorkLandedEvent {
   routineRunId?: string;
   transcriptStep?: number;
   checklist?: ChecklistItem[];
+  work?: BotWork;
 }
 
 export interface UsageEvent {
@@ -1104,7 +1127,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       const { text: answer, signIn } = splitSignIn(withoutCards);
       // Waiting on a sign-in: the card is the next step, not suggestions
       const next = signIn ? [] : offered;
-      const spoken = plainReply(await this._checkReply(threadKey, answer, result, started));
+      const spoken = plainReply(await this._checkReply(threadKey, answer, result, started)) || filesOnly(answer);
       const base = {
         conversationId: convId,
         reused,
@@ -1121,6 +1144,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         next: [] as string[],
         sources: result.sources || [],
         plugins,
+        work: workOf(result),
       };
       if (cancelled) {
         sess.routineRunId = undefined;
@@ -1615,11 +1639,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           const checked = await this._checkReply(threadKey, stripChecklist(t.reply), t, since);
           const reply = splitSignIn(checked);
           signIn = reply.signIn;
-          text = plainReply(reply.text);
+          text = plainReply(reply.text) || filesOnly(reply.text);
         }
         if (this._active.has(threadKey) || this._chains.has(threadKey)) continue;
         if (text || (sess.routineRunId && (silent || failed || signIn))) {
-          await this.deliverInboxResult(sess, { threadKey, text, tokens: t.tokens, checklist, question, failed, silent, signIn }, t.maxStep);
+          await this.deliverInboxResult(sess, { threadKey, text, tokens: t.tokens, checklist, question, failed, silent, signIn, work: workOf(t) }, t.maxStep);
           if (!question && !signIn) sess.routineRunId = undefined;
           this.log.info('work landed', { threadKey, conversationId: sess.conversationId, step: t.maxStep });
         }
