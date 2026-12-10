@@ -4,6 +4,7 @@ import { constants } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import 'pdfjs-dist/legacy/build/pdf.worker.mjs'; // loaded now, so it does not count as reading time
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_TEXT = 40_000;
@@ -71,6 +72,7 @@ async function extract({ filePath, startPage, pages }) {
   }
 }
 
+parentPort.postMessage({ ready: true });
 try {
   parentPort.postMessage({ value: await extract(workerData) });
 } catch (error) {
