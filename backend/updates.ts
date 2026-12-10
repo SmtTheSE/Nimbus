@@ -227,6 +227,6 @@ export function designatedRequirement(codesignOutput: string): string | null {
  * same requirement, or every grant silently stops matching. Unsigned (cdhash) apps have nothing to keep.
  */
 export function keepsPermissions(current: string | null, next: string | null): boolean {
-  if (!current || !/certificate (?:root|leaf)(?:\[[^\]]*\])? = H"/.test(current)) return true;
+  if (!current || !/certificate (?:root|leaf)(?:\[[^\]]*\])? = H"|anchor apple generic/.test(current)) return true;
   return next === current;
 }

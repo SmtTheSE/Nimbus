@@ -129,7 +129,7 @@ interface Props {
   hasSentMessage: boolean;
   onSaveSettings: (patch: Partial<NimbusSettings>) => Promise<void>;
   onRegisterAntigravity: () => Promise<void>;
-  onLaunchAntigravity: () => Promise<void>;
+  onRefreshAntigravity: () => Promise<void>;
   onOpenOnboarding: () => void;
   onOpenBotLibrary: () => void;
   onOpenBotMascot?: () => void;
@@ -168,7 +168,7 @@ export const SettingsPage: React.FC<Props> = ({
   hasSentMessage,
   onSaveSettings,
   onRegisterAntigravity,
-  onLaunchAntigravity,
+  onRefreshAntigravity,
   onOpenOnboarding,
   onOpenBotLibrary,
   onOpenBotMascot,
@@ -442,7 +442,7 @@ export const SettingsPage: React.FC<Props> = ({
                   return persistSettings({ ...override, ...(firstModel ? { model: firstModel } : {}) });
                 }}
                 onRegisterAntigravity={onRegisterAntigravity}
-                onLaunchAntigravity={onLaunchAntigravity}
+                onRefreshAntigravity={onRefreshAntigravity}
                 onRunGuidedSetup={() => {
                   onClose();
                   onOpenOnboarding();

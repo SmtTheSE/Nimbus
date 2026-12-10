@@ -400,7 +400,7 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
   model: 'I could not finish that. Please try again.',
   not_running: 'Antigravity is not answering. Please try again in a moment.',
   engine_down: 'Nimbus could not start Antigravity. It will keep trying; you can also restart Nimbus.',
-  not_installed: 'Antigravity is not installed. Install it from antigravity.google and sign in once; it does not need to stay open.',
+  not_installed: "Antigravity's engine is not installed, so I can't answer yet. Open Settings > Account and choose Install engine.",
   no_reply: 'No answer came back. Check Antigravity for a question waiting for you.',
   timeout: "Still working on it. I'll message you here when it's done.",
   dispatch_unknown: 'I could not confirm whether the routine started. Check for any changes before running it again.',
@@ -645,7 +645,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   ensureEngine(): Promise<AcpEngine | null> {
     this._engineMade ||= this.makeEngine(this.log)
       .catch(() => null)
-      .then((e) => (this.engine = e));
+      .then((e) => {
+        // Not there yet: look again next time, so installing it works without restarting Nimbus
+        if (!e) this._engineMade = null;
+        return (this.engine = e);
+      });
     return this._engineMade;
   }
 

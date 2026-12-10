@@ -142,13 +142,18 @@ function brainOf(conversationId: string): string {
   return existsSync(path.join(engine, conversationId)) ? engine : app;
 }
 
-/** Locate Antigravity's own headless CLI/hub binary (`~/.gemini/bin/agy`, or Windows install paths / PATH). */
-export async function findHeadlessAgyBinary(): Promise<string | null> {
+/**
+ * Locate Antigravity's own headless CLI binary: where the Antigravity IDE keeps it (`~/.gemini/bin`), where
+ * Google's install script and Homebrew put it, and PATH. An app opened from the Dock has a short PATH.
+ */
+export async function findHeadlessAgyBinary(home = os.homedir()): Promise<string | null> {
   const exe = process.platform === 'win32' ? 'agy.exe' : 'agy';
-  const candidates = [path.join(os.homedir(), '.gemini', 'bin', exe)];
+  const candidates = [path.join(home, '.gemini', 'bin', exe), path.join(home, '.local', 'bin', exe)];
+  if (process.platform !== 'win32') candidates.push('/opt/homebrew/bin/agy', '/usr/local/bin/agy');
   if (process.platform === 'win32') {
     const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
     candidates.push(
+      path.join(localAppData, 'agy', 'bin', exe),
       path.join(localAppData, 'Programs', 'Antigravity', 'resources', 'app', 'bin', exe),
       path.join(localAppData, 'Antigravity', 'resources', 'app', 'bin', exe),
     );
@@ -161,9 +166,9 @@ export async function findHeadlessAgyBinary(): Promise<string | null> {
       // try next
     }
   }
-  if (process.platform === 'win32') {
+  if (home === os.homedir()) {
     try {
-      const { stdout } = await execFileAsync('where', ['agy'], { timeout: 2500, windowsHide: true });
+      const { stdout } = await execFileAsync(process.platform === 'win32' ? 'where' : 'which', ['agy'], { timeout: 2500, windowsHide: true });
       const found = stdout.trim().split(/\r?\n/)[0];
       if (found) return found;
     } catch {

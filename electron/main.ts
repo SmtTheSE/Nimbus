@@ -81,6 +81,7 @@ import { promisify } from 'node:util';
 import { backgroundRunnerStatus, setBackgroundRunner, windowsVbsPath } from '../backend/background-runner.ts';
 
 const execFileAsync = promisify(execFile);
+import { installEngine } from '../backend/antigravity-install.ts';
 import { ensureAgyFast } from '../backend/agy-fast.ts';
 import { approvalHookStatus, setApprovalHook } from '../backend/antigravity-bot/approval-hook-install.ts';
 import type { MemoryTarget } from '../backend/antigravity-bot/bot.ts';
@@ -1249,11 +1250,7 @@ function registerIpc(): void {
       getInstallStatus(),
     ]);
 
-    // Keep Antigravity Pro (fast flash_lite) as the primary engine; only auto-switch to `agy` if Antigravity CLI is installed
-    const agyInstalled = cliAgents.some((c: { id: string; installed: boolean }) => c.id === 'cli-agy' && c.installed);
-    if (agyInstalled && settings.provider === 'antigravity-pro' && !antigravity.conversationServiceReady) {
-      store.updateSettings({ provider: 'cli-agy', model: 'default' });
-    }
+    // Not connected yet is for setup to fix (the same agy runs both), never a reason to change the user's engine
     if (settings.provider === 'cli-grok') {
       store.updateSettings({ provider: 'antigravity-pro', model: 'flash_lite' });
     }
@@ -1928,16 +1925,28 @@ function registerIpc(): void {
     };
   });
 
+  // Bots run on Antigravity's engine (agy), a separate download from its app: get it, only when asked
+  ipcMain.handle('nimbus:antigravity:installEngine', async () => {
+    try {
+      await installEngine({ onProgress: (p) => broadcast('nimbus:antigravity:installProgress', p) });
+      await orchestrator.agBot.warm();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  });
+
   // "Connect Antigravity": start Nimbus's own engine, or sign in with Google through it. The
   // Antigravity desktop app is never opened or connected to.
   ipcMain.handle('nimbus:antigravity:launch', async () => {
     const check = await orchestrator.agBot.engineCheck();
     if (check.ready) return { ok: true };
-    if (!check.installed) return { ok: false, error: 'Antigravity is not installed.' };
+    if (!check.installed) return { ok: false, error: "Antigravity's engine is not installed." };
     try {
       if (check.signedOut) await orchestrator.agBot.signIn();
       else await orchestrator.agBot.warm();
-      return { ok: (await orchestrator.agBot.engineCheck()).ready };
+      const after = await orchestrator.agBot.engineCheck();
+      return after.ready ? { ok: true } : { ok: false, error: after.error || undefined };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }

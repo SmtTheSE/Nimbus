@@ -150,6 +150,8 @@ contextBridge.exposeInMainWorld('nimbus', {
   getAntigravityStatus: () => ipcRenderer.invoke('nimbus:antigravity:status'),
   registerInAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:registerMcp'),
   setAntigravityMcp: (id: string, connected: boolean) => ipcRenderer.invoke('nimbus:antigravity:setMcp', { id, connected }),
+  installAntigravityEngine: () => ipcRenderer.invoke('nimbus:antigravity:installEngine'),
+  onEngineInstallProgress: (cb: (payload: Payload) => void) => subscribe('nimbus:antigravity:installProgress', cb),
   launchAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:launch'),
   getAntigravityBotStatus: () => ipcRenderer.invoke('nimbus:antigravity:bot:status'),
   resetAntigravityThread: (threadId: string) => ipcRenderer.invoke('nimbus:antigravity:bot:resetThread', threadId),

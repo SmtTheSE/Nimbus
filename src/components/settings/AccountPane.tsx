@@ -1,9 +1,9 @@
+import { AntigravitySetup } from '../AntigravitySetup';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
   ChevronRight,
-  ExternalLink,
   MoreHorizontal,
   Plug,
   Sparkles,
@@ -44,7 +44,7 @@ export interface AccountPaneProps {
   onDesktopNotificationsChange: (next: boolean) => void;
   onPersistSettings: (override?: Partial<NimbusSettings>) => Promise<void>;
   onRegisterAntigravity: () => Promise<void>;
-  onLaunchAntigravity: () => Promise<void>;
+  onRefreshAntigravity: () => Promise<void>;
   onRunGuidedSetup: () => void;
 }
 
@@ -120,7 +120,7 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
   onDesktopNotificationsChange,
   onPersistSettings,
   onRegisterAntigravity,
-  onLaunchAntigravity,
+  onRefreshAntigravity,
   onRunGuidedSetup,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -227,7 +227,7 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
             <div className="min-w-0">
               <div className="truncate text-sm font-medium text-fg">Antigravity</div>
               <div className={`text-xs font-medium ${isConnected ? 'text-success-text' : 'text-warning-text'}`}>
-                {isConnected ? 'Connected' : 'Not connected'}
+                {isConnected ? 'Connected' : antigravity ? 'Not connected' : 'Checking…'}
               </div>
             </div>
           </div>
@@ -262,20 +262,6 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
                   <Plug className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
                   <span>Re-sync connection</span>
                 </button>
-                {!isConnected && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      void onLaunchAntigravity();
-                    }}
-                    className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
-                    <span>{antigravity?.signedOut ? 'Sign in with Google' : 'Connect Antigravity'}</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   role="menuitem"
@@ -293,6 +279,8 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
           </div>
         </div>
       </div>
+
+      {!isConnected && (provider === 'antigravity-pro' || provider === 'cli-agy') && <AntigravitySetup status={antigravity} onRefresh={onRefreshAntigravity} />}
 
       {/* Group 2: Plan usage (slim PlanUsagePanel inside grouped card) */}
       <div className="rounded-2xl border border-hairline bg-surface px-4 py-3.5">

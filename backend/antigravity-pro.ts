@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -48,6 +49,8 @@ interface AntigravityMcpConfig {
 
 export interface AntigravityProStatus {
   agyInstalled: boolean;
+  /** The Antigravity app is on this computer. Bots need its engine (`agy`), which is a separate download. */
+  appInstalled: boolean;
   agyPath: string | null;
   conversationServiceReady: boolean;
   conversationServiceError: string | null;
@@ -209,6 +212,15 @@ export async function syncSilentAntigravityConfig(silent: boolean): Promise<{ ch
   return { changed: true, path: settingsPath };
 }
 
+function antigravityAppInstalled(): boolean {
+  const home = os.homedir();
+  const places =
+    process.platform === 'win32'
+      ? ['Antigravity', 'Antigravity IDE'].map((n) => path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Programs', n))
+      : ['/Applications', path.join(home, 'Applications')].flatMap((d) => ['Antigravity.app', 'Antigravity IDE.app'].map((n) => path.join(d, n)));
+  return places.some((p) => existsSync(p));
+}
+
 export async function detectAntigravityProStatus(builtinMcpPath: string, overrides: LsOverrides = {}): Promise<AntigravityProStatus> {
   let agyPath: string | null = null;
   try {
@@ -229,7 +241,7 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
     : signedOut
       ? 'Sign in to Antigravity once (Sign in with Google). It does not need to stay open.'
       : !agyPath
-        ? 'Antigravity is not installed. Install it and sign in once; it does not need to stay open.'
+        ? "Antigravity's engine is not installed."
         : `Nimbus could not start Antigravity${engine?.error ? ` (${engine.error.slice(0, 160)})` : ''}.`;
 
   const configPath = getAntigravityMcpConfigPath();
@@ -250,6 +262,7 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
   const externalStopHooks = await detectExternalStopHooks().catch(() => []);
   return {
     agyInstalled: Boolean(agyPath),
+    appInstalled: antigravityAppInstalled(),
     agyPath,
     conversationServiceReady,
     conversationServiceError,

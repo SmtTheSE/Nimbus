@@ -9,7 +9,7 @@
  *
  * Which certificate: NIMBUS_SIGN_IDENTITY (its SHA-1 hash or name), from NIMBUS_SIGN_KEYCHAIN when set
  * (the release workflow imports it into a temporary keychain), else a "Nimbus Code Signing" identity
- * in the login keychain. With none, or when a Developer ID build is signing (CSC_LINK), this does
+ * in the login keychain. With none, or in a Developer ID build (electron-builder.signed.yml), this does
  * nothing and the build is as before.
  */
 const { execFileSync } = require('node:child_process');
@@ -38,7 +38,8 @@ function findIdentity(keychain) {
 
 exports.default = async function stableSign(context) {
   if (context.electronPlatformName !== 'darwin') return;
-  if (process.env.CSC_LINK && !process.env.NIMBUS_SIGN_IDENTITY) return; // Developer ID signing already
+  // electron-builder.signed.yml (hardened, Developer ID): re-signing here would undo Apple's signature
+  if (context.packager.platformSpecificBuildOptions.hardenedRuntime) return;
   const keychain = (process.env.NIMBUS_SIGN_KEYCHAIN || '').trim() || null;
   const identity = findIdentity(keychain);
   if (!identity && keychain) throw new Error('stable-sign: the signing keychain has no Nimbus certificate; refusing to ship an ad-hoc build');

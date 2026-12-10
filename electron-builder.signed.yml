@@ -7,3 +7,6 @@ mac:
   hardenedRuntime: true
   gatekeeperAssess: false
   notarize: true
+# The disk image is signed too; scripts/check-mac-signing.sh then notarizes and staples it.
+dmg:
+  sign: true

@@ -781,6 +781,10 @@ export const StudioApp: React.FC = () => {
 
   const showActionError = (msg: string) => {
     const lower = msg.toLowerCase();
+    if (/antigravity.*(not installed|could not start)|could not start antigravity/.test(lower)) {
+      pushToast({ text: 'Antigravity isn’t set up yet, so your bots can’t answer.', tone: 'danger', durationMs: 12000, action: { label: 'Set up', onClick: () => setInstallOpen(true) } });
+      return;
+    }
     if (/antigravity.*not running|launch antigravity|antigravity isn|start antigravity|sign in to antigravity|not answering/.test(lower)) {
       pushToast({
         text: msg,
@@ -3827,8 +3831,9 @@ export const StudioApp: React.FC = () => {
           showToast('Saved');
         }}
         onRegisterAntigravity={handleRegisterAntigravity}
-        onLaunchAntigravity={async () => {
-          await window.nimbus?.launchAntigravity();
+        onRefreshAntigravity={async () => {
+          if (!window.nimbus) return;
+          setAntigravity(await window.nimbus.getAntigravityStatus());
         }}
         onOpenOnboarding={() => setInstallOpen(true)}
         onOpenBotLibrary={() => {
@@ -4341,13 +4346,6 @@ export const StudioApp: React.FC = () => {
         onRefreshAntigravity={async () => {
           if (!window.nimbus) return;
           setAntigravity(await window.nimbus.getAntigravityStatus());
-        }}
-        onLaunchAntigravity={async () => {
-          if (!window.nimbus) return;
-          showToast('Connecting Antigravity…');
-          const res = await window.nimbus.launchAntigravity?.().catch(() => ({ ok: false }));
-          setAntigravity(await window.nimbus.getAntigravityStatus());
-          showToast(res?.ok ? 'Antigravity is connected' : 'Antigravity could not connect. See Settings > Account.');
         }}
         onRunLiveTest={async () => {
           if (!window.nimbus) return 'Unavailable';

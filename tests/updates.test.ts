@@ -139,4 +139,10 @@ test('an update must keep the signature macOS ties permissions to', async () => 
   // An unsigned app has no grants that survive anyway: any update may go in
   assert.equal(keepsPermissions('cdhash H"df0edd74e8bc2e4769dbb32f9a55e40b168bbcee"', signed), true);
   assert.equal(keepsPermissions(null, signed), true);
+  // Signed by Apple: the next one must come from the same team, and the old certificate does not count
+  const apple = 'identifier "io.github.smtthese.nimbus" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and certificate leaf[field.1.2.840.113635.100.6.1.13] /* exists */ and certificate leaf[subject.OU] = ABCDE12345';
+  assert.equal(keepsPermissions(apple, apple), true);
+  assert.equal(keepsPermissions(apple, signed), false);
+  assert.equal(keepsPermissions(signed, apple), false);
+  assert.equal(keepsPermissions(apple, apple.replace('ABCDE12345', 'ZZZZZ99999')), false);
 });

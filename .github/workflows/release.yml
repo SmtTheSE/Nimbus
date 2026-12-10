@@ -69,7 +69,8 @@ jobs:
   build:
     needs: prepare
     if: needs.prepare.outputs.go == 'true'
-    timeout-minutes: 45
+    # Waiting for Apple to notarize can take a while
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -144,8 +145,13 @@ jobs:
             if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
               signed=true
             else
-              echo "::warning::macOS certificate found but APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD or APPLE_TEAM_ID is missing: building ad-hoc signed, not notarized."
+              # Falling back would reset every Mac user's permissions and bring the warning back
+              echo "::error::The Apple certificate is set but APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD or APPLE_TEAM_ID is missing. See docs/apple-signing.md."
+              exit 1
             fi
+          elif [ "${{ runner.os }}" = "macOS" ] && [ -n "$MAC_CERT$MAC_CERT_PASSWORD" ]; then
+            echo "::error::Only one of CSC_LINK and CSC_KEY_PASSWORD is set. See docs/apple-signing.md."
+            exit 1
           elif [ "${{ runner.os }}" = "Windows" ] && [ -n "$WIN_CERT" ] && [ -n "$WIN_CERT_PASSWORD" ]; then
             signed=true
           fi
@@ -167,6 +173,13 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+      - name: Notarize the disk images and check Apple accepts everything
+        if: runner.os == 'macOS' && steps.signing.outputs.signed == 'true'
+        run: bash scripts/check-mac-signing.sh
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       # macOS: one fixed Nimbus certificate signs every release (scripts/stable-sign.cjs), so macOS keeps
       # Accessibility, Screen Recording and the other permissions after an update. Without the secret the
       # build stays ad-hoc signed and says so.

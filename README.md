@@ -22,7 +22,7 @@ Give a bot a job in plain words: sort your inbox, file last month's invoices, ch
 ## Get started in 3 steps
 
 1. **Download** the installer for your computer (below) and open it. The first launch shows a security warning; see [First launch](#first-launch) for the two clicks that get past it.
-2. **Sign in to Antigravity** with your Google account, if you haven't already. Nimbus uses that sign-in; there's nothing else to set up.
+2. **Connect Antigravity.** Setup installs Antigravity's engine from Google if it's missing (it is separate from the Antigravity app), then signs you in with Google.
 3. **Pick a bot** from the library and give it a job, such as "Summarize my inbox from today".
 
 ## Download
@@ -33,7 +33,7 @@ Give a bot a job in plain words: sort your inbox, file last month's invoices, ch
 | macOS, Intel | [Nimbus-mac-x64.dmg](https://github.com/SmtTheSE/Nimbus/releases/latest/download/Nimbus-mac-x64.dmg) |
 | Windows 10 / 11, 64-bit | [Nimbus-win-x64.exe](https://github.com/SmtTheSE/Nimbus/releases/latest/download/Nimbus-win-x64.exe) |
 
-All files and SHA-256 checksums are on the [latest release](https://github.com/SmtTheSE/Nimbus/releases/latest). You need the Antigravity app signed in with your Google account; no API key and no terminal.
+All files and SHA-256 checksums are on the [latest release](https://github.com/SmtTheSE/Nimbus/releases/latest). You need a Google account with Antigravity; no API key and no terminal.
 
 ### First launch
 
@@ -49,6 +49,8 @@ Nimbus isn't signed with an Apple or Microsoft certificate yet, so your computer
 3. Older macOS: right-click Nimbus in Applications and choose **Open**, then **Open** again.
 
 After that, Nimbus opens normally and updates itself.
+
+To remove the Mac warning for everyone, see [Apple signing](docs/apple-signing.md).
 
 To build the installers yourself, run `npm ci && npm run dist`. The installers land in `release/`. Push a version bump to a `release-candidate/*` branch to build and verify the macOS and Windows installers without publishing. Push the validated version to `main` to publish the latest **Nimbus 1** release with tag `v<version>`. Previous versions remain available for rollback. The download links, landing page and updater use the latest release. [Release workflow](.github/workflows/release.yml)
 

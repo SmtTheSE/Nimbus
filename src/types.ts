@@ -473,6 +473,8 @@ export interface AntigravityMcpOption {
 
 export interface AntigravityStatus {
   agyInstalled: boolean;
+  /** The Antigravity app is here; bots also need its engine (`agy`), a separate download. */
+  appInstalled?: boolean;
   agyPath: string | null;
   conversationServiceReady: boolean;
   lsAddress: string | null;
@@ -789,6 +791,9 @@ export interface NimbusBridge {
   getAntigravityStatus: () => Promise<AntigravityStatus>;
   registerInAntigravity: () => Promise<{ ok: boolean; configPath: string; status: AntigravityStatus }>;
   setAntigravityMcp: (id: string, connected: boolean) => Promise<{ ok: boolean; error?: string; status: AntigravityStatus; snapshot: McpSnapshot }>;
+  /** Downloads Antigravity's engine from Google, checks it and puts it in place. */
+  installAntigravityEngine?: () => Promise<{ ok: boolean; error?: string }>;
+  onEngineInstallProgress?: (cb: (p: { phase: 'downloading' | 'checking'; percent: number | null }) => void) => () => void;
   launchAntigravity: () => Promise<{ ok: boolean; error?: string }>;
   getApprovalRules: () => Promise<AntigravityApprovalRules>;
   setApprovalRules: (rules: Partial<Pick<AntigravityApprovalRules, 'allow' | 'ask' | 'deny'>>) => Promise<AntigravityApprovalRules>;
