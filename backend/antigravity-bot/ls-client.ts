@@ -376,7 +376,10 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
         out.toolCalls.push({ id: `ag_${step}_${i}`, step, name: tc.name || 'tool', args });
         out.sources = mergeSources([out.sources, sourcesInToolCall(String(tc.name || ''), args)]);
       });
-      if (content.trim()) {
+      if (isSilentReply(content) && out.reply && out.replyStep > out.lastUserStep) {
+        // "Nothing to add" after a late background message: the answer already given stands
+        out.finalDone = e.status === 'DONE' && calls.length === 0;
+      } else if (content.trim()) {
         out.plannerTexts.push(content);
         out.reply = content.trim();
         out.replyStep = step;

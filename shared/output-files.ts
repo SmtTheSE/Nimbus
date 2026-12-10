@@ -86,11 +86,11 @@ export function wantsScreenshot(prompt: string): 'one' | 'all' | null {
 const IMAGE = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'heic', 'heif', 'tif', 'tiff'];
 const VIDEO = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
 const AUDIO = ['mp3', 'wav', 'm4a', 'aac', 'ogg', 'oga', 'flac', 'opus', 'aiff'];
-const DOC = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'pages', 'numbers', 'key', 'rtf', 'odt', 'ods', 'odp', 'epub', 'ics', 'vcf', 'eml'];
-const TEXT = ['txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'xml', 'yaml', 'yml', 'toml', 'ini', 'log', 'srt', 'vtt', 'html', 'htm', 'css', 'scss', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'hpp', 'cs', 'php', 'sql', 'sh', 'bash', 'zsh', 'ps1', 'bat', 'r', 'lua', 'tex', 'diff', 'patch'];
+const DOC = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'xlsm', 'ppt', 'pptx', 'pages', 'numbers', 'key', 'rtf', 'odt', 'ods', 'odp', 'epub'];
+const TEXT = ['txt', 'md', 'markdown', 'csv', 'tsv', 'ipynb', 'ics', 'vcf', 'eml', 'json', 'jsonl', 'xml', 'yaml', 'yml', 'toml', 'ini', 'log', 'srt', 'vtt', 'html', 'htm', 'css', 'scss', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'swift', 'c', 'h', 'cpp', 'hpp', 'cs', 'php', 'sql', 'sh', 'bash', 'zsh', 'ps1', 'bat', 'r', 'lua', 'tex', 'diff', 'patch'];
 const ARCHIVE = ['zip', 'tar', 'gz', 'tgz', '7z', 'rar'];
 /** Text formats people keep as a result, rather than code written on the way to one. */
-const TEXT_RESULT = ['txt', 'md', 'markdown', 'csv', 'tsv', 'html', 'htm', 'srt', 'vtt'];
+const TEXT_RESULT = ['txt', 'md', 'markdown', 'csv', 'tsv', 'ipynb', 'ics', 'vcf', 'eml', 'html', 'htm', 'srt', 'vtt'];
 
 export type FileKind = 'image' | 'video' | 'audio' | 'text' | 'document' | 'archive' | 'other';
 
@@ -116,7 +116,7 @@ export function isResultType(name: string): boolean {
 /** Types the app may open with one click: they show something and cannot run. Others open in their folder. */
 export function canOpen(name: string): boolean {
   const kind = fileKindOf(name);
-  return kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'document' || (kind === 'text' && ['txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'log', 'xml', 'yaml', 'yml', 'srt', 'vtt', 'html', 'htm'].includes(extOf(name)));
+  return kind === 'image' || kind === 'video' || kind === 'audio' || (kind === 'document' && extOf(name) !== 'xlsm') || (kind === 'text' && ['txt', 'md', 'markdown', 'csv', 'tsv', 'ics', 'vcf', 'eml', 'json', 'log', 'xml', 'yaml', 'yml', 'srt', 'vtt', 'html', 'htm'].includes(extOf(name)));
 }
 
 /** What Studio needs to show one file. */
@@ -132,5 +132,23 @@ export interface FilePreview {
   /** The start of a text file. */
   text?: string;
   truncated?: boolean;
+  /** The viewer can show what is inside (see FileView). */
+  viewable?: boolean;
   canOpen: boolean;
 }
+
+/** One piece of a document. */
+export type ViewBlock =
+  | { t: 'h'; level: number; text: string }
+  | { t: 'p' | 'li' | 'slide'; text: string }
+  | { t: 'table'; rows: string[][] }
+  | { t: 'img'; src: string };
+
+/** What is inside a file, for the full-window viewer (backend/file-view.ts). */
+export type FileView =
+  | { type: 'pdf'; bytes: Uint8Array }
+  | { type: 'doc'; blocks: ViewBlock[] }
+  | { type: 'sheets'; sheets: { name: string; rows: string[][]; truncated?: boolean }[] }
+  | { type: 'list'; entries: { name: string; size?: number }[]; total: number }
+  | { type: 'markdown' | 'html' | 'text'; text: string; truncated?: boolean }
+  | { type: 'none'; why: string };

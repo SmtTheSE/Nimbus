@@ -1,3 +1,4 @@
+import { FOLLOW_UP_RULE } from '../../shared/chat-context.ts';
 import { FILE_RULE } from '../../shared/output-files.ts';
 import { CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE } from '../../shared/voice.ts';
 import { pluginAuthNote } from '../../shared/plugin-auth.ts';
@@ -142,6 +143,7 @@ export function buildPersonaPreamble({
     CLOUD_VOICE_EXAMPLES,
     `- ${PREP_VOICE_RULE}`,
     `- ${FILE_RULE}`,
+    FOLLOW_UP_RULE,
     '- Match the user\'s language and brevity: a short casual message gets a short casual reply; if they write in another language, reply naturally in that language.',
     '- Never narrate tool use ("let me check", "I ran", "I have started working on your request") and never paste raw logs or JSON unless asked.',
     NEXT_STEPS_RULE,
@@ -181,18 +183,22 @@ export function buildFollowUpMessage({
   prompt,
   aboutMe,
   prep,
+  missed,
 }: {
   prompt: string;
   aboutMe?: string;
+  /** What appeared in the chat since this conversation last spoke there. */
+  missed?: string;
   /** Done-or-open prep for this turn. The bot reads it; it is not the reply. */
   prep?: string;
 }): string {
-  const parts: string[] = [`<reply_style>\n${CLOUD_VOICE_RULE}\n</reply_style>\n<files>\n${FILE_RULE}\n</files>`];
+  const parts: string[] = [`<reply_style>\n${CLOUD_VOICE_RULE}\n</reply_style>\n<follow_ups>\n${FOLLOW_UP_RULE}\n</follow_ups>\n<files>\n${FILE_RULE}\n</files>`];
   if (prep) parts.push(prep);
   if (aboutMe !== undefined) {
     const body = aboutMe.trim() ? `<about_me>\n${aboutMe.trim()}\n</about_me>` : '(it is empty now)';
     parts.push(`The shared memory about me changed since we last talked:\n${body}`);
   }
+  if (missed) parts.push(`Shown in this chat since your last reply (you did not see it; my message may be about it):\n<chat>\n${missed}\n</chat>`);
   parts.push(prompt);
   return parts.join('\n\n');
 }

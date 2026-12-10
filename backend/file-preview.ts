@@ -3,6 +3,8 @@ import fs from 'node:fs/promises';
 import { extOf } from '../shared/output-files.ts';
 
 const TEXT_BYTES = 64 * 1024;
+/** A PDF bigger than this opens in its own app. */
+export const MAX_PDF_BYTES = 60 * 1024 * 1024;
 
 const MEDIA: Record<string, string> = {
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mkv: 'video/x-matroska', avi: 'video/x-msvideo',
@@ -20,14 +22,19 @@ export function byteRange(header: string | null, size: number): { start: number;
 }
 
 /** The start of a text file; nothing when it turns out not to be text. */
-export async function readTextStart(file: string): Promise<{ text?: string; truncated?: boolean }> {
+export async function readTextStart(file: string, limit = TEXT_BYTES): Promise<{ text?: string; truncated?: boolean }> {
   const handle = await fs.open(file, 'r');
   try {
-    const { buffer, bytesRead } = await handle.read(Buffer.alloc(TEXT_BYTES), 0, TEXT_BYTES, 0);
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(limit), 0, limit, 0);
     const { size } = await handle.stat();
     const bytes = buffer.subarray(0, bytesRead);
-    if (bytes.includes(0)) return {};
-    return { text: new TextDecoder('utf-8').decode(bytes, { stream: size > bytesRead }), truncated: size > bytesRead };
+    // Windows programs often save text as UTF-16, which is full of zeros
+    const wide = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : null;
+    if (!wide && bytes.includes(0)) return {};
+    const text = new TextDecoder(wide ?? 'utf-8').decode(bytes, { stream: size > bytesRead });
+    // Not really text: mostly characters that could not be read
+    if ((text.match(/\uFFFD/g)?.length ?? 0) > 8 + text.length / 10) return {};
+    return { text, truncated: size > bytesRead };
   } finally {
     await handle.close();
   }

@@ -821,6 +821,7 @@ export interface NimbusBridge {
   /** Saves an image pasted into the chat (it has no file on disk) and returns where. */
   /** What to show for a file a bot made, and opening, finding or saving a copy of it. */
   filePreview?: (file: string) => Promise<import('../shared/output-files.ts').FilePreview>;
+  fileView?: (file: string) => Promise<import('../shared/output-files.ts').FileView>;
   openFile?: (file: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   revealFile?: (file: string) => Promise<{ ok: true } | { ok: false; error: string }>;
   saveFile?: (file: string) => Promise<{ ok: true; path: string } | { ok: false; error?: string; canceled?: boolean }>;

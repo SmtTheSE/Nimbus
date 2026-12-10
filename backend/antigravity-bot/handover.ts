@@ -38,6 +38,8 @@ function userWords(content: string): string {
     .replace(/<agent_profile>[\s\S]*?<\/agent_profile>/g, '')
     .replace(/<prep>[\s\S]*?<\/prep>/g, '')
     .replace(/<earlier_conversation>[\s\S]*?<\/earlier_conversation>/g, '')
+    .replace(/<follow_ups>[\s\S]*?<\/follow_ups>/g, '')
+    .replace(/<files>[\s\S]*?<\/files>/g, '')
     .replace(/<reply_style>[\s\S]*?<\/reply_style>/g, '')
     .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/g, '')
     .replace(/^Prep \(for you[^\n]*$/gm, '')

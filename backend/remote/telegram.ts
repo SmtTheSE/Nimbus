@@ -445,7 +445,7 @@ export class TelegramRemote {
   }
 
   /** A file as a Telegram document. A file deleted since is skipped, not retried forever. */
-  private async sendDocument(token: string, chatId: number, item: { doc: string; name: string; caption?: string; photo?: boolean }) {
+  private async sendDocument(token: string, chatId: number, item: { doc: string; name: string; caption?: string; photo?: boolean }): Promise<void> {
     let bytes: Buffer;
     try {
       bytes = fs.readFileSync(item.doc);
@@ -461,6 +461,8 @@ export class TelegramRemote {
     try {
       const res = await this.fetchImpl(`${API}/bot${token}/${item.photo ? 'sendPhoto' : 'sendDocument'}`, { method: 'POST', body: form, signal: ctl.signal });
       const json = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+      // A picture Telegram won't take as a photo (too big, odd shape) still goes as a file
+      if (!json.ok && item.photo && res.status === 400) return await this.sendDocument(token, chatId, { ...item, photo: false });
       if (!json.ok) throw new Error(json.description || `Telegram answered ${res.status}`);
     } catch (err) {
       throw new Error(scrub((err as Error).message || 'Telegram is not reachable', token));

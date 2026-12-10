@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { canOpen, extOf, fileKindOf, isLocalPath, type FilePreview } from '../shared/output-files.ts';
+import { viewFile } from '../backend/file-view.ts';
 import { byteRange, mediaTypeOf, readTextStart } from '../backend/file-preview.ts';
 
 const SCHEME = 'nimbus-media';
@@ -22,7 +23,10 @@ export function registerMediaScheme(): void {
 const media = new Map<string, string>();
 const mediaIds = new Map<string, string>();
 
-function mediaUrl(file: string): string {
+const pictureTypes = new Map<string, string>();
+
+function mediaUrl(file: string, pictureType?: string): string {
+  if (pictureType) pictureTypes.set(file, pictureType);
   let id = mediaIds.get(file);
   if (!id) {
     id = crypto.randomUUID();
@@ -40,7 +44,7 @@ function serveMedia(request: Request): Response {
     const range = byteRange(request.headers.get('range'), size);
     if (range === 'invalid') return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
     const { start, end } = range ?? { start: 0, end: size - 1 };
-    const headers: Record<string, string> = { 'Content-Type': mediaTypeOf(file), 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1) };
+    const headers: Record<string, string> = { 'Content-Type': pictureTypes.get(file) ?? mediaTypeOf(file), 'Accept-Ranges': 'bytes', 'Content-Length': String(end - start + 1) };
     if (range) headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
     const body = Readable.toWeb(fs.createReadStream(file, { start, end })) as unknown as ReadableStream;
     return new Response(body, { status: range ? 206 : 200, headers });
@@ -77,19 +81,27 @@ async function preview(raw: unknown): Promise<FilePreview> {
   if (!file) return none;
   try {
     const st = await fs.promises.stat(file);
-    if (st.isDirectory()) return { ...none, exists: true, folder: true };
+    if (st.isDirectory()) return { ...none, exists: true, folder: true, viewable: true };
     if (!st.isFile()) return none;
     const kind = fileKindOf(file);
     const base: FilePreview = { exists: true, size: st.size, kind, canOpen: canOpen(file) };
     const type = IMAGE_TYPES[extOf(file)];
     if (type && st.size > 0 && st.size <= MAX_IMAGE_BYTES) return { ...base, image: `data:${type};base64,${(await fs.promises.readFile(file)).toString('base64')}` };
+    if (type && st.size > 0) return { ...base, image: mediaUrl(file, type) };
     if (kind === 'video' || kind === 'audio') return { ...base, url: mediaUrl(file) };
-    if (kind === 'text') return { ...base, ...(await readTextStart(file)) };
-    if (kind === 'image' || kind === 'document') {
-      const image = await thumbnail(file);
-      if (image) return { ...base, image };
+    if (kind === 'text') return { ...base, viewable: true, ...(await readTextStart(file)) };
+    const viewable = kind === 'document' || kind === 'archive';
+    if (kind !== 'archive') {
+      // Anything Quick Look knows (fonts, 3D models, Photoshop files) gets a picture; Windows draws a plain icon for those
+      const image = kind === 'other' && process.platform !== 'darwin' ? null : await thumbnail(file);
+      if (image) return { ...base, viewable, image };
     }
-    return base;
+    if (kind === 'other') {
+      // A type nobody listed may still be plain text
+      const start = await readTextStart(file);
+      if (start.text) return { ...base, viewable: true, ...start };
+    }
+    return { ...base, viewable };
   } catch {
     return none;
   }
@@ -109,6 +121,11 @@ export function registerFilePreviews(): void {
   protocol.handle(SCHEME, serveMedia);
 
   ipcMain.handle('nimbus:files:preview', (_e: IpcMainInvokeEvent, file: unknown) => preview(file));
+
+  ipcMain.handle('nimbus:files:view', async (_e: IpcMainInvokeEvent, raw: unknown) => {
+    const file = resolve(raw);
+    return file ? viewFile(file) : { type: 'none', why: 'This file was moved or deleted.' };
+  });
 
   ipcMain.handle('nimbus:files:open', async (_e: IpcMainInvokeEvent, raw: unknown) => {
     const file = resolve(raw);

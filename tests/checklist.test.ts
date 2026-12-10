@@ -131,3 +131,8 @@ test('a long job reports where it stands in plain words', () => {
   // Names and acronyms keep their capital letter
   assert.equal(progressReport([{ id: 'a', content: 'PDF export', status: 'in_progress' }]), "Now I'm on: PDF export.");
 });
+
+test('a loose step list with a bare step in it is removed whole', () => {
+  assert.equal(stripChecklist('- [x] colors\n- [>] redesign | Rebuild the site\n- [ ] verify | Check it'), '');
+  assert.equal(stripChecklist('- [x] milk\n- [ ] eggs'), '- [x] milk\n- [ ] eggs', 'a real to-do list stays');
+});

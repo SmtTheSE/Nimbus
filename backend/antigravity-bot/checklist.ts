@@ -171,7 +171,8 @@ function stripLooseChecklist(text: string): string {
   return text
     .replace(LOOSE_ITEM_RE, '')
     .split('\n')
-    .filter((line) => !/^[ \t]*[-*•]?[ \t]*$/.test(line) || line === '')
+    // A bare "- [x] setup" beside them is a step of the same list
+    .filter((line) => (!/^[ \t]*[-*•]?[ \t]*$/.test(line) || line === '') && !/^[ \t]*[-*•][ \t]*\[(?:x|X| |>|-)?\][ \t]*[\w.:-]+[ \t]*$/.test(line))
     .join('\n');
 }
 

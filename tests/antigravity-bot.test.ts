@@ -104,6 +104,7 @@ const SCENARIOS: Record<string, Scenario> = {
     { idle: true },
     { after: 150, steps: [{ system: 'schedule fired' }, { planner: { content: 'The nightly build failed: 2 tests broke in auth.' } }, { idle: true }] },
   ],
+  answeredthenquiet: [{ planner: { content: 'Your draft: Hello world.' } }, { system: 'late background note' }, { planner: { content: '[silent]' } }, { idle: true }],
   quiet: [{ planner: { content: '[silent]' } }, { idle: true }],
   slow: [{ wait: 600 }, { planner: { content: 'Finally done: exported 1,240 rows.' } }, { idle: true }],
   // Keeps running until cancelled, so a cancel always lands first, even on a slow runner
@@ -938,6 +939,22 @@ test('a [silent] reply is a quiet success, not an error', async () => {
   fake.options.nextScenario = null;
   assert.equal(res.silent, true);
   assert.equal(res.text, '');
+});
+
+test('an answer already given is not lost when a late background message ends in [silent]', async () => {
+  const res = await turn(makeBot(), 's4', 'draft it #scenario:answeredthenquiet');
+  assert.equal(res.silent, false);
+  assert.match(res.text, /Hello world/);
+});
+
+test('a user left without an answer gets one more try, then plain words, never "nothing to report"', async () => {
+  fake.options.nextScenario = 'quiet';
+  const asked = () => fake.callsTo('SendUserCascadeMessage').length;
+  const before = asked();
+  await assert.rejects(turn(makeBot(), 's5', 'post it for me', { userWaiting: true }), (err: KindError) => err.kind === 'no_reply');
+  fake.options.nextScenario = null;
+  assert.equal(asked() - before, 2, 'asked once more, and only once');
+  assert.match(JSON.stringify(fake.callsTo('SendUserCascadeMessage').at(-1)!.body), /I have seen no answer/);
 });
 
 test('approval card buttons and plain replies map to the right decision', async () => {

@@ -409,6 +409,13 @@ test('files: the core attaches what may go and skips the rest, real files on dis
   const out = a.core.outgoing(`Here: \`${path.join(home, 'Documents', 'invoice.pdf')}\`, \`${path.join(home, '.ssh', 'id_ed25519')}\`, \`${path.join(home, 'Documents', 'innocent.pdf')}\`, \`${path.join(home, 'Documents', 'missing.pdf')}\``);
   assert.deepEqual(out.files, [{ path: path.join(real, 'Documents', 'invoice.pdf'), name: 'invoice.pdf' }], 'a link to a key is followed and refused');
 
+  // What the bot made comes too: Nimbus's own kept copies, but still never a key or other Nimbus data
+  const keep = path.join(a.dataDir, 'outputs');
+  fs.mkdirSync(keep);
+  for (const f of [path.join(keep, 'screen.png'), path.join(keep, 'id_rsa'), path.join(a.dataDir, 'state.json')]) fs.writeFileSync(f, 'x');
+  const made = a.core.outgoing('Here it is.', [{ path: path.join(keep, 'screen.png') }, { path: path.join(keep, 'id_rsa') }, { path: path.join(a.dataDir, 'state.json') }, { path: path.join(home, '.ssh', 'id_ed25519') }, { path: path.join(home, 'Documents', 'invoice.pdf') }]);
+  assert.deepEqual(made.files.map((f) => [f.name, Boolean(f.photo)]), [['screen.png', true], ['invoice.pdf', false]]);
+
   // A file sent from the phone reaches the bot the way a file dropped on Studio does
   const s = {};
   await (await a.core.handle({ kind: 'send', text: 'what is this?', files: ['/tmp/x.jpg'] }, s, 'test')).started;

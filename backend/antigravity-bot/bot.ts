@@ -43,6 +43,9 @@ import { routeTurn, exhaustedModels } from './model-router.ts';
 import { loadPolicy, audit } from '../../mcp-server/permissions.mjs';
 import { isAutonomous } from '../../mcp-server/autonomous.mjs';
 import type { RouteDecision, RoutingMode, Route } from './model-router.ts';
+import { mergeSources } from '../../shared/sources.ts';
+import { NO_ANSWER_NUDGE } from '../../shared/chat-context.ts';
+import { describeToolStep } from '../../shared/humanize-tool.ts';
 import { checklistKey, foldChecklist, looseChecklist, progressReport, stripChecklist } from './checklist.ts';
 import type { ChecklistItem } from './checklist.ts';
 import { parsePlanUsage, planNameFromStatus, usageHasPercent } from '../../shared/plan-usage.ts';
@@ -238,6 +241,10 @@ export interface TurnOptions {
   instructions?: string;
   integrations?: string[];
   historyContext?: string;
+  /** What appeared in the chat since this conversation last spoke there (continuing conversations only). */
+  missedIn?: (conversationId: string) => string;
+  /** The user sent this and is waiting: no answer at all is asked for once more. */
+  userWaiting?: boolean;
   title?: string;
   /** Exact Antigravity model id for this turn (skips routing). */
   model?: string;
@@ -424,7 +431,7 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
   not_running: 'Antigravity is not answering. Please try again in a moment.',
   engine_down: 'Nimbus could not start Antigravity. It will keep trying; you can also restart Nimbus.',
   not_installed: "Antigravity's engine is not installed, so I can't answer yet. Open Settings > Account and choose Install engine.",
-  no_reply: 'No answer came back. Check Antigravity for a question waiting for you.',
+  no_reply: 'No answer came back. Please try again.',
   timeout: "Still working on it. I'll message you here when it's done.",
   dispatch_unknown: 'I could not confirm whether the routine started. Check for any changes before running it again.',
 };
@@ -850,6 +857,20 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     return next;
   }
 
+  /** Where a job still running in this thread stands, in words; null when none is (so the bot itself answers). */
+  async progressOf(threadKey: string): Promise<string | null> {
+    await this._load();
+    const sess = this.state.sessions[threadKey];
+    if (!sess || !this.client || sess.pendingApproval || sess.pendingQuestion) return null;
+    const conv = await this.client.getConversation(sess.conversationId).catch(() => null);
+    const t = await readTranscript(sess.conversationId, sess.deliveredStep);
+    if (conv?.state?.runState !== 'RUN_STATE_RUNNING' && !t.waitingOnBackground) return null;
+    const steps = progressReport(foldChecklist(t.plannerTexts, sess.checklist || []));
+    const last = t.toolCalls.at(-1);
+    const now = steps || (last ? `Right now: ${describeToolStep(last.name, last.args, true)}.` : '');
+    return `Still on it. ${now ? `${now} ` : ''}I'll message you here when it's done.`;
+  }
+
   /** Models with almost no quota left (GetUserStatus costs no model call; cached 10 minutes). */
   private async _exhaustedModels(client: BotClient): Promise<string[]> {
     if (Date.now() - this._exhausted.at < 10 * 60 * 1000) return this._exhausted.models;
@@ -868,6 +889,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     instructions = '',
     integrations = [],
     historyContext = '',
+    missedIn,
+    userWaiting = false,
     title = '',
     model,
     routing,
@@ -975,7 +998,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
             // Another bot may have changed the shared memory since this conversation last saw it
             const { aboutMe, prep } = await prepFor(true, session);
             const changed = (session.aboutMeHash ?? hashOf('')) !== hashOf(aboutMe);
-            await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt, aboutMe: changed ? aboutMe : undefined, prep }), { model: modelTier });
+            await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt, aboutMe: changed ? aboutMe : undefined, prep, missed: missedIn?.(session.conversationId) }), { model: modelTier });
             session.aboutMeHash = hashOf(aboutMe);
           }
           // Keep backing Nimbus conversations archived in Antigravity so they stay silent behind Nimbus
@@ -1099,6 +1122,19 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         tokens.cacheRead += result.tokens.cacheRead;
       }
 
+      // The user asked and nothing came back (a "nothing to say" marker, or only a step list): ask once more
+      const unanswered = (r: FollowResult) => !r.error && !r.pending && !r.pendingQuestion && !r.pendingApproval && !stripChecklist(r.reply);
+      if (userWaiting && !routineRunId && !requiredConversationId && !cancelled && unanswered(result)) {
+        this.log.warn('no answer to the user; asking once more', { threadKey });
+        const first = result;
+        await client.sendFollowUp(convId, NO_ANSWER_NUDGE, { model: sess.model });
+        result = await follow(first.maxStep);
+        result = { ...result, toolCalls: [...first.toolCalls, ...result.toolCalls], toolResults: [...first.toolResults, ...result.toolResults], sources: mergeSources([first.sources, result.sources]) };
+        tokens.input += result.tokens.input;
+        tokens.output += result.tokens.output;
+        tokens.cacheRead += result.tokens.cacheRead;
+      }
+
       sess.turns = (sess.turns || 0) + 1;
       sess.updatedAt = new Date().toISOString();
       // Everything up to here has been shown to the user; the inbox delivers anything newer
@@ -1181,7 +1217,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         return { ...base, text: interim, pending: true };
       }
       if (!signIn && (spoken || result.silent)) sess.routineRunId = undefined;
-      if (!spoken && result.silent) return { ...base, text: '', silent: true }; // checked, nothing worth saying
+      if (!spoken && result.silent && !userWaiting) return { ...base, text: '', silent: true }; // checked, nothing worth saying
       if (!spoken) throw new BotError('no_reply', FRIENDLY.no_reply);
       if (!result.error) void this._logWork(botName, prompt, spoken);
       return { ...base, text: spoken, next, signIn };

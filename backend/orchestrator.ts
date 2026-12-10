@@ -52,6 +52,7 @@ import { WorkflowRecorder } from './workflow-recorder.ts';
 import { CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
 import { plainReply } from '../shared/plain-reply.ts';
 import { findDisallowedJargon, buildJargonRewritePrompt } from '../shared/jargon.ts';
+import { asksForProgress, missedChat, pendingConversation, recentChat } from '../shared/chat-context.ts';
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
 import { openingLine } from '../shared/progress-line.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
@@ -792,12 +793,16 @@ export class NimbusOrchestrator extends EventEmitter {
     // "tell me when <url> drops below $500", "remind me at 5pm to ...": Nimbus sets it up itself, no model turn
     // "what's 15% of 240", "5 km in miles", "time in Tokyo", "days until Christmas": answered at once, no model turn
     const quick = !resumingHeldTurn && !rewriteOnly && USER_SOURCES.has(source) && userMsg ? quickAnswer(prompt) : null;
-    const watched = quick ?? (!resumingHeldTurn && !rewriteOnly && USER_SOURCES.has(source) && userMsg && this.routineFromChat ? await this.routineFromChat({ prompt, projectId: project.id, threadId: thread.id }).catch(() => null) : null);
+    // "progress?" while a job runs: said at once, without disturbing it
+    const status = !resumingHeldTurn && !rewriteOnly && userTurn && userMsg && asksForProgress(prompt) && pendingConversation(thread.messages)
+      ? await this.agBot?.progressOf?.(thread.id).catch(() => null) ?? null
+      : null;
+    const watched = quick ?? status ?? (!resumingHeldTurn && !rewriteOnly && USER_SOURCES.has(source) && userMsg && this.routineFromChat ? await this.routineFromChat({ prompt, projectId: project.id, threadId: thread.id }).catch(() => null) : null);
     if (watched) {
       trace.qc = { status: 'verified', score: 100, checks: [], durationMs: Date.now() - startedAt };
       this._finishRun(thread.id, trace);
       const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: watched });
-      this.setMascotState({ mood: 'success', statusText: quick ? 'Answered' : 'Set up', activeTool: null });
+      this.setMascotState({ mood: 'success', statusText: quick || status ? 'Answered' : 'Set up', activeTool: null });
       this.emit('orchestrator:event', { type: 'run_complete', threadId: thread.id, trace, assistantMsg });
       return { ok: true, threadId: thread.id, userMsg, assistantMsg, trace };
     }
@@ -1218,11 +1223,9 @@ export class NimbusOrchestrator extends EventEmitter {
           .filter((i) => i.connected && !disabledIds.has(i.id))
           .map((i) => (i.cli ? `${i.name} (${i.cli})` : i.name));
 
-        // Include last 6 turns of Nimbus thread history so Antigravity Pro keeps natural multi-turn memory
-        const priorMessages = (thread.messages || []).filter((message) => message.id !== userMsg?.id && message.id !== steered.message?.id).slice(-6);
-        const historyContext = priorMessages
-          .map((m) => `${m.role === 'user' ? 'User' : 'Nimbus'}: ${m.content.slice(0, 350)}`)
-          .join('\n');
+        const priorMessages = (thread.messages || []).filter((message) => message.id !== userMsg?.id && message.id !== steered.message?.id);
+        const historyContext = recentChat(priorMessages);
+        const userWaiting = !rewriteOnly && !trace.routineRunId && (USER_SOURCES.has(source) || source === 'remote');
 
         const agyRes = await this.agBot.runTurn({
           threadKey: thread.id,
@@ -1237,6 +1240,8 @@ export class NimbusOrchestrator extends EventEmitter {
           handoffTargets: rewriteOnly ? [] : this.handoffs.targetsFor(project.id),
           handoffRoles: rewriteOnly ? {} : this.handoffs.rolesFor(project.id),
           historyContext,
+          missedIn: rewriteOnly || continuing ? undefined : (id) => missedChat(priorMessages, id),
+          userWaiting,
           routing: routingModeOf(settings.model),
           title: thread.title || project.name || 'Nimbus',
           onText: (txt) => {

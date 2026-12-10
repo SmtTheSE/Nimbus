@@ -1,0 +1,69 @@
+/**
+ * What a bot is told about the chat, so a short follow-up ("yes", "do it again", "the second one")
+ * lands on the right thing. Pure: see tests/chat-context.test.ts.
+ */
+interface ChatMessage {
+  id?: string;
+  role: string;
+  content: string;
+  attachments?: readonly unknown[];
+  orchestration?: unknown;
+}
+
+/** How bots read a follow-up. It goes with every message, so conversations started before it know it too. */
+export const FOLLOW_UP_RULE = [
+  'Before replying, read my message as the next line of this chat.',
+  '- Short messages ("yes", "do it", "that one", "again", "the second") point at what we just talked about, usually your last offer, draft or file. Work out which and do it. Do not ask me to repeat what is already in this chat; ask only when two readings would end very differently.',
+  '- When I say I fixed, connected, opened or signed in to something, or ask you to try again: try again now with your tools. Never repeat an earlier failure without a fresh try.',
+  '- When I correct you, fix exactly that and keep the rest. When I ask for several things, do and answer every one.',
+  '- When I ask how it is going, say what is done, what you are on and what is left.',
+  '- When I asked for something to read (a draft, plan, list, summary or answer), put it in the reply in full, however long it needs to be. Saying it is saved somewhere is not an answer.',
+  '- You are answering me: never reply with only a checklist or a "nothing to report" marker.',
+].join('\n');
+
+/** Sent once when a message from the user came back with no answer. */
+export const NO_ANSWER_NUDGE =
+  'My last message was from me, the user, and I have seen no answer to it. Finish what I asked now (do any part still open yourself) and reply with the result, or say plainly what is in the way.';
+
+/** What a message says, with the files it carried, cut in the middle when long. */
+function line(m: ChatMessage, max: number): string {
+  const text = String(m.content || '').trim();
+  const cut = text.length <= max ? text : `${text.slice(0, Math.ceil(max * 0.7))} … ${text.slice(-Math.floor(max * 0.3))}`;
+  const files = ((m.attachments || []) as { name?: string; path?: string }[]).map((f) => f?.path || f?.name).filter(Boolean).slice(0, 6);
+  return `${m.role === 'user' ? 'User' : 'You'}: ${cut}${files.length ? `\n[files: ${files.join(', ')}]` : ''}`;
+}
+
+const RECENT = 12;
+/** The last messages of a chat for a bot starting fresh in it: the newest nearly whole, older ones shorter. */
+export function recentChat(messages: readonly ChatMessage[]): string {
+  const last = messages.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-RECENT);
+  return last.map((m, i) => line(m, i >= last.length - 4 ? 2000 : 500)).join('\n');
+}
+
+const antigravityOf = (m: ChatMessage) =>
+  (m.orchestration as { antigravity?: { conversationId?: string; pending?: boolean } | null } | null | undefined)?.antigravity;
+
+/**
+ * What appeared in the chat since this conversation last spoke there: another bot's reply, a reminder,
+ * something Nimbus answered itself. The bot never saw those, but the user may be replying to one.
+ */
+export function missedChat(messages: readonly ChatMessage[], conversationId: string): string {
+  const at = messages.findLastIndex((m) => m.role === 'assistant' && antigravityOf(m)?.conversationId === conversationId);
+  if (at < 0) return '';
+  const since = messages.slice(at + 1);
+  if (!since.some((m) => m.role === 'assistant')) return '';
+  return since.slice(-6).map((m) => (m.role === 'user' ? line(m, 1000) : line(m, 1000).replace(/^You:/, 'Nimbus or another bot:'))).join('\n');
+}
+
+/** "progress?", "is it done yet?": asks where the running job stands, nothing else. */
+export function asksForProgress(prompt: string): boolean {
+  const p = String(prompt || '').trim().toLowerCase().replace(/[’`]/g, "'").replace(/[\s?!.]+$/, '');
+  if (!p || p.length > 60) return false;
+  return /^(?:(?:hey|so|and|ok|okay|bro|any|what'?s|what is|give me)[ ,]+)*(?:the |your |an? )?(?:progress|status|updates?|eta)(?: (?:now|yet|so far|please|update|report|bro))*$|^(?:are you |r u |is it |is that |you )?(?:done|finished|ready|still working|still on it)(?: (?:yet|now|bro|on it))*$|^how(?:'s| is|s) (?:it|that|this|everything) (?:going|coming(?: along)?|doing)(?: (?:so far|now|bro))*$|^how (?:far|long)(?: (?:along|more|left|are you|is it|until it's done))*$/.test(p);
+}
+
+/** The conversation still working on this chat's last job, if one is. */
+export function pendingConversation(messages: readonly ChatMessage[]): string | null {
+  const ag = messages.map(antigravityOf).findLast((a) => Boolean(a?.conversationId));
+  return ag?.pending ? ag.conversationId ?? null : null;
+}

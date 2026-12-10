@@ -1,11 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { Download, ExternalLink, File, FileArchive, FileImage, FileMusic, FileSpreadsheet, FileText, FileVideo, Folder, FolderOpen, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Download, ExternalLink, Eye, File, FileArchive, FileImage, FileMusic, FileSpreadsheet, FileText, FileVideo, Folder, FolderOpen } from 'lucide-react';
 import type { FileAttachment } from '../types';
 import { extOf, type FilePreview } from '../../shared/output-files.ts';
+import { FileViewer, PdfPages } from './FileViewer';
 import { showToast } from './Toast';
 
-const bytes = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
+export const bytes = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 
 function iconOf(name: string, info?: FilePreview) {
   if (info?.folder) return Folder;
@@ -14,7 +14,7 @@ function iconOf(name: string, info?: FilePreview) {
   return byKind[info?.kind ?? 'other'];
 }
 
-const ACTION =
+export const ACTION =
   'inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
 /** A file a bot made, under its reply: a preview where there is one, and buttons to open, save and find it. */
@@ -51,8 +51,13 @@ export const ReplyFile: React.FC<{ file: FileAttachment; quietIfMissing?: boolea
           <img src={info.image} alt={file.name} className="mx-auto block max-h-[320px] max-w-full object-contain" onError={() => setInfo({ ...info, image: undefined })} />
         </button>
       )}
-      {info?.url && info.kind === 'video' && <video src={info.url} controls preload="metadata" aria-label={file.name} className="block max-h-[320px] w-full bg-black" />}
+      {info?.url && info.kind === 'video' && <video onError={() => setInfo({ ...info, url: undefined })} src={info.url} controls preload="metadata" aria-label={file.name} className="block max-h-[320px] w-full bg-black" />}
       {info?.url && info.kind === 'audio' && <audio src={info.url} controls preload="metadata" aria-label={file.name} className="block w-full px-4 pt-4" />}
+      {extOf(file.name) === 'pdf' && info?.exists && !info.image && (
+        <button type="button" onClick={() => setFull(true)} aria-label={`View ${file.name}`} className="block max-h-[320px] w-full cursor-zoom-in overflow-hidden bg-subtle empty:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
+          <PdfPages path={path} only={1} />
+        </button>
+      )}
       {info?.text && (
         <button type="button" onClick={() => setFull(true)} aria-label={`View ${file.name}`} className="block w-full cursor-zoom-in border-b border-hairline bg-subtle text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent">
           <pre className="max-h-[140px] overflow-hidden whitespace-pre-wrap px-4 py-3 font-mono text-[12px] leading-relaxed text-fg-muted [overflow-wrap:anywhere]">{info.text.slice(0, 1500)}</pre>
@@ -68,47 +73,14 @@ export const ReplyFile: React.FC<{ file: FileAttachment; quietIfMissing?: boolea
         </div>
         {info?.exists && (
           <div className="flex shrink-0 items-center gap-1">
+            {info.viewable && !info.image && !info.text && <button type="button" onClick={() => setFull(true)} className={ACTION} aria-label={`View ${file.name}`}><Eye className="h-3.5 w-3.5" aria-hidden />View</button>}
             {info.canOpen && <button type="button" onClick={() => void run('openFile')} className={ACTION} aria-label={`Open ${file.name}`}><ExternalLink className="h-3.5 w-3.5" aria-hidden />Open</button>}
             {!info.folder && <button type="button" onClick={() => void run('saveFile')} className={ACTION} aria-label={`Download ${file.name}`}><Download className="h-3.5 w-3.5" aria-hidden />Download</button>}
             <button type="button" onClick={() => void run('revealFile')} className={ACTION} title="Show in folder" aria-label={`Show ${file.name} in its folder`}><FolderOpen className="h-3.5 w-3.5" aria-hidden /></button>
           </div>
         )}
       </figcaption>
-      {full && info && <FileViewer name={file.name} info={info} onClose={() => setFull(false)} />}
+      {full && info && <FileViewer name={file.name} path={path} info={info} onClose={() => setFull(false)} onOpen={() => void run('openFile')} onSave={() => void run('saveFile')} />}
     </figure>
   );
 };
-
-/** The preview, full window. */
-function FileViewer({ name, info, onClose }: { name: string; info: FilePreview; onClose: () => void }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (ref.current && !ref.current.open) ref.current.showModal();
-  }, []);
-  return createPortal(
-    <dialog
-      ref={ref}
-      aria-label={name}
-      onClose={onClose}
-      onKeyDown={(e) => e.key === 'Escape' && e.stopPropagation()}
-      onClick={(e) => e.target === e.currentTarget && ref.current?.close()}
-      className="m-auto max-h-[92vh] max-w-[92vw] overflow-hidden rounded-2xl border border-hairline bg-surface p-0 text-fg [-webkit-app-region:no-drag] backdrop:bg-black/60"
-    >
-      <div className="flex items-center gap-3 border-b border-hairline py-2 pl-4 pr-2">
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{name}</span>
-        <button type="button" onClick={() => ref.current?.close()} aria-label="Close" className={ACTION}><X className="h-4 w-4" aria-hidden /></button>
-      </div>
-      <div className="max-h-[calc(92vh-46px)] overflow-auto">
-        {info.image ? (
-          <img src={info.image} alt={name} className="mx-auto block max-h-[calc(92vh-46px)] max-w-full object-contain" />
-        ) : (
-          <pre className="w-[min(820px,92vw)] whitespace-pre-wrap p-4 font-mono text-[13px] leading-relaxed [overflow-wrap:anywhere]">
-            {info.text}
-            {info.truncated ? '\n\n… Open the file to see the rest.' : ''}
-          </pre>
-        )}
-      </div>
-    </dialog>,
-    document.body,
-  );
-}

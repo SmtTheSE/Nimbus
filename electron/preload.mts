@@ -191,6 +191,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
   savePasted: (type: string, bytes: Uint8Array) => ipcRenderer.invoke('nimbus:files:savePasted', type, bytes),
   filePreview: (file: string) => ipcRenderer.invoke('nimbus:files:preview', file),
+  fileView: (file: string) => ipcRenderer.invoke('nimbus:files:view', file),
   openFile: (file: string) => ipcRenderer.invoke('nimbus:files:open', file),
   revealFile: (file: string) => ipcRenderer.invoke('nimbus:files:reveal', file),
   saveFile: (file: string) => ipcRenderer.invoke('nimbus:files:save', file),

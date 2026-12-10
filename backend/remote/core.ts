@@ -33,7 +33,7 @@ export interface RemoteThread {
   id: string;
   projectId: string;
   updatedAt?: string;
-  messages: { role: string; content: string; createdAt?: string }[];
+  messages: { role: string; content: string; createdAt?: string; attachments?: readonly unknown[] }[];
 }
 
 export interface RemoteDeps {
@@ -49,7 +49,7 @@ export interface RemoteDeps {
       ok: boolean;
       threadId?: string;
       error?: string;
-      assistantMsg?: { content?: string; orchestration?: unknown } | null;
+      assistantMsg?: { content?: string; attachments?: readonly unknown[]; orchestration?: unknown } | null;
       pending?: boolean;
     }>;
     cancelActiveRun(threadId?: string): { stopped: boolean; message?: string };
@@ -106,6 +106,9 @@ export interface OutFile {
   /** Show it as a picture, not a file. */
   photo?: boolean;
 }
+
+/** More files than this under one reply is too many for a phone. */
+const MAX_MADE_FILES = 6;
 
 /** Where a phone is pointed: one bot, and the chat it is talking in. */
 export interface RemoteSession {
@@ -170,12 +173,12 @@ export class RemoteCore extends EventEmitter {
   constructor(deps: RemoteDeps) {
     super();
     this.deps = deps;
-    deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; watchUpdate?: boolean; assistantMsg?: { content?: string; orchestration?: { antigravity?: { approval?: unknown } } } }) => {
+    deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; watchUpdate?: boolean; assistantMsg?: { content?: string; attachments?: readonly unknown[]; orchestration?: { antigravity?: { approval?: unknown } } } }) => {
       if (ev.type !== 'proactive_message' || !ev.threadId || !ev.assistantMsg?.content) return;
       const antigravity = ev.assistantMsg.orchestration?.antigravity;
       if (antigravity && 'silent' in antigravity && antigravity.silent) return;
       if (!ev.watchUpdate) this.jobDone(ev.threadId); // a watch is independent of the active chat turn
-      this.push(ev.threadId, ev.assistantMsg.content, !ev.watchUpdate && (Boolean(ev.assistantMsg.orchestration?.antigravity?.approval) || this.heldStep(ev.threadId) !== null));
+      this.push(ev.threadId, ev.assistantMsg.content, !ev.watchUpdate && (Boolean(ev.assistantMsg.orchestration?.antigravity?.approval) || this.heldStep(ev.threadId) !== null), ev.assistantMsg.attachments);
     });
     // The live line ("Reading recorder.ts", "Searching the web for …"), the same one Studio shows
     deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; trace?: { checklist?: ProgressItem[]; steps?: ProgressStep[] }; userMsg?: { content?: string } | null }) => {
@@ -395,7 +398,7 @@ export class RemoteCore extends EventEmitter {
    * A reply as it goes to a phone: its reports (made by Nimbus) and the files it names that are
    * yours to share (shared/remote-files.ts) come attached; report links become their titles.
    */
-  outgoing(reply: string): { text: string; files: OutFile[] } {
+  outgoing(reply: string, made: readonly unknown[] = []): { text: string; files: OutFile[] } {
     const files: OutFile[] = [];
     const reports = this.deps.orchestrator.reports;
     for (const id of reports ? reportIdsInReply(reply) : []) {
@@ -405,6 +408,7 @@ export class RemoteCore extends EventEmitter {
       const title = meta.title || 'Report';
       files.push({ path: file, name: `${safeFileName(title, 'Report')}.html`, caption: meta.share?.url ? `${title}\n${meta.share.url}` : title });
     }
+    const reportFiles = files.length;
     const home = this.deps.home || os.homedir();
     // Compared after following links on both sides: a home or data folder reached through a link still counts
     const realOr = (p: string) => {
@@ -414,19 +418,31 @@ export class RemoteCore extends EventEmitter {
         return p;
       }
     };
-    const realHome = realOr(home);
-    const realData = realOr(this.deps.store.dataDir);
-    let named = 0;
-    for (const p of pathsInReply(reply, home)) {
-      if (named >= MAX_FILES_PER_REPLY) break;
-      let facts: FileFacts | null = null;
+    const factsOf = (p: string): FileFacts | null => {
       try {
         const real = fs.realpathSync(p);
         const st = fs.statSync(real);
-        facts = { real, isFile: st.isFile(), size: st.size };
+        return { real, isFile: st.isFile(), size: st.size };
       } catch {
-        facts = null;
+        return null;
       }
+    };
+    const realHome = realOr(home);
+    const realData = realOr(this.deps.store.dataDir);
+    // What the bot made for this reply (backend/output-files.ts). Nimbus's kept copies and Antigravity's own
+    // work folders are yours too, though both are in places a reply's other paths may not come from.
+    const workDirs = [path.join(realData, 'outputs'), ...['antigravity', 'antigravity-cli'].flatMap((a) => ['scratch', 'brain'].map((d) => path.join(realHome, '.gemini', a, d)))];
+    for (const item of made.slice(0, MAX_MADE_FILES)) {
+      const p = (item as { path?: unknown } | null)?.path;
+      const facts = typeof p === 'string' ? factsOf(p) : null;
+      if (!facts || (whyNotSendable(facts, realHome, realData) !== null && !workDirs.some((dir) => whyNotSendable(facts, dir, 'none') === null))) continue;
+      files.push({ path: facts.real, name: path.basename(facts.real), ...(/\.(?:png|jpe?g|webp)$/i.test(facts.real) && facts.size < 10_000_000 ? { photo: true } : {}) });
+    }
+    let named = files.length - reportFiles;
+    for (const p of pathsInReply(reply, home)) {
+      if (named >= MAX_FILES_PER_REPLY) break;
+      const facts = factsOf(p);
+      if (files.some((f) => f.path === facts?.real)) continue;
       if (whyNotSendable(facts, realHome, realData) !== null) continue;
       files.push({ path: facts!.real, name: path.basename(facts!.real) });
       named++;
@@ -548,8 +564,8 @@ export class RemoteCore extends EventEmitter {
       this.emit('push', { threadId, botName: name, text: `Waiting for your OK:\n${run.reason || 'A step'}`, askApproval: true, full: true } satisfies RemotePush);
       return;
     }
-    const reply = this.deps.store.getState().threads.find((t) => t.id === threadId)?.messages.filter((m) => m.role === 'assistant').at(-1)?.content;
-    if (reply) this.push(threadId, reply, false);
+    const reply = this.deps.store.getState().threads.find((t) => t.id === threadId)?.messages.filter((m) => m.role === 'assistant').at(-1);
+    if (reply?.content) this.push(threadId, reply.content, false, reply.attachments);
   }
 
   /** The task a chat belongs to, if a phone made it. */
@@ -601,7 +617,7 @@ export class RemoteCore extends EventEmitter {
           return { text: sofar ? `${sofar}\n\nStill working. The rest comes here when it lands.` : `${bot.name} is on it. The reply comes here when it lands.`, later: true };
         }
         this.seen(session.threadId, reply);
-        const out = this.outgoing(reply);
+        const out = this.outgoing(reply, r.assistantMsg?.attachments);
         return { text: out.text || 'Done.', askApproval: waiting, files: out.files };
       })
       .catch((err: Error): RemoteAnswer => {
@@ -611,11 +627,11 @@ export class RemoteCore extends EventEmitter {
     return { text: `${bot.name} is on it.`, started };
   }
 
-  private push(threadId: string, content: string, askApproval: boolean) {
+  private push(threadId: string, content: string, askApproval: boolean, made?: readonly unknown[]) {
     if (this.seen(threadId, content)) return;
     const thread = this.deps.store.getState().threads.find((t) => t.id === threadId);
     const bot = this.bots().find((b) => b.id === thread?.projectId);
-    const out = this.outgoing(content);
+    const out = this.outgoing(content, made);
     const task = this.taskFor(threadId);
     this.emit('push', { threadId, botName: task ? `Task: ${task.name}` : bot?.name || 'Nimbus', text: out.text, askApproval, files: out.files, full: Boolean(task) } satisfies RemotePush);
   }
