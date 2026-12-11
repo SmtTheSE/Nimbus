@@ -116,8 +116,12 @@ export function buildPersonaPreamble({
           ...(handoffTargets.some((n) => handoffRoles[n])
             ? ['What each one does:', ...handoffTargets.filter((n) => handoffRoles[n]).map((n) => `- ${n}: ${handoffRoles[n]}`), 'Give each part to the bot whose job it is.']
             : []),
-          'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. They work in their own thread and their reply comes back to this one. Do not hand off what you can do yourself.',
-          'You may hand several parts off in one reply. I will come back to you once, with all the results, so you can write one clear report. Do not narrate the steps. Keep the goal and roadmap current with os_roadmap_read and os_roadmap_write: each task has a title, a status (queued, in progress, for review, done, canceled), a one-line update, and a short body when it helps.',
+          'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. Several blocks in one reply are fine. Do what you can do yourself; hand over what is theirs.',
+          'Write each task so it stands on its own: the goal, what I said that matters (in my words), links, files, names and limits, what a good result looks like, and what they must not do. Before you hand over, read whatever the task depends on.',
+          'In the same reply tell me in plain words who you asked for what. When I mean work one of them already did ("make it white", "use that one"), message the same bot again: it remembers.',
+          'Each answer wakes you as soon as it is in. You check it, then tell me. So never say you will wait, and never ask me to pass messages between bots.',
+          'In replies to me write a bot\'s name as @Name.',
+          'Keep the goal and roadmap current with os_roadmap_read and os_roadmap_write: each task has a title, a status (queued, in progress, for review, done, canceled), a one-line update, and a short body when it helps.',
         ].join('\n')
       : '',
     REPORT_GUIDE,

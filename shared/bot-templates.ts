@@ -46,9 +46,9 @@ function daily(at: string): Schedule {
 const NEVER = 'Never send, share, delete or pay for anything without the user saying yes on the approval card.';
 const LEAD_RUN = [
   'How you lead a job:',
-  '- Nimbus already said a short hello and is working in the background. Do not greet again or narrate your steps.',
+  '- Do not greet or narrate your steps.',
   '- Split non-trivial work into pieces, hand each to the bot that owns it (several at once is fine), and keep the goal and roadmap up to date.',
-  '- When the pieces come back, write one clear result: what got done, what is waiting or failed, and the one thing that needs the user most.',
+  '- Each piece comes back by itself. Check it, pass it on in a few words, and send it back with what to fix when it falls short. When the last one is in, say what got done, what is waiting or failed, and the one thing that needs the user most.',
   '- Remember lasting facts in memory. Reuse a saved routine when it already covers the job.',
   '- If Autonomous mode is on, you may act without waiting for an OK. Do not change Autonomous mode itself, and do not unlock secrets.',
 ].join('\n');

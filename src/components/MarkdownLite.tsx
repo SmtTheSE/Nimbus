@@ -1,3 +1,4 @@
+import { MentionText } from './BotMentions';
 import { copyText } from '../lib/copyText.ts';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Copy, Check, ExternalLink, ChevronDown, ChevronUp, ChartColumn } from 'lucide-react';
@@ -71,7 +72,7 @@ function renderInline(text: string): React.ReactNode[] {
     if (part.startsWith('**') && part.endsWith('**')) {
       return (
         <strong key={idx} className="font-semibold text-fg">
-          {part.slice(2, -2)}
+          <MentionText text={part.slice(2, -2)}>{(plain) => plain}</MentionText>
         </strong>
       );
     }
@@ -92,7 +93,7 @@ function renderInline(text: string): React.ReactNode[] {
         </em>
       );
     }
-    return <WordText key={idx} text={part} />;
+    return <MentionText key={idx} text={part}>{(plain) => <WordText text={plain} />}</MentionText>;
   });
 }
 
@@ -240,14 +241,14 @@ function renderProseLines(prose: string, keyPrefix: string, finalSegment = false
       continue;
     }
 
-    const unordered = /^[-*] /.test(line);
+    const unordered = /^[-*•] /.test(line);
     const ordered = line.match(/^(\d+)\.\s+(.*)$/);
     if (unordered || ordered) {
       const items: { text: string; number?: number }[] = [];
       let j = i;
       while (j < lines.length) {
         const match = lines[j].match(/^(\d+)\.\s+(.*)$/);
-        if (unordered ? !/^[-*] /.test(lines[j]) : !match) break;
+        if (unordered ? !/^[-*•] /.test(lines[j]) : !match) break;
         items.push(unordered ? { text: lines[j].slice(2) } : { text: match![2], number: Number(match![1]) });
         j += 1;
       }
@@ -294,7 +295,7 @@ function renderProseLines(prose: string, keyPrefix: string, finalSegment = false
     const paragraph: string[] = [line];
     let j = i + 1;
     while (j < lines.length && lines[j].trim() &&
-      !/^(?:#{1,3} |[-*] |\d+\.\s|> |---+$)/.test(lines[j]) &&
+      !/^(?:#{1,3} |[-*•] |\d+\.\s|> |---+$)/.test(lines[j]) &&
       !(lines[j].includes('|') && j + 1 < lines.length && isTableSeparator(lines[j + 1]))) {
       paragraph.push(lines[j]);
       j += 1;

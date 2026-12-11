@@ -15,6 +15,7 @@ const reply = (content: string): Scenario => [{ planner: { content } }, { idle: 
 
 const SCENARIOS: Record<string, Scenario> = {
   filessummary: reply('The report has three findings: A, B and C.\n\n<handoff to="Inbox Bot">Email Ann the three findings (A, B and C) from report.pdf. #scenario:inboxdraft</handoff>'),
+  passon: reply('@Inbox Bot drafted the email to Ann. Nothing is sent yet.'),
   inboxdraft: reply('I drafted the email to Ann with the three findings. It is ready for you to send.'),
   filesloop: reply('Found it.\n\n<handoff to="Inbox Bot">Email it to Ann. #scenario:inboxback</handoff>'),
   inboxback: reply('I need the file first.\n\n<handoff to="Files Bot">Find the file again. #scenario:filessummary</handoff>'),
@@ -72,7 +73,10 @@ test('scenario: Files Bot hands the summary to Inbox Bot, which drafts the email
   assert.match(opening, /Other bots you can hand work to: [^\n]*Inbox Bot\./);
 
   const replied = await waitFor(() => thread(files.thread.id).messages.find((m) => m.handoff?.event === 'reply'));
-  assert.equal(replied.content, 'Inbox Bot replied:\n\nI drafted the email to Ann with the three findings. It is ready for you to send.');
+  assert.match(replied.content, /^Inbox Bot replied:\n\nI drafted the email/);
+  const toldBy = await waitFor(() => (replied.handoff?.relay === 'done' ? thread(files.thread.id).messages.at(-1) : undefined));
+  assert.equal(toldBy.content, '@Inbox Bot drafted the email to Ann. Nothing is sent yet.');
+  assert.equal(toldBy.handoff, undefined, 'the asking bot says it in its own words');
 
   const h = orch.handoffs.list()[0];
   assert.equal(h.status, 'done');
@@ -88,7 +92,7 @@ test('scenario: Files Bot hands the summary to Inbox Bot, which drafts the email
   assert.match(inboxThread.messages[0].content, /Files Bot, one of my other bots, handed this to you/);
   assert.deepEqual(
     thread(files.thread.id).messages.map((m) => m.handoff?.event ?? m.role),
-    ['user', 'assistant', 'sent', 'reply']
+    ['user', 'assistant', 'sent', 'reply', 'assistant']
   );
   assert.equal(store.getState().activeThreadId, files.thread.id);
 });
@@ -103,7 +107,7 @@ test('scenario: a cycle between Files Bot and Inbox Bot is stopped', async () =>
   assert.match(refused.reason!, /Files Bot already worked on this/);
   assert.match(thread(h.toThreadId!).messages.at(-1)!.content, /^I didn't hand this to Files Bot/);
   await new Promise((r) => setTimeout(r, 300));
-  const filesConversations = fake.callsTo('SendUserCascadeMessage').slice(before).filter((c) => /#scenario:filessummary/.test(c.body.items[0].text));
+  const filesConversations = fake.callsTo('SendUserCascadeMessage').slice(before).filter((c) => /#scenario:filessummary/.test(c.body.items[0].text) && !/got back to you/.test(c.body.items[0].text));
   assert.equal(filesConversations.length, 0, 'Files Bot was never asked again');
 });
 
@@ -114,7 +118,7 @@ test('scenario: "@Inbox Bot …" from the Files Bot thread goes to Inbox Bot; Fi
   assert.equal(res.ok, true);
   assert.equal(res.assistantMsg!.handoff?.event, 'sent');
   await waitFor(() => thread(files.thread.id).messages.find((m) => m.handoff?.event === 'reply'));
-  const sent = fake.callsTo('SendUserCascadeMessage').slice(before).map((c) => c.body.items[0].text as string);
+  const sent = fake.callsTo('SendUserCascadeMessage').slice(before).map((c) => c.body.items[0].text as string).filter((x) => !/got back to you/.test(x));
   assert.equal(sent.length, 1, 'one turn, for Inbox Bot only');
   assert.match(sent[0], /You are Inbox Bot/);
   assert.match(sent[0], /I asked for this in my thread with Files Bot/);

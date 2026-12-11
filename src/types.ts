@@ -276,6 +276,8 @@ export interface HandoffNote {
   from: string;
   to: string;
   otherThreadId: string | null;
+  /** The asking bot tells this in its own words: about to, or done. */
+  relay?: 'pending' | 'done';
 }
 export interface Handoff {
   id: string;

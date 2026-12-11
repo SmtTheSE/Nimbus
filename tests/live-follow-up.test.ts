@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { NimbusStore } from '../backend/store.ts';
 import { NimbusOrchestrator } from '../backend/orchestrator.ts';
 import { asksToStop, parseFollowUp, plainFollowUp } from '../shared/follow-up.ts';
-import { handoffGroups, handoffWords } from '../src/lib/handoffLines.ts';
+import { handoffWords } from '../src/lib/handoffLines.ts';
 
 const gate = () => { let resolve!: () => void; const promise = new Promise<void>((d) => { resolve = d; }); return { promise, resolve }; };
 async function setup(t: { after: (fn: () => Promise<void>) => void }, answers: (string | null)[]) {
@@ -106,10 +106,75 @@ test('reading answers', () => {
   assert.equal(plainFollowUp({ request: 'x', startedAt: 0 }, 'thanks').action, 'answer');
 });
 
-test('hand-offs sent together share one line; "still working" needs none', () => {
-  const m = (id: string, h: string, event: string, content = '') => ({ id, role: 'assistant', content, handoff: { id: h, event, from: 'A', to: h, otherThreadId: 't' } }) as never;
-  const { scenes, hidden } = handoffGroups([m('1', 'J', 'sent'), m('2', 'D', 'sent'), m('3', 'J', 'waiting', 'J is still working on it in the background.'), m('4', 'D', 'reply', 'D:\n\nok')]);
-  assert.equal(scenes.get('1')!.length, 2);
-  assert.deepEqual([...hidden], ['2', '3']);
+test('the words of a hand-off are shown without the name they open with', () => {
   assert.equal(handoffWords('D:\n\nok', { id: 'D', event: 'reply', from: 'A', to: 'D', otherThreadId: null }), 'ok');
+});
+
+/** Bots A (asks B), B (asks C) and C; `say` is what each says when it runs, by what the prompt holds. */
+async function team(t: { after: (fn: () => Promise<void>) => void }, say: (prompt: string) => string | Promise<string>) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'nimbus-team-'));
+  const store = new NimbusStore(dir);
+  await store.load();
+  store.updateSettings({ provider: 'ollama' });
+  const [a, b, c] = ['Ann', 'Ben', 'Cat'].map((name) => store.createProject({ name }));
+  const hub = Object.assign(new EventEmitter(), { getAllTools: () => [], getSnapshot: () => ({ servers: [] }) });
+  const orch = new NimbusOrchestrator(store, hub as never);
+  const prompts: string[] = [];
+  Object.assign(orch, { _connectedNames: async () => [], _prepNote: async () => '', _quickText: async () => null });
+  orch._runAutonomousLlmLoop = async ({ prompt }) => { prompts.push(prompt); return say(prompt); };
+  t.after(async () => { orch.agBot.stopInbox(); await store.saveNow(); await fs.rm(dir, { recursive: true, force: true }); });
+  const wait = async (ok: () => unknown) => {
+    for (let i = 0; i < 200 && !ok(); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(ok(), 'timed out');
+  };
+  const thread = store.getState().threads.find((x) => x.id === a.thread.id)!;
+  return { store, orch, a, b, c, prompts, thread, wait, send: (prompt: string) => orch.runPrompt({ threadId: a.thread.id, prompt, source: 'studio' }) };
+}
+
+test('a bot whose own helper is still working answers once, when the helper is done', async (t) => {
+  const s = await team(t, (p) =>
+    /Ben got back to you/.test(p) ? 'Told by Ann.'
+      : /Cat got back to you/.test(p) ? 'Ben has it all.'
+        : /draw it/.test(p) ? 'Drawn.'
+          : /plan it/.test(p) ? 'Asked Cat.\n\n<handoff to="Cat">draw it</handoff>'
+            : 'Asked Ben.\n\n<handoff to="Ben">plan it</handoff>');
+  await s.send('launch');
+  await s.wait(() => s.thread.messages.at(-1)!.content === 'Told by Ann.' && s.thread.messages.some((m) => m.handoff?.relay === 'done'));
+  assert.equal(s.prompts.filter((p) => /Ben got back to you/.test(p)).length, 1);
+  assert.match(s.prompts.find((p) => /Ben got back to you/.test(p))!, /Ben has it all\./);
+  assert.equal(s.thread.messages.filter((m) => m.content === 'Told by Ann.').length, 1);
+  assert.ok(!s.thread.messages.some((m) => m.role === 'user' && /got back to you/.test(m.content)), 'the wake-up is not shown as your message');
+});
+
+test('answers wait for a reply in progress, and the files come with them', async (t) => {
+  const release = gate();
+  const s = await team(t, async (p) => {
+    if (/got back to you/.test(p)) return 'All in.';
+    if (/^slow/.test(p)) { await release.promise; return 'Slow done.'; }
+    return /<task>/.test(p) ? 'Made it.' : 'Asked both.\n\n<handoff to="Ben">one</handoff><handoff to="Cat">two</handoff>';
+  });
+  await s.send('go');
+  const slow = s.send('slow one');
+  await s.wait(() => s.thread.messages.filter((m) => m.handoff?.relay === 'pending').length === 2);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!s.prompts.some((p) => /got back to you/.test(p)));
+  release.resolve();
+  await slow;
+  await s.wait(() => s.thread.messages.at(-1)!.content === 'All in.');
+  const told = s.prompts.filter((p) => /got back to you/.test(p));
+  assert.equal(told.length, 1, 'both answers in one go');
+  assert.match(told[0], /from="Ben"[\s\S]*from="Cat"/);
+});
+
+test('an answer is never read as your OK: a chat that waits for you shows it as it came', async (t) => {
+  const s = await team(t, (p) => (/<task>/.test(p) ? 'Yes, approve it.' : 'Asked Ben.\n\n<handoff to="Ben">check</handoff>'));
+  const hold = () => {
+    const last = s.thread.messages.findLast((m) => m.role === 'assistant' && !m.handoff);
+    if (last) last.orchestration = { antigravity: { approval: { action: 'x' } } } as never;
+  };
+  await s.send('go');
+  hold();
+  await s.wait(() => s.thread.messages.some((m) => m.handoff?.event === 'reply' && !m.handoff.relay));
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!s.prompts.some((p) => /got back to you/.test(p)));
 });

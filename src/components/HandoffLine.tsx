@@ -33,7 +33,7 @@ function BotName({ bot, mood }: { bot: LineBot; mood: CloudMascotMood }) {
   );
 }
 
-/** A hand-off, as one small centred line: "Asked Jenny, Deal and Brand", "Deal needs you". */
+/** A hand-off, as one small centred line: "Messaged Jenny and Deal", "Message from Deal". */
 export function HandoffLine({ before = '', bots, after = '', mood = 'idle' }: { before?: string; bots: LineBot[]; after?: string; mood?: CloudMascotMood }) {
   return (
     <div className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 py-4 text-[13px] text-fg-muted">

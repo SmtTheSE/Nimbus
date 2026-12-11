@@ -1,10 +1,11 @@
 ## What's new
 
-- **Simpler Settings.** Every page is plain rows with more space and shorter words. Permissions starts with one question: when should your bots ask you first?
-- **A clear setup guide.** Settings shows what is left to set up, one step at a time, and goes away when you are done.
-- **Choose which bots use each account.** Connect more than one Google account, press an app in Connected apps, and pick the bots for each account. Changes apply right away.
-- **Google Drive works more reliably.** When Google is busy for a moment, your bot waits and tries again instead of showing an error.
-- **Your bots' own mascots.** Bots show with their own mascot in every list.
+- **Bots work as a team.** Ask one bot, and it messages the others for you. You see "Messaged" and "Message from" with each bot's mascot.
+- **Answers as soon as they are ready.** When another bot finishes, your bot checks the work and tells you the result in its own words, with the files. It no longer waits for everyone.
+- **Keep chatting.** You can write to your bot while the others work.
+- **Bots remember.** Ask for a change and your bot goes back to the same bot, which still knows what it made.
+- **You stay in charge.** A bot can never say yes for you, and bots stop after 12 hand-offs without a word from you. Bots now act on each other's answers by themselves, so turn on **Ask before sending or sharing** in Settings > Permissions if you want to approve those first.
+- **Tidier lists.** Bullet points in replies no longer run together.
 
 ## Download
 

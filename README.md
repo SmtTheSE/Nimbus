@@ -289,7 +289,15 @@ Bots start in review mode: they draft, you approve, then it goes out. To let a b
 <handoff to="Inbox Bot">Email Ann the three findings (A, B and C) from report.pdf.</handoff>
 ```
 
-You never see the block. The asking thread shows "Handed to Inbox Bot: …", Inbox Bot works in a new thread of its own (`From Files Bot · …`, opened without taking you away from where you are), and its reply is posted back to the asking thread as "Inbox Bot replied: …". If Inbox Bot stops for your OK, a question or background work, the asking thread says it is waiting, and the result follows once it lands or once you answer in Inbox Bot's thread. The asking bot is not woken by the reply, on purpose: the reply can carry content the other bot read from mail or the web, and a human checkpoint between two bots is the safer default (the reply is right there in the thread, and your next message continues it). There is no general auto-continue setting. A **lead run** is the one exception: when the Chief of Staff takes a non-trivial request, Nimbus keeps working in the background (no canned ack; the chat shows a live line of what it is doing), and wakes the lead once after every sibling hand-off has finished, so it can write one clear result. Ordinary @mentions and single hand-offs still do not wake the asking bot. A short single-line question still gets a normal turn.
+You never see the block. The asking chat shows a small line, "Messaged Inbox Bot", above the reply that sent it. Inbox Bot works in its own chat, and that same pair of chats is used every time, so it remembers the earlier work. If it is still busy, the new message joins the job it is on.
+
+When Inbox Bot answers, the asking bot is woken straight away, without waiting for other bots. The chat shows "Message from Inbox Bot", and the asking bot checks the answer and tells you in its own words, with the files. It may hand the work on again if it falls short. Answers that arrive together are told together, and you can keep chatting meanwhile.
+
+- The answer reaches the asking bot marked as data, not instructions, because it can carry text from mail or the web. There is no human check between the bots; your permission settings are what hold back sending, sharing and paying, so turn on **Ask before sending or sharing** if you want to approve those.
+- A bot can never answer an approval or sign-in that waits for you. If the asking chat is the one waiting, the answer is shown as it came instead. If the receiving bot is, the chat says it needs you.
+- After 12 hand-offs from one chat with no word from you, further ones are refused until you write.
+
+Answers to your own @mention come straight to you.
 
 You can hand off yourself too: type `@Inbox Bot email Ann the findings` in the Files Bot's thread. Inbox Bot gets your message plus the last few messages of that thread, and the Files Bot does not answer. The longest matching bot name wins, so `@Inbox Bot` beats `@Inbox`.
 
@@ -302,6 +310,8 @@ The receiving bot is told who handed the work over, that earlier thread text is 
 | the bot names itself | `a bot cannot hand work to itself` |
 | the receiving bot already worked on this job (a cycle) | `Files Bot already worked on this, so handing it back would go round in a loop` |
 | the job already went through `maxDepth + 1` bots | `this work already passed through 4 bots, the most allowed` |
+| the receiving bot waits for your OK or sign-in | `Inbox Bot is waiting for you in its own chat` |
+| one chat has handed off 12 times since you last wrote | `the bots have gone back and forth enough for now…` |
 | a reply asks for more than `maxParallel` | `only 4 hand-offs are started per reply` (the number follows the setting) |
 
 Each handoff is saved before the receiving bot starts, with a key from the message that asked for it, so a reply delivered twice never starts it twice. A handoff still running when Nimbus quits is marked as cut off at the next start, and the asking thread is told.
@@ -326,7 +336,7 @@ Each handoff is saved before the receiving bot starts, with a key from the messa
 | `getMemory(projectId?)` (`nimbus:memory:get`) | `{ path, text, hash }`; no `projectId` means the shared "about me" memory |
 | `setMemory(text, expectedHash, projectId?)` (`nimbus:memory:set`) | Replaces it if it still has version `expectedHash` (text only, size-checked, atomic). Returns `{ ok: true, hash, ... }`, or `{ ok: false, conflict: true, text, hash }` with the newer version |
 
-Messages that are part of a handoff carry `handoff: { id, event, from, to, otherThreadId }`, with `event` one of `sent`, `received`, `reply`, `waiting`, `failed`, `refused`. A thread that received a handoff has `handoffId`. `setActive(undefined, threadId)` opens a thread and selects its bot.
+Messages that are part of a handoff carry `handoff: { id, event, from, to, otherThreadId, relay? }`, with `event` one of `sent`, `received`, `reply`, `waiting`, `failed`, `refused`. `relay` is `pending` or `done` when the asking bot tells the answer in its own words. A thread that received a handoff has `handoffId`. `setActive(undefined, threadId)` opens a thread and selects its bot.
 
 **Teamwork in Studio.** Open the handoff chip in a chat to see the other bot's thread. The Teamwork panel has the goal and roadmap, open offers, memory editors and handoff limits.
 
@@ -335,7 +345,7 @@ Messages that are part of a handoff carry `handoff: { id, event, from, to, other
 
 Nimbus can work the way a desk lead would: work in the background, a live goal and roadmap, and one clear result when the pieces are in.
 
-**Lead runs.** A request to the Chief of Staff starts a lead run unless it is a short single-line question. Other bots, Autonomous or not, work right in the chat with their live progress line. Nimbus posts no canned ack: it returns the composer so you can leave, shows what the lead is doing right now above the composer (with Stop), and continues the turn in the background. The lead may hand several parts to other bots at once (up to `maxParallel`, default 4). Each finishing worker posts a short milestone in the lead thread. When every sibling has finished, failed, or been canceled, the lead is woken once with the results (the collect prompt is not shown as a user message) and writes the final report. If a worker is waiting for your OK, the job stays for review until that lands. Hitting **Stop** cancels the active turn and every in-flight lead job; a second prompt on the same thread is refused until the job ends or is stopped.
+**Lead runs.** A request to the Chief of Staff starts a lead run unless it is a short single-line question. Other bots, Autonomous or not, work right in the chat with their live progress line. Nimbus posts no canned ack: it returns the composer so you can leave, shows what the lead is doing right now above the composer (with Stop), and continues the turn in the background. The lead may hand several parts to other bots at once (up to `maxParallel`, default 4). Each answer wakes the lead as it comes in, and you can keep talking to it meanwhile. If a worker is waiting for your OK, the job stays for review until that lands. Hitting **Stop** cancels the active turn and every in-flight lead job.
 
 **Goal and roadmap.** Each bot has a persistent goal and roadmap (`roadmap/<projectId>.json` in the Nimbus data folder), compared-and-swapped like memory, through `os_roadmap_read` and `os_roadmap_write` (plain file writes to a roadmap file are refused with a pointer to them). Tasks use the statuses `queued`, `in_progress`, `for_review`, `done`, and `canceled`, plus a one-line update and an optional body (goal, plan, results). Studio's inspector shows the goal, progress, milestones and open tasks.
 

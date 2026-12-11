@@ -11,8 +11,11 @@ const sourceUrl = new URL('../src/components/MarkdownLite.tsx', import.meta.url)
 const compiled = ts.transpileModule(readFileSync(sourceUrl, 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true },
 }).outputText;
+// Bots' names are drawn by the app; here they stay plain words
+const load = createRequire(sourceUrl);
+const requireFor = (id) => (id === './BotMentions' ? { MentionText: ({ text, children }) => children(text) } : load(id));
 const component = { exports: {} };
-new Function('require', 'module', 'exports', compiled)(createRequire(sourceUrl), component, component.exports);
+new Function('require', 'module', 'exports', compiled)(requireFor, component, component.exports);
 const render = (content, props = {}) => renderToStaticMarkup(React.createElement(component.exports.MarkdownLite, { content, ...props }));
 
 test('consecutive lines share a paragraph and repeated blank lines add no empty rows', () => {
@@ -41,4 +44,8 @@ test('paragraph grouping preserves lists, headings, quotes, tables and fenced co
   assert.match(html, /<li[^>]*value="3"/);
   assert.match(html, /const a = 1;\n\nconst b = 2;/);
   assert.doesNotMatch(html, /<p[^>]*>\s*<\/p>/);
+});
+
+test('"•" lines, which plain replies use, are a list too', () => {
+  assert.match(render('Done:\n• One\n• Two'), /<ul[^>]*><li[^>]*>One<\/li><li[^>]*>Two<\/li><\/ul>/);
 });

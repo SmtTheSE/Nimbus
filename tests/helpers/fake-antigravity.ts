@@ -250,7 +250,7 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 }: Fake
   async function userMessage(conv: FakeConversation, text: string): Promise<void> {
     conv.waiting = null;
     await append(conv, { source: 'USER_EXPLICIT', type: 'USER_INPUT', content: text });
-    const name = options.nextScenario || text.match(/#scenario:([\w-]+)/)?.[1] || (/My answer:/.test(text) ? 'answer' : /temporary error/.test(text) ? 'recover' : 'reply');
+    const name = options.nextScenario || (/ got back to you\. This is what came in/.test(text) && scenarios.passon ? 'passon' : '') || text.match(/#scenario:([\w-]+)/)?.[1] || (/My answer:/.test(text) ? 'answer' : /temporary error/.test(text) ? 'recover' : 'reply');
     const scenario = scenarios[name] || scenarios.reply;
     conv.token = Symbol(name);
     conv.runState = 'RUN_STATE_RUNNING';

@@ -33,7 +33,8 @@ import { TitleStrip } from './TitleStrip';
 import { SettingsPage, type SettingsSection } from './SettingsPage';
 import { BotAvatar } from './BotAvatar';
 import { HandoffLine, type LineBot } from './HandoffLine';
-import { handoffGroups, handoffWords } from '../lib/handoffLines';
+import { BotMentions } from './BotMentions';
+import { handoffLines, handoffWords } from '../lib/handoffLines';
 import { botStatus } from '../lib/botStatus';
 import { useBackgroundThreads, useRunningThreads } from '../lib/useRunningThreads';
 import {
@@ -302,6 +303,8 @@ function formatRunningElapsed(startedAt?: number, now = Date.now()): string {
   const hrs = Math.floor(mins / 60);
   return `Running · ${hrs}h`;
 }
+
+const NO_NAMES: ReadonlySet<string> = new Set();
 
 const ReplyBodyWithSteers: React.FC<{
   content: string;
@@ -1856,11 +1859,13 @@ export const StudioApp: React.FC = () => {
   const messages = (activeThread?.messages || []).filter(
     (m) => !(m.role === 'user' && isReplyRewritePrompt(m.content || '')),
   );
-  const handoffScenes = handoffGroups(messages);
+  const handoffs = handoffLines(messages);
   const lineBot = (name: string, threadId: string | null): LineBot => {
     const p = state?.projects.find((x) => x.name === name);
     return { id: p?.id, name, accent: p?.accent, threadId };
   };
+  const mentionBots = (state?.projects ?? []).filter((p) => p.id !== activeThread?.projectId).map((p) =>
+    lineBot(p.name, messages.findLast((m) => m.handoff?.to === p.name && m.handoff.event !== 'received')?.handoff?.otherThreadId ?? null));
   const effectiveMascotMood: MascotState['mood'] = isRunning
     ? liveStreamText
       ? 'speaking'
@@ -2671,12 +2676,14 @@ export const StudioApp: React.FC = () => {
                 !prev ||
                 new Date(msg.createdAt).getTime() - new Date(prev.createdAt).getTime() > 60 * 60 * 1000;
 
-              if (handoffScenes.hidden.has(msg.id)) return null;
-              const scene = handoffScenes.scenes.get(msg.id);
-              if (scene) {
+              if (handoffs.hidden.has(msg.id)) return null;
+              const above = (handoffs.lines.get(msg.id) ?? []).map((line, i) => (
+                <HandoffLine key={i} before={line.kind === 'sent' ? 'Messaged' : 'Message from'} bots={line.notes.map((n) => lineBot(n.to, n.otherThreadId))} />
+              ));
+              if (handoffs.alone.has(msg.id)) {
                 return (
                   <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1} className={entranceFor(msg)}>
-                    <HandoffLine before="Asked" bots={scene.map((m) => lineBot(m.handoff!.to, m.handoff!.otherThreadId))} />
+                    {above}
                   </div>
                 );
               }
@@ -2748,7 +2755,7 @@ export const StudioApp: React.FC = () => {
                       ))}
                       {note && (
                         <div className="self-center">
-                          <HandoffLine bots={[lineBot(note.from, note.otherThreadId)]} after="asked" />
+                          <HandoffLine before="Message from" bots={[lineBot(note.from, note.otherThreadId)]} />
                         </div>
                       )}
                       {displayContent && (
@@ -2867,10 +2874,12 @@ export const StudioApp: React.FC = () => {
                           lineHeight: 'var(--d-leading, 1.52)',
                         }}
                       >
+                        {above}
                         {note && (
                           <HandoffLine
+                            before={note.event === 'reply' ? 'Message from' : ''}
                             bots={[lineBot(note.to, note.otherThreadId)]}
-                            after={note.event === 'waiting' ? 'needs you' : note.event === 'failed' ? 'couldn’t finish' : note.event === 'refused' ? 'wasn’t asked' : 'replied'}
+                            after={note.event === 'reply' ? '' : note.event === 'waiting' ? 'needs you' : note.event === 'failed' ? 'couldn’t finish' : note.event === 'refused' ? 'wasn’t asked' : ''}
                             mood={note.event === 'waiting' ? 'approval' : note.event === 'failed' ? 'error' : 'idle'}
                           />
                         )}
@@ -2886,12 +2895,14 @@ export const StudioApp: React.FC = () => {
                           const effectiveContent = isInProgressAssistant ? (liveStreamText || msg.content) : displayContent;
                           if (isInProgressAssistant && !effectiveContent.trim()) return null;
                           return (
+                            <BotMentions value={{ bots: mentionBots, about: handoffs.names.get(msg.id) ?? NO_NAMES }}>
                             <ReplyBodyWithSteers
                               content={effectiveContent}
                               whole={Boolean(msg.orchestration?.antigravity?.approval)}
                               steers={backendSteers}
                               streaming={isInProgressAssistant}
                             />
+                            </BotMentions>
                           );
                         })()}
                         {!replyStillWorking && outputFiles.length > 0 && (

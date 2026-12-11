@@ -2549,7 +2549,9 @@ function turnFinished(msg: unknown): boolean {
 orchestrator.on('orchestrator:event', (ev: OrchestratorEvent) => {
   broadcast('nimbus:orchestrator:event', ev);
   const threadId = typeof ev.threadId === 'string' ? ev.threadId : '';
-  if (threadId && !nimbusFocused()) {
+  const run = (ev.trace as { source?: string } | undefined)?.source;
+  // A bot working for another bot is not your alert: the bot you asked tells you
+  if (threadId && !nimbusFocused() && run !== 'handoff' && !(ev.assistantMsg as { handoff?: { relay?: string } } | null)?.handoff?.relay) {
     if (ev.type === 'run_complete' && turnFinished(ev.assistantMsg)) {
       countDoneWhileAway();
       const reply = (ev.assistantMsg as { content?: string } | null)?.content;
@@ -2562,7 +2564,7 @@ orchestrator.on('orchestrator:event', (ev: OrchestratorEvent) => {
     }
   }
   // Routine / gateway runs and proactive "work landed" messages must show up live too
-  if (ev.type === 'proactive_message' || ev.type === 'run_complete' || ev.type === 'run_error') {
+  if (ev.type === 'proactive_message' || ev.type === 'handoff_told' || ev.type === 'run_complete' || ev.type === 'run_error') {
     broadcast('nimbus:state:updated', store.getState());
   }
 });

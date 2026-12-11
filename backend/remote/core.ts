@@ -173,8 +173,10 @@ export class RemoteCore extends EventEmitter {
   constructor(deps: RemoteDeps) {
     super();
     this.deps = deps;
-    deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; watchUpdate?: boolean; assistantMsg?: { content?: string; attachments?: readonly unknown[]; orchestration?: { antigravity?: { approval?: unknown } } } }) => {
-      if (ev.type !== 'proactive_message' || !ev.threadId || !ev.assistantMsg?.content) return;
+    deps.orchestrator.on('orchestrator:event', (ev: { type: string; threadId?: string; watchUpdate?: boolean; trace?: { source?: string }; assistantMsg?: { content?: string; handoff?: { relay?: string }; attachments?: readonly unknown[]; orchestration?: { antigravity?: { approval?: unknown } } } }) => {
+      // Another bot's answer is told by the bot that asked, in its own words
+      const told = ev.type === 'run_complete' && ev.trace?.source === 'collect';
+      if ((ev.type !== 'proactive_message' && !told) || !ev.threadId || !ev.assistantMsg?.content || ev.assistantMsg.handoff?.relay) return;
       const antigravity = ev.assistantMsg.orchestration?.antigravity;
       if (antigravity && 'silent' in antigravity && antigravity.silent) return;
       if (!ev.watchUpdate) this.jobDone(ev.threadId); // a watch is independent of the active chat turn

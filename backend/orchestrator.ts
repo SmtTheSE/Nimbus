@@ -41,10 +41,10 @@ import { readTakeover, setTakeover } from '../mcp-server/computer-use.mjs';
 import { getDataDir } from './store.ts';
 import type { RoutingMode } from './antigravity-bot/model-router.ts';
 import type { TurnRouting } from './antigravity-bot/bot.ts';
-import { Handoffs, extractHandoffs, collectPrompt, cancelSummary } from './handoffs.ts';
+import { Handoffs, extractHandoffs, relayPrompt, cancelSummary } from './handoffs.ts';
 import { ReportStore } from './reports.ts';
 import { extractReports, REPORT_TURN_NOTE, wantsVisualReport } from '../shared/report.ts';
-import type { Handoff, HandoffNote, HandoffRunResult, LeadJob } from './handoffs.ts';
+import type { HandoffAnswer, HandoffNote, HandoffRunResult } from './handoffs.ts';
 import { parseSlashSkill } from '../shared/skill-slash.ts';
 import { buildSkillReplayPrompt, extractPromptParams, matchSkillForPrompt } from '../shared/skill-match.ts';
 import { parseFanoutCommand, runFanout } from './fanout.ts';
@@ -211,6 +211,7 @@ export type OrchestratorEvent =
   | { type: 'checklist'; threadId: string; trace: OrchestrationTrace }
   | { type: 'run_complete'; threadId: string; trace: OrchestrationTrace; assistantMsg: Message | null }
   | { type: 'run_error'; threadId: string; trace: OrchestrationTrace; assistantMsg: Message | null; error: string }
+  | { type: 'handoff_told'; threadId: string }
   | { type: 'proactive_message'; threadId: string; assistantMsg: Message | null; watchUpdate?: boolean };
 
 export interface BotNotification {
@@ -253,6 +254,8 @@ export interface RunPromptOptions {
   leadJobId?: string;
   /** Set when another bot handed this prompt over; stored on the prompt's message. */
   handoff?: HandoffNote;
+  /** Files another bot made, shown under this turn's reply. */
+  carryFiles?: FileAttachment[];
   /** For Shorter / More detail rewrites: replace this assistant message in place instead of adding a new turn. */
   replaceMessageId?: string;
   rewriteMode?: 'shorter' | 'detail';
@@ -400,9 +403,13 @@ export class NimbusOrchestrator extends EventEmitter {
   routineFromChat: ((input: { prompt: string; projectId: string; threadId: string }) => Promise<string | null>) | null = null;
   reports: ReportStore;
   recorder: WorkflowRecorder;
-  /** Threads with a lead run still in flight (first turn, workers, or collect). */
+  /** Other bots' answers each chat's bot still has to pass on. */
+  private answers = new Map<string, HandoffAnswer[]>();
+  /** Who waits for a chat to be free. */
+  private freeWaiters = new Map<string, Array<() => void>>();
+  /** Threads with a lead run still in flight. */
   private leadThreads = new Set<string>();
-  /** Original goal text for a thread's current lead run, used when collecting. */
+  /** Original goal text for a thread's current lead run. */
   private leadGoals = new Map<string, string>();
 
   /** `botOptions` adjusts the Antigravity Bot (tests pass fast timings). */
@@ -442,10 +449,24 @@ export class NimbusOrchestrator extends EventEmitter {
     this.recorder = new WorkflowRecorder();
     this.handoffs = new Handoffs({
       store,
-      run: async ({ prompt, projectId, threadId, note }) => handoffOutcome(await this.runPrompt({ prompt, projectId, threadId, source: 'handoff', handoff: note })),
+      run: async ({ prompt, projectId, threadId, note, cancelled }) => {
+        while (this._runsMap().has(threadId)) await new Promise<void>((free) => this.freeWaiters.set(threadId, [...(this.freeWaiters.get(threadId) ?? []), free]));
+        if (cancelled()) return { kind: 'failed', error: 'Stopped.' };
+        if (this._held(threadId)) return { kind: 'waiting', on: 'approval', text: '' };
+        return this._outcome(threadId, handoffOutcome(await this.runPrompt({ prompt, projectId, threadId, source: 'handoff', handoff: note })));
+      },
       posted: (threadId, assistantMsg) => this.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg }),
       changed: () => this.emit('work:updated'),
-      collect: (job, results) => this._collectLead(job, results),
+      relay: (answer) => this._passOn(answer),
+      held: (threadId) => this._held(threadId),
+      join: (threadId, prompt, note) => {
+        const turn = this._steersMap().get(threadId);
+        if (!turn?.accepting || !turn.supported || turn.stopped || this._runsMap().get(threadId) !== turn.trace) return false;
+        const message = this.store.appendMessage(threadId, { role: 'user', content: prompt, aside: true, handoff: note });
+        if (!message) return false;
+        this._noteForRun(turn, threadId, message, 'add');
+        return true;
+      },
       unattended: () => this._isAutonomous(),
     });
     this.agBot.on('usage', (u) => this.emit('antigravity:usage', u));
@@ -578,12 +599,6 @@ export class NimbusOrchestrator extends EventEmitter {
     } else if (answer.action !== 'answer' && userMsg && !held) {
       if (running() && turn) this._noteForRun(turn, thread.id, userMsg, answer.action === 'change' ? 'redirect' : 'add');
       else if (turn && !turn.stopped) this._resumeWith(thread.id, [userMsg], source);
-      else if (!turn && this.leadGoals.has(thread.id)) {
-        // The other bots are at work; the lead reads this when their parts come back
-        const note = `\nThe user then said: ${prompt}`;
-        this.leadGoals.set(thread.id, request + note);
-        for (const j of this.handoffs.listJobs()) if (j.leadThreadId === thread.id && (j.status === 'in_progress' || j.status === 'for_review')) j.goal += note;
-      }
     }
     this.store.scheduleSave();
     return { ok: true, pending, threadId: thread.id, userMsg, assistantMsg, trace: trace ?? undefined } as RunPromptResult;
@@ -643,6 +658,9 @@ export class NimbusOrchestrator extends EventEmitter {
     this._cancelsMap().delete(threadId);
     const turn = this._steersMap().get(threadId);
     this._steersMap().delete(threadId);
+    for (const free of this.freeWaiters?.get(threadId) ?? []) free();
+    this.freeWaiters?.delete(threadId);
+    if (this.answers?.has(threadId)) this._passOnSoon(threadId);
     if (turn && !turn.stopped && turn.pending.length) {
       const late = this.store.getState().threads.find((t) => t.id === threadId)?.messages.filter((m) => m.aside && turn.pending.some((note) => note.clientId === m.id)) ?? [];
       if (late.length) this._resumeWith(threadId, late, turn.source);
@@ -711,6 +729,10 @@ export class NimbusOrchestrator extends EventEmitter {
       this.emit('orchestrator:event', { type: 'proactive_message', threadId: id, assistantMsg });
     };
 
+    for (const id of threadId ? [threadId] : [...(this.answers?.keys() ?? [])]) {
+      for (const a of this.answers?.get(id) ?? []) delete a.note.relay;
+      this.answers?.delete(id);
+    }
     if (threadId) {
       const report = this.handoffs.cancelForThread(threadId);
       const message = cancelSummary(report);
@@ -765,7 +787,7 @@ export class NimbusOrchestrator extends EventEmitter {
     return { ok: true, threadId: thread.id, assistantMsg };
   }
 
-  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, leadJobId, handoff, replaceMessageId, rewriteMode, sentMessageId }: RunPromptOptions): Promise<RunPromptResult> {
+  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, leadJobId, handoff, carryFiles, replaceMessageId, rewriteMode, sentMessageId }: RunPromptOptions): Promise<RunPromptResult> {
     const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
     const resolvedThread =
@@ -786,8 +808,6 @@ export class NimbusOrchestrator extends EventEmitter {
       if (!rewriteOnly && !sentMessageId && (USER_SOURCES.has(source) || source === 'remote')) return this._followUp(prompt, thread, project, source);
       throw new Error('A reply is already running in this chat. Wait for it to finish.');
     }
-    // A team lead whose other bots are still at work: answered from where they are
-    if (!rewriteOnly && !sentMessageId && this.leadThreads.has(thread.id) && this.leadGoals.has(thread.id) && (USER_SOURCES.has(source) || source === 'remote')) return this._followUp(prompt, thread, project, source);
     const openRoutine = (state.routines ?? []).map((routine) => routine.history?.[0])
       .find((run) => run?.threadId === thread.id && isOpenRoutineRun(run.status) && run.id !== routineRunId);
     const userTurn = USER_SOURCES.has(source) || source === 'remote';
@@ -825,6 +845,7 @@ export class NimbusOrchestrator extends EventEmitter {
     }
     const runId = `run_${crypto.randomBytes(4).toString('hex')}`;
     const startedAt = Date.now();
+    const asked = source === 'collect' ? 'Passing on what another bot sent' : prompt;
 
     const visible = source !== 'collect';
     const userMsg = rewriteOnly || !visible
@@ -857,7 +878,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this._runsMap().set(thread.id, trace);
     if (USER_SOURCES.has(source) || source === 'remote') this.runLedger?.start({ threadId: thread.id, prompt, source });
     const steered: SteeredRun = {
-      trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false, prefix: '', suppressOutput: false, request: prompt, source,
+      trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false, prefix: '', suppressOutput: false, request: asked, source,
       supported: settings.provider === 'antigravity-pro' || String(settings.provider).startsWith('cli-') || settings.provider === 'ollama' || (settings.provider !== 'local' && Boolean(settings.apiKeys?.[settings.provider as keyof typeof settings.apiKeys])),
     };
     this._steersMap().set(thread.id, steered);
@@ -865,7 +886,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this.emit('orchestrator:event', { type: 'run_start', threadId: thread.id, trace, userMsg });
     this.setMascotState({
       mood: 'thinking',
-      statusText: openingLine(prompt),
+      statusText: source === 'collect' ? 'Reading the answer' : openingLine(prompt),
       activeAgent: AGENT_ROSTER[0],
       activeTool: null,
     });
@@ -933,9 +954,9 @@ export class NimbusOrchestrator extends EventEmitter {
         source,
       });
 
-    const collect = leadRun || source === 'collect' || this.leadGoals.has(thread.id);
+    const collect = isLeadTemplate(project.templateId, TEAM_LEAD_IDS);
 
-    const execute = (): Promise<RunPromptResult> => this._runTurn({ prompt, thread, project, source, settings, trace, startedAt, userMsg, collect, rewriteOnly, steered, replaceMessageId, rewriteMode, resumingHeldTurn, requiredConversationId });
+    const execute = (): Promise<RunPromptResult> => this._runTurn({ prompt, thread, project, source, settings, trace, startedAt, userMsg, collect, rewriteOnly, steered, carryFiles, replaceMessageId, rewriteMode, resumingHeldTurn, requiredConversationId });
 
     if (leadRun) {
       this.leadThreads.add(thread.id);
@@ -962,6 +983,7 @@ export class NimbusOrchestrator extends EventEmitter {
     collect,
     rewriteOnly,
     steered,
+    carryFiles,
     replaceMessageId,
     rewriteMode,
     resumingHeldTurn,
@@ -978,6 +1000,7 @@ export class NimbusOrchestrator extends EventEmitter {
     collect: boolean;
     rewriteOnly: boolean;
     steered: SteeredRun;
+    carryFiles?: FileAttachment[];
     replaceMessageId?: RunPromptOptions['replaceMessageId'];
     rewriteMode?: RunPromptOptions['rewriteMode'];
     resumingHeldTurn: boolean;
@@ -989,7 +1012,7 @@ export class NimbusOrchestrator extends EventEmitter {
       const availableTools: HubTool[] = rewriteOnly ? [] : this.mcpHub.getAllTools(allowedServers).filter((t) => this._serverOpen(project, t.serverId));
 
       // 1. Sub-100ms Local Natural-Language Daily & Coding Router (never touches slow cloud!)
-      const instantReply = resumingHeldTurn || rewriteOnly ? null : await tryFastLocalCommand({
+      const instantReply = resumingHeldTurn || rewriteOnly || source === 'collect' ? null : await tryFastLocalCommand({
         prompt,
         store: this.store,
         mcpHub: this.mcpHub,
@@ -1007,7 +1030,7 @@ export class NimbusOrchestrator extends EventEmitter {
       const emitStream = (partialText: string): void => {
         if (rewriteOnly || steered.suppressOutput) return;
         currentText = partialText;
-        steered.text = plainReply([steered.prefix, partialText].filter(Boolean).join('\n\n'));
+        steered.text = plainReply([steered.prefix, withoutHandoffs(partialText)].filter(Boolean).join('\n\n'));
         if (steered.message) {
           steered.message.content = steered.text;
           this.store.scheduleSave();
@@ -1325,7 +1348,7 @@ export class NimbusOrchestrator extends EventEmitter {
           .filter((i) => i.connected && !disabledIds.has(i.id))
           .map((i) => (i.cli ? `${i.name} (${i.cli})` : i.name));
 
-        const priorMessages = (thread.messages || []).filter((message) => message.id !== userMsg?.id && message.id !== steered.message?.id);
+        const priorMessages = (thread.messages || []).filter((message) => message.id !== userMsg?.id && message.id !== steered.message?.id && message.handoff?.relay !== 'pending');
         const historyContext = recentChat(priorMessages);
         const userWaiting = !rewriteOnly && !trace.routineRunId && (USER_SOURCES.has(source) || source === 'remote');
 
@@ -1514,6 +1537,7 @@ export class NimbusOrchestrator extends EventEmitter {
         calls: [...trace.steps.filter((s) => s.status === 'done').map((s) => ({ name: s.toolName, args: s.args })), ...(work?.calls ?? [])],
         results: [...trace.screenshots.map((s) => s.filePath), ...trace.steps.filter((s) => s.status === 'done').map((s) => s.outputPreview), ...(work?.results ?? [])],
       });
+      for (const file of carryFiles ?? []) if (!files.some((x) => x.path === file.path)) files.push(file);
       steered.accepting = false;
       finalReply = [steered.prefix, finalReply].filter(Boolean).join('\n\n');
       if (steered.stopped) trace.cancelled = true;
@@ -1597,10 +1621,10 @@ export class NimbusOrchestrator extends EventEmitter {
         this.store.scheduleSave();
       }
 
-      if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: project.id, requests, messageId: assistantMsg.id, collect, goal: this.leadGoals.get(thread.id) || prompt });
+      if (requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: project.id, requests, messageId: assistantMsg.id, collect, goal: this.leadGoals.get(thread.id) || (source === 'collect' ? '' : prompt) });
       const result: RunPromptResult = { ok: true, threadId: thread.id, userMsg, assistantMsg, trace, ...(trace.antigravity?.pending ? { pending: true } : {}) };
       // A user's answer can leave the worker running, waiting for another answer, or finished.
-      if (!rewriteOnly && source !== 'handoff') this.handoffs.landed(thread.id, handoffOutcome(result));
+      if (!rewriteOnly && source !== 'handoff') this.handoffs.landed(thread.id, this._outcome(thread.id, handoffOutcome(result)));
       await this._saveRoutineOutcome(result);
       this._finishRun(thread.id, trace);
 
@@ -1710,25 +1734,73 @@ export class NimbusOrchestrator extends EventEmitter {
   }
 
   private _releaseLead(threadId: string): void {
-    const open = this.handoffs.listJobs().some((j) => j.leadThreadId === threadId && (j.status === 'in_progress' || j.status === 'for_review'));
-    if (open) return;
     this.leadThreads.delete(threadId);
     this.leadGoals.delete(threadId);
     this.emit('orchestrator:event', { type: 'lead_done', threadId });
   }
 
-  /** Wake the lead once with sibling results. The collect prompt is not posted as a user message. */
-  private _collectLead(job: LeadJob, results: Array<{ handoff: Handoff; text: string }>): void {
-    const projects = this.store.getState().projects;
-    const nameOf = (id: string | null) => projects.find((p) => p.id === id)?.name || 'Nimbus';
-    const prompt = collectPrompt(
-      job,
-      results.map((r) => ({ handoff: r.handoff, to: nameOf(r.handoff.toProjectId), text: r.text })),
-    );
-    this.leadThreads.add(job.leadThreadId);
-    void this.runPrompt({ prompt, projectId: job.leadProjectId, threadId: job.leadThreadId, source: 'collect', leadJobId: job.id })
-      .catch((err: Error) => console.warn('[handoff] team summary could not start:', err.message))
-      .finally(() => this._releaseLead(job.leadThreadId));
+  /** The chat waits for something only the user may say: an OK or a sign-in. */
+  private _held(threadId: string): boolean {
+    if (this.agBot?.pendingApprovals?.().some((a) => a.threadKey === threadId)) return true;
+    const ag = this._lastTrace(threadId)?.antigravity;
+    return Boolean(ag?.approval || ag?.signIn);
+  }
+
+  private _lastTrace(threadId: string): OrchestrationTrace | null | undefined {
+    return this.store.getState().threads.find((t) => t.id === threadId)?.messages.findLast((m) => m.role === 'assistant' && !m.aside && !m.handoff)?.orchestration as OrchestrationTrace | null | undefined;
+  }
+
+  /** A chat whose own bots are still at work, or whose answers are not passed on yet, is not finished. */
+  private _outcome(threadId: string, outcome: HandoffRunResult): HandoffRunResult {
+    const busy = this.handoffs.outstanding(threadId).length || this.answers.get(threadId)?.length;
+    return outcome.kind === 'reply' && busy ? { kind: 'waiting', on: 'background', text: outcome.text } : outcome;
+  }
+
+  /** Another bot answered: the bot that asked tells the user, now or as soon as its chat is free. */
+  private _passOn(answer: HandoffAnswer): boolean {
+    const threadId = answer.handoff.fromThreadId;
+    // These words would be read as the answer to its own question or approval card
+    if (this._held(threadId) || this._lastTrace(threadId)?.antigravity?.question) return false;
+    this.answers.set(threadId, [...(this.answers.get(threadId) ?? []), answer]);
+    this._passOnSoon(threadId);
+    return true;
+  }
+
+  /** Answers that arrive together are told together; a moment's wait also lets the chat's last turn close. */
+  private _passOnSoon(threadId: string): void {
+    setTimeout(() => void this._passOnAnswers(threadId), 400).unref?.();
+  }
+
+  private async _passOnAnswers(threadId: string): Promise<void> {
+    if (this._runsMap().has(threadId)) return; // _finishRun comes back here
+    const answers = this.answers.get(threadId) ?? [];
+    const thread = this.store.getState().threads.find((t) => t.id === threadId);
+    this.answers.delete(threadId);
+    if (!answers.length || !thread) return;
+    const settle = (done: boolean): void => {
+      for (const a of answers) {
+        if (done) a.note.relay = 'done';
+        else delete a.note.relay; // the answer itself is shown instead
+      }
+      this.store.scheduleSave();
+      this.emit('orchestrator:event', { type: 'handoff_told', threadId });
+    };
+    if (this._held(threadId) || this._lastTrace(threadId)?.antigravity?.question) return settle(false);
+    try {
+      const res = await this.runPrompt({
+        prompt: relayPrompt(answers, [...new Set(this.handoffs.outstanding(threadId))]),
+        projectId: thread.projectId, threadId, source: 'collect',
+        leadJobId: answers.find((a) => a.handoff.jobId)?.handoff.jobId ?? undefined,
+        carryFiles: answers.flatMap((a) => a.files as FileAttachment[]),
+      });
+      settle(res.ok && !res.trace.cancelled && !res.trace.antigravity?.failed);
+      // This bot was itself asked by another, which still waits
+      if (!res.ok) this.handoffs.landed(threadId, this._outcome(threadId, { kind: 'failed', error: res.error }));
+    } catch (err) {
+      console.warn('[handoff] could not pass on an answer:', (err as Error).message);
+      settle(false);
+      this.handoffs.landed(threadId, this._outcome(threadId, { kind: 'reply', text: answers.map((a) => a.text).join('\n\n') }));
+    }
   }
 
   /**
@@ -1773,11 +1845,11 @@ export class NimbusOrchestrator extends EventEmitter {
       },
     });
     this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
-    if (!waiting && !failed && requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id, collect: this.leadGoals.has(thread.id), goal: this.leadGoals.get(thread.id) || shown });
+    if (!waiting && !failed && requests.length && assistantMsg) this.handoffs.fromReply({ threadId: thread.id, projectId: thread.projectId, requests, messageId: assistantMsg.id, collect: isLeadTemplate(state.projects.find((p) => p.id === thread.projectId)?.templateId, TEAM_LEAD_IDS), goal: shown });
     if (!rewriteOnly && shown) {
       const outcome: HandoffRunResult = waiting ? { kind: 'waiting', on: approval ? 'approval' : 'question', text: shown }
         : failed ? { kind: 'failed', error: shown } : { kind: 'reply', text: shown, files: assistantMsg?.attachments };
-      this.handoffs.landed(thread.id, outcome);
+      this.handoffs.landed(thread.id, this._outcome(thread.id, outcome));
     }
     const preview = content.replace(/[#`*_>]/g, '').split('\n').find((l) => l.trim()) || 'Done';
     if (!waiting && !failed && this._runsMap().size === 0) {
@@ -2298,6 +2370,9 @@ export class NimbusOrchestrator extends EventEmitter {
     };
   }
 }
+
+/** A reply still being written, without the part meant for another bot. */
+export const withoutHandoffs = (text: string): string => extractHandoffs(text).text.replace(/<(?:h|ha|han|hand|hando|handof|handoff\b[\s\S]*)$/i, '').trimEnd();
 
 /** How a receiving bot's run ended, for the bot that handed it the work. */
 export function handoffOutcome(res: RunPromptResult): HandoffRunResult {

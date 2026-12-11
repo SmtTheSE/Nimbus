@@ -81,7 +81,7 @@ test('actual orchestrator bypasses executable routing for quoted bot mentions an
     },
     emit: () => true, setMascotState: () => {},
     mcpHub: { getAllTools: () => assert.fail('must not discover tools'), callTool: () => assert.fail('must not call tools') },
-    ...({ leadThreads: new Set(), leadGoals: new Map() } as Record<string, unknown>),
+    ...({ leadThreads: new Set(), leadGoals: new Map(), answers: new Map() } as Record<string, unknown>),
     handoffs: { fromUser: () => assert.fail('must not hand off quoted mention'), fromReply: () => assert.fail('must not execute quoted handoff'), landed: () => assert.fail('must not forward rewrite') },
     _connectedNames: () => assert.fail('must not route quoted app names'),
     _prepNote: async () => '',
@@ -107,7 +107,7 @@ test('normal user bot mentions still reach handoff routing', async () => {
       appendMessage: () => ({ id: 'user' }),
     },
     emit: () => true, setMascotState: () => {},
-    ...({ leadThreads: new Set(), leadGoals: new Map() } as Record<string, unknown>),
+    ...({ leadThreads: new Set(), leadGoals: new Map(), answers: new Map() } as Record<string, unknown>),
     handoffs: { fromUser: ({ prompt }: { prompt: string }) => { routed = prompt; return { status: 'running' }; } },
   });
   const savedDir = process.env.NIMBUS_DATA_DIR;
