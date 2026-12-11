@@ -9,10 +9,12 @@ import path from 'node:path';
 import type { Sealer } from './google-accounts.ts';
 import type { BrowserFill } from './browser-fill.ts';
 import type { SignInRequest } from '../shared/sign-in.ts';
-import { cardBrand, loginsFromCsv, parseSite, parseTotp, siteMatches, validCardNumber, type VaultCard, type VaultDraft, type VaultItem, type VaultLogin, type VaultView } from '../shared/vault.ts';
+import { cardBrand, loginsFromCsv, parseSite, parseTotp, siteFamily, siteMatches, validCardNumber, type VaultCard, type VaultDraft, type VaultItem, type VaultLogin, type VaultView } from '../shared/vault.ts';
 
 export const VAULT_FILE = 'vault.json';
 const MAX_ITEMS = 2000;
+const NO_CHROME_FORM = 'Nimbus can’t reach Chrome. Open chrome://inspect/#remote-debugging in Chrome and turn it on, or use the page yourself.';
+const HANDED_MS = 20 * 60_000;
 const MAX_CSV = 5 * 1024 * 1024;
 const LOCKED = 'The Vault needs your system keychain, which is locked or not available. Unlock it, then try again.';
 
@@ -64,6 +66,8 @@ export function viewOf(item: VaultItem): VaultView {
 export class Vault {
   private readonly file: string;
   private readonly opts: { dataDir: string; sealer?: Sealer | null; fill?: BrowserFill };
+  /** Logins just typed into a form in the chat, for that chat's bot to sign in with. Never on disk. */
+  private handed: { login: VaultItem & VaultLogin; botId: string; until: number }[] = [];
 
   constructor(opts: Vault['opts']) {
     this.opts = opts;
@@ -221,6 +225,14 @@ export class Vault {
     const page = parseSite(input.site);
     if (!page) return { ok: false, text: 'Name the website, like example.com.' };
     const site = /^localhost|^127/.test(page.site) ? 'http:' : 'https:';
+    this.handed = this.handed.filter((h) => h.until > Date.now());
+    const handed = caller.bot ? this.handed.findLast((h) => h.botId === caller.bot!.id && (h.login.site === page.site || (siteFamily(h.login.site) !== null && siteFamily(h.login.site) === siteFamily(page.site)))) : undefined;
+    if (handed) {
+      const { status, error } = await this.useLogin(handed.login, handed.login.url);
+      if (status === 'refused') this.handed = this.handed.filter((h) => h !== handed);
+      else if (status === 'signed_in') this.used(handed.login.id, caller.bot!.name);
+      return { ok: status === 'signed_in' || status === 'no_form', text: status === 'refused' ? `${handed.login.site} did not accept the login the user just entered. Tell them, and end with the login form again.` : error ?? signInText(status, handed.login.site) };
+    }
     let found = this.openTo(caller.bot).filter((i): i is VaultItem & VaultLogin => i.kind === 'login' && siteMatches(i.site, `${site}//${page.site}/`));
     // The most exact site wins: "app.example.com" over "example.com"
     const longest = Math.max(...found.map((i) => i.site.length));
@@ -233,18 +245,21 @@ export class Vault {
     if (login.ask && !(await caller.ask(`your ${login.site} login (${login.username})`))) return { ok: false, text: 'The user did not allow this. Do not try again or another way.' };
     // The page the bot asked for only when it is on the very same site
     const typed = page.site === login.site && new URL(page.url).pathname !== '/' ? page.url : login.url;
-    const out = await this.fill().signIn({ url: typed, site: login.site, username: login.username, password: login.password, code: login.totp ? () => totpCode(login.totp!) : undefined });
+    const out = await this.useLogin(login, typed);
     if (out.filled) this.used(login.id, name);
-    return { ok: out.status === 'signed_in' || out.status === 'no_form', text: signInText(out.status, login.site) };
+    return { ok: out.status === 'signed_in' || out.status === 'no_form', text: out.error ?? signInText(out.status, login.site) };
   }
 
-  /** A secure form from the chat (shared/sign-in.ts): what the user typed goes into the site or the Vault, never to the bot. */
-  async submitForm(request: SignInRequest, input: SecureFormInput): Promise<VaultReply & { form?: 'code' }> {
+  private useLogin(login: VaultLogin, url: string): ReturnType<BrowserFill['signIn']> {
+    return this.fill().signIn({ url, site: login.site, username: login.username, password: login.password, code: login.totp ? () => totpCode(login.totp!) : undefined });
+  }
+
+  /** A secure form from the chat (shared/sign-in.ts): what the user typed goes into the site or the Vault, never to the bot. A login is kept for the chat's bot to sign in with. */
+  async submitForm(request: SignInRequest, input: SecureFormInput, botId: string): Promise<VaultReply> {
     const page = parseSite(request.url);
     if (!page) return { ok: false, text: 'That page is not safe to fill in.' };
     const username = (input.username ?? '').trim();
-    // A login can be followed by its code in the same card
-    const form = input.code && !request.form ? 'code' : (request.form ?? 'login');
+    const form = request.form ?? 'login';
     if (form === 'signup') {
       if (!username) return { ok: false, text: 'Enter the email for the new account.' };
       const had = this.load().some((i) => i.kind === 'login' && i.site === page.site && i.username.toLowerCase() === username.toLowerCase());
@@ -255,21 +270,23 @@ export class Vault {
       const code = (input.code ?? '').replace(/[\s-]/g, '');
       if (!/^[a-z0-9]{4,12}$/i.test(code)) return { ok: false, text: 'Check the code.' };
       const out = await this.fill().fillOpen({ site: page.site, url: page.url, code });
-      return out.filled ? { ok: true, text: 'Sent.' } : { ok: false, text: out.error ? userText('no_browser') : 'The page isn’t asking for a code right now. Enter it on the page instead.' };
+      return out.filled ? { ok: true, text: 'Sent.' } : { ok: false, text: out.error ? NO_CHROME_FORM : 'The page isn’t asking for a code right now. Enter it on the page instead.' };
     }
     if (form === 'details') {
       const fields = (request.fields ?? []).map((label): [string, string] => [label, (input.values?.[label] ?? '').trim()]);
       if (fields.some(([, value]) => !value)) return { ok: false, text: 'Fill in every field.' };
       const out = await this.fill().fillOpen({ site: page.site, url: page.url, fields });
-      if (!out.filled) return { ok: false, text: out.error ? userText('no_browser') : 'Nimbus couldn’t find these fields on the page. Fill them in there instead.' };
+      if (!out.filled) return { ok: false, text: out.error ? NO_CHROME_FORM : 'Nimbus couldn’t find these fields on the page. Fill them in there instead.' };
       return out.missing?.length ? { ok: false, text: `Nimbus couldn’t find ${out.missing.join(', ')} on the page. Fill that in there.` } : { ok: true, text: 'Filled in.' };
     }
     if (!input.password) return { ok: false, text: 'Enter your password.' };
-    const out = await this.fill().signIn({ url: page.url, site: page.site, username, password: input.password });
-    // Asking for a code means the password was right
-    if ((out.status === 'signed_in' || out.status === 'needs_code') && input.save) this.put({ kind: 'login', site: page.url, username, password: input.password });
-    if (out.status === 'needs_code') return { ok: false, form: 'code', text: 'The site sent you a code.' };
-    return { ok: out.status === 'signed_in', text: out.status === 'signed_in' ? 'Signed in.' : userText(out.status) };
+    const draft: VaultDraft = { kind: 'login', site: page.url, username, password: input.password };
+    if (input.save) this.put(draft);
+    const saved = input.save ? this.load().find((i) => i.kind === 'login' && i.site === page.site && i.username.toLowerCase() === username.toLowerCase()) : undefined;
+    const login = saved ?? this.build(draft, undefined);
+    if (login.kind !== 'login') return { ok: false, text: 'That didn’t work. Try again.' };
+    this.handed = [...this.handed.filter((h) => h.botId !== botId || h.login.site !== login.site), { login, botId, until: Date.now() + HANDED_MS }];
+    return { ok: true, text: 'Ready for your bot.' };
   }
 
   /** A new account on the page the bot has open: Nimbus makes the password, fills it and keeps it. */
@@ -324,21 +341,12 @@ type SignInStatus = Awaited<ReturnType<BrowserFill['signIn']>>['status'];
 
 function signInText(status: SignInStatus, site: string): string {
   switch (status) {
-    case 'signed_in': return `Signed in to ${site} in Chrome, in a new tab. Carry on there; check the page shows the account.`;
-    case 'no_form': return `No sign-in form on ${site}: it may be signed in already. Look at the new tab in Chrome. If it does need a login, use the sign-in block.`;
+    case 'signed_in': return `Signed in to ${site} in Chrome. Carry on in that tab; check the page shows the account.`;
+    case 'no_form': return `No sign-in form on ${site}: it may be signed in already. Look at its tab in Chrome. If it shows a way to log in, open that page yourself, then call os_vault_sign_in once more.`;
     case 'needs_code': return `${site} wants a code. It is open in Chrome. End with a sign-in block, form: code; never ask for the code in the chat.`;
     case 'needs_user': return `${site} wants the user to prove they are human. It is open in Chrome. Use the sign-in block so the user can finish there.`;
     case 'refused': return `${site} did not accept the saved login. Do not try it again (the account could lock). Tell the user it can be changed in Settings → Vault.`;
     case 'other_site': return `The page moved to a different website, so nothing more was filled in. Use the sign-in block.`;
-    case 'no_browser': return 'Nimbus cannot reach Chrome. Use the sign-in block. The user can let bots use Chrome at chrome://inspect/#remote-debugging.';
-  }
-}
-
-function userText(status: SignInStatus): string {
-  switch (status) {
-    case 'needs_user': return 'The site wants to check you’re human. Finish in the Chrome tab, then press I’m signed in.';
-    case 'refused': return 'The site didn’t accept that. Check it and try again.';
-    case 'no_browser': return 'Nimbus can’t reach Chrome. Open chrome://inspect/#remote-debugging in Chrome and turn it on, or sign in on the page yourself.';
-    default: return 'Nimbus couldn’t find the sign-in form. Open the page and sign in there.';
+    case 'no_browser': return 'Nimbus cannot reach Chrome. If Chrome is closed, open it and call this once more. Otherwise tell the user to turn on remote debugging at chrome://inspect/#remote-debugging and say when it is on; the login is kept, so do not show the form again.';
   }
 }

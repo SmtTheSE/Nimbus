@@ -333,7 +333,7 @@ export interface CancelRunResult {
 export type UpdateStatus =
   | { state: 'current'; version: string; checkedAt: string }
   | { state: 'available'; version: string; latest: string; page: string; file: string | null; checkedAt: string }
-  | { state: 'downloading'; version: string; latest: string; page: string; checkedAt: string }
+  | { state: 'downloading'; version: string; latest: string; page: string; checkedAt: string; percent?: number }
   | { state: 'ready'; version: string; latest: string; page: string; checkedAt: string; asksAgain?: boolean }
   | { state: 'error'; version: string; error: string; checkedAt: string };
 export interface WorkspaceService {

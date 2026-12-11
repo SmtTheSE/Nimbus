@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Vault, newPassword, totpCode, VAULT_FILE } from '../backend/vault.ts';
 import { chromeEndpoint, type BrowserFill, type SignInStatus } from '../backend/browser-fill.ts';
-import { loginsFromCsv, parseCsv, parseSite, parseTotp, siteMatches, validCardNumber, type VaultDraft } from '../shared/vault.ts';
+import { loginsFromCsv, parseCsv, parseSite, parseTotp, signsInAt, siteMatches, validCardNumber, type VaultDraft } from '../shared/vault.ts';
 import { classifyPath } from '../mcp-server/permissions.mjs';
 
 const flip = (b: Buffer) => Buffer.from(b.map((x) => x ^ 0x5a));
@@ -130,37 +130,57 @@ test('a new account gets its own password, kept only when it was filled in', asy
   for (let i = 0; i < 50; i++) assert.match(newPassword(), /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%*_-]).{20}$/);
 });
 
-test('a login typed into the chat’s form: saved only when you want, and only when it worked', async () => {
-  const request = { site: 'Acme', url: 'https://www.acme.com/login?next=abc', host: 'acme.com', why: '' };
-  for (const [status, save, kept] of [['signed_in', true, 1], ['signed_in', false, 0], ['refused', true, 0], ['needs_code', true, 1]] as const) {
-    const t = setup(status);
-    const out = await t.vault.submitForm(request, { username: 'ann', password: 'p', save });
-    assert.equal(out.ok, status === 'signed_in');
-    assert.equal(out.form, status === 'needs_code' ? 'code' : undefined);
-    assert.equal(t.vault.list().length, kept);
-    if (kept) assert.equal(t.vault.list()[0].url, 'https://www.acme.com/login');
+test('a login typed into the chat’s form is the bot’s to sign in with, saved only when you want', async () => {
+  const request = { site: 'Acme', url: 'https://admin.acme.com/login?next=abc', host: 'admin.acme.com', why: '' };
+  for (const save of [true, false]) {
+    const t = setup();
+    assert.equal((await t.vault.submitForm(request, { username: 'ann' }, 'b1')).ok, false, 'a password is needed');
+    assert.ok((await t.vault.submitForm(request, { username: 'ann', password: 'secret-p', save }, 'b1')).ok);
+    assert.equal(t.calls.length, 0, 'the bot takes it from here');
+    assert.equal(t.vault.list().length, save ? 1 : 0);
+    if (!save) {
+      const other = { ...t.caller, bot: { id: 'b2', name: 'Kai' } };
+      assert.equal((await t.vault.signIn(other, { site: 'acme.com' })).ok, false, 'another bot');
+      assert.equal((await t.vault.signIn({ ...t.caller, bot: null }, { site: 'acme.com' })).ok, false);
+      assert.equal((await t.vault.signIn(t.caller, { site: 'other.com' })).ok, false);
+      assert.equal(t.calls.length, 0);
+    }
+    const out = await t.vault.signIn(t.caller, { site: 'acme.com' });
+    assert.ok(out.ok && !out.text.includes('secret-p'));
+    assert.deepEqual([t.calls[0].url, t.calls[0].username, t.calls[0].password], ['https://admin.acme.com/login', 'ann', 'secret-p']);
+    assert.deepEqual(t.asked, [], 'sending the form was the yes');
   }
+  const t = setup('refused');
+  await t.vault.submitForm(request, { username: 'ann', password: 'wrong', save: false }, 'b1');
+  assert.match((await t.vault.signIn(t.caller, { site: 'acme.com' })).text, /form again/);
+  await t.vault.signIn(t.caller, { site: 'acme.com' });
+  assert.equal(t.calls.length, 1, 'a refused login is not tried twice');
+});
+
+test('a site may sign people in on its own login address, and nowhere else', () => {
+  for (const [saved, at] of [['admin.shopify.com', 'https://accounts.shopify.com/lookup'], ['shopify.com', 'https://accounts.shopify.com/'], ['app.shop.com.vn', 'https://login.shop.com.vn/'], ['my.site.com', 'https://www.site.com/login']]) assert.ok(signsInAt(saved, at), at);
+  for (const [saved, at] of [['admin.shopify.com', 'http://accounts.shopify.com/'], ['admin.shopify.com', 'https://evil.shopify.com/'], ['a.myshopify.com', 'https://login.myshopify.com/'], ['ann.github.io', 'https://login.github.io/'], ['shop.com.vn', 'https://login.com.vn/'], ['shop.com', 'https://accounts.shop.com.evil.io/'], ['localhost', 'https://login.localhost/']]) assert.ok(!signsInAt(saved, at), at);
 });
 
 test('the other forms: a new account goes to the Vault, a code and details to the page', async () => {
   const at = { site: 'Acme', url: 'https://acme.com/join', host: 'acme.com', why: '' };
   const t = setup();
-  assert.equal((await t.vault.submitForm({ ...at, form: 'signup' }, { username: '' })).ok, false);
-  assert.ok((await t.vault.submitForm({ ...at, form: 'signup' }, { username: 'a@b.com' })).ok);
+  assert.equal((await t.vault.submitForm({ ...at, form: 'signup' }, { username: '' }, 'b1')).ok, false);
+  assert.ok((await t.vault.submitForm({ ...at, form: 'signup' }, { username: 'a@b.com' }, 'b1')).ok);
   assert.equal(t.calls.length, 0, 'nothing is filled in yet');
   assert.ok((await t.vault.newLogin(t.caller, { site: 'acme.com', username: 'a@b.com' })).ok, 'then the bot has it filled in');
   const made = t.calls[0].values.password;
   assert.equal(made.length, 20);
-  await t.vault.submitForm({ ...at, form: 'signup' }, { username: 'a@b.com' });
+  await t.vault.submitForm({ ...at, form: 'signup' }, { username: 'a@b.com' }, 'b1');
   await t.vault.newLogin(t.caller, { site: 'acme.com', username: 'a@b.com' });
   assert.equal(t.calls[1].values.password, made, 'sending the form twice keeps the first password');
 
-  assert.equal((await t.vault.submitForm({ ...at, form: 'code' }, { code: 'no' })).ok, false);
-  assert.ok((await t.vault.submitForm({ ...at, form: 'code' }, { code: '123 456' })).ok);
+  assert.equal((await t.vault.submitForm({ ...at, form: 'code' }, { code: 'no' }, 'b1')).ok, false);
+  assert.ok((await t.vault.submitForm({ ...at, form: 'code' }, { code: '123 456' }, 'b1')).ok);
   assert.deepEqual(t.calls[2], { site: 'acme.com', url: 'https://acme.com/join', code: '123456' });
   const details = { ...at, form: 'details' as const, fields: ['Passport number'] };
-  assert.equal((await t.vault.submitForm(details, { values: {} })).ok, false);
-  assert.ok((await t.vault.submitForm(details, { values: { 'Passport number': 'X1', other: 'ignored' } })).ok);
+  assert.equal((await t.vault.submitForm(details, { values: {} }, 'b1')).ok, false);
+  assert.ok((await t.vault.submitForm(details, { values: { 'Passport number': 'X1', other: 'ignored' } }, 'b1')).ok);
   assert.deepEqual(t.calls[3], { site: 'acme.com', url: 'https://acme.com/join', fields: [['Passport number', 'X1']] });
 });
 

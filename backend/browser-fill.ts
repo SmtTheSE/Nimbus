@@ -10,11 +10,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { inPage, type Look, type PageJob } from '../mcp-server/fill-page.mjs';
-import { siteMatches } from '../shared/vault.ts';
+import { siteMatches, signsInAt } from '../shared/vault.ts';
 
 export type SignInStatus = 'signed_in' | 'no_form' | 'needs_code' | 'needs_user' | 'refused' | 'other_site' | 'no_browser';
 export interface BrowserFill {
-  signIn(input: { url: string; site: string; username: string; password: string; code?: () => string }): Promise<{ status: SignInStatus; filled: boolean }>;
+  signIn(input: { url: string; site: string; username: string; password: string; code?: () => string }): Promise<{ status: SignInStatus; filled: boolean; /** Why Chrome could not be reached. */ error?: string }>;
   /** Fills fields on a page of that site that is already open. */
   fillOpen(input: { site: string; /** The page meant, when several of the site are open. */ url?: string; values?: Record<string, string>; code?: string; fields?: [string, string][] }): Promise<{ filled: number; missing?: string[]; error?: string }>;
 }
@@ -22,6 +22,8 @@ export interface BrowserFill {
 /** Card forms usually sit in a frame of the company that takes the payment. */
 const PAYMENT_FRAMES = ['stripe.com', 'stripe.network', 'braintreegateway.com', 'adyen.com', 'checkout.com', 'paypal.com', 'squarecdn.com', 'squareup.com', 'shopifycs.com', 'shopify.com', 'mollie.com', 'recurly.com', 'chargebee.com'];
 const NO_CHROME = 'Nimbus cannot reach Chrome. The user can let bots use Chrome at chrome://inspect/#remote-debugging.';
+
+const NO_ACCESS = 'This computer is not letting Nimbus reach Chrome. Tell the user to allow Nimbus in the privacy settings, then say when it is done; the login is kept, so do not show the form again.';
 
 function chromeDirs(): string[] {
   const home = os.homedir();
@@ -36,8 +38,8 @@ export function chromeEndpoint(dirs = process.env.NIMBUS_CHROME_DIR ? [process.e
     try {
       const [port, route] = fs.readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').trim().split('\n');
       if (/^\d{2,5}$/.test(port) && /^\/devtools\/browser\/[\w-]+$/.test(route ?? '')) return `ws://127.0.0.1:${port}${route}`;
-    } catch {
-      /* not this one */
+    } catch (err) {
+      if (['EPERM', 'EACCES'].includes((err as NodeJS.ErrnoException).code ?? '')) throw new Error(NO_ACCESS);
     }
   }
   return null;
@@ -159,13 +161,27 @@ export class ChromeFill implements BrowserFill {
   async signIn(input: Parameters<BrowserFill['signIn']>[0]): ReturnType<BrowserFill['signIn']> {
     try {
       return await this.alone((cdp) => this.signInTab(cdp, input));
-    } catch {
-      return { status: 'no_browser', filled: false };
+    } catch (err) {
+      return { status: 'no_browser', filled: false, ...((err as Error).message === NO_ACCESS ? { error: NO_ACCESS } : {}) };
     }
   }
 
+  /** An open tab of that site already showing its login. */
+  private async openLogin(cdp: Cdp, site: string): Promise<string | null> {
+    const { targetInfos } = await cdp.send('Target.getTargets');
+    for (const t of targetInfos as { targetId: string; type: string; url: string }[]) {
+      if (t.type !== 'page' || !signsInAt(site, t.url)) continue;
+      const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+      const at = await this.run(cdp, sessionId, { do: 'look', host: '' });
+      await cdp.send('Target.detachFromTarget', { sessionId }).catch(() => {});
+      if (at && !at.signUp && (at.pass || (at.user && /log-?[io]n|sign-?in|auth|account/i.test(t.url)))) return t.targetId;
+    }
+    return null;
+  }
+
   private async signInTab(cdp: Cdp, { url, site, username, password, code }: Parameters<BrowserFill['signIn']>[0]): ReturnType<BrowserFill['signIn']> {
-    const { targetId } = await cdp.send('Target.createTarget', { url });
+    // The login page the bot has open, else a new tab, behind whatever the user is looking at
+    const targetId = (await this.openLogin(cdp, site)) ?? (await cdp.send('Target.createTarget', { url, background: true })).targetId;
     this.lastTab = targetId;
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
     const start = Date.now();
@@ -176,7 +192,7 @@ export class ChromeFill implements BrowserFill {
     let quietAt = 0;
     const end = async (status: SignInStatus) => {
       const now = await this.run(cdp, sessionId, { do: 'look', host: '' });
-      if (now?.pass && siteMatches(site, now.url)) await this.run(cdp, sessionId, { do: 'clear', host: now.host });
+      if (now?.pass && signsInAt(site, now.url)) await this.run(cdp, sessionId, { do: 'clear', host: now.host });
       await cdp.send('Target.detachFromTarget', { sessionId }).catch(() => {});
       return { status, filled };
     };
@@ -189,7 +205,7 @@ export class ChromeFill implements BrowserFill {
           continue;
         }
         const now = Date.now();
-        const here = siteMatches(site, at.url);
+        const here = signsInAt(site, at.url);
         if (at.human && (passAt || userAt)) return await end('needs_user');
         if (here && at.code && !at.pass) {
           if (!code || (codeAt && now - codeAt > this.waits.settle * 2)) return await end('needs_code');
@@ -239,7 +255,7 @@ export class ChromeFill implements BrowserFill {
     try {
       return await this.alone(async (cdp) => {
         const { targetInfos } = await cdp.send('Target.getTargets');
-        const pages = (targetInfos as { targetId: string; type: string; url: string; parentFrameId?: string }[]).filter((t) => t.type === 'page' && siteMatches(site, t.url));
+        const pages = (targetInfos as { targetId: string; type: string; url: string; parentFrameId?: string }[]).filter((t) => t.type === 'page' && signsInAt(site, t.url));
         const page = (u: string) => u.replace(/[?#].*$/, '').replace(/\/$/, '');
         const rank = (t: { targetId: string; url: string }) => (url && page(t.url) === page(url) ? 2 : 0) + (t.targetId === this.lastTab ? 1 : 0);
         pages.sort((a, b) => rank(b) - rank(a));

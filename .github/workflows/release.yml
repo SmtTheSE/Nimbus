@@ -211,6 +211,17 @@ jobs:
         run: npx electron-builder ${{ matrix.target }} --publish never
       - name: Verify packaged production dependencies
         run: node scripts/check-packaged-app.mjs
+      - name: Update the last release on Windows, with Nimbus still running
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo ${{ github.repository }} --pattern Nimbus-win-x64.exe --dir last-release
+          if ($LASTEXITCODE) { throw 'Could not get the last release.' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./scripts/check-windows-update.ps1 -Old (Resolve-Path last-release\Nimbus-win-x64.exe) -New (Resolve-Path release\Nimbus-win-x64.exe) -Version $version
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.os }}

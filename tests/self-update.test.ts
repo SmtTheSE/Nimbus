@@ -104,7 +104,7 @@ test('Windows: the checked setup exe is downloaded in the background, then run s
     assert.deepEqual(u.apply(), { ok: false, error: 'No update is ready yet.' });
     const st = await u.check();
     assert.equal(st.state, 'ready');
-    assert.deepEqual(seen, ['downloading', 'ready']);
+    assert.deepEqual([...new Set(seen)], ['downloading', 'ready']);
     assert.deepEqual(u.apply(), { ok: true, how: 'installer' });
     assert.equal(launched.length, 1);
     assert.deepEqual(fs.readFileSync(launched[0][0]), exe, 'the file run is the checked download');
@@ -137,6 +137,63 @@ test('checks come often like other apps, and a failed check never hides a downlo
     assert.equal(u.status?.state, 'ready');
   } finally {
     console.warn = warn;
+  }
+});
+
+test('an update that is ready is still ready after Nimbus quits, unless it was changed or is already in', async () => {
+  const exe = Buffer.from('setup '.repeat(500));
+  const gh = await fakeGithub('Nimbus-win-x64.exe', exe);
+  const dir = tmp();
+  const make = (env: object, version = '1.0.0') => new SelfUpdater({ version, dir, exePath: 'C:\\Nimbus\\Nimbus.exe', platform: 'win32', arch: 'x64', env, launch: () => {} });
+  assert.equal((await make(gh.env).check()).state, 'ready');
+  gh.close();
+  // Opened again with no internet
+  const offline = { ...gh.env };
+  const again = make(offline);
+  const seen: string[] = [];
+  again.on('status', (s: UpdateStatus) => seen.push(s.state));
+  assert.equal((await again.check()).state, 'ready');
+  assert.equal(seen[0], 'ready', 'shown at once');
+  assert.equal(again.apply().ok, true);
+  assert.equal((await make(offline, '2.0.0').check()).state, 'error', 'already in: not offered again');
+  fs.writeFileSync(path.join(dir, 'Nimbus-win-x64.exe'), 'something else');
+  const tampered = make(offline);
+  assert.equal((await tampered.check()).state, 'error');
+  assert.equal(tampered.apply().ok, false);
+});
+
+test('a ready update stays on offer while a newer one comes down', async () => {
+  const one = await fakeGithub('Nimbus-win-x64.exe', Buffer.from('one'), '2.0.0');
+  const two = await fakeGithub('Nimbus-win-x64.exe', Buffer.from('two two'), '3.0.0');
+  const env = { ...one.env };
+  const u = new SelfUpdater({ version: '1.0.0', dir: tmp(), exePath: 'C:\\Nimbus\\Nimbus.exe', platform: 'win32', arch: 'x64', env, launch: () => {} });
+  try {
+    await u.check();
+    Object.assign(env, two.env);
+    const seen: string[] = [];
+    u.on('status', (s: UpdateStatus) => seen.push(s.state));
+    const st = await u.check();
+    assert.equal(st.state === 'ready' && st.latest, '3.0.0');
+    assert.deepEqual(seen, ['ready'], 'the Update button never goes away');
+  } finally {
+    one.close();
+    two.close();
+  }
+});
+
+test('a failed check is tried again soon, and never hides an update that was found', async () => {
+  const gh = await fakeGithub('Nimbus-mac-arm64.zip', Buffer.from('zip'));
+  const env: { api: string; prefix: string } = { ...gh.env, api: gh.env.api.replace('/api', '/down') };
+  const u = new SelfUpdater({ version: '1.0.0', dir: tmp(), exePath: '/x', platform: 'darwin', arch: 'arm64', env, retryMs: [50] });
+  try {
+    assert.equal((await u.check()).state, 'error');
+    assert.ok(u.checkIfStale(15 * 60_000, Date.now() + 61_000), 'a minute is enough after a failure');
+    Object.assign(env, gh.env);
+    await new Promise<void>((r) => u.on('status', (s: UpdateStatus) => s.state === 'available' && r()));
+    Object.assign(env, { api: gh.env.api.replace('/api', '/down') });
+    assert.equal((await u.check()).state, 'available');
+  } finally {
+    gh.close();
   }
 });
 

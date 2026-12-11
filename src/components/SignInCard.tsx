@@ -24,7 +24,7 @@ interface Props {
   /** Opens the page in the browser, to do it there instead. */
   onOpen: () => Promise<void>;
   /** Fills what was typed into the site or the Vault. The bot never sees it. */
-  onSubmit: (input: FormInput) => Promise<{ ok: boolean; text: string; form?: 'code' }>;
+  onSubmit: (input: FormInput) => Promise<{ ok: boolean; text: string }>;
   onOpenVault: () => void;
 }
 
@@ -40,7 +40,7 @@ export function SignInCard({ request, active, disabled, reply, onAnswer, onOpen,
   const [open, setOpen] = useState(false);
   const [onPage, setOnPage] = useState(false);
   const outcome = signInOutcome(request, reply);
-  const answer = (how: 'done' | 'skip') => {
+  const answer = (how: 'done' | 'sent' | 'skip') => {
     setOpen(false);
     onAnswer(signInAnswer(request.site, how, request.form));
   };
@@ -78,7 +78,7 @@ export function SignInCard({ request, active, disabled, reply, onAnswer, onOpen,
           request={request}
           onClose={() => setOpen(false)}
           onSubmit={onSubmit}
-          onDone={() => answer('done')}
+          onDone={() => answer(request.form ? 'done' : 'sent')}
           onUsePage={async () => {
             await onOpen();
             setOnPage(true);
@@ -107,8 +107,7 @@ function FormDialog({ open, request, onClose, ...rest }: { open: boolean; reques
 type Field = { name: string; label: string; secret?: boolean; optional?: boolean; code?: boolean };
 
 function FormBody({ request, onClose, onSubmit, onDone, onUsePage, onOpenVault }: { request: SignInRequest; onClose: () => void } & Pick<Props, 'onSubmit' | 'onOpenVault'> & { onDone: () => void; onUsePage: () => Promise<void> }) {
-  // A login can turn into asking for its code
-  const [form, setForm] = useState(request.form ?? 'login');
+  const form = request.form ?? 'login';
   const [save, setSave] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -138,7 +137,6 @@ function FormBody({ request, onClose, onSubmit, onDone, onUsePage, onOpenVault }
             : { username: text('username'), password: text('password'), save },
       );
       if (out.ok) return onDone();
-      if (out.form) setForm(out.form);
       setError(out.text);
       for (const input of el.querySelectorAll<HTMLInputElement>('[data-secret]')) input.value = '';
     } catch {
@@ -151,6 +149,7 @@ function FormBody({ request, onClose, onSubmit, onDone, onUsePage, onOpenVault }
   const promise =
     form === 'signup' ? 'Saved to your Vault. Your bot never sees the password.'
     : form === 'details' ? `Filled straight into ${request.host}. Not kept in this chat.`
+    : form === 'login' ? 'Your bot signs in with it but never sees the password.'
     : `Never shown to your bot. Filled straight into ${request.host}.`;
 
   return (
@@ -197,7 +196,7 @@ function FormBody({ request, onClose, onSubmit, onDone, onUsePage, onOpenVault }
       )}
 
       <button type="submit" disabled={busy} className={`w-full rounded-full bg-fg py-2.5 text-[14px] font-medium text-canvas transition hover:opacity-90 disabled:opacity-60 cursor-pointer ${focus}`}>
-        {busy ? (form === 'login' ? 'Signing in…' : 'Sending…') : form === 'login' ? 'Sign in' : 'Submit'}
+        {busy ? 'Sending…' : 'Submit'}
       </button>
       <div className="flex justify-center gap-5">
         {form !== 'signup' && <button type="button" disabled={busy} onClick={() => void onUsePage().catch(() => setError('Could not open the page. Try again.'))} className={link}>Use the page instead</button>}

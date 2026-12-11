@@ -102,6 +102,28 @@ export function siteMatches(saved: string, pageUrl: string): boolean {
   return Boolean(saved) && u.protocol === 'https:' && (host === saved || host.endsWith(`.${saved}`));
 }
 
+/** The site a host belongs to: "shopify.com" for "admin.shopify.com". Null for shared hosting. */
+export function siteFamily(host: string): string | null {
+  const parts = host.toLowerCase().replace(/^www\./, '').split('.');
+  for (let n = 2; n <= parts.length; n++) {
+    const base = parts.slice(-n).join('.');
+    if (SHARED_HOSTS.test(base)) continue;
+    return n === 2 || SHARED_HOSTS.test(parts.slice(1 - n).join('.')) ? base : null;
+  }
+  return null;
+}
+
+const LOGIN_HOST = /^(accounts?|login|logon|signin|sign-in|auth|sso|id|identity|idp|passport)$/;
+
+/** The saved site, or where that same site signs people in: admin.shopify.com → accounts.shopify.com. */
+export function signsInAt(saved: string, pageUrl: string): boolean {
+  if (siteMatches(saved, pageUrl)) return true;
+  const base = siteFamily(saved);
+  if (!base || LOCAL.test(saved) || !siteMatches(base, pageUrl)) return false;
+  const under = new URL(pageUrl).hostname.toLowerCase().slice(0, -base.length - 1);
+  return !under || under === 'www' || LOGIN_HOST.test(under);
+}
+
 export function cardBrand(number: string): string {
   if (/^4/.test(number)) return 'Visa';
   if (/^(5[1-5]|2[2-7])/.test(number)) return 'Mastercard';

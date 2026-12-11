@@ -1,12 +1,8 @@
 ## What's new
 
-- **Vault.** Keep logins, cards and contact info in Settings > Vault, and bots sign in for you in Chrome without seeing your passwords. It stays on your computer, locked by your system keychain.
-- **Secure forms in the chat.** When a bot needs a login, a new account or a code, it tells you and shows a small form. Passwords and codes never reach the bot or the chat.
-- **New accounts made easy.** Pick an email, and Nimbus makes a strong password and saves it.
-- **Bring your logins.** Import a CSV file from Chrome, Safari, 1Password, Bitwarden and others. Two-factor codes work too.
-- **You decide.** Choose which bots may use each item. Cards always ask you first, and Nimbus never presses Pay.
-
-To let Nimbus fill in pages, turn on remote debugging in Chrome at `chrome://inspect/#remote-debugging`.
+- **Your bot takes it from the form.** Submit a login form in the chat and the bot signs in and carries on. You stay in the chat. It also works on sites that sign you in on a separate address, like Shopify.
+- **Updates you can count on.** A slow or dropped download picks up where it stopped, the sidebar shows its progress, and an update that is ready stays ready after you quit.
+- **Smoother Windows updates.** Setup now closes anything of Nimbus's still running, so it no longer stops with "Failed to uninstall old application files". If you saw that message, run this installer.
 
 ## Download
 

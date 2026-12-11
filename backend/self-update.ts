@@ -9,6 +9,10 @@
  * to (an admin-owned copy, a translocated copy) falls back to opening the installer.
  * Windows: the setup exe is checked the same way, and on restart runs silently over the current
  * install and starts Nimbus again.
+ *
+ * Made for real networks: a download carries on where it stopped (updates.ts), an update that is ready
+ * stays ready after Nimbus quits, a failed check never hides one that was found, and a failure is
+ * tried again within minutes.
  */
 import { execFile, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -19,11 +23,13 @@ import {
   WINDOWS_SILENT_ARGS,
   appBundleOf,
   checkForUpdate,
+  compareVersions,
   designatedRequirement,
   keepsPermissions,
   downloadInstaller,
   macSwapScript,
   selfUpdateFileName,
+  sha256,
   type UpdateEnv,
   type UpdateStatus,
 } from './updates.ts';
@@ -44,13 +50,22 @@ export interface SelfUpdaterOptions {
   launch?: (command: string, args: string[]) => void;
   /** Tests replace how an app's signing requirement is read (codesign). */
   readRequirement?: (bundle: string) => Promise<string | null>;
+  /** Waits before trying again after failures, one after another. */
+  retryMs?: number[];
 }
+
+/** The update that is ready, kept beside it so it is still ready after Nimbus quits. */
+const READY_FILE = 'ready.json';
+const RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000, 30 * 60_000];
 
 export type ApplyResult = { ok: true; how: 'swap' | 'installer' } | { ok: false; error: string };
 
 export class SelfUpdater extends EventEmitter {
   status: UpdateStatus | null = null;
-  private staged: { version: string; path: string; asksAgain: boolean } | null = null;
+  private staged: { version: string; path: string; asksAgain: boolean; page: string } | null = null;
+  private failures = 0;
+  private retry: ReturnType<typeof setTimeout> | undefined;
+  private restored: Promise<void> | null = null;
   private busy: Promise<UpdateStatus> | null = null;
   private readonly platform: NodeJS.Platform;
   private readonly arch: string;
@@ -87,11 +102,12 @@ export class SelfUpdater extends EventEmitter {
 
   /**
    * Checks again only when the last check is at least `minGapMs` old. For the moments a real app checks
-   * (coming back to the app, waking the Mac) without asking GitHub on every ⌘-Tab.
+   * (coming back to the app, waking the Mac) without asking GitHub on every ⌘-Tab. After a failure
+   * a minute is enough: coming back online is often why someone is back.
    */
   checkIfStale(minGapMs: number, now = Date.now()): Promise<UpdateStatus> | null {
     if (this.busy) return this.busy;
-    if (now - this.lastCheckAt < minGapMs) return null;
+    if (now - this.lastCheckAt < (this.failures ? Math.min(60_000, minGapMs) : minGapMs)) return null;
     return this.check();
   }
 
@@ -104,37 +120,116 @@ export class SelfUpdater extends EventEmitter {
     return this.busy;
   }
 
+  private worked(): void {
+    this.failures = 0;
+    clearTimeout(this.retry);
+  }
+
+  private failed(): void {
+    const waits = this.opts.retryMs ?? RETRY_MS;
+    clearTimeout(this.retry);
+    this.retry = setTimeout(() => void this.check(), waits[Math.min(this.failures, waits.length - 1)]);
+    this.retry.unref?.();
+    this.failures += 1;
+  }
+
+  private get hasStaged(): boolean {
+    return Boolean(this.staged && fs.existsSync(this.staged.path));
+  }
+
+  private setReady(): UpdateStatus {
+    const { version, page, asksAgain } = this.staged!;
+    return this.set({ state: 'ready', version: this.opts.version, latest: version, page, checkedAt: new Date().toISOString(), asksAgain });
+  }
+
   private async checkNow(): Promise<UpdateStatus> {
+    // What was ready before Nimbus last quit is shown at once, before asking GitHub
+    await (this.restored ??= this.restore());
     const found = await checkForUpdate(this.opts.version, { platform: this.platform, arch: this.arch, ...this.opts.env });
-    // A failed check (offline, GitHub busy) must not hide an update that is already downloaded
-    if (found.state === 'error' && this.staged && this.status?.state === 'ready' && fs.existsSync(this.staged.path)) {
-      return this.status;
+    if (found.state === 'error') {
+      // Offline, or GitHub busy: that must never hide an update that was already found
+      this.failed();
+      if (this.hasStaged) return this.status?.state === 'ready' ? this.status : this.setReady();
+      return this.status?.state === 'available' ? this.status : this.set(found);
     }
     if (found.state !== 'available') {
       // Nothing newer: drop any download a restart never used
-      if (found.state === 'current' && !this.staged) fs.rmSync(this.opts.dir, { recursive: true, force: true });
+      this.worked();
+      this.staged = null;
+      fs.rmSync(this.opts.dir, { recursive: true, force: true });
       return this.set(found);
     }
-    if (this.staged?.version === found.latest && fs.existsSync(this.staged.path)) {
-      return this.set({ state: 'ready', version: found.version, latest: found.latest, page: found.page, checkedAt: found.checkedAt, asksAgain: this.staged.asksAgain });
+    if (this.hasStaged && this.staged?.version === found.latest) {
+      this.worked();
+      return this.setReady();
     }
     const name = selfUpdateFileName(this.platform, this.arch);
     const canSelfUpdate = this.platform === 'win32' ? Boolean(name) : Boolean(name && this.swapTarget());
-    if (!canSelfUpdate) return this.set(found);
-
-    this.set({ state: 'downloading', version: found.version, latest: found.latest, page: found.page, checkedAt: found.checkedAt });
-    try {
-      fs.rmSync(this.opts.dir, { recursive: true, force: true });
-      const { file, version } = await downloadInstaller(this.opts.dir, { platform: this.platform, arch: this.arch, ...this.opts.env }, name);
-      const staged = this.platform === 'darwin' ? await this.unpack(file, version) : { path: file, asksAgain: false };
-      this.staged = { version, ...staged };
-      return this.set({ state: 'ready', version: found.version, latest: version, page: found.page, checkedAt: new Date().toISOString(), asksAgain: staged.asksAgain });
-    } catch (err) {
-      this.staged = null;
-      // The download did not work out: still offer the update, through the installer or the release page.
-      console.warn('[update] could not get the update ready:', (err as Error).message);
+    if (!canSelfUpdate) {
+      this.worked();
       return this.set(found);
     }
+
+    // An older update that is ready stays on offer until the newer one is
+    const progress = (percent?: number) => {
+      if (!this.hasStaged) this.set({ state: 'downloading', version: found.version, latest: found.latest, page: found.page, checkedAt: found.checkedAt, percent });
+    };
+    progress();
+    try {
+      const { file, version } = await downloadInstaller(this.opts.dir, { platform: this.platform, arch: this.arch, ...this.opts.env }, name, progress);
+      this.staged = { version, page: found.page, ...(await this.unpack(file, version)) };
+      this.remember();
+      this.worked();
+      return this.setReady();
+    } catch (err) {
+      // Still offer the update, through the installer or the release page, and try again soon
+      console.warn('[update] could not get the update ready:', (err as Error).message);
+      this.failed();
+      return this.hasStaged ? this.setReady() : this.set(found);
+    }
+  }
+
+  /** Notes the update that is ready, and drops the files of any other. */
+  private remember(): void {
+    const { version, path: file, asksAgain, page } = this.staged!;
+    const keep = path.relative(this.opts.dir, file).split(path.sep)[0];
+    for (const name of fs.readdirSync(this.opts.dir)) {
+      if (name !== keep) fs.rmSync(path.join(this.opts.dir, name), { recursive: true, force: true });
+    }
+    fs.writeFileSync(path.join(this.opts.dir, READY_FILE), JSON.stringify({ version, file: path.relative(this.opts.dir, file), asksAgain, page, sha256: this.stagedHash }), { mode: 0o600 });
+  }
+  /** Of the Windows installer, which is run as it is. */
+  private stagedHash: string | undefined;
+
+  /** Finds the update that was ready when Nimbus last quit, checked again before it is offered. */
+  private async restore(): Promise<void> {
+    if (this.staged) return;
+    try {
+      const saved = JSON.parse(fs.readFileSync(path.join(this.opts.dir, READY_FILE), 'utf8')) as Record<string, unknown>;
+      const version = String(saved.version);
+      const file = path.resolve(this.opts.dir, String(saved.file));
+      if (!(compareVersions(version, this.opts.version) > 0) || !file.startsWith(path.resolve(this.opts.dir) + path.sep)) return;
+      if (this.platform === 'win32') {
+        if (typeof saved.sha256 !== 'string' || (await sha256(file)) !== saved.sha256) return;
+        this.stagedHash = saved.sha256;
+      } else {
+        if (!this.swapTarget()) return;
+        await this.readBack(file, version);
+      }
+      const page = typeof saved.page === 'string' && saved.page.startsWith('https://github.com/') ? saved.page : 'https://github.com/SmtTheSE/Nimbus/releases/latest';
+      this.staged = { version, path: file, asksAgain: saved.asksAgain === true, page };
+      this.setReady();
+    } catch {
+      /* nothing usable there: it is downloaded again */
+    }
+  }
+
+  /** Reads back that an app is Nimbus at the expected version. */
+  private async readBack(app: string, version: string): Promise<void> {
+    const plist = path.join(app, 'Contents', 'Info.plist');
+    const read = async (key: string) => (await run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).stdout.trim();
+    if ((await read('CFBundleIdentifier')) !== BUNDLE_ID) throw new Error('The downloaded app is not Nimbus. It was deleted.');
+    if ((await read('CFBundleShortVersionString')) !== version) throw new Error(`The downloaded app is not version ${version}. It was deleted.`);
   }
 
   /**
@@ -143,15 +238,23 @@ export class SelfUpdater extends EventEmitter {
    * for Accessibility and Screen Recording: the update still goes in place, and the card says so.
    */
   private async unpack(zip: string, version: string): Promise<{ path: string; asksAgain: boolean }> {
-    const out = path.join(this.opts.dir, 'staged');
+    if (this.platform !== 'darwin') {
+      this.stagedHash = await sha256(zip);
+      return { path: zip, asksAgain: false };
+    }
+    // One folder per version: an older update that is still on offer is left alone
+    const out = path.join(this.opts.dir, `staged-${version}`);
     fs.rmSync(out, { recursive: true, force: true });
-    await run('/usr/bin/ditto', ['-x', '-k', zip, out]);
-    fs.rmSync(zip, { force: true });
     const app = path.join(out, 'Nimbus.app');
-    const plist = path.join(app, 'Contents', 'Info.plist');
-    const read = async (key: string) => (await run('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).stdout.trim();
-    if ((await read('CFBundleIdentifier')) !== BUNDLE_ID) throw new Error('The downloaded app is not Nimbus. It was deleted.');
-    if ((await read('CFBundleShortVersionString')) !== version) throw new Error(`The downloaded app is not version ${version}. It was deleted.`);
+    try {
+      await run('/usr/bin/ditto', ['-x', '-k', zip, out]);
+      await this.readBack(app, version);
+    } catch (err) {
+      fs.rmSync(out, { recursive: true, force: true });
+      throw err;
+    } finally {
+      fs.rmSync(zip, { force: true });
+    }
     // A different signature means macOS drops Accessibility and Screen Recording after the swap: say so
     const requirement =
       this.opts.readRequirement ??

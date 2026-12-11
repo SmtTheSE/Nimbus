@@ -67,6 +67,12 @@ test('a block can ask for a new account, a code or details', () => {
   }
 });
 
+test('sending a login hands it to the bot', () => {
+  const r = signInOf({ antigravity: { signIn: { site: 'Acme', url: 'https://acme.com' } } })!;
+  assert.equal(signInOutcome(r, signInAnswer('Acme', 'sent')), 'done');
+  assert.match(SIGN_IN_RULE, /login is ready: call os_vault_sign_in/);
+});
+
 test('a stored request is checked again when read back from disk', () => {
   assert.equal(signInOf(null), null);
   assert.equal(signInOf({ antigravity: { signIn: { site: 'Evil', url: 'file:///etc/passwd' } } }), null);

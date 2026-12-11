@@ -41,8 +41,8 @@ export const MAX_FIELDS = 8;
 /** The rule bots are given, so every bot asks the same way and never handles a password. */
 export const SIGN_IN_RULE = [
   '- Logins: when a site needs one and the Vault lists it, call os_vault_sign_in once and carry on in the tab it opens.',
-  '- Otherwise you never ask for, look up, read, repeat or type a password, a login code, a recovery code or a security answer, and you never search chats, notes, files, mail or password managers for one. Ask with a secure form instead: never just say you cannot sign in, and never send the user off to set it up. Do what you can first (open the page in Chrome), then write one or two warm, specific sentences (where you got to, what you need, what you will do next) and end with a sign-in block on its own lines: <sign-in>, then `form: <login, signup, code or details>`, `site: <name>`, `url: <the https page you have open>`, `why: <one short line>`, then </sign-in>. Nimbus shows it as a form that never reaches you.',
-  '- form: login when the user has an account the Vault does not list; what they enter can be saved to the Vault. form: signup when they want a new account and the Vault has none: once they send it, the email is in the Vault, so fill in the sign-up page, call os_vault_new_login for the password, and ask before agreeing to terms. form: code when the site sent the user a code. form: details, with `fields: <page label> | <page label>`, for an ID, bank or other private detail the page asks for. Unsure if they have an account? Ask first.',
+  '- Otherwise you never ask for, look up, read, repeat or type a password, a login code, a recovery code or a security answer, and you never search chats, notes, files, mail or password managers for one. Ask with a secure form instead: never just say you cannot sign in, and never send the user off to set it up. Do what you can first (open the page in Chrome), then write one or two warm, specific sentences (where you got to, what you need, what you will do next) and end with a sign-in block on its own lines: <sign-in>, then `form: <login, signup, code or details>`, `site: <name>`, `url: <the https page you have open>`, `why: <one short line>`, then </sign-in>. Nimbus shows it as a form that never reaches you. Say you will sign in yourself once they fill it in; never send them to a link or their browser to sign in.',
+  '- form: login when the user has an account the Vault does not list; once they send it their message says the login is ready: call os_vault_sign_in for that site at once, then do what they asked. form: signup when they want a new account and the Vault has none: once they send it, the email is in the Vault, so fill in the sign-up page, call os_vault_new_login for the password, and ask before agreeing to terms. form: code when the site sent the user a code. form: details, with `fields: <page label> | <page label>`, for an ID, bank or other private detail the page asks for. Unsure if they have an account? Ask first.',
   '- When the user says a form is done, carry on in that same browser from where you stopped, in the same chatty one-step-at-a-time way. If the site refused what they entered, say what it said and show the form again. If they skip it, carry on with the rest of the job and list what you skipped at the end.',
   '- Never work around a login: if the account owner declines a device approval, or a site asks for a face scan or a code sent to someone else, stop and tell the user. Do not try another method, another account or another device.',
 ].join('\n');
@@ -134,9 +134,10 @@ export function signInOf(orchestration: unknown): SignInRequest | null {
 }
 
 /** What the card sends as the person's next message. */
-export function signInAnswer(site: string, outcome: 'done' | 'skip', form: SecureForm = 'login'): string {
+export function signInAnswer(site: string, outcome: 'done' | 'sent' | 'skip', form: SecureForm = 'login'): string {
   const name = oneLine(site, MAX_SITE_CHARS) || 'the site';
   if (outcome === 'skip') return `Skip ${name} for now and carry on with the rest.`;
+  if (outcome === 'sent') return `My ${name} login is ready for you. Sign in with it and carry on.`;
   if (form === 'signup') return `My details for a new ${name} account are in the Vault. Go ahead and sign up.`;
   if (form === 'code') return `I entered the ${name} code. Carry on from where you stopped.`;
   if (form === 'details') return `I filled in the details for ${name}. Carry on from where you stopped.`;
@@ -146,7 +147,7 @@ export function signInAnswer(site: string, outcome: 'done' | 'skip', form: Secur
 /** How a message answered a card, or null when it is something else the person wrote. */
 export function signInOutcome(request: SignInRequest, message: string | undefined): 'done' | 'skip' | null {
   if (message === signInAnswer(request.site, 'skip')) return 'skip';
-  return message === signInAnswer(request.site, 'done', request.form) ? 'done' : null;
+  return message === signInAnswer(request.site, 'done', request.form) || message === signInAnswer(request.site, 'sent') ? 'done' : null;
 }
 
 export function secureFormTitle(r: SignInRequest): string {
