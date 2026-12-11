@@ -58,6 +58,8 @@ import { openingLine } from '../shared/progress-line.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
 import { classifySteer, buildSteerPrompt, type SteerKind } from '../shared/classify-steer.ts';
+import { accountOpenTo, appIsOff, googleKey, googlePrograms, serverKey } from '../shared/account-access.ts';
+import type { GoogleAccountsStatus, GoogleAccountView } from './google-accounts.ts';
 import { asksToStop, followUpPrompt, parseFollowUp, plainFollowUp, type FollowUpJob } from '../shared/follow-up.ts';
 
 const FACTUAL_QUERY_RE =
@@ -70,6 +72,18 @@ import { isAutonomous } from '../mcp-server/autonomous.mjs';
 import { endSignInPause, startSignInPause } from '../mcp-server/sign-in-pause.mjs';
 import { BOT_TEAMS } from '../shared/bot-teams.ts';
 import { isLeadTemplate, shouldStartLeadRun } from '../shared/tasks.ts';
+
+/** The app and account in a Google call's arguments (an object, or JSON text of one). */
+function googleArgs(raw: unknown): { app?: string; account?: string } {
+  let o: unknown = raw;
+  try {
+    if (typeof raw === 'string') o = JSON.parse(raw);
+  } catch {
+    o = null;
+  }
+  const { app, account } = (o && typeof o === 'object' ? o : {}) as { app?: unknown; account?: unknown };
+  return { ...(typeof app === 'string' ? { app } : {}), ...(typeof account === 'string' && account.trim() ? { account: account.trim().toLowerCase() } : {}) };
+}
 
 /** Messages the user typed; only these can @mention another bot. */
 const USER_SOURCES = new Set(['studio', 'mascot']);
@@ -420,6 +434,7 @@ export class NimbusOrchestrator extends EventEmitter {
       dataDir: store.dataDir,
       getSettings: () => this.store.getState().settings,
       ...botOptions,
+      accessCheck: (threadKey, step) => this._accessCheck(threadKey, step),
       deliverRoutineResult: (event) => this._onRoutineWorkLanded(event),
     });
     this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
@@ -971,7 +986,7 @@ export class NimbusOrchestrator extends EventEmitter {
     let activeSkillName: string | null = null;
     try {
       const allowedServers = project.enabledServerIds?.length ? project.enabledServerIds : null;
-      const availableTools: HubTool[] = rewriteOnly ? [] : this.mcpHub.getAllTools(allowedServers);
+      const availableTools: HubTool[] = rewriteOnly ? [] : this.mcpHub.getAllTools(allowedServers).filter((t) => this._serverOpen(project, t.serverId));
 
       // 1. Sub-100ms Local Natural-Language Daily & Coding Router (never touches slow cloud!)
       const instantReply = resumingHeldTurn || rewriteOnly ? null : await tryFastLocalCommand({
@@ -1323,6 +1338,7 @@ export class NimbusOrchestrator extends EventEmitter {
           persona: settings.mascotPersona || '',
           instructions: project.instructions || '',
           integrations: activeIntegrations,
+          accountsNote: rewriteOnly ? '' : this._accountsNote(project),
           scope: project.scope?.length ? project.scope : null,
           handoffTargets: rewriteOnly ? [] : this.handoffs.targetsFor(project.id),
           handoffRoles: rewriteOnly ? {} : this.handoffs.rolesFor(project.id),
@@ -1928,6 +1944,90 @@ export class NimbusOrchestrator extends EventEmitter {
     return this.agBot.getApprovalRules();
   }
 
+  // ---- which bot may use which account and app (shared/account-access.ts) ---------------------
+
+  /** Google accounts signed in in Nimbus; set by the app. */
+  googleStatus?: () => GoogleAccountsStatus;
+  /** Google calls just allowed, and the bot each is for: the tool itself cannot say which bot runs it. */
+  private _googleCalls: { botId: string | null; app?: string; account?: string; at: number }[] = [];
+
+  private _noteGoogleCall(botId: string | null, raw: unknown): void {
+    const args = googleArgs(raw);
+    this._googleCalls = [...this._googleCalls.filter((c) => Date.now() - c.at < 60_000), { botId, ...args, at: Date.now() }].slice(-50);
+  }
+
+  /** Who may be calling Google now. With two bots at it at once, only what both may use is open. */
+  googleOpen(call?: { app: string; account?: string }): (email: string) => boolean {
+    const access = this.store.getState().accountBots;
+    const same = (a: string | undefined, b: string | undefined): boolean => !a || !b || a.toLowerCase() === b.toLowerCase();
+    const live = this._googleCalls.filter((c) => Date.now() - c.at < 60_000 && (!call || (same(c.app, call.app) && same(c.account, call.account))));
+    const bots = live.length ? [...new Set(live.map((c) => c.botId))] : [null];
+    if (call && live[0]) this._googleCalls.splice(this._googleCalls.indexOf(live[0]), 1);
+    return (email) => bots.every((id) => accountOpenTo(access, googleKey(email), id));
+  }
+
+  private _serverOpen(project: OrchestratorProject, serverId: string): boolean {
+    return accountOpenTo(this.store.getState().accountBots, serverKey(serverId), project.id) && !appIsOff(project.disabledIntegrationIds, serverId);
+  }
+
+  /** The Google accounts this bot may use, for one app or any. */
+  private _googleFor(project: OrchestratorProject, app?: string): GoogleAccountView[] {
+    const access = this.store.getState().accountBots;
+    return (this.googleStatus?.().accounts ?? []).filter((a) => (!app || a.apps.includes(app)) && accountOpenTo(access, googleKey(a.email), project.id));
+  }
+
+  _accountsNote(project: OrchestratorProject): string {
+    const all = this.googleStatus?.().accounts ?? [];
+    if (!all.length) return '';
+    const mine = this._googleFor(project)
+      .map((a) => ({ email: a.email, apps: a.apps.filter((id) => !appIsOff(project.disabledIntegrationIds, id)) }))
+      .filter((a) => a.apps.length);
+    if (!mine.length) return 'Google accounts in Nimbus: none are given to you.';
+    return `Google accounts in Nimbus you may use now (os_google_read / os_google_act, always with "account"): ${mine.map((a) => `${a.email} (${a.apps.join(', ')})`).join('; ')}.`;
+  }
+
+  /** Why the bot in this chat may not take a step, or null. Every command and app call passes here first. */
+  _accessCheck(threadKey: string, step: { action: string; target: string; args?: unknown }): string | null {
+    const { threads, projects, accountBots } = this.store.getState();
+    const threadId = /thr_\w+/.exec(threadKey)?.[0] ?? threadKey;
+    const project = projects.find((p) => p.id === threads.find((t) => t.id === threadId)?.projectId) ?? null;
+    const off = (name: string): string => `The user has turned ${name} off for this bot. Do not try another way; tell them they can turn it on in Settings → Connected apps.`;
+    if (step.action === 'mcp') {
+      const at = step.target.indexOf('/');
+      const server = at < 0 ? step.target : step.target.slice(0, at);
+      const tool = at < 0 ? '' : step.target.slice(at + 1);
+      if (/nimbus-os-control$/.test(server) && tool.startsWith('os_google_')) {
+        const { app, account } = googleArgs(step.args);
+        if (app && appIsOff(project?.disabledIntegrationIds, app)) return off(app);
+        if (account && !accountOpenTo(accountBots, googleKey(account), project?.id ?? null)) {
+          const mine = project ? this._googleFor(project, app).map((a) => a.email) : [];
+          return `The user has not given this bot ${account}.${mine.length ? ` It may use ${mine.join(', ')}.` : ''} They can change that in Settings → Connected apps.`;
+        }
+        this._noteGoogleCall(project?.id ?? null, step.args);
+        return null;
+      }
+      const hub = /nimbus-hub$/.test(server);
+      const serverId = hub ? this.mcpHub.bridgeTools?.().find((t) => t.name === tool)?.serverId : server;
+      if (!serverId) return null;
+      if (!accountOpenTo(accountBots, serverKey(serverId), project?.id ?? null) || appIsOff(project?.disabledIntegrationIds, serverId)) return off(this.store.getState().mcpServers.find((s) => s.id === serverId)?.name || serverId);
+      return null;
+    }
+    if (step.action === 'command') {
+      const limited = (this.googleStatus?.().accounts ?? []).filter((a) => !accountOpenTo(accountBots, googleKey(a.email), project?.id ?? null));
+      for (const app of googlePrograms(step.target)) {
+        if (appIsOff(project?.disabledIntegrationIds, app)) return off(app);
+        const named = /\bAGY_ACCOUNT=["']?([^\s"']+)/.exec(step.target)?.[1]?.toLowerCase();
+        const inNimbus = named && this.googleStatus?.().accounts.some((a) => a.email === named && a.apps.includes(app));
+        // The program itself signs in as Antigravity's account, so it cannot keep to the user's choice of account
+        if (inNimbus || limited.some((a) => a.apps.includes(app))) {
+          const mine = project ? this._googleFor(project, app).map((a) => a.email) : [];
+          return mine.length ? `Use os_google_read or os_google_act with app "${app}" and account ${mine.join(' or ')} instead of running ${app}.` : `The user has given this bot no ${app} account. They can in Settings → Connected apps.`;
+        }
+      }
+    }
+    return null;
+  }
+
   /** Names, ids and URLs of every connected MCP server and Antigravity integration this bot may use. */
   async _connectedNames(project: OrchestratorProject): Promise<string[]> {
     const names: string[] = [];
@@ -2117,6 +2217,7 @@ export class NimbusOrchestrator extends EventEmitter {
   }
 
   async _executeTracedTool({ serverId, toolName, args, trace, threadId }: TracedToolOptions): Promise<ToolCallResult> {
+    if (toolName.startsWith('os_google_')) this._noteGoogleCall(this.store.getState().threads.find((t) => t.id === threadId)?.projectId ?? null, args);
     const agent = assignAgentForTool(serverId, toolName);
     if (!trace.agentsUsed.includes(agent.id)) trace.agentsUsed.push(agent.id);
 

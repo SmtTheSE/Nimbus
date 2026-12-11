@@ -8,9 +8,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Project } from '../../types';
-import { BotAvatar } from '../BotAvatar';
-import { PaneHeader, controlClass, groupClass } from './ui';
-import { StandingPermissions } from './StandingPermissions';
+import { BotMascot } from '../BotAvatar';
+import { PaneHeader, controlClass } from './ui';
 
 export interface BotsPaneProps {
   projects: Project[];
@@ -74,38 +73,27 @@ export const BotsPane: React.FC<BotsPaneProps> = ({
 
   return (
     <div ref={rootRef} className="space-y-4">
-      <PaneHeader title="Bots" hint="Each bot has its own chats, memory and tools.">
+      <PaneHeader title="Bots" hint="Choose one to change its job, look or apps.">
         <button
           type="button"
           onClick={onAddBot}
-          className={`${controlClass} inline-flex items-center gap-1.5 bg-accent text-on-accent cursor-pointer`}
+          className={`${controlClass} inline-flex items-center gap-1.5 bg-fg text-canvas cursor-pointer`}
         >
           <Plus className="h-3.5 w-3.5 stroke-[2]" />
           <span>Add bot</span>
         </button>
       </PaneHeader>
 
-      <div className={groupClass}>
-        {projects.map((bot, idx) => {
+      <div>
+        {projects.map((bot) => {
           const displayName = formatBotName(bot.name);
           const menuOpen = openMenuBotId === bot.id;
           const confirmingDelete = confirmDeleteId === bot.id;
-          const isFirst = idx === 0;
-          const isLast = idx === projects.length - 1;
-          const rowRadius =
-            isFirst && isLast
-              ? 'rounded-2xl'
-              : isFirst
-                ? 'rounded-t-2xl'
-                : isLast
-                  ? 'rounded-b-2xl'
-                  : '';
-
           return (
             <div
               key={bot.id}
               data-bot-row={bot.id}
-              className={`group/row relative flex min-h-14 items-center justify-between gap-3 px-4 py-2.5 transition hover:bg-hover ${rowRadius}`}
+              className={`group/row relative flex min-h-16 items-center justify-between gap-3 py-2`}
             >
               {/* Whole row opens Configure */}
               <button
@@ -113,18 +101,11 @@ export const BotsPane: React.FC<BotsPaneProps> = ({
                 onClick={() => void onConfigureBot(bot.id)}
                 className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
               >
-                <BotAvatar
-                  botId={bot.id}
-                  accent={bot.accent}
-                  status="idle"
-                  size={32}
-                  ring={false}
-                  idleLoop
-                />
+                <BotMascot botId={bot.id} accent={bot.accent} size={44} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-medium text-fg">{displayName}</div>
-                  {bot.description && (
-                    <div className="truncate text-xs text-fg-muted">{bot.description}</div>
+                  {bot.description && bot.description.trim().toLowerCase() !== bot.name.trim().toLowerCase() && (
+                    <div className="truncate text-xs text-fg-muted">{bot.description.replace(/^Connected MCP\b/, 'Connected app').replace(/\bMCP\b/g, 'app')}</div>
                   )}
                 </div>
               </button>
@@ -218,7 +199,6 @@ export const BotsPane: React.FC<BotsPaneProps> = ({
           );
         })}
       </div>
-      <StandingPermissions projects={projects} />
     </div>
   );
 };

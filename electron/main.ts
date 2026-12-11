@@ -644,6 +644,7 @@ const googleAccounts = new GoogleAccounts({
     }
   },
 });
+orchestrator.googleStatus = () => googleAccounts.status();
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists, showMe: (body, ctx) => showMe.start(body, ctx), google: googleAccounts });
 const teachRecorder = new TeachSessionManager({
   dataDir: store.dataDir,
@@ -2207,6 +2208,15 @@ function registerIpc(): void {
     const res = await mcpHub.signInServer(rec.id, (url) => shell.openExternal(url.toString()));
     bringAppToFront();
     return { ...res, serverId: rec.id, snapshot: mcpHub.getSnapshot() };
+  });
+
+  // Which bots each signed-in account is for: { "google:<email>" | "mcp:<server>": bot ids }
+  ipcMain.handle('nimbus:accounts:bots', () => store.getState().accountBots || {});
+  ipcMain.handle('nimbus:accounts:setBots', (_e: IpcMainInvokeEvent, { key, botIds }: { key?: unknown; botIds?: unknown } = {}) => {
+    if (typeof key !== 'string' || !/^(google|mcp):.{1,200}$/.test(key)) throw new Error('Choose an account.');
+    store.setAccountBots(key, Array.isArray(botIds) ? botIds.map(String) : null);
+    broadcast('nimbus:state:updated', store.getState());
+    return store.getState().accountBots || {};
   });
 
   ipcMain.handle('nimbus:google:status', () => googleAccounts.status());

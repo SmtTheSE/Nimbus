@@ -439,18 +439,9 @@ body.mode-studio {
   display: none;
 }
 
-/* Settings cards: soft bordered group in Comfortable, flat hairline-divided list in Compact */
+/* Settings: plain rows, no boxes. The page edge is the only edge. */
 .nimbus-setting-group {
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--d-radius);
-  background: var(--bg-surface);
-}
-
-:root[data-density="compact"] .nimbus-setting-group {
-  border-left-color: transparent;
-  border-right-color: transparent;
-  border-radius: 0;
-  background: transparent;
+  --d-pad-x: 0px;
 }
 
 /* Composer folds toolbar into one single row with the input in Compact mode */

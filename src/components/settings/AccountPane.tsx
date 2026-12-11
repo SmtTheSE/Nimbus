@@ -17,11 +17,15 @@ import type {
 import type { PlanUsage } from '../../../shared/plan-usage.ts';
 import { CloudMascotAvatar } from '../CloudMascotAvatar';
 import { PlanUsagePanel } from '../PlanUsageMeter';
-import { PaneHeader, Segmented, SelectMenu, SettingRow, Switch, groupClass, type SelectMenuOption } from './ui';
+import { DetailRow, PaneHeader, Segmented, SelectMenu, SettingRow, Switch, controlClass, groupClass, type SelectMenuOption } from './ui';
 
 export interface SetupChecklistItem {
   label: string;
+  /** Why it is worth doing, in a few words. */
+  hint: string;
   done: boolean;
+  /** What Continue does; guided setup when left out. */
+  action?: () => void;
 }
 
 export interface AccountPaneProps {
@@ -174,49 +178,44 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
     flashSaved();
   };
 
-  const doneCount = checklist.filter((item) => item.done).length;
-  const totalCount = checklist.length;
-  const setupIncomplete = totalCount > 0 && doneCount < totalCount;
-  const setupPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 100;
+  const nextStep = checklist.find((item) => !item.done);
+  // Away from Antigravity, what runs the bots is the point of the page
+  const [more, setMore] = useState(provider !== 'antigravity-pro' && provider !== 'cli-agy');
   const isConnected = Boolean(antigravity?.ready);
 
   return (
     <div className="space-y-4">
-      <PaneHeader title="Account" hint="Your Antigravity connection and model." />
+      <PaneHeader title="General" hint="" />
 
-      {/* Compact setup progress row (hidden entirely once all items are done) */}
-      {setupIncomplete && (
-        <div
-          className="flex items-center justify-between gap-4 rounded-2xl border border-hairline bg-surface px-4 py-3"
-          data-testid="setup-progress-row"
-        >
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <div className="flex items-center gap-1.5 text-sm font-medium text-fg">
-              <span>Finish setup</span>
-              <span className="text-xs font-normal text-fg-muted">
-                · {doneCount} of {totalCount} done
+      {/* What is left to set up: one step at a time (gone once all are done) */}
+      {nextStep && (
+        <ol aria-label="Set up Nimbus" className="space-y-1 pb-2" data-testid="setup-progress-row">
+          {checklist.map((item, i) => (
+            <li key={item.label} className={`flex items-center gap-3 ${item === nextStep ? 'min-h-[52px]' : 'min-h-[34px]'}`}>
+              <span aria-hidden className={`grid h-5 w-5 shrink-0 place-items-center rounded-full text-[11px] tabular-nums ${item === nextStep ? 'bg-fg text-canvas' : 'text-fg-faint'}`}>
+                {item.done ? <Check className="h-4 w-4 stroke-[2]" /> : i + 1}
               </span>
-            </div>
-            <div className="h-1.5 w-full max-w-[240px] overflow-hidden rounded-full bg-subtle" aria-hidden>
-              <div
-                className="h-full rounded-full bg-accent transition-all duration-300"
-                style={{ width: `${Math.max(8, setupPct)}%` }}
-              />
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onRunGuidedSetup}
-            className="shrink-0 rounded-md px-1.5 py-1 text-xs font-medium text-accent-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-          >
-            Continue
-          </button>
-        </div>
+              <div className="min-w-0 flex-1">
+                <div className={`truncate text-sm ${item === nextStep ? 'font-medium text-fg' : 'text-fg-muted'}`}>
+                  {item.label}
+                  {item.done && <span className="sr-only">, done</span>}
+                </div>
+                {item === nextStep && <div className="truncate text-xs text-fg-muted">{item.hint}</div>}
+              </div>
+              {item === nextStep && (
+                <button type="button" onClick={item.action ?? onRunGuidedSetup} className={`${controlClass} bg-fg text-canvas cursor-pointer`}>
+                  Continue
+                </button>
+              )}
+            </li>
+          ))}
+        </ol>
       )}
 
       {/* Group 1: Connection */}
+      {checklist[0]?.done !== false && (
       <div className={groupClass}>
-        <div className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5">
+        <div className="flex min-h-14 items-center justify-between gap-3 py-2.5">
           <div className="flex min-w-0 items-center gap-3">
             <span
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-hairline bg-raised"
@@ -279,12 +278,13 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {!isConnected && (provider === 'antigravity-pro' || provider === 'cli-agy') && <AntigravitySetup status={antigravity} onRefresh={onRefreshAntigravity} />}
 
       {/* Group 2: Plan usage (slim PlanUsagePanel inside grouped card) */}
-      <div className="rounded-2xl border border-hairline bg-surface px-4 py-3.5">
-        <PlanUsagePanel usage={planUsage} connected={planConnected} />
+      <div className="empty:hidden">
+        {(isConnected || planUsage) && <PlanUsagePanel usage={planUsage} connected={planConnected} />}
       </div>
 
       {/* Group 3: Model, Provider & collapsible Advanced */}
@@ -341,6 +341,21 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
           })()}
         </SettingRow>
 
+        <SettingRow
+          label="Desktop notifications"
+          hint="Tell me when a bot finishes."
+        >
+          <Switch
+            checked={desktopNotifications}
+            label="Desktop notifications"
+            onChange={(next) => {
+              onDesktopNotificationsChange(next);
+              void saveImmediately({ desktopNotifications: next });
+            }}
+          />
+        </SettingRow>
+        <DetailRow label="More options" open={more} onToggle={() => setMore((v) => !v)}>
+          <div className={groupClass}>
         {PROVIDER_OPTIONS.length > 1 && (
           <SettingRow label="Runs on">
             <SelectMenu
@@ -390,7 +405,7 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
           hint={
             antigravity?.externalStopHooks && antigravity.externalStopHooks.length > 0
               ? `Keeps Antigravity's window and sounds out of the way. ${antigravity.externalStopHooks.join(', ')} may still play a sound when a reply finishes; turn that off in its own settings.`
-              : 'Keeps Antigravity\'s window and notifications out of the way; everything shows up in Nimbus.'
+              : 'Keeps its window and sounds out of the way.'
           }
         >
           <Switch
@@ -402,21 +417,8 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
             }}
           />
         </SettingRow>
-
-        <SettingRow
-          label="Desktop notifications"
-          hint="Off by default. Results stay inside Nimbus."
-        >
-          <Switch
-            checked={desktopNotifications}
-            label="Desktop notifications"
-            onChange={(next) => {
-              onDesktopNotificationsChange(next);
-              void saveImmediately({ desktopNotifications: next });
-            }}
-          />
-        </SettingRow>
-
+          </div>
+        </DetailRow>
       </div>
     </div>
   );

@@ -29,6 +29,7 @@ import type {
   PermissionsStatus,
 } from '../types';
 import { BOT_TEMPLATES } from '../../shared/bot-templates.ts';
+import { getMascotLook } from '../mascot/looks';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
 import { tint } from './BotAvatar';
@@ -614,21 +615,22 @@ export const InstallWizardModal: React.FC<Props> = ({
     >
       {simple ? <div className="flex min-h-[560px] flex-col p-7">
         <div className="flex items-center justify-between gap-4"><p className="text-xs text-fg-muted">Step {introStep + 1} of {introSteps.length}</p><button onClick={closeForNow} aria-label="Close setup (finish later)" title="Finish later" className="rounded-full p-2 hover:bg-hover"><X className="h-4 w-4" /></button></div>
-        <div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={introSteps.length} aria-valuenow={introStep + 1} className="mt-3 h-1.5 overflow-hidden rounded-full bg-hover"><div className="h-full rounded-full bg-accent transition-[width] motion-reduce:transition-none" style={{ width: `${(introStep + 1) / introSteps.length * 100}%` }} /></div>
-        <div className="flex-1 py-8">
+        <div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={introSteps.length} aria-valuenow={introStep + 1} className="mt-3 h-1 overflow-hidden rounded-full bg-hover"><div className="h-full rounded-full bg-fg transition-[width] motion-reduce:transition-none" style={{ width: `${(introStep + 1) / introSteps.length * 100}%` }} /></div>
+        <div className="flex-1 pb-8 pt-10">
+          <CloudMascotAvatar bare size={72} look={getMascotLook(introProjectId)} mood={introKey === 'task' ? 'success' : 'idle'} className="mb-5" />
           <h2 className="mb-2 text-2xl font-semibold text-fg">{introTitles[introKey]}</h2>
           {introKey === 'connect' && <>
-            <p className="mb-5 text-sm text-fg-muted">Antigravity is the AI from Google that powers your bots. You set it up once.</p>
+            <p className="mb-5 text-sm text-fg-muted">Google’s AI runs your bots. You set it up once.</p>
             {open && <AntigravitySetup status={antigravity} onRefresh={onRefreshAntigravity} />}
           </>}
-          {introKey !== 'connect' && needsAntigravity && !agReady && <div role="status" className="mb-5 flex items-center justify-between gap-3 rounded-2xl bg-warning-tint px-4 py-3">
+          {introKey !== 'connect' && needsAntigravity && !agReady && <div role="status" className="mb-5 flex items-center justify-between gap-3">
             <p className="flex min-w-0 items-center gap-2.5 text-xs text-fg"><AlertTriangle className="h-4 w-4 shrink-0 stroke-2 text-warning-text" aria-hidden /><span>Antigravity isn’t connected, so your bots can’t answer yet.</span></p>
             <button onClick={() => { setIntroError(''); setIntroStep(0); }} className="shrink-0 rounded-full border border-hairline bg-surface px-3 py-1.5 text-xs font-medium text-fg hover:bg-hover">Connect</button>
           </div>}
 
-          {introKey === 'name' && <><p className="mb-6 text-sm text-fg-muted">Choose a name you will recognize.</p><label className="block text-sm text-fg">Bot name<input autoFocus disabled={!introLoaded || introBusy} maxLength={80} value={botName} onChange={e => setBotName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void saveIntroName(); } }} className="mt-2 block w-full rounded-xl border border-hairline bg-input p-3 text-fg focus:outline-none focus:ring-2 focus:ring-accent" /></label></>}
-          {introKey === 'apps' && <><p className="mb-5 text-sm text-fg-muted">Optional. You can add more in Settings whenever you like.</p>{apps === null ? <Skeleton avatar lines={3} label="Loading apps" /> : <div className="max-h-56 space-y-2 overflow-y-auto">{apps.filter(app => app.connectable || app.status === 'connected' || app.status === 'needs-sign-in').map(app => <div key={app.id} className="flex items-center justify-between gap-3 rounded-xl border border-hairline p-3"><span className="text-sm text-fg">{app.name}</span><button disabled={introBusy || app.status === 'connected'} onClick={() => void connectIntroApp(app.id)} className="rounded-full bg-hover px-3 py-1.5 text-xs text-fg disabled:opacity-50">{app.status === 'connected' ? 'Connected' : 'Connect'}</button></div>)}{apps.length === 0 && <p className="text-sm text-fg-muted">No apps available yet. You can add one later in Settings.</p>}</div>}</>}
-          {introKey === 'task' && <><p className="mb-5 text-sm text-fg-muted">Pick a task to start your first chat.</p><div className="space-y-2">{STARTER_PROMPTS.map(task => <button key={task.title} disabled={introBusy || !onTryPrompt || !canTryTask} onClick={() => void finishIntro(task.prompt)} className="block w-full rounded-xl border border-hairline p-3 text-left text-sm text-fg hover:bg-hover disabled:opacity-50"><span className="block font-medium">{task.title}</span><span className="text-xs text-fg-muted">{task.desc}</span></button>)}</div></>}
+          {introKey === 'name' && <><p className="mb-6 text-sm text-fg-muted">You can change it any time.</p><label className="block text-sm text-fg"><span className="sr-only">Bot name</span><input autoFocus disabled={!introLoaded || introBusy} maxLength={80} value={botName} onChange={e => setBotName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void saveIntroName(); } }} className="block w-full rounded-xl bg-hover px-4 py-3 text-base text-fg focus:outline-none focus:ring-2 focus:ring-accent" /></label></>}
+          {introKey === 'apps' && <><p className="mb-5 text-sm text-fg-muted">Optional. Add more later in Settings.</p>{apps === null ? <Skeleton avatar lines={3} label="Loading apps" /> : <div className="max-h-56 overflow-y-auto">{apps.filter(app => app.source !== 'builtin' && !/nimbus-?hub/i.test(app.id)).filter(app => app.connectable || app.status === 'connected' || app.status === 'needs-sign-in').map(app => <div key={app.id} className="flex min-h-[48px] items-center justify-between gap-3"><span className="text-sm text-fg">{app.name}</span><button disabled={introBusy || app.status === 'connected'} onClick={() => void connectIntroApp(app.id)} className="rounded-full bg-hover px-3 py-1.5 text-xs text-fg disabled:opacity-50">{app.status === 'connected' ? 'Connected' : 'Connect'}</button></div>)}{apps.length === 0 && <p className="text-sm text-fg-muted">No apps available yet. You can add one later in Settings.</p>}</div>}</>}
+          {introKey === 'task' && <><p className="mb-5 text-sm text-fg-muted">Pick one to start your first chat.</p><div className="-mx-3">{STARTER_PROMPTS.map(task => <button key={task.title} disabled={introBusy || !onTryPrompt || !canTryTask} onClick={() => void finishIntro(task.prompt)} className="block w-full rounded-xl px-3 py-2.5 text-left text-sm text-fg hover:bg-hover disabled:opacity-50"><span className="block font-medium">{task.title}</span><span className="text-xs text-fg-muted">{task.desc}</span></button>)}</div></>}
           {introError && <p role="status" className="mt-4 text-sm text-fg-muted">{introError}</p>}
         </div>
         <div className="flex items-center justify-between gap-3">
@@ -638,7 +640,7 @@ export const InstallWizardModal: React.FC<Props> = ({
             <button disabled={introBusy || (introKey === 'connect' && !agReady) || (introKey === 'name' && (!introLoaded || !botName.trim()))} onClick={() => { if (introKey === 'name') void saveIntroName(); else if (introKey === 'task') void finishIntro(); else { setIntroError(''); setIntroStep(s => s + 1); } }} className="rounded-full bg-fg px-5 py-2 text-sm text-canvas disabled:opacity-50">{introBusy ? 'Please wait…' : introKey === 'task' ? (canTryTask ? 'Finish' : 'Finish without connecting') : 'Next'}</button>
           </div>
         </div>
-        <button onClick={() => setSimple(false)} className="mx-auto mt-4 text-xs text-fg-muted underline underline-offset-4">More setup · optional, for later</button>
+        <button onClick={() => setSimple(false)} className="mx-auto mt-4 text-xs text-fg-muted hover:text-fg">More setup</button>
       </div> : <><button onClick={() => setSimple(true)} className="m-4 text-sm text-fg-muted underline">Back to quick setup</button>
       <div className="flex min-h-[560px] flex-col overflow-x-hidden">
         {/* Top bar: Step N of 6 · label | 6-segment progress bar | Close (finish later) */}

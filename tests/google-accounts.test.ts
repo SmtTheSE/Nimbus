@@ -234,3 +234,15 @@ test('Gmail follows the mail permissions; other Google changes have no standing 
   assert.deepEqual(classifyMcpCall('nimbus-os-control', 'os_google_act', { app: 'gmail', args: ['mutate', 'send'] }).map((a: any) => a.key), ['mail.send']);
   assert.deepEqual(classifyMcpCall('nimbus-os-control', 'os_google_act', { app: 'gdrive', args: ['mutate', 'share'] }), []);
 });
+
+test('a busy Google is asked again for a read, never for a change', async () => {
+  const { dataDir, roots } = setup();
+  const g = fakeGoogle('a@x.com', []);
+  let n = 0;
+  const acc = new GoogleAccounts({ dataDir, roots, fetchImpl: g.fetchImpl, openBrowser: g.openBrowser, retryMs: [0], runFile: async () => (++n === 1 ? { code: 1, stdout: '', stderr: 'Error 403: rateLimitExceeded' } : { code: 0, stdout: 'ok', stderr: '' }) });
+  await acc.signIn(['gmail']);
+  assert.equal((await acc.run({ app: 'gmail', args: ['readonly', 'labels'], readOnly: true })).ok, true);
+  n = 0;
+  assert.equal((await acc.run({ app: 'gmail', args: ['mutate', 'send'], readOnly: false })).ok, false);
+  assert.equal(n, 1);
+});

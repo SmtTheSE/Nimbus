@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, Loader2, Minus, X } from 'lucide-react';
 import type { Project } from '../types';
 import { appIsOn, type AppRef } from '../../shared/bot-app-access';
-import { BotAvatar } from './BotAvatar';
+import { BotMascot } from './BotAvatar';
 import { ConnectorLogo } from './ConnectorLogo';
 import { showToast } from './Toast';
 
@@ -177,7 +177,7 @@ export function GiveAppsDialog({ apps, bots, initialApps = [], onClose }: { apps
             </div>
             {bots.map((b) => (
               <Pick key={b.id} state={pickedBots.has(b.id) ? 'on' : 'off'} onClick={() => setPickedBots((s) => flip(s, b.id))}>
-                <BotAvatar botId={b.id} accent={b.accent} status="idle" size={28} ring={false} />
+                <BotMascot botId={b.id} accent={b.accent} size={34} />
                 <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{b.name}</span>
               </Pick>
             ))}

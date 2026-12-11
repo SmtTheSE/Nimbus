@@ -31,13 +31,12 @@ import type { Schedule } from '../../shared/schedule.ts';
 import { useTheme } from '../theme';
 import { usePresence } from '../lib/motion';
 import { useDensity, useTitleBarMode } from '../layoutPrefs';
-import { PermissionsPanel } from './PermissionsPanel';
-import { AutonomyToggle } from './AutonomyToggle';
-import { ApprovalGateToggle } from './ApprovalGateToggle';
+import { PermissionsPane } from './settings/PermissionsPane';
 import { RoutinesPane } from './settings/RoutinesPane';
 import { AppearancePane } from './settings/AppearancePane';
 import { DesktopRows } from './settings/DesktopRows';
 import { AccountPane } from './settings/AccountPane';
+import { PaneHeader } from './settings/ui';
 import { BotsPane } from './settings/BotsPane';
 import { PhoneRemotePanel } from './PhoneRemotePanel';
 
@@ -59,13 +58,13 @@ interface SectionDef {
 }
 
 const SECTIONS: SectionDef[] = [
-  { id: 'account', label: 'Account', keywords: 'antigravity pro provider model api key ollama login setup checklist', Icon: User },
+  { id: 'account', label: 'General', keywords: 'antigravity pro provider model api key ollama login setup checklist', Icon: User },
   { id: 'bots', label: 'Bots', keywords: 'bots library projects agents configure add create', Icon: Users },
   { id: 'mcp', label: 'Connected apps', keywords: 'mcp servers integrations google docs gmail calendar tools import apps', Icon: Plug },
   { id: 'routines', label: 'Routines', keywords: 'routines schedule background runner daily cron automation', Icon: Clock },
-  { id: 'appearance', label: 'Appearance', keywords: 'theme light dark system density compact comfortable voice persona', Icon: Palette },
   { id: 'permissions', label: 'Permissions', keywords: 'permissions safety guard approval always ask never lock', Icon: Shield },
   { id: 'phone', label: 'Phone', keywords: 'phone remote telegram mobile wifi qr control away voice mic audio gemini live talk speech', Icon: Smartphone },
+  { id: 'appearance', label: 'Appearance', keywords: 'theme light dark system density compact comfortable voice persona', Icon: Palette },
   { id: 'mascot', label: 'Mascot', keywords: 'mascot cloud avatar customize look accessories', Icon: Sparkles },
 ];
 
@@ -82,10 +81,10 @@ const SETTING_ROWS: { section: SettingsSection; label: string; words?: string }[
   { section: 'account', label: 'Your own key', words: 'api key openai anthropic' },
   { section: 'account', label: 'Run Antigravity quietly', words: 'silent background headless' },
   { section: 'account', label: 'Desktop notifications', words: 'banners alerts os' },
-  { section: 'account', label: 'Antigravity address', words: 'advanced ls language server csrf access code' },
+  { section: 'account', label: 'More options', words: 'advanced' },
   { section: 'bots', label: 'Your bots', words: 'add create configure library' },
-  { section: 'bots', label: 'On its own', words: 'standing permission send email messages calendar invites daily limit without asking' },
-  { section: 'bots', label: 'Done on its own today', words: 'log history sent' },
+  { section: 'permissions', label: 'Send without asking', words: 'standing permission send email messages calendar invites daily limit without asking' },
+  { section: 'permissions', label: 'Sent without asking today', words: 'log history sent' },
   { section: 'mcp', label: 'Connected apps', words: 'mcp servers tools gmail docs calendar drive' },
   { section: 'mcp', label: 'Give apps to bots', words: 'mcp all bots bulk access connect every bot at once turn on' },
   { section: 'mcp', label: 'Accounts for Gmail, Drive and other apps', words: 'gmail drive calendar docs sheets google account sign in multiple second another add' },
@@ -95,13 +94,12 @@ const SETTING_ROWS: { section: SettingsSection; label: string; words?: string }[
   { section: 'appearance', label: 'Theme', words: 'light dark system' },
   { section: 'appearance', label: 'Separate title bar', words: 'window controls' },
   { section: 'appearance', label: 'Seasonal effects', words: 'snow petals leaves' },
-  { section: 'appearance', label: 'Density', words: 'compact comfortable spacing' },
+  { section: 'appearance', label: 'Layout', words: 'compact comfortable spacing' },
   { section: 'appearance', label: 'Personality', words: 'persona voice tone' },
-  { section: 'permissions', label: 'Ask before acting', words: 'autonomous away' },
-  { section: 'permissions', label: 'Computer control', words: 'guard safety confirm' },
-  { section: 'permissions', label: 'On this computer', words: 'files commands shell mail messages screen always ask never device' },
-  { section: 'permissions', label: 'Allow full access', words: 'full desktop' },
-  { section: 'permissions', label: 'Ask before sending, sharing or publishing', words: 'approval gate hook' },
+  { section: 'permissions', label: 'When bots ask you', words: 'autonomous ask before acting' },
+  { section: 'permissions', label: 'What bots can do', words: 'files commands shell mail messages screen always ask never device' },
+  { section: 'permissions', label: 'Allow everything on this computer', words: 'full desktop' },
+  { section: 'permissions', label: 'Ask before sending or sharing', words: 'approval gate hook' },
   { section: 'permissions', label: 'Push code to GitHub', words: 'git push github' },
   { section: 'permissions', label: 'Recent decisions', words: 'log blocked asked allowed' },
   { section: 'phone', label: 'Telegram', words: 'remote bot token pair' },
@@ -131,6 +129,8 @@ interface Props {
   onRegisterAntigravity: () => Promise<void>;
   onRefreshAntigravity: () => Promise<void>;
   onOpenOnboarding: () => void;
+  onInstallApp: () => Promise<void>;
+  onCheckPermissions: () => Promise<void>;
   onOpenBotLibrary: () => void;
   onOpenBotMascot?: () => void;
   onConfigureBot: (botId: string) => Promise<void>;
@@ -170,6 +170,8 @@ export const SettingsPage: React.FC<Props> = ({
   onRegisterAntigravity,
   onRefreshAntigravity,
   onOpenOnboarding,
+  onInstallApp,
+  onCheckPermissions,
   onOpenBotLibrary,
   onOpenBotMascot,
   onConfigureBot,
@@ -219,6 +221,12 @@ export const SettingsPage: React.FC<Props> = ({
     if (!open) return;
     setSection(initialSection);
     setQuery('');
+  }, [open, initialSection]);
+
+  // Every app update brings a new settings object: only a real change refills the fields
+  const settingsKey = JSON.stringify(settings);
+  useEffect(() => {
+    if (!open) return;
     setProvider(settings.provider);
     setModel(settings.model);
     setSafetyMode(settings.safetyMode);
@@ -226,7 +234,18 @@ export const SettingsPage: React.FC<Props> = ({
     setMascotPersona(settings.mascotPersona);
     setOllamaBaseUrl(settings.ollamaBaseUrl);
     setApiKeys(settings.apiKeys || {});
-  }, [open, initialSection, settings]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, settingsKey]);
+
+  // Coming back from System Settings: tick off what was just turned on
+  const checkRef = useRef(onCheckPermissions);
+  checkRef.current = onCheckPermissions;
+  useEffect(() => {
+    if (!open) return;
+    const check = () => void checkRef.current().catch(() => {});
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -289,10 +308,10 @@ export const SettingsPage: React.FC<Props> = ({
   };
 
   const checklist = [
-    { label: 'Connect Antigravity account', done: Boolean(antigravity?.ready || antigravity?.mcpRegistered) },
-    { label: isMac ? 'Install Nimbus to Applications' : 'Install Nimbus on Windows', done: Boolean(install?.appInstalled) },
-    { label: 'Permissions ready', done: !isMac || Boolean(permissions?.accessibility && permissions?.screenRecording) },
-    { label: 'Send your first message', done: hasSentMessage },
+    { label: 'Connect Antigravity', hint: 'It runs your bots, with your Google account.', done: Boolean(antigravity?.ready || antigravity?.mcpRegistered) },
+    { label: isMac ? 'Move Nimbus to Applications' : 'Install Nimbus', hint: 'So it opens and updates like any other app.', done: Boolean(install?.appInstalled), action: () => void onInstallApp() },
+    { label: 'Let bots use this computer', hint: permissions?.accessibility ? 'Turn on Nimbus under Screen Recording.' : 'Turn on Nimbus under Accessibility.', done: !isMac || Boolean(permissions?.accessibility && permissions?.screenRecording), action: () => void window.nimbus?.openPrivacyPane(permissions?.accessibility ? 'screen' : 'accessibility') },
+    { label: 'Send your first message', hint: 'Ask a bot for anything.', done: hasSentMessage, action: onClose },
   ];
 
   return (
@@ -306,11 +325,22 @@ export const SettingsPage: React.FC<Props> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="nimbus-sheet flex h-[min(86vh,720px)] w-[min(920px,100%)] flex-col overflow-hidden rounded-[26px] border border-hairline bg-surface text-fg shadow-2xl">
-        {/* Top bar with search */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-hairline px-5 py-3.5">
-          <h2 className="text-base font-semibold tracking-tight text-fg">Settings</h2>
-          <div className="flex flex-1 max-w-sm items-center gap-2 rounded-full border border-hairline bg-input px-3.5 py-1.5 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent-tint">
+      <div className="nimbus-sheet relative flex h-[min(86vh,720px)] w-[min(920px,100%)] flex-col overflow-hidden rounded-[26px] border border-hairline bg-surface text-fg shadow-2xl">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className="absolute right-4 top-4 z-30 flex h-8 w-8 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+          >
+            <X className="h-4 w-4 stroke-[1.75]" />
+          </button>
+        {/* Left: search and sections. Right: one page */}
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+          <nav
+            aria-label="Settings sections"
+            className="flex shrink-0 gap-1 overflow-x-auto bg-rail p-3 pr-14 sm:w-52 sm:flex-col sm:overflow-y-auto sm:pr-3"
+          >
+          <div className="mb-2 flex min-w-[150px] items-center gap-2 rounded-xl bg-hover px-3 py-2 focus-within:ring-2 focus-within:ring-accent-tint">
             <Search aria-hidden className="h-4 w-4 shrink-0 text-fg-muted stroke-[1.75]" />
             <input
               ref={searchRef}
@@ -327,7 +357,7 @@ export const SettingsPage: React.FC<Props> = ({
                   setQuery('');
                 }
               }}
-              placeholder="Search settings…"
+              placeholder="Search"
               aria-label="Search settings"
               className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-fg-muted focus:outline-none"
             />
@@ -342,22 +372,6 @@ export const SettingsPage: React.FC<Props> = ({
               </button>
             )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close settings"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
-          >
-            <X className="h-4 w-4 stroke-[1.75]" />
-          </button>
-        </div>
-
-        {/* Body: Left section nav + Right content */}
-        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-          <nav
-            aria-label="Settings sections"
-            className="flex shrink-0 gap-1 overflow-x-auto border-b border-hairline bg-rail p-2.5 sm:w-52 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r"
-          >
             {filteredSections.map((s) => {
               const Icon = s.Icon;
               const active = section === s.id;
@@ -367,10 +381,10 @@ export const SettingsPage: React.FC<Props> = ({
                   type="button"
                   aria-current={active ? 'page' : undefined}
                   onClick={() => goTo(s.id)}
-                  className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                  className={`flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                     active
-                      ? 'bg-accent-tint text-accent-text font-semibold'
-                      : 'text-fg-muted hover:bg-hover hover:text-fg'
+                      ? 'bg-hover font-medium text-fg'
+                      : 'text-fg-muted hover:text-fg'
                   }`}
                 >
                   <Icon className="h-4 w-4 shrink-0 stroke-[1.75]" />
@@ -384,10 +398,10 @@ export const SettingsPage: React.FC<Props> = ({
           </nav>
 
           {/* Switching sections cross-fades the pane (and starts it at the top) */}
-          <div key={q ? 'search' : section} className="nimbus-enter-fade min-h-0 flex-1 overflow-y-auto p-5 space-y-5">
+          <div key={q ? 'search' : section} className="nimbus-enter-fade min-h-0 flex-1 space-y-6 overflow-y-auto px-8 pb-10 pt-1 sm:mt-12">
             {q && (
               <section aria-label="Search results" className="space-y-2">
-                <div className="text-xs font-medium text-fg-muted" aria-live="polite">
+                <div className="pr-10 text-[13px] text-fg-muted" aria-live="polite">
                   {rowResults.length || filteredSections.length
                     ? `${rowResults.length || filteredSections.length} ${(rowResults.length || filteredSections.length) === 1 ? 'match' : 'matches'}`
                     : `Nothing matches “${query.trim()}”.`}
@@ -405,7 +419,7 @@ export const SettingsPage: React.FC<Props> = ({
                           key={`${r.section}-${r.label}`}
                           type="button"
                           onClick={() => goTo(r.section)}
-                          className="flex w-full items-center gap-3 px-4 py-2.5 text-left transition hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer"
+                          className="flex w-full items-center gap-3 rounded-xl py-2.5 text-left transition hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer"
                         >
                           <Icon aria-hidden className="h-4 w-4 shrink-0 stroke-[1.75] text-fg-muted" />
                           <span className="min-w-0 flex-1 truncate text-[var(--d-ui-text)] font-medium text-fg">{r.label}</span>
@@ -531,44 +545,19 @@ export const SettingsPage: React.FC<Props> = ({
             )}
 
             {!q && section === 'permissions' && (
-              <div className="space-y-4">
-                <AutonomyToggle />
-                <section className="space-y-2">
-                  <div className="text-xs font-semibold text-fg-muted">Computer control</div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: 'smart', title: 'Ask for changes', sub: 'Asks before it changes files or runs commands' },
-                      { id: 'auto', title: "Don't ask", sub: 'Does it all without asking' },
-                      { id: 'strict', title: 'Ask for everything', sub: 'Asks before every step' },
-                    ].map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          setSafetyMode(opt.id as SafetyMode);
-                          void persistSettings({ safetyMode: opt.id as SafetyMode });
-                        }}
-                        className={`rounded-2xl border p-3 text-left transition cursor-pointer ${
-                          safetyMode === opt.id
-                            ? 'border-accent bg-accent text-on-accent'
-                            : 'border-hairline bg-raised text-fg-muted hover:text-fg'
-                        }`}
-                      >
-                        <div className="text-xs font-semibold">{opt.title}</div>
-                        <div className={`text-xs ${safetyMode === opt.id ? 'text-on-accent/80' : 'text-fg-muted'}`}>
-                          {opt.sub}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                </section>
-                <PermissionsPanel />
-                <ApprovalGateToggle />
-              </div>
+              <PermissionsPane
+                projects={projects}
+                safetyMode={safetyMode}
+                onSafetyModeChange={(mode) => {
+                  setSafetyMode(mode);
+                  return persistSettings({ safetyMode: mode });
+                }}
+              />
             )}
 
             {!q && section === 'phone' && <PhoneRemotePanel />}
 
+            {!q && section === 'mascot' && <PaneHeader title="Mascot" hint="How each bot looks." />}
             {!q && section === 'mascot' && <MascotCustomizer key={activeProject.id} botId={activeProject.id} bots={projects} layout="wide" showBotPicker />}
 
           </div>

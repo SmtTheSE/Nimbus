@@ -54,7 +54,7 @@ function BackgroundRunnerSetting() {
   }, []);
   if (!status?.supported) return null;
   return <div className={groupClass}>
-    <SettingRow label="Keep working when Nimbus is closed" hint={error || status.detail || 'Checks for scheduled work every 5 minutes.'}>
+    <SettingRow label="Keep working when Nimbus is closed" hint={error || status.detail || 'Routines still run on time.'}>
       <Switch label="Keep working when Nimbus is closed" checked={status.installed} disabled={busy} onChange={async (enabled) => {
         setBusy(true); setError('');
         try { setStatus(await window.nimbus!.setBackgroundRunner(enabled)); } catch (err) { setError(err instanceof Error ? err.message : 'Could not update background runner.'); } finally { setBusy(false); }
@@ -109,17 +109,16 @@ export function RoutinesPane(props: RoutinesPaneProps) {
   let reason = !name.trim() ? 'Give the routine a name.' : !prompt.trim() ? 'Tell Nimbus what to do.' : '';
   let validSchedule: Schedule | null = null;
   try { validSchedule = parseSchedule(schedule); } catch (err) { if (!reason) reason = err instanceof Error ? err.message : 'Choose a valid schedule.'; }
-  const newButton = <button type="button" disabled={busy} onClick={() => start()} className={`${controlClass} inline-flex items-center gap-1.5 bg-accent text-on-accent hover:bg-accent/90`}><Plus aria-hidden size={14} />New routine</button>;
+  const newButton = <button type="button" disabled={busy} onClick={() => start()} className={`${controlClass} inline-flex items-center gap-1.5 bg-fg text-canvas`}><Plus aria-hidden size={14} />New routine</button>;
 
   return <div className="space-y-5">
-    <PaneHeader title="Routines" hint="Nimbus runs these on a schedule, even when you're away.">{newButton}</PaneHeader>
-    <BackgroundRunnerSetting />
+    <PaneHeader title="Routines" hint="Work your bots do on a schedule.">{routines.length > 0 && newButton}</PaneHeader>
     {error && <p role="alert" className="text-xs text-danger-text">{error}</p>}
-    {deleting && <div role="alertdialog" aria-label="Delete routine" className="space-y-3 rounded-2xl border border-hairline bg-surface p-4">
+    {deleting && <div role="alertdialog" aria-label="Delete routine" className="space-y-3 rounded-2xl bg-raised p-5">
       <p className="text-sm text-fg">Delete “{deleting.name}”?</p><p className="text-xs text-fg-muted">This removes the routine and its run history.</p>
       <div className="flex justify-end gap-2"><button type="button" disabled={busy} onClick={() => setDeleting(null)} className={controlClass}>Cancel</button><button type="button" disabled={busy} className={`${controlClass} bg-danger-tint text-danger-text`} onClick={() => void perform(async () => { await props.onRemoveRoutine(deleting.id); setDeleting(null); })}>Delete routine</button></div>
     </div>}
-    {expanded && <form aria-label={editing ? 'Edit routine' : 'New routine'} className="space-y-4 rounded-2xl border border-hairline bg-surface p-4" onSubmit={(event) => {
+    {expanded && <form aria-label={editing ? 'Edit routine' : 'New routine'} className="space-y-4 rounded-2xl bg-raised p-5" onSubmit={(event) => {
       event.preventDefault(); if (reason || busy || !validSchedule) return;
       const next = validSchedule;
       void perform(async () => {
@@ -175,5 +174,6 @@ export function RoutinesPane(props: RoutinesPaneProps) {
     {routines.length > 0 ? <div className={groupClass}>{routines.map(routine => <RoutineRow key={routine.id} routine={routine} disabled={busy} onOpen={setDetailsId} onToggle={(id, enabled) => props.onToggleRoutine(id, enabled)} onRun={id => void perform(() => props.onRunRoutine(id))} onTest={id => void perform(async () => { const test = props.onTestRoutine || window.nimbus?.testRoutine; if (!test) throw new Error('Testing is unavailable.'); await test(id); })} onEdit={start} onRemove={r => { setDeleting(r); setExpanded(false); }} />)}</div> : !expanded && <div className="flex flex-col items-center gap-3 py-10 text-center">
       <CloudMascotAvatar mood="idle" size={48} /><div><h3 className="text-sm font-medium text-fg">No routines yet</h3><p className="mt-1 text-xs text-fg-muted">Have Nimbus check, sweep or summarize on a schedule.</p></div>{newButton}
     </div>}
+    <BackgroundRunnerSetting />
   </div>;
 }

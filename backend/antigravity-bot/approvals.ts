@@ -54,6 +54,8 @@ export interface PendingApproval {
   description: string;
   reason: string;
   suggestedPattern: string;
+  /** What the tool would be called with, when the engine says (object or JSON text). */
+  args?: unknown;
 }
 
 /** A pending approval the bot is holding for the user (persisted on the session). */
@@ -232,6 +234,7 @@ export function findPendingApproval(steps: any[] = []): PendingApproval | null {
       description: spec?.actionDescription || '',
       reason: spec?.reason || '',
       suggestedPattern: spec?.suggestedPersistPattern || '',
+      ...(resource.args !== undefined ? { args: resource.args } : {}),
     };
   }
   return null;

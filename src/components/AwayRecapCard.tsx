@@ -1,4 +1,5 @@
 import React from 'react';
+import { BotMascot } from './BotAvatar';
 import { ChevronRight, CircleAlert, CircleX, X } from 'lucide-react';
 import { awayWords, type AwayRecap } from '../../shared/away-recap.ts';
 import { useLastDefined, usePresence } from '../lib/motion';
@@ -67,11 +68,7 @@ export function AwayRecapCard({
 
         {shown.bots.map((b) => (
           <button key={b.projectId} type="button" onClick={() => onOpenThread(b.threadId)} className={row}>
-            <span
-              aria-hidden
-              className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full"
-              style={{ background: accentOf(b.projectId) || 'var(--color-accent)' }}
-            />
+            <BotMascot botId={b.projectId} accent={accentOf(b.projectId)} size={28} />
             <span className="min-w-0 flex-1">
               <span className="flex items-baseline gap-1.5">
                 <span className="truncate text-[12px] font-semibold text-fg">{b.name}</span>

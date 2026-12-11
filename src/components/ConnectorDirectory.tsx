@@ -22,10 +22,11 @@ import type {
 } from '../types';
 import { ConnectorLogo } from './ConnectorLogo';
 import { McpServerSignIn } from './McpServerSignIn';
+import { PaneHeader, controlClass } from './settings/ui';
 import { GoogleAppAccounts, WebAppAccounts } from './ConnectorAccounts';
 import { createPortal } from 'react-dom';
 import { showToast } from './Toast';
-import { GiveAppsDialog, setAppsForBots, type GiveableApp } from './GiveAppsDialog';
+import { GiveAppsDialog, type GiveableApp } from './GiveAppsDialog';
 import { appIsOn } from '../../shared/bot-app-access';
 
 /**
@@ -329,7 +330,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
     const raw = catalog ?? fallbackEntries;
     return raw.map((entry) => ({
       ...entry,
-      name: formatDisplayName(entry.name),
+      name: entry.source === 'builtin' ? 'This computer' : formatDisplayName(entry.name),
       section: normalizeSection(entry),
     }));
   }, [catalog, fallbackEntries]);
@@ -482,6 +483,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
     const bySection = new Map<string, CatalogEntry[]>();
 
     for (const entry of entries) {
+      if (/nimbus-?hub/i.test(entry.id)) continue; // how bots reach Nimbus, not an app
       if (entry.status !== 'available') {
         conn.push(entry);
       } else {
@@ -517,7 +519,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
     const isDetailsMode = isOpen && openPopover?.mode === 'details';
     const alignRight = index % 2 === 1;
 
-    const subtitle = offForBot ? 'Off for this bot' : entry.description.replace(/\bMCP\b/gi, 'apps');
+    const subtitle = offForBot ? 'Off for this bot' : entry.status === 'needs-sign-in' ? 'Needs a sign-in' : entry.status === 'error' ? 'Not working right now' : entry.description.replace(/\bMCP\b/gi, 'apps');
 
     // 6px status dot shown before the name on Connected rows (P2)
     const statusDotClass =
@@ -531,7 +533,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
 
     const renderPopoverActions = (inSheet = false) => (
       <div className="space-y-2.5">
-        {isNeedsAttention && (
+        {isNeedsAttention && !(inSheet && entry.status === 'needs-sign-in') && (
           <div
             className={`rounded-xl px-2.5 py-2 text-xs ${
               entry.status === 'error'
@@ -560,7 +562,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
         )}
 
         <div className="flex flex-col gap-0.5">
-          {!isAvailable && (
+          {!isAvailable && !inSheet && (
             <button
               type="button"
               onClick={() => {
@@ -569,8 +571,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
               }}
               className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
             >
-              <span>{offForBot ? 'Turn on for this bot' : 'Off for this bot'}</span>
-              {!offForBot && <Check className="h-3.5 w-3.5 stroke-[1.75] text-success-text" />}
+              <span>{offForBot ? 'Turn on for this bot' : 'Turn off for this bot'}</span>
             </button>
           )}
 
@@ -603,7 +604,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
             </button>
           )}
 
-          {srv && (
+          {srv && (!inSheet || isNeedsAttention) && (
             <button
               type="button"
               onClick={() => {
@@ -673,9 +674,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-1.5 min-w-0">
-              {!isAvailable && (
-                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} aria-hidden />
-              )}
+              {isNeedsAttention && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} aria-hidden />}
               <span className="truncate text-sm font-medium leading-snug text-fg">{entry.name}</span>
             </div>
             <div className="truncate text-xs leading-snug text-fg-muted">{subtitle}</div>
@@ -776,29 +775,12 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                 if (e.target === e.currentTarget) setOpenPopover(null);
               }}
             >
-              <div data-connector-sheet className="nimbus-sheet flex max-h-[min(80vh,640px)] w-[min(520px,100%)] flex-col overflow-hidden rounded-[22px] border border-hairline bg-surface text-fg shadow-2xl">
-                <div className="flex items-start gap-3 border-b border-hairline px-5 pb-4 pt-5">
-                  <ConnectorLogo name={entry.name} logo={entry.logo} builtin={entry.source === 'builtin'} size={44} />
-                  <div className="min-w-0 flex-1 pt-0.5">
-                    <div className="flex items-center gap-1.5">
-                      {!isAvailable && <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} aria-hidden />}
-                      <h2 className="truncate text-[15px] font-semibold text-fg">{entry.name}</h2>
-                    </div>
-                    <p className="mt-0.5 line-clamp-2 text-xs leading-relaxed text-fg-muted">
-                      {(entry.details || entry.description).replace(/\bMCP\b/gi, 'apps')}
-                    </p>
-                    <div className="mt-1 text-[11px] text-fg-faint">
-                      {entry.section}
-                      {srv ? ` · ${srv.toolCount} tools` : ''}
-                      {entry.homepage && (
-                        <>
-                          {' · '}
-                          <button type="button" onClick={() => handleOpenExternal(entry)} className="font-medium text-accent-text hover:underline cursor-pointer">
-                            Homepage
-                          </button>
-                        </>
-                      )}
-                    </div>
+              <div data-connector-sheet className="nimbus-sheet flex max-h-[min(80vh,640px)] w-[min(420px,100%)] flex-col overflow-hidden rounded-[22px] border border-hairline bg-surface text-fg shadow-2xl">
+                <div className="flex items-center gap-3 px-6 pb-2 pt-6">
+                  <ConnectorLogo name={entry.name} logo={entry.logo} builtin={entry.source === 'builtin'} size={36} />
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate text-[15px] font-semibold text-fg">{entry.name}</h2>
+                    <p className="truncate text-xs text-fg-muted">{entry.description.replace(/\bMCP\b/gi, 'apps')}</p>
                   </div>
                   <button
                     type="button"
@@ -810,45 +792,28 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                     <X className="h-4 w-4 stroke-[1.75]" />
                   </button>
                 </div>
-                <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-                  {entry.source !== 'builtin' && <GoogleAppAccounts appId={entry.id.replace(/^(agy:|plugin:)/, '')} label={entry.name} />}
-                  {srv && srv.transport === 'http' && !srv.builtin && <WebAppAccounts server={srv} servers={mcp.servers} />}
+                <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-6 pb-5 pt-2">
+                  {entry.source !== 'builtin' && <GoogleAppAccounts appId={entry.id.replace(/^(agy:|plugin:)/, '')} label={entry.name} bots={bots} />}
+                  {srv && srv.transport === 'http' && !srv.builtin && <WebAppAccounts server={srv} servers={mcp.servers} bots={bots} />}
                   {(() => {
                     const app = giveable.find((a) => a.id === entry.id);
                     if (!app || !bots.length) return null;
                     const on = bots.filter((b) => appIsOn(b, app)).length;
+                    // Accounts choose their own bots; this says only what they do not
+                    const perAccount = srv?.transport === 'http' || /^(agy:|plugin:)?(gmail|gdrive|gdocs|gsheets|gslides|gcalendar)$/.test(entry.id);
+                    if (perAccount && on === bots.length) return null;
                     return (
-                      <section aria-label="Bots" className="space-y-1.5">
-                        <h3 className="text-[11px] font-medium uppercase tracking-wider text-fg-faint">Bots</h3>
-                        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-hairline bg-raised px-3.5 py-2.5">
-                          <span className="min-w-0 flex-1 text-[13px] font-medium text-fg">
-                            {on === bots.length ? 'On for every bot' : `On for ${on} of ${bots.length} bots`}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenPopover(null);
-                              setGiving([app.id]);
-                            }}
-                            className="rounded-full border border-hairline bg-surface px-3 py-1 text-xs font-medium text-fg transition hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                          >
-                            Choose bots
-                          </button>
-                          {on < bots.length && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                // Closed so the notice with Undo is in reach
-                                setOpenPopover(null);
-                                void setAppsForBots([app], bots, true);
-                              }}
-                              className="rounded-full bg-accent px-3 py-1 text-xs font-semibold text-on-accent transition hover:opacity-90 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                            >
-                              Give to all bots
-                            </button>
-                          )}
-                        </div>
-                      </section>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenPopover(null);
+                          setGiving([app.id]);
+                        }}
+                        className="-mx-3 flex min-h-[44px] w-[calc(100%+1.5rem)] items-center justify-between gap-3 rounded-xl px-3 text-left text-sm text-fg transition-colors hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+                      >
+                        <span>{perAccount ? `Turned off for ${bots.length - on} ${bots.length - on === 1 ? 'bot' : 'bots'}` : 'Bots'}</span>
+                        <span className="text-[13px] text-fg-muted">{perAccount ? 'Change' : on === bots.length ? 'Every bot' : `${on} of ${bots.length}`}</span>
+                      </button>
                     );
                   })()}
                   {isAvailable && entry.connectable ? (
@@ -864,10 +829,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                       <Plus className="h-3.5 w-3.5 stroke-[2]" /> Add {entry.name}
                     </button>
                   ) : !isAvailable ? (
-                    <div className="space-y-1.5">
-                      <h3 className="text-[11px] font-medium uppercase tracking-wider text-fg-faint">Manage</h3>
-                      {renderPopoverActions(true)}
-                    </div>
+                    <div className="-mx-2.5 [&_button]:text-[13px] [&_button]:font-normal [&_svg]:hidden">{renderPopoverActions(true)}</div>
                   ) : null}
                 </div>
               </div>
@@ -927,10 +889,22 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
 
   return (
     <div ref={rootRef} className="space-y-4" data-catalog-source={catalog !== null ? 'api' : 'fallback'}>
+      <PaneHeader title="Connected apps" hint="Press an app to add accounts and choose its bots.">
+        <button
+          type="button"
+          onClick={() => {
+            setOpenPopover(null);
+            onOpenAddMcp();
+          }}
+          className={`${controlClass} inline-flex items-center gap-1.5 bg-fg text-canvas cursor-pointer`}
+        >
+          <Plus className="h-3.5 w-3.5 stroke-[2]" aria-hidden /> Add app
+        </button>
+      </PaneHeader>
       {giving && <GiveAppsDialog apps={giveable} bots={bots} initialApps={giving} onClose={closeGiving} />}
       {catalogLoading && catalog === null && fallbackEntries.length === 0 && <Skeleton avatar lines={4} label="Loading connected apps" />}
       {/* Sticky 40px rounded-xl search bar with subtle bottom fade (P3) */}
-      <div className="sticky top-0 z-20 -mx-2 bg-surface px-2 pt-0.5 pb-2">
+      {entries.length > 12 && <div className="sticky top-0 z-20 -mx-2 bg-surface px-2 pt-0.5 pb-2">
         <div className="relative flex items-center">
           <Search className="pointer-events-none absolute left-3 h-4 w-4 stroke-[1.75] text-fg-faint" />
           <input
@@ -944,8 +918,8 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                 setQuery('');
               }
             }}
-            placeholder="Search connectors"
-            aria-label="Search connectors"
+            placeholder="Search apps"
+            aria-label="Search apps"
             className="h-10 w-full rounded-xl border border-transparent bg-hover pl-9 pr-9 text-sm text-fg placeholder:text-fg-faint transition focus:border-accent focus:bg-input focus:outline-none focus:ring-2 focus:ring-accent-tint"
           />
           {query && (
@@ -966,13 +940,13 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
           aria-hidden
           className="pointer-events-none absolute inset-x-0 -bottom-4 h-4 bg-gradient-to-b from-surface to-transparent"
         />
-      </div>
+      </div>}
 
       {/* Search mode: flat two-column list */}
       {trimmedQuery ? (
         searchResults.length === 0 ? (
           <div className="py-10 text-center text-sm text-fg-muted">
-            No connectors match “{query.trim()}”
+            No apps match “{query.trim()}”
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-x-6 gap-y-2 min-[640px]:grid-cols-2">
@@ -982,10 +956,12 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
       ) : (
         <div className="space-y-7">
           {/* Connected section + Import link + Add connected app row + hairline divider */}
-          <section className="space-y-3 border-b border-hairline pb-7" aria-label="Connected connectors">
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-[13px] font-semibold text-fg-muted">Connected</div>
-              <div className="ml-auto" />
+          <section className="space-y-3" aria-label="Connected apps">
+            <div className="grid grid-cols-1 gap-x-6 gap-y-2 min-[640px]:grid-cols-2">
+              {connectedEntries.map((entry, idx) => renderRow(entry, idx))}
+
+            </div>
+            <div className="flex gap-5 text-[13px] text-fg-muted">
               {giveable.length > 0 && bots.length > 0 && (
                 <button
                   type="button"
@@ -993,41 +969,13 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                     setOpenPopover(null);
                     setGiving([]);
                   }}
-                  className="rounded-full bg-accent-tint px-3 py-1 text-xs font-medium text-accent-text transition hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  className="rounded-md transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                 >
                   Give apps to bots
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => void onImportMcp('antigravity')}
-                className="rounded-md px-1.5 py-0.5 text-xs font-medium text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint transition cursor-pointer"
-              >
-                Import
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-x-6 gap-y-2 min-[640px]:grid-cols-2">
-              {connectedEntries.map((entry, idx) => renderRow(entry, idx))}
-
-              {/* P2: Whole "Add connected app" row is a single button, no ⋯ */}
-              <button
-                type="button"
-                onClick={() => {
-                  setOpenPopover(null);
-                  onOpenAddMcp();
-                }}
-                className="group/row flex min-h-[52px] items-center gap-3 rounded-xl p-2 -mx-2 text-left transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
-              >
-                <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border border-dashed border-hairline bg-raised text-fg-muted transition group-hover/row:text-fg">
-                  <Plus className="h-4 w-4 stroke-[1.75]" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium leading-snug text-fg">Add connected app</div>
-                  <div className="truncate text-xs leading-snug text-fg-muted">
-                    Connect any server by URL or command
-                  </div>
-                </div>
+              <button type="button" onClick={() => void onImportMcp('antigravity')} className="rounded-md transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer">
+                Import from Antigravity
               </button>
             </div>
           </section>

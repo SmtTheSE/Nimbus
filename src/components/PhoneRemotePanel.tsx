@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import qrcode from 'qrcode-generator';
 import { Check, Copy, Mic, RefreshCw } from 'lucide-react';
 import type { PhoneRemoteResult, PhoneRemoteStatus } from '../types';
+import { DetailRow, PaneHeader, SettingRow, Switch, groupClass } from './settings/ui';
 import { AI_STUDIO_KEY_URL } from '../../shared/voice-remote.ts';
 
 /**
@@ -16,6 +17,7 @@ export function PhoneRemotePanel() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<'' | 'telegram' | 'wifi' | 'voice'>('');
   const [copied, setCopied] = useState(false);
+  const [open, setOpen] = useState<'telegram' | 'voice' | null>(null);
   const api = window.nimbus;
 
   useEffect(() => {
@@ -49,32 +51,21 @@ export function PhoneRemotePanel() {
   const tg = status?.telegram;
   const wifi = status?.wifi;
   const voice = status?.voice;
+  const toggle = (id: 'telegram' | 'voice') => setOpen((cur) => (cur === id ? null : id));
+  const pairing = Boolean(tg?.on && !tg.paired);
 
   const pill = 'shrink-0 rounded-full px-4 py-1.5 text-[13px] font-medium transition disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
   const black = `${pill} bg-fg text-canvas hover:opacity-90`;
   const quiet = `${pill} text-fg-muted hover:bg-hover hover:text-fg`;
 
   return (
-    <div className="space-y-8">
-      <p className="text-[13px] leading-relaxed text-fg-muted">
-        Message your bots from your phone. They do the work on this computer and the reply comes back to your phone, with Approve and Deny when a step needs your OK.
-      </p>
+    <div className="space-y-5">
+      <PaneHeader title="Phone" hint="Message your bots from anywhere. They work on this computer." />
 
       {error && <p className="rounded-xl bg-danger-tint px-3 py-2 text-[12.5px] text-danger-text">{error}</p>}
 
-      <section aria-labelledby="tg-h" className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h3 id="tg-h" className="text-[14px] font-semibold text-fg">Telegram</h3>
-            <p className="text-[12.5px] text-fg-muted">Works anywhere. Nothing on this computer is opened to the internet.</p>
-          </div>
-          {tg?.on && (
-            <button type="button" className={quiet} disabled={busy !== ''} onClick={() => apply('telegram', () => api.remoteTelegram?.({ off: true }))}>
-              Turn off
-            </button>
-          )}
-        </div>
-
+      <div className={groupClass}>
+      <DetailRow label="Telegram" status={tg?.paired ? tg.chatName || 'Connected' : pairing ? 'Waiting for your code' : 'Set up'} statusTone={tg?.error ? 'warning' : 'muted'} open={pairing || open === 'telegram'} onToggle={() => toggle('telegram')}>
         {!tg?.on && (
           <div className="space-y-3">
             <ol className="list-decimal space-y-1 pl-5 text-[13px] text-fg">
@@ -144,22 +135,15 @@ export function PhoneRemotePanel() {
             </div>
           </div>
         )}
-        {tg?.on && tg.error && <p className="text-[12px] text-fg-muted">Telegram: {tg.error}</p>}
-      </section>
+        {tg?.on && tg.error && <p className="text-[12px] text-fg-muted">{tg.error}</p>}
+        {tg?.on && (
+          <button type="button" className={`${quiet} -ml-4`} disabled={busy !== ''} onClick={() => apply('telegram', () => api.remoteTelegram?.({ off: true }))}>
+            Turn off
+          </button>
+        )}
+      </DetailRow>
 
-      <section aria-labelledby="voice-h" className="space-y-3 border-t-[0.8px] border-hairline pt-6">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h3 id="voice-h" className="text-[14px] font-semibold text-fg">Voice</h3>
-            <p className="text-[12.5px] text-fg-muted">Talk to your bots from Telegram, or send voice notes. Runs on the free Gemini Live tier.</p>
-          </div>
-          {voice?.on && (
-            <button type="button" className={quiet} disabled={busy !== ''} onClick={() => apply('voice', () => api.remoteVoice?.({ off: true }))}>
-              Disconnect
-            </button>
-          )}
-        </div>
-
+      <DetailRow label="Voice" status={voice?.on ? 'Connected' : 'Set up'} statusTone={voice?.on && voice.error ? 'warning' : 'muted'} open={open === 'voice'} onToggle={() => toggle('voice')}>
         {!voice?.on && (
           <div className="space-y-3">
             <ol className="list-decimal space-y-1 pl-5 text-[13px] text-fg">
@@ -170,7 +154,7 @@ export function PhoneRemotePanel() {
                 </button>{' '}
                 (no card needed).
               </li>
-              <li>Paste the key here. It stays on this computer and is never sent to your phone.</li>
+              <li>Paste the key here. It stays on this computer.</li>
             </ol>
             <form
               className="flex items-center gap-2"
@@ -218,32 +202,22 @@ export function PhoneRemotePanel() {
             </p>
           </div>
         )}
-        {voice?.on && voice.error && <p className="text-[12px] text-fg-muted">Voice: {voice.error}</p>}
-      </section>
-
-      <section aria-labelledby="wifi-h" className="space-y-3 border-t-[0.8px] border-hairline pt-6">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h3 id="wifi-h" className="text-[14px] font-semibold text-fg">On this Wi-Fi</h3>
-            <p className="text-[12.5px] text-fg-muted">Scan a code, chat in your phone's browser. No app or account.</p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={Boolean(wifi?.on)}
-            aria-label="Phone page on this Wi-Fi"
-            disabled={busy !== ''}
-            onClick={() => apply('wifi', () => api.remoteWifi?.({ on: !wifi?.on }))}
-            className={`relative h-6 w-10 shrink-0 rounded-full transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${wifi?.on ? 'bg-fg' : 'bg-subtle'}`}
-          >
-            <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-canvas shadow transition-all ${wifi?.on ? 'left-[18px]' : 'left-0.5'}`} />
+        {voice?.on && voice.error && <p className="text-[12px] text-fg-muted">{voice.error}</p>}
+        {voice?.on && (
+          <button type="button" className={`${quiet} -ml-4`} disabled={busy !== ''} onClick={() => apply('voice', () => api.remoteVoice?.({ off: true }))}>
+            Disconnect
           </button>
-        </div>
+        )}
+      </DetailRow>
 
+      <div>
+        <SettingRow label="Same Wi-Fi" hint="Scan a code and chat in your phone's browser.">
+          <Switch label="Phone page on this Wi-Fi" checked={Boolean(wifi?.on)} disabled={busy !== ''} onChange={(on) => void apply('wifi', () => api.remoteWifi?.({ on }))} />
+        </SettingRow>
         {wifi?.error && <p className="text-[12.5px] text-danger-text">{wifi.error}</p>}
 
         {wifi?.on && wifi.url && (
-          <div className="flex gap-5 rounded-2xl bg-raised p-4">
+          <div className="flex gap-5 pb-4">
             <Qr text={wifi.url} />
             <div className="flex min-w-0 flex-1 flex-col justify-center gap-2 text-[13px]">
               <p className="text-fg">Scan with your phone's camera.</p>
@@ -269,7 +243,8 @@ export function PhoneRemotePanel() {
             </div>
           </div>
         )}
-      </section>
+      </div>
+      </div>
     </div>
   );
 }

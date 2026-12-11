@@ -5,7 +5,7 @@
  * else still asks, and the limits are enforced by the approval hook, not by the model:
  *   - only what your settings would ask about is lifted; a Never setting, a locked file, a rule of
  *     your own, a command Nimbus cannot read ahead, and work outside the bot's job still ask or stop
- *   - each use is written to a log Studio shows as "Done on its own today"
+ *   - each use is written to a log Studio shows as "Sent today"
  *   - over the day's limit, the bot asks again
  * Pure and deterministic: see tests/standing.test.ts.
  */

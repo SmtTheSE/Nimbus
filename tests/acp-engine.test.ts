@@ -46,6 +46,8 @@ test('a held command reads as the held step the bot already understands', () => 
 test('a held MCP tool reads as server/tool; anything else by its name and title', () => {
   const mcp = findPendingApproval([heldStepFor({ toolCall: { name: 'mcp_tool', args: { ServerName: 'nimbus-hub', ToolName: 'mail_send' } } }, 5)]);
   assert.deepEqual([mcp?.action, mcp?.target], ['mcp', 'nimbus-hub/mail_send']);
+  const google = findPendingApproval([heldStepFor({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'nimbus-os-control', ToolName: 'os_google_read', Arguments: { app: 'gdrive', account: 'a@x.com' } } } }, 5)]);
+  assert.deepEqual(google?.args, { app: 'gdrive', account: 'a@x.com' }); // which account is asked for
   const other = findPendingApproval([heldStepFor({ toolCall: { name: 'write_to_file', title: 'Write notes.md', args: { TargetFile: '/tmp/notes.md' } } }, 6)]);
   assert.deepEqual([other?.action, other?.target], ['write_to_file', 'Write notes.md']);
 });

@@ -89,7 +89,7 @@ test('GitHub deliveries use body signatures at the HTTP boundary and respect PR 
   let dispatches = 0;
   const orchestrator = Object.assign(new EventEmitter(), { runPrompt: async () => { dispatches++; return { ok: true }; } });
   const scheduler = new RoutineScheduler(store, orchestrator, { approvalGateOn: () => true });
-  const gateway = new NimbusGatewayServer({ store, orchestrator: orchestrator as never, routines: scheduler, mcpHub: new EventEmitter() as never });
+  const gateway = new NimbusGatewayServer({ store, orchestrator: orchestrator as never, routines: scheduler, mcpHub: new EventEmitter() as never, preferredPort: 0, dataDir: dir });
   await gateway.start();
   t.after(async () => {
     await gateway.stop();

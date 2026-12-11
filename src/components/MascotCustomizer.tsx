@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import type { MascotMood, Project } from '../types';
+import { BotMascot } from './BotAvatar';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { MASCOT_SHAPES, type MascotShapeId } from '../mascot/shapes';
 import {
@@ -30,47 +31,9 @@ interface Props {
 const SHOW_GENERATE_TAB = false;
 
 const PREVIEW_MOODS: MascotMood[] = ['idle', 'listening', 'thinking', 'orchestrating', 'speaking', 'success', 'approval', 'error'];
-const WIDE_MOOD_CHIPS: { mood: MascotMood; label: string }[] = [
-  { mood: 'idle', label: 'Idle' },
-  { mood: 'thinking', label: 'Thinking' },
-  { mood: 'speaking', label: 'Speaking' },
-  { mood: 'success', label: 'Success' },
-  { mood: 'approval', label: 'Approval' },
-  { mood: 'error', label: 'Error' },
-];
 const MAX_UPLOAD = 512 * 1024;
 
 type Tab = 'bot' | 'generate' | 'upload';
-
-/** Vertical bot list row for wide mode (reads each bot's live look). */
-const BotPickerRow: React.FC<{
-  bot: BotRef;
-  selected: boolean;
-  onSelect: () => void;
-}> = ({ bot, selected, onSelect }) => {
-  const rowLook = useMascotLook(bot.id);
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={selected}
-      onClick={onSelect}
-      className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-        selected ? 'bg-accent-tint text-accent-text' : 'text-fg hover:bg-hover'
-      }`}
-    >
-      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-raised border border-hairline">
-        <CloudMascotAvatar size={26} bare look={rowLook} />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs font-semibold leading-tight">{bot.name}</span>
-        <span className="block truncate text-[11px] leading-tight text-fg-muted">
-          {rowLook?.name || 'Uses bot name'}
-        </span>
-      </span>
-    </button>
-  );
-};
 
 /** Reads bots + active bot from the bridge when the host doesn't pass them. */
 function useBridgeBots(skip: boolean) {
@@ -191,15 +154,14 @@ export const MascotCustomizer: React.FC<Props> = ({
   const reduced = usePrefersReducedMotion();
   const [moodIdx, setMoodIdx] = useState(0);
   const [cycling, setCycling] = useState(!isWide);
-  const [manualMood, setManualMood] = useState<MascotMood | null>(null);
 
   useEffect(() => {
-    if (reduced || !cycling || manualMood) return;
+    if (reduced || !cycling) return;
     const t = window.setInterval(() => setMoodIdx((i) => (i + 1) % PREVIEW_MOODS.length), 1800);
     return () => window.clearInterval(t);
-  }, [reduced, cycling, manualMood]);
+  }, [reduced, cycling]);
 
-  const previewMood: MascotMood = manualMood ?? PREVIEW_MOODS[reduced ? 0 : moodIdx];
+  const previewMood: MascotMood = PREVIEW_MOODS[reduced ? 0 : moodIdx];
 
   const save = (patch: Parameters<typeof setMascotLook>[1]) => {
     if (!currentBotId) return;
@@ -324,15 +286,11 @@ export const MascotCustomizer: React.FC<Props> = ({
           <RotateCcw className="w-4 h-4 stroke-[1.75]" />
         </button>
       </div>
-      <div className="mt-1 flex items-center justify-center gap-1.5 text-[11.5px] text-fg-faint">
-        <span>{Math.min(nameDraft.length, MASCOT_NAME_MAX)}/{MASCOT_NAME_MAX}</span>
-        {!nameDraft && <span>(uses bot name)</span>}
-      </div>
     </div>
   );
 
   const tabBar = (
-    <div className={`flex items-center justify-between ${isWide ? 'pb-3 border-b-[0.8px] border-hairline' : 'border-y-[0.8px] border-hairline px-2 py-1.5'}`}>
+    <div className={`flex items-center justify-between ${isWide ? '' : 'border-y-[0.8px] border-hairline px-2 py-1.5'}`}>
       <div role="tablist" aria-label="Mascot source" className="flex items-center gap-0.5">
         {tabs.map((t, i) => {
           const on = tab === t.id;
@@ -380,7 +338,7 @@ export const MascotCustomizer: React.FC<Props> = ({
       {tab === 'bot' && (
         <>
           <div className={isWide ? 'space-y-2' : undefined}>
-            {isWide && <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Shape</div>}
+            {isWide && <div className="text-[13px] text-fg-muted">Shape</div>}
             <div
               role="radiogroup"
               aria-label="Shape"
@@ -419,7 +377,7 @@ export const MascotCustomizer: React.FC<Props> = ({
           </div>
 
           <div className={isWide ? 'space-y-2' : 'mt-4'}>
-            {isWide && <div className="text-xs font-semibold uppercase tracking-wider text-fg-muted">Colour</div>}
+            {isWide && <div className="text-[13px] text-fg-muted">Colour</div>}
             <div
               role="radiogroup"
               aria-label="Colour"
@@ -561,59 +519,30 @@ export const MascotCustomizer: React.FC<Props> = ({
   if (isWide) {
     return (
       <div
-        className={`grid w-full grid-cols-1 gap-6 items-start min-[700px]:grid-cols-[minmax(250px,2fr)_minmax(0,3fr)] text-fg ${className}`}
+        className={`grid w-full grid-cols-1 gap-6 items-start min-[700px]:grid-cols-[minmax(200px,1fr)_minmax(0,2fr)] text-fg ${className}`}
         role="group"
         aria-label={`Mascot look for ${botName}`}
       >
+        {showBotPicker && bots.length > 1 && (
+          <div role="radiogroup" aria-label="Bot" className="col-span-full -mx-2 flex flex-wrap gap-1">
+            {bots.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                role="radio"
+                aria-checked={b.id === currentBotId}
+                onClick={() => setPickedBot(b.id)}
+                className={`flex w-[84px] flex-col items-center gap-1 rounded-2xl px-1 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${b.id === currentBotId ? 'bg-hover text-fg' : 'text-fg-muted hover:text-fg'}`}
+              >
+                <BotMascot botId={b.id} size={40} />
+                <span className="w-full truncate text-center text-xs">{b.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
         {/* Left column (sticky): bot list -> 160px preview + mood chips -> name field */}
         <div className="flex flex-col items-center gap-4 min-[700px]:sticky min-[700px]:top-0">
-          {showBotPicker && bots.length > 1 && (
-            <div
-              role="radiogroup"
-              aria-label="Bot"
-              className="w-full space-y-1 rounded-2xl border border-hairline bg-raised/60 p-1.5"
-            >
-              {bots.map((b) => (
-                <BotPickerRow
-                  key={b.id}
-                  bot={b}
-                  selected={b.id === currentBotId}
-                  onSelect={() => setPickedBot(b.id)}
-                />
-              ))}
-            </div>
-          )}
-
-          <div className="flex flex-col items-center gap-1.5">
-            <CloudMascotAvatar mood={previewMood} size={160} look={look} decorations={false} />
-            <div className="text-xs font-medium text-fg-muted capitalize" aria-live="polite">
-              {previewMood}
-            </div>
-            <div role="group" aria-label="Preview mood" className="mt-1 flex flex-wrap justify-center gap-1">
-              {WIDE_MOOD_CHIPS.map((chip) => {
-                const active = previewMood === chip.mood;
-                return (
-                  <button
-                    key={chip.mood}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => {
-                      setManualMood(chip.mood);
-                      setCycling(false);
-                    }}
-                    className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-                      active
-                        ? 'bg-accent-tint text-accent-text'
-                        : 'bg-raised text-fg-muted hover:bg-hover hover:text-fg'
-                    }`}
-                  >
-                    {chip.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
+          <CloudMascotAvatar mood={previewMood} size={160} look={look} decorations={false} />
           {nameField}
         </div>
 
@@ -657,11 +586,11 @@ export const MascotCustomizer: React.FC<Props> = ({
                   role="radio"
                   aria-checked={on}
                   onClick={() => setPickedBot(b.id)}
-                  className={`h-7 rounded-full px-2.5 text-[12px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-                    on ? 'bg-accent-tint text-accent-text' : 'text-fg-muted hover:text-fg hover:bg-hover'
+                  className={`inline-flex h-8 items-center gap-1 rounded-full px-2 text-[12px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                    on ? 'bg-hover text-fg' : 'text-fg-muted hover:text-fg hover:bg-hover'
                   }`}
                 >
-                  {b.name}
+                  <BotMascot botId={b.id} size={22} /> {b.name}
                 </button>
               );
             })}

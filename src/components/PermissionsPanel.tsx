@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { DevicePermissionAuditEntry, DevicePermissionMode, DevicePermissions } from '../types';
-import { DetailRow } from './settings/ui';
+import { DetailRow, GroupTitle, Segmented, groupClass } from './settings/ui';
 
 const MODES: { id: DevicePermissionMode; label: string }[] = [
   { id: 'always', label: 'Always' },
@@ -38,15 +38,13 @@ function timeAgo(iso: string): string {
  */
 export function PermissionsPanel() {
   const [perms, setPerms] = useState<DevicePermissions | null>(null);
-  const [gateOn, setGateOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [showLog, setShowLog] = useState(false);
   const [openCat, setOpenCat] = useState<string | null>(null);
 
   const refresh = async () => {
-    const [p, g] = await Promise.all([window.nimbus?.getDevicePermissions(), window.nimbus?.getApprovalGate().catch(() => null)]);
+    const p = await window.nimbus?.getDevicePermissions();
     if (p) setPerms(p);
-    setGateOn(g ? g.installed : null);
   };
 
   useEffect(() => {
@@ -91,29 +89,14 @@ export function PermissionsPanel() {
   const recent = perms.recent.filter((e) => e.decision !== 'allow' || e.code === 'rule:allow' || e.code === 'autonomous').slice(0, 20);
 
   return (
-    <div className="space-y-3.5 rounded-2xl border border-hairline bg-surface p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="space-y-1">
-          <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-muted">
-            On this computer
-          </div>
-          <div className="text-xs font-semibold text-fg">What the bot may do on this computer</div>
-          <p className="text-[11px] leading-snug text-fg-muted">
-            Always: no asking. Ask: waits for your OK. Never: blocked.
-          </p>
-        </div>
-        <button
-          type="button"
-          disabled={busy !== null || fullDesktopActive}
-          onClick={enableFullDesktopAccess}
-          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition cursor-pointer ${
-            fullDesktopActive
-              ? 'border border-hairline bg-raised text-fg-muted'
-              : 'bg-accent text-on-accent hover:opacity-90'
-          }`}
-        >
-          {busy === 'full-desktop' ? 'Saving…' : fullDesktopActive ? 'Full access on' : 'Allow full access'}
-        </button>
+    <div className="space-y-2">
+      <div className="flex items-baseline justify-between gap-3">
+        <GroupTitle>What bots can do</GroupTitle>
+        {!fullDesktopActive && (
+          <button type="button" disabled={busy !== null} onClick={enableFullDesktopAccess} className="rounded-md text-xs text-fg-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer">
+            {busy === 'full-desktop' ? 'Saving…' : 'Allow everything on this computer'}
+          </button>
+        )}
       </div>
 
       {perms.source === 'locked' && (
@@ -121,65 +104,30 @@ export function PermissionsPanel() {
           Everything is blocked because {perms.error}. Choose a setting below to save a fresh permissions file.
         </div>
       )}
-      {gateOn === false && (
-        <div className="rounded-xl border border-warning/40 bg-warning-tint px-3 py-2 text-[11px] text-warning-text">
-          Turn on <span className="font-semibold">Ask before sending, sharing or publishing</span> below so these settings also cover what the bot does inside Antigravity. Never always applies.
-        </div>
-      )}
-
-      <div className="divide-y divide-hairline overflow-hidden rounded-2xl border border-hairline bg-raised">
+      <div className={groupClass}>
         {perms.categories.map((c) => {
           const modes = c.actions.map((a) => perms.modes[`${c.id}.${a.id}`]);
           const same = modes.every((m) => m === modes[0]);
-          const summary = same ? MODES.find((m) => m.id === modes[0])?.label || 'Ask' : 'Mixed';
+          const summary = same ? MODES.find((m) => m.id === modes[0])?.label || 'Ask' : 'Some ask';
           return (
             <DetailRow
               key={c.id}
-              label={c.label}
+              label={c.id === 'shell' ? 'Run commands' : c.label}
               status={summary}
-              statusTone={same && modes[0] === 'never' ? 'danger' : same && modes[0] === 'always' ? 'accent' : 'muted'}
+              statusTone={same && modes[0] === 'never' ? 'danger' : 'muted'}
               open={openCat === c.id}
               onToggle={() => setOpenCat(openCat === c.id ? null : c.id)}
             >
-            <div className="divide-y divide-hairline">
+            <div>
               {c.actions.map((a) => {
                 const key = `${c.id}.${a.id}`;
                 const mode = perms.modes[key];
                 return (
-                  <div key={key} className="flex items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0">
-                    <span className="min-w-0 truncate text-[11.5px] text-fg" title={a.label}>
+                  <div key={key} className="flex items-center justify-between gap-2 py-1.5">
+                    <span className="min-w-0 truncate text-[13px] text-fg-muted" title={a.label}>
                       {a.label}
                     </span>
-                    <div
-                      role="radiogroup"
-                      aria-label={`${c.label}: ${a.label}`}
-                      className="flex shrink-0 items-center gap-0.5 rounded-full border border-hairline bg-surface p-0.5"
-                    >
-                      {MODES.map((m) => {
-                        const sel = mode === m.id;
-                        return (
-                          <button
-                            key={m.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={sel}
-                            disabled={busy === key}
-                            onClick={() => !sel && set(key, m.id)}
-                            className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer ${
-                              sel
-                                ? m.id === 'never'
-                                  ? 'bg-danger text-on-accent'
-                                  : m.id === 'ask'
-                                    ? 'bg-warning text-on-warning'
-                                    : 'bg-accent text-on-accent'
-                                : 'text-fg-muted hover:text-fg'
-                            }`}
-                          >
-                            {m.label}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <Segmented label={`${c.label}: ${a.label}`} size="compact" value={mode} disabled={busy === key} options={MODES.map((m) => ({ value: m.id, label: m.label }))} onChange={(next) => next !== mode && void set(key, next)} />
                   </div>
                 );
               })}
@@ -190,16 +138,12 @@ export function PermissionsPanel() {
         })}
       </div>
 
-      <p className="text-[10.5px] leading-snug text-fg-muted">
-        Always locked: SSH and cloud keys, keychains, browser profiles and saved passwords, .env files, and Nimbus's own permission files. macOS must also allow Antigravity (Privacy &amp; Security) for mail, messages and screen access.
-      </p>
-
       {recent.length > 0 && (
-        <div className="border-t border-hairline pt-2.5 text-[11px] text-fg-muted">
+        <div className="pt-2 text-xs text-fg-muted">
           <button
             type="button"
             onClick={() => setShowLog(!showLog)}
-            className="rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+            className="rounded-md text-[13px] text-fg-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
           >
             {showLog ? 'Hide' : 'Show'} recent decisions ({recent.length}{bypassed.length ? `, ${bypassed.length} unasked` : ''})
           </button>
@@ -207,7 +151,7 @@ export function PermissionsPanel() {
             <p className="mt-2 text-[10.5px] leading-snug text-fg-faint">Actions allowed because Autonomous mode was on are marked “unasked”.</p>
           )}
           {showLog && (
-            <ul className="mt-2 space-y-1.5 rounded-xl border border-hairline bg-raised p-2.5">
+            <ul className="mt-2 space-y-2">
               {recent.map((e: DevicePermissionAuditEntry, i) => (
                 <li key={`${e.at}-${i}`} className="leading-snug">
                   <span className={e.decision === 'deny' ? 'font-semibold text-danger-text' : e.decision === 'ask' ? 'font-semibold text-warning-text' : 'font-semibold text-fg'}>

@@ -6,7 +6,7 @@ export const controlClass =
   'rounded-full px-3 py-1.5 text-xs font-medium transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40';
 export const inputClass =
   'w-full rounded-[var(--d-radius)] border border-hairline bg-input px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-[var(--d-ui-text)] text-fg placeholder:text-fg-muted focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint nimbus-density-transition';
-export const groupClass = 'nimbus-setting-group divide-y divide-hairline nimbus-density-transition';
+export const groupClass = 'nimbus-setting-group divide-y divide-hairline/60 nimbus-density-transition';
 
 function InfoTip({ content }: { content: React.ReactNode }) {
   const tipId = React.useId();
@@ -32,13 +32,36 @@ export function PaneHeader({ title, hint, children }: { title: string; hint: str
     <header className="flex items-start justify-between gap-4">
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
-          <h2 className="text-lg font-semibold text-fg">{title}</h2>
+          <h2 className="text-xl font-semibold tracking-tight text-fg">{title}</h2>
           {hint && <InfoTip content={hint} />}
         </div>
-        <p className="nimbus-comfortable-only mt-1 text-xs text-fg-muted">{hint}</p>
+        {hint && <p className="nimbus-comfortable-only mt-1 text-[13px] text-fg-muted">{hint}</p>}
       </div>
       {children && <div className="shrink-0">{children}</div>}
     </header>
+  );
+}
+
+/** A quiet heading above a group of rows. */
+export const GroupTitle = ({ children }: { children: React.ReactNode }) => <h3 className="pb-1 pt-4 text-[13px] font-medium text-fg-muted">{children}</h3>;
+
+/** One of several choices, as a row with a check on the chosen one. */
+export function ChoiceRow({ label, hint, selected, disabled, onSelect }: { label: string; hint?: string; selected: boolean; disabled?: boolean; onSelect: () => void }) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      disabled={disabled}
+      onClick={onSelect}
+      className="-mx-3 flex min-h-[52px] w-[calc(100%+1.5rem)] items-center gap-4 rounded-xl px-3 py-2 text-left transition-colors hover:bg-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium text-fg">{label}</span>
+        {hint && <span className="block text-xs text-fg-muted">{hint}</span>}
+      </span>
+      {selected && <Check aria-hidden className="h-4 w-4 shrink-0 stroke-[2] text-fg" />}
+    </button>
   );
 }
 
@@ -658,7 +681,7 @@ export function DetailRow({
           aria-controls={panelId}
           onClick={onToggle}
           title={title}
-          className="flex min-h-[calc(var(--d-row-h)+14px)] min-w-0 flex-1 items-center gap-3 py-[var(--d-pad-y)] pl-[var(--d-pad-x)] last:pr-[var(--d-pad-x)] text-left transition hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer nimbus-density-transition"
+          className="flex min-h-[calc(var(--d-row-h)+14px)] min-w-0 flex-1 items-center gap-3 py-[var(--d-pad-y)] pl-[var(--d-pad-x)] last:pr-[var(--d-pad-x)] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer nimbus-density-transition"
         >
           {leading}
           <span className="min-w-[40%] flex-1 truncate text-[var(--d-ui-text)] font-medium text-fg">{label}</span>
@@ -673,7 +696,7 @@ export function DetailRow({
         {trailing && <div className="flex shrink-0 items-center gap-2 pr-[var(--d-pad-x)]">{trailing}</div>}
       </div>
       {open && (
-        <div id={panelId} className="space-y-3 border-t border-hairline bg-subtle/40 px-[var(--d-pad-x)] py-3">
+        <div id={panelId} className="space-y-3 px-[var(--d-pad-x)] pb-5 pt-1">
           {children}
         </div>
       )}

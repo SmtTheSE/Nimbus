@@ -178,6 +178,8 @@ export interface BotState {
 }
 
 export interface AntigravityBotOptions {
+  /** Why this bot may not take a step (an account or app it was not given), or null. Asked before any rule. */
+  accessCheck?: (threadKey: string, step: PendingApproval) => string | null;
   deliverRoutineResult?: (event: WorkLandedEvent) => Promise<void>;
   dataDir: string;
   getSettings?: () => BotSettings;
@@ -240,6 +242,8 @@ export interface TurnOptions {
   persona?: string;
   instructions?: string;
   integrations?: string[];
+  /** The signed-in accounts this bot may use right now (it can change between turns). */
+  accountsNote?: string;
   historyContext?: string;
   /** What appeared in the chat since this conversation last spoke there (continuing conversations only). */
   missedIn?: (conversationId: string) => string;
@@ -423,14 +427,14 @@ function unknownRoutineDispatch(error: unknown): BotError {
 
 export const FRIENDLY: Record<BotErrorKind, string> = {
   quota: 'Your usage limit has been reached. Please try again after it resets.',
-  auth: 'Please sign in to Antigravity (Settings > Account > Sign in with Google), then try again.',
+  auth: 'Please sign in to Antigravity (Settings > General > Sign in with Google), then try again.',
   overloaded: 'The service is busy. Please try again in a minute.',
   network: 'The connection was lost. Check your internet connection, then try again.',
   model_access: 'That option is not available for your account. Choose another in Settings.',
   model: 'I could not finish that. Please try again.',
   not_running: 'Antigravity is not answering. Please try again in a moment.',
   engine_down: 'Nimbus could not start Antigravity. It will keep trying; you can also restart Nimbus.',
-  not_installed: "Antigravity's engine is not installed, so I can't answer yet. Open Settings > Account and choose Install engine.",
+  not_installed: "Antigravity's engine is not installed, so I can't answer yet. Open Settings > General and choose Install engine.",
   no_reply: 'No answer came back. Please try again.',
   timeout: "Still working on it. I'll message you here when it's done.",
   dispatch_unknown: 'I could not confirm whether the routine started. Check for any changes before running it again.',
@@ -439,7 +443,7 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
 /** The bot's standing permissions, as a short note after the prep reminder ('' when it has none). */
 /** A conversation opened under the other mode hears the current one on each new turn (one short line). */
 /** Version of SPEED_RULES; a conversation that started before them gets them once in its next turn. */
-export const SPEED_RULES_VERSION = 2;
+export const SPEED_RULES_VERSION = 3;
 
 function speedPrep(continuing: boolean, held: BotSession | null): string {
   if (!continuing || !held || (held.speedRules || 0) >= SPEED_RULES_VERSION) return '';
@@ -503,13 +507,15 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private _inboxTimer: NodeJS.Timeout | null;
   private _inboxBusy: boolean;
   private _connecting: Promise<BotClient> | null;
+  private readonly accessCheck?: AntigravityBotOptions['accessCheck'];
   private readonly deliverRoutineResult?: AntigravityBotOptions['deliverRoutineResult'];
   private _exhausted: { at: number; models: string[] } = { at: 0, models: [] };
   /** Quota summary is a local read. Share one fetch between the chip and Settings. */
   private _planUsageCache: { at: number; value: PlanUsage | null } = { at: 0, value: null };
 
-  constructor({ dataDir, getSettings = () => ({}), timings = {}, connectClient, skillsDir, readBackRunner = execRunner, makeEngine = defaultEngine, deliverRoutineResult }: AntigravityBotOptions) {
+  constructor({ dataDir, getSettings = () => ({}), timings = {}, connectClient, skillsDir, readBackRunner = execRunner, makeEngine = defaultEngine, deliverRoutineResult, accessCheck }: AntigravityBotOptions) {
     super();
+    this.accessCheck = accessCheck;
     this.makeEngine = makeEngine;
     this.readBackRunner = readBackRunner;
     this.deliverRoutineResult = deliverRoutineResult;
@@ -888,6 +894,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     persona = '',
     instructions = '',
     integrations = [],
+    accountsNote = '',
     historyContext = '',
     missedIn,
     userWaiting = false,
@@ -955,7 +962,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
               prompt,
             }),
             { continuing },
-          ) + standingPrep(this.dataDir, botName) + modePrep(this.dataDir, continuing) + speedPrep(continuing, held),
+          ) + standingPrep(this.dataDir, botName) + modePrep(this.dataDir, continuing) + speedPrep(continuing, held) + (accountsNote ? `\n${accountsNote}` : ''),
         };
       };
 
@@ -1331,7 +1338,18 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   /** Answers a held step when the user's rules already decide it. Returns true if answered. */
   private async _answerByRule(conversationId: string, found: PendingApproval): Promise<boolean> {
     const policy = loadPolicy(this.dataDir);
-    const owner = Object.values(this.state.sessions).find((x) => x.conversationId === conversationId);
+    const [ownerKey, owner] = Object.entries(this.state.sessions).find(([, x]) => x.conversationId === conversationId) ?? ['', undefined];
+    const noAccess = this.accessCheck?.(ownerKey, found);
+    if (noAccess && this.client) {
+      audit(this.dataDir, { source: 'bot', conversationId, tool: `${found.action}:${found.target}`, decision: 'deny', code: 'bot-access', key: 'bot-access' });
+      // Not answered: the step stays held for the user, never let through
+      try {
+        await this.client.respondToPermission({ conversationId, trajectoryId: found.trajectoryId, stepIndex: found.stepIndex, allow: false, scope: 'PERMISSION_SCOPE_ONCE', denyInstruction: noAccess });
+        return true;
+      } catch {
+        return false;
+      }
+    }
     const edit = owner?.editedCommand;
     if (edit && found.action === 'command' && compareToEdit(found.target, edit, { windows: process.platform === 'win32' }) === 'exact' && this.client) {
       // The exact command Nimbus built from the user's edit: they already approved this text
@@ -1416,7 +1434,17 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         if (session.editedCommand) await this.flush(); // the hook reads it from disk before the next command
       }
     }
-    const allow = decision === 'once' || decision === 'always';
+    let allow = decision === 'once' || decision === 'always';
+    if (allow) {
+      // The user's choice of accounts may have changed while this waited
+      const owner = Object.entries(this.state.sessions).find(([, x]) => x === session)?.[0] ?? '';
+      const noAccess = this.accessCheck?.(owner, a);
+      if (noAccess) {
+        allow = false;
+        decision = 'deny';
+        instruction = noAccess;
+      }
+    }
     if (decision === 'always' && a.pattern) {
       const rules = this.state.approvalRules;
       rules.allow = [...new Set([...rules.allow, a.pattern])];

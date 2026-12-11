@@ -3569,6 +3569,15 @@ export const StudioApp: React.FC = () => {
           setAntigravity(await window.nimbus.getAntigravityStatus());
         }}
         onOpenOnboarding={() => setInstallOpen(true)}
+        onInstallApp={async () => {
+          if (!window.nimbus) return;
+          const res = await window.nimbus.installNativeApp();
+          setInstallStatus(res);
+          showToast(isMac ? 'Nimbus added to Applications' : 'Nimbus added to Start Menu & Desktop');
+        }}
+        onCheckPermissions={async () => {
+          if (window.nimbus) setPermissions(await window.nimbus.getPermissionsStatus());
+        }}
         onOpenBotLibrary={() => {
           setBotsInitialTab('library');
           setLibraryOpen(true);

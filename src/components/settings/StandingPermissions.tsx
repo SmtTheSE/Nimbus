@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import type { Project, StandingSnapshot } from '../../types';
 import { KIND_LABEL, STANDING_KINDS, STANDING_LIMITS, dayOf, type StandingKind } from '../../../shared/standing.ts';
-import { DetailRow, PaneHeader, Segmented, Switch, groupClass } from './ui';
+import { BotMascot } from '../BotAvatar';
+import { DetailRow, GroupTitle, Segmented, Switch, groupClass } from './ui';
 
 /** Short plural used in the one-line status ("Emails on its own · 20/day"). */
 const SHORT: Record<StandingKind, string> = { mail: 'Emails', messages: 'Messages', calendar: 'Invites' };
@@ -20,7 +21,7 @@ export function standingStatus(orders: Partial<Record<StandingKind, number>> | u
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 /**
- * Settings > Bots > On its own: one line per bot ("Asks first ›"); click to let it do one kind of
+ * Settings > Permissions > Send without asking: one line per bot ("Asks first ›"); click to let it do one kind of
  * outward work without asking, up to a daily limit. The approval hook enforces it (shared/standing.ts).
  */
 export const StandingPermissions: React.FC<{ projects: Project[] }> = ({ projects }) => {
@@ -46,9 +47,9 @@ export const StandingPermissions: React.FC<{ projects: Project[] }> = ({ project
   const doneShown = showAllDone ? doneToday.slice(0, 50) : doneToday.slice(0, DONE_PREVIEW);
 
   return (
-    <div className="space-y-3 pt-4">
-      <PaneHeader title="On its own" hint="Bots ask before anything leaves this computer." />
-      <div className={`${groupClass} overflow-hidden`}>
+    <div>
+      <GroupTitle>Send without asking</GroupTitle>
+      <div className={groupClass}>
         {projects.map((bot) => {
           const orders = snap.orders[bot.name];
           const status = standingStatus(orders);
@@ -56,13 +57,14 @@ export const StandingPermissions: React.FC<{ projects: Project[] }> = ({ project
             <DetailRow
               key={bot.id}
               label={bot.name}
+              leading={<BotMascot botId={bot.id} accent={bot.accent} size={32} />}
               status={status}
               statusTone={status === 'Asks first' ? 'muted' : 'accent'}
               open={openBot === bot.id}
               onToggle={() => setOpenBot(openBot === bot.id ? null : bot.id)}
             >
               <p className="text-xs text-fg-muted">
-                Let {bot.name} do these without asking, up to a daily limit. Anything unusual or outside its job still asks.
+                Anything unusual still asks you first.
               </p>
               {STANDING_KINDS.map((kind) => {
                 const perDay = orders?.[kind] || 0;
@@ -94,13 +96,11 @@ export const StandingPermissions: React.FC<{ projects: Project[] }> = ({ project
         })}
       </div>
       {error && <p role="alert" className="text-xs text-danger-text">{error}</p>}
-      {doneToday.length === 0 ? (
-        <p className="px-1 text-xs text-fg-faint">Nothing done on its own today.</p>
-      ) : (
+      {doneToday.length > 0 && (
         <div className={groupClass}>
-          <div className="px-4 py-2.5 text-xs font-medium text-fg-muted">Done on its own today · {doneToday.length}</div>
+          <div className="py-2.5 text-xs font-medium text-fg-muted">Sent today: {doneToday.length}</div>
           {doneShown.map((u, i) => (
-            <div key={`${u.at}-${i}`} className="flex items-baseline gap-3 px-4 py-2 text-xs">
+            <div key={`${u.at}-${i}`} className="flex items-baseline gap-3 py-2 text-xs">
               <span className="shrink-0 tabular-nums text-fg-faint">{time(u.at)}</span>
               <span className="shrink-0 font-medium text-fg">{u.bot}</span>
               <span className="shrink-0 text-fg-muted">{KIND_LABEL[u.kind]?.name || u.kind}</span>
@@ -111,7 +111,7 @@ export const StandingPermissions: React.FC<{ projects: Project[] }> = ({ project
             <button
               type="button"
               onClick={() => setShowAllDone(!showAllDone)}
-              className="w-full px-4 py-2 text-left text-xs font-medium text-accent-text hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer"
+              className="w-full py-2 text-left text-xs font-medium text-accent-text hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer"
             >
               {showAllDone ? 'Show less' : `Show all ${Math.min(doneToday.length, 50)}`}
             </button>

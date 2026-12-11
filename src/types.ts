@@ -767,6 +767,9 @@ export interface NimbusBridge {
   onConnectorsUpdated?: (cb: () => void) => () => void; // event 'nimbus:connectors:updated'
   getMcpSnapshot: () => Promise<McpSnapshot>;
   /** Google accounts signed in in Nimbus itself (any number), and the Google plugins they can use. */
+  /** Bots allowed on each account; null opens it to every bot. */
+  accountBots?: () => Promise<Record<string, string[]>>;
+  setAccountBots?: (key: string, botIds: string[] | null) => Promise<Record<string, string[]>>;
   googleAccounts: () => Promise<GoogleAccountsStatus>;
   /** Adds another account of a connected web app (same server, own sign-in) and opens its sign-in. */
   addMcpAccount: (serverId: string, account: string) => Promise<{ ok: boolean; error?: string; serverId?: string; snapshot?: McpSnapshot }>;

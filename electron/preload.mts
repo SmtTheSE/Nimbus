@@ -128,6 +128,8 @@ contextBridge.exposeInMainWorld('nimbus', {
 
   // MCP Hub
   getMcpSnapshot: () => ipcRenderer.invoke('nimbus:mcp:snapshot'),
+  accountBots: () => ipcRenderer.invoke('nimbus:accounts:bots'),
+  setAccountBots: (key: string, botIds: string[] | null) => ipcRenderer.invoke('nimbus:accounts:setBots', { key, botIds }),
   googleAccounts: () => ipcRenderer.invoke('nimbus:google:status'),
   addMcpAccount: (serverId: string, account: string) => ipcRenderer.invoke('nimbus:mcp:addAccount', { serverId, account }),
   googleSignIn: (payload: { apps?: string[]; email?: string }) => ipcRenderer.invoke('nimbus:google:signIn', payload),

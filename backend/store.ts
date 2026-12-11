@@ -1,3 +1,4 @@
+import type { AccountBots } from '../shared/account-access.ts';
 import { withApps, type AppRef } from '../shared/bot-app-access.ts';
 import fs from 'node:fs/promises';
 import type { PageSnapshot } from '../shared/page-watch.ts';
@@ -282,6 +283,8 @@ export interface AppState {
   initiative?: InitiativeState;
   /** Hand-offs between bots, newest last (the last 200). */
   handoffs?: Handoff[];
+  /** Bots allowed on each signed-in account (shared/account-access.ts). */
+  accountBots?: AccountBots;
   /** Lead-run sibling groups, newest last (the last 100). */
   jobs?: LeadJob[];
   /** Read-only GitHub CI follow-through jobs, persisted with their originating chat. */
@@ -667,8 +670,17 @@ export class NimbusStore {
     return changed;
   }
 
+  /** The bots one account is for; null opens it to every bot. */
+  setAccountBots(key: string, botIds: readonly string[] | null): void {
+    const { [key]: _old, ...rest } = this.state.accountBots || {};
+    const known = this.state.projects.map((p) => p.id);
+    this.state.accountBots = botIds ? { ...rest, [key]: known.filter((id) => botIds.includes(id)) } : rest;
+    this.scheduleSave();
+  }
+
   deleteProject(projectId: string): boolean {
     if (this.state.projects.length <= 1) return false;
+    for (const [key, ids] of Object.entries(this.state.accountBots || {})) this.state.accountBots![key] = ids.filter((id) => id !== projectId);
     this.state.projects = this.state.projects.filter((p) => p.id !== projectId);
     this.state.threads = this.state.threads.filter((t) => t.projectId !== projectId);
     if (this.state.activeProjectId === projectId) {

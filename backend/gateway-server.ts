@@ -15,6 +15,7 @@ import type { NimbusStore } from './store.ts';
 export const GATEWAY_TOKEN_FILE = 'gateway-token';
 /** Holds the port the gateway listens on, so the Nimbus Hub bridge can find it. */
 export const GATEWAY_PORT_FILE = 'gateway-port';
+const PORT_CHECK_MS = 15_000;
 const TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 const MAX_BODY_BYTES = 1024 * 1024;
 const STATE_CHANGING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -44,6 +45,8 @@ export interface GatewayOrchestrator extends EventEmitter {
   getAntigravityApprovalRules(): Promise<unknown>;
   agBot: { skills: { list(): Promise<unknown> } };
   runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string }): Promise<GatewayRunResult>;
+  /** Which Google accounts the bot now calling may use. */
+  googleOpen?(call?: { app: string; account?: string }): (email: string) => boolean;
   /** Threads with a bot turn in progress, oldest first. */
   activeRuns?: Map<string, unknown>;
 }
@@ -103,12 +106,13 @@ export class NimbusGatewayServer {
   sseClients: Set<http.ServerResponse>;
   tokenFile: string;
   _token: string | null;
+  private portTimer: ReturnType<typeof setInterval> | undefined;
 
   private lists: ListStore;
   private showMe: GatewayServerOptions['showMe'];
   private google: GatewayServerOptions['google'];
 
-  constructor({ store, mcpHub, orchestrator, routines, lists, showMe, google, preferredPort = 47821, dataDir = getDataDir() }: GatewayServerOptions) {
+  constructor({ store, mcpHub, orchestrator, routines, lists, showMe, google, preferredPort = 47821, dataDir = store.dataDir ?? getDataDir() }: GatewayServerOptions) {
     this.lists = lists ?? new ListStore(dataDir);
     this.showMe = showMe;
     this.google = google;
@@ -204,16 +208,41 @@ export class NimbusGatewayServer {
         resolve();
       });
     });
-    try {
-      fs.writeFileSync(path.join(path.dirname(this.tokenFile), GATEWAY_PORT_FILE), `${this.port}\n`);
-    } catch (err) {
-      console.warn('[gateway] could not write the port file:', (err as Error).message);
+    // A second Nimbus on the same folder must not take the bots away from the first
+    const second = this.port !== this.preferredPort && this.preferredPort > 0 && (await this._answersHere(this.preferredPort));
+    if (!second) {
+      this._writePort();
+      this.portTimer = setInterval(() => this._writePort(), PORT_CHECK_MS);
+      this.portTimer.unref();
     }
 
     return this.getInfo();
   }
 
+  /** True when a running Nimbus with this folder's token listens on that port. */
+  private async _answersHere(port: number): Promise<boolean> {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/bots`, { headers: { Authorization: `Bearer ${this.getToken()}` }, signal: AbortSignal.timeout(2000) });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The bots' tools find Nimbus by this file: put back if anything else changed it. */
+  _writePort(): void {
+    const file = path.join(path.dirname(this.tokenFile), GATEWAY_PORT_FILE);
+    const want = `${this.port}\n`;
+    try {
+      if (fs.existsSync(file) && fs.readFileSync(file, 'utf8') === want) return;
+      fs.writeFileSync(file, want);
+    } catch (err) {
+      console.warn('[gateway] could not write the port file:', (err as Error).message);
+    }
+  }
+
   async stop(): Promise<void> {
+    clearInterval(this.portTimer);
     for (const res of this.sseClients) {
       try {
         res.end();
@@ -400,7 +429,9 @@ export class NimbusGatewayServer {
       // The bot's google_* tools: Gmail, Drive, Calendar… for any Google account signed in in Nimbus
       if (req.method === 'GET' && p === '/api/google/accounts') {
         if (!this.google) return this._sendJson(res, 400, { ok: false, error: 'Google accounts need the Nimbus app open.' });
-        return this._sendJson(res, 200, { ok: true, ...this.google.status() });
+        const open = this.orchestrator.googleOpen?.() ?? (() => true);
+        const status = this.google.status();
+        return this._sendJson(res, 200, { ok: true, ...status, accounts: status.accounts.filter((a) => open(a.email)) });
       }
       if (req.method === 'POST' && p === '/api/google/run') {
         const body = await this._readJson(req);
@@ -411,6 +442,7 @@ export class NimbusGatewayServer {
           args: Array.isArray(body.args) ? body.args.map(String) : [],
           // Only the approval-guarded google_act may change anything
           readOnly: body.mode !== 'act',
+          open: this.orchestrator.googleOpen?.({ app: String(body.app || ''), account: typeof body.account === 'string' ? body.account : undefined }),
         });
         return this._sendJson(res, out.ok ? 200 : 400, out.ok ? { ok: true, text: out.text, account: out.account } : { ok: false, error: out.error });
       }

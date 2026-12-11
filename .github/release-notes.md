@@ -1,8 +1,10 @@
 ## What's new
 
-- **Keep talking while a bot works.** Send as many messages as you like. The bot answers each one right away, tells you how far it is, and adds to the job, switches or stops when you ask. The old steering strip and message queue are gone.
-- **Simpler hand-offs.** When one bot asks another, the chat shows one small line with the bots' names. Click a name to open that bot's chat.
-- **Files open inside Nimbus.** Since 1.13, screenshots and files appear in the chat, and PDFs, Office documents, sheets, web pages and archives open without leaving Nimbus.
+- **Simpler Settings.** Every page is plain rows with more space and shorter words. Permissions starts with one question: when should your bots ask you first?
+- **A clear setup guide.** Settings shows what is left to set up, one step at a time, and goes away when you are done.
+- **Choose which bots use each account.** Connect more than one Google account, press an app in Connected apps, and pick the bots for each account. Changes apply right away.
+- **Google Drive works more reliably.** When Google is busy for a moment, your bot waits and tries again instead of showing an error.
+- **Your bots' own mascots.** Bots show with their own mascot in every list.
 
 ## Download
 

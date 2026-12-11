@@ -79,7 +79,7 @@ export const AntigravitySetup: React.FC<{
 
   if (stage === 'checking') {
     return (
-      <p role="status" className="flex items-center gap-2 rounded-2xl border border-hairline bg-raised px-4 py-3.5 text-sm text-fg-muted">
+      <p role="status" className="flex items-center gap-2 text-sm text-fg-muted">
         <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /> Checking Antigravity…
       </p>
     );
@@ -139,13 +139,12 @@ export const AntigravitySetup: React.FC<{
           <div><p className="text-sm font-semibold text-success-text">Antigravity is connected</p><p className="mt-0.5 text-xs text-fg-muted">Your bots are ready. You can keep the Antigravity app closed.</p></div>
         </div>
       ) : (
-        <div role="status" className="flex items-start gap-3 rounded-2xl bg-warning-tint px-4 py-3.5">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 stroke-2 text-warning-text" aria-hidden />
-          <div><p className="text-sm font-semibold text-warning-text">{notice[stage].title}</p><p className="mt-0.5 text-xs leading-relaxed text-fg">{notice[stage].text}</p></div>
+        <div role="status">
+          <div><p className="text-sm font-medium text-fg">{notice[stage].title}</p><p className="mt-0.5 text-xs leading-relaxed text-fg-muted">{notice[stage].text}</p></div>
         </div>
       )}
 
-      <ol className="divide-y divide-hairline overflow-hidden rounded-2xl border border-hairline bg-raised">
+      <ol className="divide-y divide-hairline/60">
         {rows.map((row, i) => {
           const done = i < at;
           const current = i === at;

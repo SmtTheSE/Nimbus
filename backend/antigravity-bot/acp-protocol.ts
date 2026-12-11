@@ -50,7 +50,7 @@ export function heldStepFor(req: PermissionRequest, stepIndex: number): Record<s
   const resource = command
     ? { action: 'command', target: command }
     : server && tool
-      ? { action: 'mcp', target: `${server}/${tool}` }
+      ? { action: 'mcp', target: `${server}/${tool}`, args: args.Arguments ?? args.arguments }
       : { action: (name || call.kind || 'tool').toLowerCase(), target: String(call.title || '') };
   return {
     status: 'CORTEX_STEP_STATUS_WAITING',

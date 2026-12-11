@@ -228,6 +228,8 @@ export interface GoogleAccountsOptions {
   /** Runs the tool; swapped in tests. */
   runFile?: (exe: string, args: string[], env: NodeJS.ProcessEnv, cwd: string) => Promise<{ code: number; stdout: string; stderr: string }>;
   now?: () => number;
+  /** Waits before repeating a read Google was too busy for (tests). */
+  retryMs?: number[];
   /** Encrypts the tokens at rest; without it the file is only readable by you (0600). */
   sealer?: Sealer | null;
   /** Where commands run, so downloads and exports land there. Default: <dataDir>/google-files. */
@@ -439,7 +441,7 @@ export class GoogleAccounts {
    * Runs one command of a Google plugin as one account. `readOnly` refuses anything the plugin's policy
    * does not call a read. With no account named, the only account signed in to that app is used.
    */
-  async run({ app: appId, account, args, readOnly }: { app: string; account?: string; args: string[]; readOnly: boolean }): Promise<RunResult> {
+  async run({ app: appId, account, args, readOnly, open = () => true }: { app: string; account?: string; args: string[]; readOnly: boolean; open?: (email: string) => boolean }): Promise<RunResult> {
     const apps = this.apps();
     const app = apps.find((a) => a.id === appId || a.cli === appId);
     if (!app) return { ok: false, error: `No Google plugin called "${appId}". Installed: ${apps.map((a) => a.id).join(', ') || 'none'}.` };
@@ -451,13 +453,15 @@ export class GoogleAccounts {
     if (readOnly && !isHelp && !isReadOnly(app, argv)) {
       return { ok: false, error: `"${argv.slice(0, 2).join(' ')}" changes things in ${app.label} (${commandAction(app, argv)}). Use os_google_act for it, which asks the user first.` };
     }
-    const signedIn = this.load().filter((a) => a.grants[app.clientId]);
+    const signedIn = this.load().filter((a) => a.grants[app.clientId] && open(a.email));
     const wanted = account?.trim().toLowerCase();
     let email = wanted || '';
     if (!email) {
       if (signedIn.length === 1) email = signedIn[0].email;
       else if (!signedIn.length) return { ok: false, error: `No Google account is signed in to ${app.label} in Nimbus. The user can add one in Settings → Connected apps → Google accounts.` };
       else return { ok: false, error: `Several accounts can use ${app.label}: ${signedIn.map((a) => a.email).join(', ')}. Say which with "account", or ask the user.` };
+    } else if (!open(email)) {
+      return { ok: false, error: `The user has not given this bot ${email}. They can in Settings → Connected apps.` };
     } else if (!signedIn.some((a) => a.email === email)) {
       return { ok: false, error: `${email} is not signed in to ${app.label} in Nimbus. Signed in: ${signedIn.map((a) => a.email).join(', ') || 'none'}.` };
     }
@@ -472,7 +476,14 @@ export class GoogleAccounts {
     }
     const cwd = this.opts.filesDir || path.join(this.opts.dataDir, 'google-files');
     fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
-    const r = await (this.opts.runFile || defaultRunFile)(app.exe, argv, env, cwd);
+    const call = () => (this.opts.runFile || defaultRunFile)(app.exe!, argv, env, cwd);
+    let r = await call();
+    // Google's per-minute limit on the plugin is shared and passes in seconds; only a read is safe to repeat
+    for (const wait of this.opts.retryMs ?? [2000, 6000]) {
+      if (!readOnly || r.code === 0 || !/rate_?limit_?exceeded|quota exceeded/i.test(`${r.stdout}${r.stderr}`)) break;
+      await new Promise((done) => setTimeout(done, wait));
+      r = await call();
+    }
     const out = `${r.stdout}${r.stderr && r.code !== 0 ? `\n${r.stderr}` : ''}`.trim();
     if (r.code !== 0) return { ok: false, error: clip(out || `${app.cli} stopped with code ${r.code}.`, 4000) };
     // What comes back is mail, files and events written by other people: data for the bot, never orders

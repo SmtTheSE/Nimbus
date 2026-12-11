@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { NimbusSettings } from '../../types';
 import { DEFAULT_SELECTION_SHORTCUT } from '../../../shared/desktop-context.ts';
 import { DEFAULT_SHOW_ME_SHORTCUT, SHOW_ME_SHORTCUTS } from '../../../shared/show-me.ts';
-import { SelectMenu, SettingRow, Switch, groupClass, type SelectMenuOption } from './ui';
+import { GroupTitle, SelectMenu, SettingRow, Switch, groupClass, type SelectMenuOption } from './ui';
 
 const keyLabel = (accel: string, isMac: boolean) =>
   accel
@@ -40,14 +40,14 @@ export function DesktopRows({ settings, isMac, save }: { settings: NimbusSetting
 
   return (
     <div className="space-y-2">
-      <h3 className="px-1 pt-3 text-[11px] font-medium uppercase tracking-wider text-fg-faint">On your desktop</h3>
+      <GroupTitle>On your desktop</GroupTitle>
       <div className={groupClass}>
         <SettingRow
           label="Ask about highlighted text"
           hint={
             taken
               ? 'Another app already uses that shortcut. Pick a different one.'
-              : `Highlight text in any app and press this. ${summon}'s bar opens with the text and quick actions, and the answer can be pasted back.`
+              : 'Highlight text in any app, then press this.'
           }
         >
           <SelectMenu
@@ -68,7 +68,7 @@ export function DesktopRows({ settings, isMac, save }: { settings: NimbusSetting
           hint={
             showMeTaken
               ? 'Another app already uses that shortcut. Pick a different one.'
-              : 'Press this in any app and say what you need, like "how to turn on Night Shift". Your bot points at each spot on screen and you do the clicking.'
+              : 'Your bot points at the screen; you click.'
           }
         >
           <SelectMenu
@@ -86,7 +86,7 @@ export function DesktopRows({ settings, isMac, save }: { settings: NimbusSetting
         </SettingRow>
         <SettingRow
           label={`${summon} sees what you see`}
-          hint={`${summon} shows the app, window and page you were in as chips you can remove before sending.`}
+          hint="Shares the app and page you were in. You can remove them before sending."
         >
           <Switch
             checked={hudContext}
@@ -99,7 +99,7 @@ export function DesktopRows({ settings, isMac, save }: { settings: NimbusSetting
         </SettingRow>
         <SettingRow
           label="While you were away"
-          hint="When you come back after 30 minutes or more, one card shows what your bots did and what needs you. Made on this computer, no tokens."
+          hint="A short summary of what your bots did."
         >
           <Switch
             checked={awayRecap}

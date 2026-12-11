@@ -26,6 +26,15 @@ export function tint(hex: string | undefined, alpha: number): string {
 
 const DOT: Record<BotStatus, string> = { waiting: 'bg-warning', working: 'bg-accent', idle: '' };
 
+/** A bot's own mascot, on nothing: how bots are shown in lists. */
+export function BotMascot({ botId, accent, size = 36 }: { botId: string; accent?: string; size?: number }) {
+  return (
+    <span aria-hidden className="inline-flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
+      <CloudMascotAvatar bare size={size} accent={accent} look={useMascotLook(botId)} seed={botId} noBlink />
+    </span>
+  );
+}
+
 /** A bot's face: the mascot on its own colour, wearing its status. */
 export function BotAvatar({ botId, accent, status, size = 40, active = false, ring = true, header = false, idleLoop = false }: Props) {
   const look = useMascotLook(botId);
