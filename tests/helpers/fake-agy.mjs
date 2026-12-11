@@ -15,6 +15,10 @@ const MODELS = ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-n
 const sessions = new Map(); // id -> { step, model, mode, cancelled }
 const waiting = new Map(); // our request id -> resolve
 let nextId = 0;
+// The sign-in kept on the computer: read once, when the engine starts
+const kept = path.join(home, 'account');
+const atStart = fs.existsSync(kept) ? fs.readFileSync(kept, 'utf8') : 'fake@example.com';
+const account = () => atStart;
 let signedOut = Boolean(process.env.FAKE_AGY_SIGNED_OUT);
 
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
@@ -34,7 +38,7 @@ const ls = http.createServer((req, res) => {
     res.statusCode = 401;
     return res.end(JSON.stringify({ code: 'unauthenticated', message: 'You are not logged into Antigravity.' }));
   }
-  res.end(JSON.stringify(req.url.endsWith('/GetUserStatus') ? { userStatus: { name: 'Fake User', email: 'fake@example.com', planStatus: { planInfo: { planName: 'Pro' } } } } : {}));
+  res.end(JSON.stringify(req.url.endsWith('/GetUserStatus') ? { userStatus: { name: 'Fake User', email: account(), planStatus: { planInfo: { planName: 'Pro' } } } } : {}));
 });
 ls.listen(0, '127.0.0.1', () => {
   fs.mkdirSync(path.join(home, 'log'), { recursive: true });
@@ -99,7 +103,12 @@ async function handle(m) {
       sessions.set(id, { id, step: 0, model: 'gemini-4-hydrogen-medium', mode: 'default' });
       return ok({ sessionId: id, models: { availableModels: MODELS.map((modelId) => ({ modelId, name: modelId })) } });
     }
+    case 'logout':
+      signedOut = true;
+      return ok({});
     case 'authenticate':
+      if (process.env.FAKE_AGY_CANCEL) return fail('sign-in cancelled');
+      if (process.env.FAKE_AGY_NEXT) fs.writeFileSync(kept, process.env.FAKE_AGY_NEXT);
       signedOut = false; // the user signed in in the browser
       return ok({});
     case 'session/load': {

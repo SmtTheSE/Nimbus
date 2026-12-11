@@ -14,6 +14,7 @@
  *   cancel              -> session/cancel
  * A conversation from an earlier run is loaded back (session/load) the first time it is used.
  */
+import { signedInElsewhere } from './account-sync.ts';
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -167,6 +168,17 @@ export class AcpEngine {
     await this.ensure();
     await this.request('authenticate', { methodId: 'oauth-personal' }, 10 * 60_000);
     this.lastError = null;
+  }
+
+  /** Forgets the signed-in Google account, so the next sign-in can be another one. */
+  async signOut(): Promise<void> {
+    await this.ensure();
+    await this.request('logout', {});
+  }
+
+  /** The account another Antigravity session on this computer has signed in with since this engine started. */
+  signedInElsewhere(): ReturnType<typeof signedInElsewhere> {
+    return signedInElsewhere(this.opts.cliHome, { since: this.startedAt, ownPid: this.pid });
   }
 
   private async _start(): Promise<void> {
@@ -568,6 +580,7 @@ export class AcpEngine {
     this.crashes = 0;
     this.retryAt = 0;
     this.sessions.clear();
+    this.models = []; // another account can have others
     if (warm) await this.warm();
   }
 }

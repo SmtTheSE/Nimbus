@@ -156,6 +156,7 @@ interface Props {
   onRunRoutine: (id: string) => Promise<void>;
   onRemoveRoutine: (id: string) => void;
   planUsage?: PlanUsage | null;
+  accountEmail?: string;
   planConnected?: boolean | null;
 }
 
@@ -197,6 +198,7 @@ export const SettingsPage: React.FC<Props> = ({
   onRunRoutine,
   onRemoveRoutine,
   planUsage = null,
+  accountEmail = '',
   planConnected = null,
 }) => {
   const [section, setSection] = useState<SettingsSection>(initialSection);
@@ -443,6 +445,7 @@ export const SettingsPage: React.FC<Props> = ({
               <AccountPane
                 antigravity={antigravity}
                 planUsage={planUsage}
+                accountEmail={accountEmail}
                 planConnected={planConnected}
                 checklist={checklist}
                 provider={provider}

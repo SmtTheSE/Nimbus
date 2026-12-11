@@ -511,6 +511,10 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private readonly deliverRoutineResult?: AntigravityBotOptions['deliverRoutineResult'];
   private _exhausted: { at: number; models: string[] } = { at: 0, models: [] };
   /** Quota summary is a local read. Share one fetch between the chip and Settings. */
+  /** While the user signs in with another account. */
+  private _switching = false;
+  private _reloading: Promise<void> | null = null;
+  private _seenAccounts = new Set<string>();
   private _planUsageCache: { at: number; value: PlanUsage | null } = { at: 0, value: null };
 
   constructor({ dataDir, getSettings = () => ({}), timings = {}, connectClient, skillsDir, readBackRunner = execRunner, makeEngine = defaultEngine, deliverRoutineResult, accessCheck }: AntigravityBotOptions) {
@@ -763,11 +767,68 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
    * bot is working, and the caller tries again later.
    */
   async reloadEngine(): Promise<boolean> {
-    if (this._active.size || !this.engine?.running) return false;
-    await this.engine.reload();
-    this.client = null;
-    this._pluginAuthCache.at = 0;
+    if (this._active.size || this._switching || !this.engine?.running) return false;
+    await this._freshEngine(this.engine);
     return true;
+  }
+
+  /** Starts the engine again, with nothing remembered about the account it had. */
+  private async _freshEngine(engine: AcpEngine): Promise<void> {
+    this.client = null;
+    const reload = engine.reload();
+    this._reloading = reload.catch(() => {});
+    try {
+      await reload;
+    } finally {
+      this._reloading = null;
+      this.client = null;
+      this._pluginAuthCache = { at: 0, value: null };
+      this._planUsageCache = { at: 0, value: null };
+      this._exhausted = { at: 0, models: [] };
+    }
+  }
+
+  /** Signs out of the Google account bots run on, and in to the one the user picks in the browser. */
+  async switchAccount(): Promise<{ ok: boolean; error?: string }> {
+    const engine = await this.ensureEngine();
+    if (!engine) return { ok: false, error: FRIENDLY.not_installed };
+    if (this._switching) return { ok: false, error: 'Finish signing in in your browser.' };
+    if (this._active.size) return { ok: false, error: 'Your bots are working. Switch when they’re done.' };
+    this._switching = true;
+    let out = false;
+    try {
+      await engine.signOut();
+      out = true;
+      await engine.signIn();
+    } catch (err) {
+      this.log.warn('account not switched', { error: (err as Error).message });
+      return { ok: false, error: out ? 'You’re signed out, but the new sign-in didn’t finish. Sign in again.' : 'Antigravity couldn’t switch accounts. Try again.' };
+    } finally {
+      // The engine keeps what it read of the old account until it starts again
+      if (out) await this._freshEngine(engine).catch((err: Error) => this.log.warn('engine restart failed', { error: err.message }));
+      this._switching = false;
+    }
+    this.log.info('account switched');
+    return { ok: true };
+  }
+
+  /**
+   * Follows the user to another Google account they signed in with in Antigravity outside Nimbus. Waits
+   * until no bot is working: call again later. True when it switched.
+   */
+  async syncAccount(): Promise<boolean> {
+    const engine = this.engine;
+    if (!engine?.running || this._active.size || this._switching) return false;
+    const other = await engine.signedInElsewhere();
+    if (!other || this._seenAccounts.has(other.key)) return false;
+    const email = (raw: LsJson | null) => String(raw?.userStatus?.email ?? raw?.email ?? '').toLowerCase();
+    const now = email(await engine.getUserStatus().catch(() => null));
+    if (now === other.email) return false;
+    if (!(await this.reloadEngine())) return false;
+    this._seenAccounts.add(other.key); // once each: that session may keep its sign-in to itself
+    const changed = email(await engine.getUserStatus().catch(() => null)) !== now;
+    if (changed) this.log.info('account followed');
+    return changed;
   }
 
   private _connSnapshot(): ConnectionSnapshot {
@@ -913,6 +974,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     handoffRoles = {},
   }: TurnOptions): Promise<TurnResult> {
     await this._load();
+    await this._reloading; // a turn that starts while the engine restarts waits for it
+    if (this._switching) throw new BotError('auth', 'You’re switching Google accounts. Finish in your browser, then try again.', 'account switch');
     this._active.add(threadKey);
     const started = Date.now();
     try {

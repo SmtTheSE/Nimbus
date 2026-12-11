@@ -342,6 +342,64 @@ test('signed out: Nimbus says so, and Google sign-in goes through the engine', a
   }
 });
 
+test('switching accounts: signed out, in to the new one, and everything read again', async () => {
+  const { AntigravityBot } = await import('../backend/antigravity-bot/bot.ts');
+  const cli = tmp('agy-switch-');
+  const make = (env: Record<string, string>) => {
+    const e = new AcpEngine({ command: process.execPath, args: [FAKE_AGY], cliHome: cli, env: { ...process.env, FAKE_AGY_HOME: cli, ...env }, startTimeoutMs: 5000 });
+    engines.push(e);
+    return new AntigravityBot({ dataDir: tmp('agy-bot-'), makeEngine: async () => e });
+  };
+  const bot = make({ FAKE_AGY_NEXT: 'new@example.com' });
+  const cancelled = make({ FAKE_AGY_CANCEL: '1' });
+  try {
+    await bot.warm();
+    assert.equal((await bot.status()).account?.email, 'fake@example.com');
+    assert.deepEqual(await bot.switchAccount(), { ok: true });
+    assert.equal((await bot.status()).account?.email, 'new@example.com');
+    await cancelled.warm();
+    assert.match((await cancelled.switchAccount()).error!, /signed out/i);
+  } finally {
+    await bot.stopAll();
+    await cancelled.stopAll();
+  }
+});
+
+test('an account switched outside Nimbus is followed, once no bot is working', async () => {
+  const { AntigravityBot } = await import('../backend/antigravity-bot/bot.ts');
+  const cli = tmp('agy-follow-');
+  const e = new AcpEngine({ command: process.execPath, args: [FAKE_AGY], cliHome: cli, env: { ...process.env, FAKE_AGY_HOME: cli }, startTimeoutMs: 5000 });
+  engines.push(e);
+  const bot = new AntigravityBot({ dataDir: tmp('agy-bot-'), makeEngine: async () => e });
+  const email = async () => (await bot.status()).account?.email;
+  const elsewhere = (name: string, who: string) => fs.writeFileSync(path.join(cli, 'log', name), `I1211 server_oauth.go:226] OAuth: authenticated successfully as ${who}\n`);
+  try {
+    await bot.warm();
+    assert.equal(await email(), 'fake@example.com');
+    const pid = e.pid;
+    elsewhere('cli-1.log', 'fake@example.com');
+    assert.equal(await bot.syncAccount(), false, 'the same account');
+    assert.equal(e.pid, pid, 'nothing restarted');
+
+    fs.writeFileSync(path.join(cli, 'account'), 'two@example.com');
+    elsewhere('cli-2.log', 'Two@example.com');
+    (bot as any)._active.add('t');
+    assert.equal(await bot.syncAccount(), false, 'a bot is working');
+    assert.equal(e.pid, pid);
+    (bot as any)._active.clear();
+    assert.equal(await bot.syncAccount(), true);
+    assert.equal(await email(), 'two@example.com');
+
+    elsewhere('cli-3.log', 'three@example.com'); // a session whose sign-in is its own
+    assert.equal(await bot.syncAccount(), false);
+    const after = e.pid;
+    assert.equal(await bot.syncAccount(), false);
+    assert.equal(e.pid, after, 'not restarted again and again');
+  } finally {
+    await bot.stopAll();
+  }
+});
+
 test('a chat started in the Antigravity app goes on on the engine, with its history, without opening the app', async () => {
   const { AntigravityBot } = await import('../backend/antigravity-bot/bot.ts');
   const dataDir = tmp('agy-bot-');

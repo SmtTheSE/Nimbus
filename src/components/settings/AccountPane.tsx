@@ -31,6 +31,8 @@ export interface SetupChecklistItem {
 export interface AccountPaneProps {
   antigravity: AntigravityStatus | null;
   planUsage?: PlanUsage | null;
+  /** The Google account bots run on. */
+  accountEmail?: string;
   planConnected?: boolean | null;
   checklist: SetupChecklistItem[];
   provider: ProviderId;
@@ -107,6 +109,7 @@ const compactMonoInputClass =
 export const AccountPane: React.FC<AccountPaneProps> = ({
   antigravity,
   planUsage = null,
+  accountEmail = '',
   planConnected = null,
   checklist,
   provider,
@@ -182,6 +185,17 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
   // Away from Antigravity, what runs the bots is the point of the page
   const [more, setMore] = useState(provider !== 'antigravity-pro' && provider !== 'cli-agy');
   const isConnected = Boolean(antigravity?.ready);
+  const [switching, setSwitching] = useState(false);
+  const [switchError, setSwitchError] = useState('');
+  const switchAccount = async () => {
+    if (switching || !window.confirm('Switch Google account? You’ll be signed out, then choose another account in your browser.')) return;
+    setSwitching(true);
+    setSwitchError('');
+    const res = await window.nimbus?.switchAntigravityAccount?.().catch(() => null);
+    await onRefreshAntigravity().catch(() => {});
+    setSwitching(false);
+    if (!res?.ok) setSwitchError(res?.error ?? 'Restart Nimbus, then try again.');
+  };
 
   return (
     <div className="space-y-4">
@@ -225,13 +239,18 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
             </span>
             <div className="min-w-0">
               <div className="truncate text-sm font-medium text-fg">Antigravity</div>
-              <div className={`text-xs font-medium ${isConnected ? 'text-success-text' : 'text-warning-text'}`}>
-                {isConnected ? 'Connected' : antigravity ? 'Not connected' : 'Checking…'}
+              <div className={`truncate text-xs ${switchError || switching ? 'text-fg-muted' : isConnected ? 'text-fg-muted' : 'font-medium text-warning-text'}`}>
+                {switching ? 'Finish in your browser' : switchError ? switchError : isConnected ? accountEmail || 'Connected' : antigravity ? 'Not connected' : 'Checking…'}
               </div>
             </div>
           </div>
 
-          <div ref={menuRef} className="relative shrink-0">
+          <div ref={menuRef} className="relative flex shrink-0 items-center gap-1">
+            {isConnected && (
+              <button type="button" disabled={switching} onClick={() => void switchAccount()} className="rounded-full px-3 py-1.5 text-xs font-medium text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 cursor-pointer disabled:cursor-default">
+                {switching ? 'Switching…' : 'Switch account'}
+              </button>
+            )}
             <button
               type="button"
               aria-label="Connection options"

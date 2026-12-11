@@ -408,6 +408,7 @@ export const StudioApp: React.FC = () => {
   const [antigravity, setAntigravity] = useState<AntigravityStatus | null>(null);
   const [mcpBusyId, setMcpBusyId] = useState<string | null>(null);
   const [planUsage, setPlanUsage] = useState<PlanUsage | null>(null);
+  const [accountEmail, setAccountEmail] = useState('');
   /** null until the first quota read comes back. */
   const [planConnected, setPlanConnected] = useState<boolean | null>(null);
   const [installStatus, setInstallStatus] = useState<InstallStatus | null>(null);
@@ -817,6 +818,7 @@ export const StudioApp: React.FC = () => {
         if (cancel || !s) return;
         setPlanConnected(Boolean(s.connected));
         setPlanUsage(s.planUsage ?? null);
+        setAccountEmail(typeof s.account?.email === 'string' ? s.account.email : '');
       }).catch(() => {
         if (!cancel) setPlanConnected(false);
       });
@@ -824,8 +826,10 @@ export const StudioApp: React.FC = () => {
     pull();
     const id = window.setInterval(pull, 60_000);
     window.addEventListener('focus', pull);
+    const offAccount = api.onAntigravityAccount?.(pull);
     return () => {
       cancel = true;
+      offAccount?.();
       window.clearInterval(id);
       window.removeEventListener('focus', pull);
     };
@@ -3575,6 +3579,7 @@ export const StudioApp: React.FC = () => {
         routines={(state.routines || []).filter((r) => !pendingRoutineIds.has(r.id))}
         hasSentMessage={state.threads.some((t) => t.messages.length > 0)}
         planUsage={planUsage}
+        accountEmail={accountEmail}
         planConnected={planConnected}
         onSaveSettings={async (patch) => {
           await window.nimbus?.updateSettings(patch);

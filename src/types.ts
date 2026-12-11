@@ -805,6 +805,8 @@ export interface NimbusBridge {
   /** Downloads Antigravity's engine from Google, checks it and puts it in place. */
   installAntigravityEngine?: () => Promise<{ ok: boolean; error?: string }>;
   onEngineInstallProgress?: (cb: (p: { phase: 'downloading' | 'checking'; percent: number | null }) => void) => () => void;
+  switchAntigravityAccount?: () => Promise<{ ok: boolean; error?: string }>;
+  onAntigravityAccount?: (cb: () => void) => () => void;
   launchAntigravity: () => Promise<{ ok: boolean; error?: string }>;
   getApprovalRules: () => Promise<AntigravityApprovalRules>;
   setApprovalRules: (rules: Partial<Pick<AntigravityApprovalRules, 'allow' | 'ask' | 'deny'>>) => Promise<AntigravityApprovalRules>;

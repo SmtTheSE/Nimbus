@@ -1187,6 +1187,26 @@ function summonMascotHud(toggle = false, context: DesktopContext | null = null, 
   });
 }
 
+/** Another Google account runs the bots: plan, usage, models and connectors are read again. */
+function accountChanged(): void {
+  broadcast('nimbus:antigravity:account', undefined);
+  broadcast('nimbus:connectors:updated', undefined);
+}
+
+let accountCheck = false;
+/** Moves to the account the user switched to in Antigravity outside Nimbus. */
+async function followAccount(): Promise<void> {
+  if (accountCheck) return;
+  accountCheck = true;
+  try {
+    if (await orchestrator.agBot.syncAccount()) accountChanged();
+  } catch {
+    /* looked at again in a minute */
+  } finally {
+    accountCheck = false;
+  }
+}
+
 let engineReload: Promise<boolean> | null = null;
 /** Starts the bots' engine again once no bot is working (tries for up to an hour). True: done now. */
 function reloadEngineWhenIdle(): Promise<boolean> {
@@ -1454,6 +1474,8 @@ function registerIpc(): void {
   setTimeout(() => void updater.check(), 5_000).unref();
   setInterval(() => void updater.checkIfStale(15 * 60 * 1000), 60_000).unref();
   app.on('browser-window-focus', () => void updater.checkIfStale(15 * 60 * 1000));
+  app.on('browser-window-focus', () => void followAccount());
+  setInterval(() => void followAccount(), 60_000).unref();
   powerMonitor.on('resume', () => setTimeout(() => void updater.checkIfStale(5 * 60 * 1000), 15_000).unref());
 
   // Dictation: the OS's own (macOS starts it for the focused field; Windows has no such call, so the page shows Win+H)
@@ -1998,6 +2020,13 @@ function registerIpc(): void {
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }
+  });
+
+  ipcMain.handle('nimbus:antigravity:switchAccount', async (event: IpcMainInvokeEvent) => {
+    requireStudio(event);
+    const res = await orchestrator.agBot.switchAccount().catch((err: Error) => ({ ok: false, error: err.message }));
+    accountChanged();
+    return res;
   });
 
   ipcMain.handle('nimbus:settings:update', (_e: IpcMainInvokeEvent, patch: any) => {

@@ -1,8 +1,6 @@
 ## What's new
 
-- **Your bot takes it from the form.** Submit a login form in the chat and the bot signs in and carries on. You stay in the chat. It also works on sites that sign you in on a separate address, like Shopify.
-- **Updates you can count on.** A slow or dropped download picks up where it stopped, the sidebar shows its progress, and an update that is ready stays ready after you quit.
-- **Smoother Windows updates.** Setup now closes anything of Nimbus's still running, so it no longer stops with "Failed to uninstall old application files". If you saw that message, run this installer.
+- **Switch Google accounts.** Settings > General shows the account your bots run on, with a **Switch account** button. Plan usage, models and Antigravity connectors follow the new account. Your bots, chats and Vault stay as they are.
 
 ## Download
 
