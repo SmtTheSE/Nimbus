@@ -1409,22 +1409,25 @@ function registerIpc(): void {
   // Where Nimbus can't replace itself, the verified installer opens instead.
   const updater = new SelfUpdater({ version: app.getVersion(), dir: path.join(getDataDir(), 'updates'), exePath: app.getPath('exe') });
   updater.on('status', (st: UpdateStatus) => {
+    broadcast('nimbus:update:status', st);
+    if (st.state === 'downloading') return;
     const ready = st.state === 'ready' ? st.latest : null;
     if (ready && ready !== updateReadyVersion && desktopNotifsEnabled() && Notification.isSupported()) {
       const note = new Notification({ title: 'Nimbus update ready', body: `Version ${ready} is downloaded. Relaunch Nimbus to update.`, silent: true });
       note.on('click', () => createStudioWindow());
       note.show();
     }
-    if (st.state !== 'downloading') updateReadyVersion = ready;
+    updateReadyVersion = ready;
     rebuildTrayMenu?.();
-    broadcast('nimbus:update:status', st);
   });
   restartToUpdate = async () => {
     const busy = orchestrator.runLedger?.activeCount() ?? 0;
     if (busy > 0) return { ok: false, error: `Nimbus is finishing ${busy === 1 ? 'a job' : `${busy} jobs`}. Restart when ${busy === 1 ? 'it is' : 'they are'} done.` };
-    const res = updater.apply();
-    if (!res.ok) return res;
+    if (updater.status?.state !== 'ready') return { ok: false, error: 'No update is ready yet.' };
+    // Everything is saved and stopped first: the Windows installer closes whatever is still running
     await saveAndStop();
+    const res = updater.apply();
+    if (!res.ok) app.relaunch();
     app.exit(0);
     return res;
   };
@@ -1445,10 +1448,10 @@ function registerIpc(): void {
     if (err) throw new Error(`The update ${version} was downloaded and checked, but could not be opened: ${err}`);
     return { version, file };
   });
-  // Like other apps: check soon after launch, every hour, when you come back to Nimbus (at most every
-  // 15 minutes) and when the Mac or PC wakes. Checking only every 6 hours hid a new release for hours.
-  setTimeout(() => void updater.check(), 30_000).unref();
-  setInterval(() => void updater.check(), 60 * 60 * 1000).unref();
+  // Like other apps: check on launch, then every 15 minutes, also when you come back to Nimbus or the
+  // Mac or PC wakes. Looked at every minute, so a clock that stopped during sleep never skips one.
+  setTimeout(() => void updater.check(), 5_000).unref();
+  setInterval(() => void updater.checkIfStale(15 * 60 * 1000), 60_000).unref();
   app.on('browser-window-focus', () => void updater.checkIfStale(15 * 60 * 1000));
   powerMonitor.on('resume', () => setTimeout(() => void updater.checkIfStale(5 * 60 * 1000), 15_000).unref());
 

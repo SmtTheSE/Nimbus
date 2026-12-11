@@ -4,7 +4,7 @@ import type { UpdateStatus } from '../types';
 /**
  * A quiet update notice at the foot of the sidebar, like Claude's: once a newer Nimbus is downloaded
  * and checked, one line says so with a Relaunch link. Where Nimbus can't replace itself, the link
- * downloads the checked installer and opens it instead. Nothing shows while it downloads.
+ * downloads the checked installer and opens it instead. While it downloads, the line says how far it is.
  */
 export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: (text: string) => void }) {
   const [status, setStatus] = useState<UpdateStatus | null>(null);
@@ -13,11 +13,17 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
   useEffect(() => {
     const api = window.nimbus;
     if (!api?.onUpdateStatus) return;
-    void api.getUpdateStatus?.().then((s) => s && setStatus(s)).catch(() => {});
-    return api.onUpdateStatus((s) => setStatus(s));
+    // Listening first: an answer to the question below is older than anything heard meanwhile
+    let heard = false;
+    const stop = api.onUpdateStatus((s) => {
+      heard = true;
+      setStatus(s);
+    });
+    void api.getUpdateStatus?.().then((s) => s && !heard && setStatus(s)).catch(() => {});
+    return stop;
   }, []);
 
-  if (!status || (status.state !== 'ready' && status.state !== 'available')) return null;
+  if (!status || status.state === 'current' || status.state === 'error') return null;
   const ready = status.state === 'ready';
 
   const act = async () => {
@@ -44,6 +50,18 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
   const title = ready
     ? `Nimbus ${status.latest} is ready. Relaunch to update.${status.asksAgain ? ' macOS will ask again for Accessibility and Screen Recording, because this version is signed differently.' : ''}`
     : `Nimbus ${status.latest} is available.`;
+
+  if (status.state === 'downloading') {
+    const percent = `${status.percent ?? 0}%`;
+    const label = `Downloading Nimbus ${status.latest}, ${percent}`;
+    if (!expanded) return <span title={label} aria-label={label} className="mb-1 text-[10px] tabular-nums text-fg-muted">{percent}</span>;
+    return (
+      <div title={label} className="mb-1.5 flex items-center justify-between gap-2 px-3 py-2 text-[12.5px] text-fg-muted">
+        <span className="truncate">Downloading update</span>
+        <span className="tabular-nums">{percent}</span>
+      </div>
+    );
+  }
 
   if (!expanded) {
     return (

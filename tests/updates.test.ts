@@ -57,7 +57,7 @@ test('checksum lines are parsed from sha256sum output', () => {
 });
 
 /** A local stand-in for GitHub: the API, the installer and SHA256SUMS.txt. */
-async function fakeGithub(opts: { installer: Buffer; sumFor?: Buffer; sums?: boolean | 'unlisted'; version?: string; size?: number }) {
+async function fakeGithub(opts: { installer: Buffer; sumFor?: Buffer; sums?: boolean | 'unlisted'; version?: string; size?: number; serve?: http.RequestListener }) {
   const name = 'Nimbus-win-x64.exe';
   const server = http.createServer((req, res) => {
     const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -66,6 +66,7 @@ async function fakeGithub(opts: { installer: Buffer; sumFor?: Buffer; sums?: boo
       if (opts.sums !== false) assets.push({ name: 'SHA256SUMS.txt', browser_download_url: `${base}/dl/SHA256SUMS.txt`, size: 100 });
       res.end(JSON.stringify({ tag_name: `v${opts.version ?? '1.1.0'}`, html_url: 'https://github.com/SmtTheSE/Nimbus/releases/tag/x', assets }));
     } else if (req.url === `/dl/${name}`) {
+      if (opts.serve) return opts.serve(req, res);
       res.end(opts.installer);
     } else if (req.url === '/dl/SHA256SUMS.txt') {
       res.end(opts.sums === 'unlisted' ? `${'0'.repeat(64)}  other.dmg\n` : `${sha(opts.sumFor ?? opts.installer)}  ${name}\n`);
@@ -76,7 +77,7 @@ async function fakeGithub(opts: { installer: Buffer; sumFor?: Buffer; sums?: boo
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { env: { api: `${base}/api`, prefix: `${base}/dl/`, platform: 'win32' as const, arch: 'x64' }, close: () => server.close() };
+  return { env: { api: `${base}/api`, prefix: `${base}/dl/`, platform: 'win32' as const, arch: 'x64', patience: { windowMs: 200, minBytes: 2000, tries: 3, pauseMs: 5 } }, base, close: () => server.close() };
 }
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-upd-'));
 
@@ -115,7 +116,7 @@ test('the installer is kept only when its SHA-256 matches the published checksum
     try {
       const dir = tmp();
       await assert.rejects(downloadInstaller(dir, g.env), pattern);
-      assert.deepEqual(fs.readdirSync(dir), [], 'nothing is left on disk');
+      assert.ok(!fs.existsSync(path.join(dir, 'Nimbus-win-x64.exe')), 'nothing that could be opened is left');
     } finally {
       g.close();
     }
@@ -125,6 +126,96 @@ test('the installer is kept only when its SHA-256 matches the published checksum
   await refuse({ installer: good, sums: 'unlisted' }, /does not list Nimbus-win-x64\.exe/);
   await refuse({ installer: good, size: good.length + 5 }, /incomplete/);
   await refuse({ installer: good, size: good.length - 5 }, /larger than the release says/);
+});
+
+/** Serves `file` from where the request asks, sending at most `most` bytes before doing `then`. */
+function ranged(file: Buffer, res: http.ServerResponse, req: http.IncomingMessage, most = file.length, then: 'end' | 'cut' | 'hang' = 'end') {
+  const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? '')?.[1] ?? 0);
+  if (from) res.writeHead(206, { 'content-range': `bytes ${from}-${file.length - 1}/${file.length}` });
+  res.write(file.subarray(from, from + most), () => {
+    if (then === 'cut') setTimeout(() => res.destroy(), 50); // after it has arrived
+    else if (then === 'end') res.end();
+  });
+}
+
+test('a download that stops, hangs or is cut off carries on where it was', async () => {
+  const file = crypto.randomBytes(60_000);
+  const asked: (string | undefined)[] = [];
+  const gh = await fakeGithub({
+    installer: file,
+    serve: (req, res) => {
+      asked.push(req.headers.range);
+      const n = asked.length;
+      ranged(file, res, req, n <= 2 ? 20_000 : undefined, n === 1 ? 'cut' : n === 2 ? 'hang' : 'end');
+    },
+  });
+  try {
+    const dir = tmp();
+    const percents: number[] = [];
+    const done = await downloadInstaller(dir, gh.env, undefined, (p) => percents.push(p));
+    assert.deepEqual(fs.readFileSync(done.file), file);
+    assert.deepEqual(asked, [undefined, 'bytes=20000-', 'bytes=40000-']);
+    assert.equal(percents.at(-1), 100);
+    assert.deepEqual(percents, [...percents].sort((a, b) => a - b));
+  } finally {
+    gh.close();
+  }
+});
+
+test('what came down before a failure is used the next time, even after a restart; a changed file starts over', async () => {
+  const file = crypto.randomBytes(50_000);
+  const asked: (string | undefined)[] = [];
+  let down = true;
+  const gh = await fakeGithub({
+    installer: file,
+    serve: (req, res) => {
+      asked.push(req.headers.range);
+      if (!down) return ranged(file, res, req);
+      if (req.headers.range) return res.destroy();
+      ranged(file, res, req, 30_000, 'cut');
+    },
+  });
+  const dir = tmp();
+  try {
+    await assert.rejects(downloadInstaller(dir, gh.env));
+    down = false;
+    asked.length = 0;
+    assert.deepEqual(fs.readFileSync((await downloadInstaller(dir, gh.env)).file), file);
+    assert.deepEqual(asked, ['bytes=30000-']);
+  } finally {
+    gh.close();
+  }
+  // The next version must not be joined onto the last one's part
+  fs.writeFileSync(path.join(dir, `Nimbus-win-x64.exe.${'a'.repeat(16)}.part`), 'old');
+  const next = await fakeGithub({ installer: Buffer.from('version two') });
+  try {
+    assert.equal(fs.readFileSync((await downloadInstaller(dir, next.env)).file, 'utf8'), 'version two');
+    assert.deepEqual(fs.readdirSync(dir), ['Nimbus-win-x64.exe']);
+  } finally {
+    next.close();
+  }
+});
+
+test('when GitHub’s API will not answer, the release page still finds the update', async () => {
+  const file = Buffer.from('installer');
+  const server = http.createServer((req, res) => {
+    if (req.url === '/api') res.writeHead(403).end();
+    else if (req.url === '/latest') res.writeHead(302, { location: 'https://github.com/SmtTheSE/Nimbus/releases/tag/v1.4.0' }).end();
+    else if (req.url === '/dl/v1.4.0/SHA256SUMS.txt') res.end(`${sha(file)}  Nimbus-win-x64.exe\n`);
+    else if (req.url === '/dl/v1.4.0/Nimbus-win-x64.exe') res.end(file);
+    else res.writeHead(404).end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const env = { api: `${base}/api`, latestPage: `${base}/latest`, prefix: `${base}/dl/`, platform: 'win32' as const, arch: 'x64' };
+  try {
+    const found = await checkForUpdate('1.3.0', env);
+    assert.equal(found.state === 'available' && found.latest, '1.4.0');
+    assert.deepEqual(fs.readFileSync((await downloadInstaller(tmp(), env)).file), file);
+    assert.equal((await checkForUpdate('1.3.0', { ...env, latestPage: `${base}/api` })).state, 'error');
+  } finally {
+    server.close();
+  }
 });
 
 test('an update must keep the signature macOS ties permissions to', async () => {

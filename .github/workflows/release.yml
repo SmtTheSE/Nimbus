@@ -211,6 +211,29 @@ jobs:
         run: npx electron-builder ${{ matrix.target }} --publish never
       - name: Verify packaged production dependencies
         run: node scripts/check-packaged-app.mjs
+      - name: Update the last release on Windows, with Nimbus still running
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo ${{ github.repository }} --pattern Nimbus-win-x64.exe --dir last-release
+          if ($LASTEXITCODE) { throw 'Could not get the last release.' }
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          ./scripts/check-windows-update.ps1 -Old (Resolve-Path last-release\Nimbus-win-x64.exe) -New (Resolve-Path release\Nimbus-win-x64.exe) -Version $version
+      # Test branch only: do the releases without the fix really fail this way?
+      - name: The same update without the fix
+        if: runner.os == 'Windows' && !cancelled()
+        continue-on-error: true
+        timeout-minutes: 12
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.17.0 --repo ${{ github.repository }} --pattern Nimbus-win-x64.exe --dir r117
+          gh release download v1.18.0 --repo ${{ github.repository }} --pattern Nimbus-win-x64.exe --dir r118
+          ./scripts/check-windows-update.ps1 -Old (Resolve-Path r117\Nimbus-win-x64.exe) -New (Resolve-Path r118\Nimbus-win-x64.exe) -Version 1.18.0
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.os }}
