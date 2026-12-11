@@ -805,6 +805,46 @@ server.tool(
   },
 );
 
+// 10b4. The Vault: the user's saved logins and cards. Nimbus fills them in itself; only words come back
+async function vaultCall(route, body) {
+  const gw = readGateway(DATA_DIR);
+  if (!gw) return errText(new Error('Nimbus is not running, so the Vault cannot be used right now.'));
+  try {
+    const res = await fetch(`${gw.baseUrl}/api/vault/${route}`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${gw.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      // The user may be asked first
+      signal: AbortSignal.timeout(10 * 60_000),
+    });
+    const out = await res.json().catch(() => ({}));
+    return { content: [{ type: 'text', text: out.text || out.error || `Nimbus answered ${res.status}.` }], isError: !res.ok || !out.ok };
+  } catch (e) {
+    return errText(e);
+  }
+}
+const SITE_ARG = z.string().describe('The website, e.g. "github.com"');
+
+server.tool('os_vault_list', "List the logins, cards and contact details in the user's Vault that you may use. Passwords and card numbers are never shown.", {}, async () => vaultCall('list', {}));
+server.tool(
+  'os_vault_sign_in',
+  "Sign in to a website with a login saved in the user's Vault. Nimbus opens the site in a new Chrome tab, fills in the login and submits it; you never see the password. Use it whenever a job needs a login and the Vault has one. Then carry on in that tab. Call it once: never retry a refused login.",
+  { site: SITE_ARG, username: z.string().optional().describe('Which login, when the Vault has several for the site') },
+  async (args) => vaultCall('sign-in', args),
+);
+server.tool(
+  'os_vault_new_login',
+  'When the user asked for a new account on a website: with its sign-up page open in Chrome, Nimbus makes a strong password, fills it in and keeps it in the Vault. You never see it. You fill in the other fields and submit.',
+  { site: SITE_ARG, username: z.string().describe('The username or email the new account uses') },
+  async (args) => vaultCall('new-login', args),
+);
+server.tool(
+  'os_vault_card',
+  "Fill in a card from the user's Vault on a payment page open in Chrome. The user is asked each time. You never see the number. It does not pay: pressing Pay still needs the user's yes to the item and total.",
+  { site: SITE_ARG, card: z.string().optional().describe('Last 4 digits, when the Vault has several cards') },
+  async (args) => vaultCall('card', args),
+);
+
 // 10c. os_list: the user's lists (shopping, to-do, packing ...), the same ones they change in chat and on the phone
 server.tool(
   'os_list',

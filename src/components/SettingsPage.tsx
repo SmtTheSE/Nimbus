@@ -9,6 +9,7 @@ import {
   Plug,
   Clock,
   Palette,
+  KeyRound,
   Shield,
   Sparkles,
   Smartphone,
@@ -32,6 +33,7 @@ import { useTheme } from '../theme';
 import { usePresence } from '../lib/motion';
 import { useDensity, useTitleBarMode } from '../layoutPrefs';
 import { PermissionsPane } from './settings/PermissionsPane';
+import { VaultPane } from './settings/VaultPane';
 import { RoutinesPane } from './settings/RoutinesPane';
 import { AppearancePane } from './settings/AppearancePane';
 import { DesktopRows } from './settings/DesktopRows';
@@ -47,6 +49,7 @@ export type SettingsSection =
   | 'routines'
   | 'appearance'
   | 'permissions'
+  | 'vault'
   | 'phone'
   | 'mascot';
 
@@ -63,6 +66,7 @@ const SECTIONS: SectionDef[] = [
   { id: 'mcp', label: 'Connected apps', keywords: 'mcp servers integrations google docs gmail calendar tools import apps', Icon: Plug },
   { id: 'routines', label: 'Routines', keywords: 'routines schedule background runner daily cron automation', Icon: Clock },
   { id: 'permissions', label: 'Permissions', keywords: 'permissions safety guard approval always ask never lock', Icon: Shield },
+  { id: 'vault', label: 'Vault', keywords: 'vault passwords logins cards payments contact info saved sign in', Icon: KeyRound },
   { id: 'phone', label: 'Phone', keywords: 'phone remote telegram mobile wifi qr control away voice mic audio gemini live talk speech', Icon: Smartphone },
   { id: 'appearance', label: 'Appearance', keywords: 'theme light dark system density compact comfortable voice persona', Icon: Palette },
   { id: 'mascot', label: 'Mascot', keywords: 'mascot cloud avatar customize look accessories', Icon: Sparkles },
@@ -102,6 +106,10 @@ const SETTING_ROWS: { section: SettingsSection; label: string; words?: string }[
   { section: 'permissions', label: 'Ask before sending or sharing', words: 'approval gate hook' },
   { section: 'permissions', label: 'Push code to GitHub', words: 'git push github' },
   { section: 'permissions', label: 'Recent decisions', words: 'log blocked asked allowed' },
+  { section: 'vault', label: 'Saved logins', words: 'password username vault sign in two-factor authenticator' },
+  { section: 'vault', label: 'Saved cards', words: 'credit debit payment' },
+  { section: 'vault', label: 'Contact info', words: 'address phone email shipping' },
+  { section: 'vault', label: 'Import passwords', words: 'csv chrome safari 1password bitwarden lastpass firefox' },
   { section: 'phone', label: 'Telegram', words: 'remote bot token pair' },
   { section: 'phone', label: 'Voice', words: 'mic speech dictation whisper gemini key' },
   { section: 'phone', label: 'Phone page on this Wi-Fi', words: 'qr code mobile' },
@@ -554,6 +562,8 @@ export const SettingsPage: React.FC<Props> = ({
                 }}
               />
             )}
+
+            {!q && section === 'vault' && <VaultPane bots={projects} />}
 
             {!q && section === 'phone' && <PhoneRemotePanel />}
 

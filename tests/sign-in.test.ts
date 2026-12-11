@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SIGN_IN_RULE, signInAnswer, signInOf, signInUrl, splitSignIn, stripSignIn } from '../shared/sign-in.ts';
+import { SIGN_IN_RULE, signInAnswer, signInOf, signInOutcome, signInUrl, splitSignIn, stripSignIn } from '../shared/sign-in.ts';
 import { plainReply } from '../shared/plain-reply.ts';
 import { PAUSE_FILE, PAUSE_MS, endSignInPause, readSignInPause, startSignInPause } from '../mcp-server/sign-in-pause.mjs';
 import { classifyCommand, classifyMcpCall, decide, DEFAULT_MODES } from '../mcp-server/permissions.mjs';
@@ -51,6 +51,22 @@ test('a cut-off block is dropped; the first valid block wins; labels are plain o
   assert.ok(long.why.length <= 140);
 });
 
+test('a block can ask for a new account, a code or details', () => {
+  const of = (lines: string) => splitSignIn(`Hi.\n<sign-in>\n${lines}\nsite: Acme\nurl: https://acme.com/x\n</sign-in>`).signIn;
+  assert.equal(of('form: sign-up')?.form, 'signup');
+  assert.equal(of('form: code')?.form, 'code');
+  assert.equal(of('form: login')?.form, undefined);
+  assert.deepEqual(of('form: details\nfields: Passport number | Date of birth | Passport number')?.fields, ['Passport number', 'Date of birth']);
+  assert.equal(of('form: details'), null, 'nothing to ask for');
+  for (const form of ['signup', 'code', 'details'] as const) {
+    const r = signInOf({ antigravity: { signIn: { site: 'Acme', url: 'https://acme.com', form, fields: ['ID'] } } })!;
+    assert.equal(r.form, form);
+    assert.equal(signInOutcome(r, signInAnswer('Acme', 'done', form)), 'done');
+    assert.equal(signInOutcome(r, signInAnswer('Acme', 'skip', form)), 'skip');
+    assert.equal(signInOutcome(r, 'something else'), null);
+  }
+});
+
 test('a stored request is checked again when read back from disk', () => {
   assert.equal(signInOf(null), null);
   assert.equal(signInOf({ antigravity: { signIn: { site: 'Evil', url: 'file:///etc/passwd' } } }), null);
@@ -69,7 +85,7 @@ test('the buttons answer in plain words', () => {
 
 test('every bot is told never to handle a password or work around a login', () => {
   assert.match(SIGN_IN_RULE, /never ask for, look up, read, repeat or type a password/);
-  assert.match(SIGN_IN_RULE, /never search chats, notes, files, mail or vaults/);
+  assert.match(SIGN_IN_RULE, /never search chats, notes, files, mail or password managers/);
   assert.match(SIGN_IN_RULE, /Never work around a login/);
   assert.ok(buildPersonaPreamble({ botName: 'Social' }).includes(SIGN_IN_RULE));
   assert.ok(buildPersonaPreamble({ botName: 'Social', autonomous: true }).includes(SIGN_IN_RULE));

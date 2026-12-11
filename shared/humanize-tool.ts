@@ -142,6 +142,8 @@ export function describeToolStep(toolName: string, args?: Record<string, unknown
   // once done, the same words in the past tense ("Set the wallpaper on every display")
   const own = summaryLine(args?.toolSummary, !running);
   if (own) return own;
+  // Something of yours out of the Vault (backend/vault.ts): "your Visa 4242 on shop.com"
+  if (toolName.startsWith('your ')) return `${running ? 'Using' : 'Use of'} ${toolName}`;
   const { effectiveTool, effectiveArgs: a } = unwrapToolCall(toolName, args);
   const lower = effectiveTool.toLowerCase();
   const phrase = (doing: string, done: string) => (running ? doing : done);
@@ -235,6 +237,7 @@ export function describeToolStep(toolName: string, args?: Record<string, unknown
     os_dark_mode: ['Changing the appearance', 'Changed the appearance'],
     os_device_check: ['Checking your computer', 'Checked your computer'], os_media: ['Controlling your music', 'Controlled your music'],
     os_brightness: ['Adjusting the brightness', 'Adjusted the brightness'],
+    os_vault_list: ['Checking your Vault', 'Checked your Vault'], os_vault_sign_in: ['Signing in for you', 'Signed in for you'], os_vault_new_login: ['Making a strong password', 'Made a strong password'], os_vault_card: ['Filling in your card', 'Filled in your card'],
     os_browser_active_tab: ['Checking your open page', 'Checked your open page'], os_reveal_file: ['Showing your file', 'Showed your file'],
     os_run_automation_script: ['Working in an app', 'Finished in the app'], os_ui_type: ['Typing your text', 'Typed your text'],
     os_pointer: ['Using your mouse', 'Finished this step'],

@@ -92,6 +92,9 @@ import { startDrivingOverlay } from './driving-overlay.ts';
 import { createShowMe } from './show-me-overlay.ts';
 import { DEFAULT_SHOW_ME_SHORTCUT, plainCloudSvg } from '../shared/show-me.ts';
 import { GoogleAccounts } from '../backend/google-accounts.ts';
+import { Vault, VAULT_FILE, type SecureFormInput } from '../backend/vault.ts';
+import { ChromeFill } from '../backend/browser-fill.ts';
+import type { VaultDraft } from '../shared/vault.ts';
 import { compiledScript, projectRoot } from '../shared/paths.ts';
 import { badgeLabel, doneAlert } from '../shared/done-badge.ts';
 import { CATEGORIES, DEFAULT_MODES, loadPolicy, readAudit, savePolicy, sendOptIns } from '../mcp-server/permissions.mjs';
@@ -630,22 +633,33 @@ const showMe = createShowMe({
   },
 });
 
+/** What is kept on disk is sealed with the system keychain; checked lazily because safeStorage needs the app ready. */
+const keychain = () => {
+  try {
+    return safeStorage.isEncryptionAvailable() ? { encrypt: (t: string) => safeStorage.encryptString(t), decrypt: (b: Buffer) => safeStorage.decryptString(b) } : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Saved logins, cards and contacts (backend/vault.ts), filled into Chrome without any bot seeing them. */
+const chromeFill = new ChromeFill();
+const vault = new Vault({ dataDir: getDataDir(), get sealer() { return keychain(); }, fill: chromeFill });
+orchestrator.vaultNote = (bot) => vault.describe(bot);
+orchestrator.vaultBusy = () => chromeFill.busy;
+orchestrator.vaultInUse = () => fs.existsSync(path.join(getDataDir(), VAULT_FILE));
+
 /** Google accounts signed in in Nimbus itself, any number of them (backend/google-accounts.ts). */
 const googleAccounts = new GoogleAccounts({
   dataDir: getDataDir(),
   // Only Google's own sign-in page opens from here
   openBrowser: (url) => (/^https:\/\/accounts\.google\.com\//.test(url) ? shell.openExternal(url) : Promise.reject(new Error('Not a Google sign-in page.'))),
-  // Tokens at rest are sealed with the system keychain; checked lazily because safeStorage needs the app ready
   get sealer() {
-    try {
-      return safeStorage.isEncryptionAvailable() ? { encrypt: (t: string) => safeStorage.encryptString(t), decrypt: (b: Buffer) => safeStorage.decryptString(b) } : null;
-    } catch {
-      return null;
-    }
+    return keychain();
   },
 });
 orchestrator.googleStatus = () => googleAccounts.status();
-const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists, showMe: (body, ctx) => showMe.start(body, ctx), google: googleAccounts });
+const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists, showMe: (body, ctx) => showMe.start(body, ctx), google: googleAccounts, vault });
 const teachRecorder = new TeachSessionManager({
   dataDir: store.dataDir,
   skills: orchestrator.agBot.skills,
@@ -1305,6 +1319,34 @@ function registerIpc(): void {
     if (!signIn) throw new Error('This sign-in request is no longer active.');
     startSignInPause(store.dataDir, { site: signIn.site, threadId });
     await shell.openExternal(signIn.url);
+  });
+
+  // The Vault: Settings sends values in and only ever gets views back (shared/vault.ts)
+  const vaultDo = (event: IpcMainInvokeEvent, work: () => unknown) => {
+    requireStudio(event);
+    try {
+      const out = work();
+      return Array.isArray(out) ? { ok: true, items: out } : { ok: true, ...(out as object) };
+    } catch (err) {
+      return { ok: false, error: (err as Error).message };
+    }
+  };
+  ipcMain.handle('nimbus:vault:list', (event: IpcMainInvokeEvent) => vaultDo(event, () => vault.list()));
+  ipcMain.handle('nimbus:vault:put', (event: IpcMainInvokeEvent, draft: VaultDraft) => vaultDo(event, () => vault.put(draft)));
+  ipcMain.handle('nimbus:vault:remove', (event: IpcMainInvokeEvent, id: string) => vaultDo(event, () => vault.remove(String(id))));
+  ipcMain.handle('nimbus:vault:import', (event: IpcMainInvokeEvent, text: string) => vaultDo(event, () => vault.importCsv(String(text))));
+  // A secure form in the chat: what you type goes into the site it names or the Vault, and nowhere else
+  ipcMain.handle('nimbus:vault:form', async (event: IpcMainInvokeEvent, { threadId, messageId, input }: { threadId: string; messageId: string; input: SecureFormInput }) => {
+    requireStudio(event);
+    const message = store.getState().threads.find((item) => item.id === threadId)?.messages.at(-1);
+    const request = message?.role === 'assistant' && message.id === messageId ? signInOf(message.orchestration) : null;
+    if (!request) return { ok: false, text: 'This form is no longer active.' };
+    startSignInPause(store.dataDir, { site: request.site, threadId });
+    try {
+      return await vault.submitForm(request, input ?? {});
+    } catch (err) {
+      return { ok: false, text: (err as Error).message };
+    }
   });
 
   ipcMain.handle('nimbus:routines:reconnectMail', async (event: IpcMainInvokeEvent, id: string) => {

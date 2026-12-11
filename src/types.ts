@@ -1,4 +1,6 @@
 import type { StandingKind, StandingOrders, StandingUse } from '../shared/standing.ts';
+import type { VaultDraft, VaultResult } from '../shared/vault.ts';
+import type { SignInRequest } from '../shared/sign-in.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import type { Roadmap } from '../shared/tasks.ts';
 import type { PlanUsage } from '../shared/plan-usage.ts';
@@ -170,7 +172,7 @@ export interface AntigravityTurnInfo {
   /** Web pages its tools really used for the answer (shared/sources.ts). */
   sources?: { url: string; site: string }[];
   /** A site the user must sign in to themselves before the bot goes on (shared/sign-in.ts). */
-  signIn?: { site: string; url: string; host: string; why: string } | null;
+  signIn?: SignInRequest | null;
   /** Antigravity plugins the reply pointed at (shown as connector cards). */
   plugins?: string[];
   /** Why this model answered: the router's route and a short reason. */
@@ -772,6 +774,12 @@ export interface NimbusBridge {
   /** Bots allowed on each account; null opens it to every bot. */
   accountBots?: () => Promise<Record<string, string[]>>;
   setAccountBots?: (key: string, botIds: string[] | null) => Promise<Record<string, string[]>>;
+  /** The Vault (shared/vault.ts): values go in, only views come back. */
+  vaultList: () => Promise<VaultResult>;
+  vaultPut: (draft: VaultDraft) => Promise<VaultResult>;
+  vaultRemove: (id: string) => Promise<VaultResult>;
+  vaultImport: (text: string) => Promise<VaultResult & { added?: number; skipped?: number }>;
+  vaultForm: (input: { threadId: string; messageId: string; input: { username?: string; password?: string; code?: string; values?: Record<string, string>; save?: boolean } }) => Promise<{ ok: boolean; text: string; form?: 'code' }>;
   googleAccounts: () => Promise<GoogleAccountsStatus>;
   /** Adds another account of a connected web app (same server, own sign-in) and opens its sign-in. */
   addMcpAccount: (serverId: string, account: string) => Promise<{ ok: boolean; error?: string; serverId?: string; snapshot?: McpSnapshot }>;

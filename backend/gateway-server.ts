@@ -1,4 +1,5 @@
 import type { GoogleAccounts } from './google-accounts.ts';
+import type { Vault } from './vault.ts';
 import { ListStore } from './lists.ts';
 import http from 'node:http';
 import crypto from 'node:crypto';
@@ -47,6 +48,8 @@ export interface GatewayOrchestrator extends EventEmitter {
   runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string }): Promise<GatewayRunResult>;
   /** Which Google accounts the bot now calling may use. */
   googleOpen?(call?: { app: string; account?: string }): (email: string) => boolean;
+  /** The bot now calling the Vault, and a way to ask the user something for it. */
+  vaultCaller?(tool: string): Parameters<Vault['signIn']>[0];
   /** Threads with a bot turn in progress, oldest first. */
   activeRuns?: Map<string, unknown>;
 }
@@ -60,6 +63,8 @@ export interface GatewayServerOptions {
   lists?: ListStore;
   /** The bot's google_read / google_act tools: Google accounts signed in in Nimbus (google-accounts.ts). */
   google?: Pick<GoogleAccounts, 'status' | 'run'>;
+  /** The bot's os_vault_* tools (vault.ts): answers say what happened, never a secret. */
+  vault?: Pick<Vault, 'describe' | 'signIn' | 'newLogin' | 'payWith'>;
   /** The bot's os_show_me tool: point at the screen (electron/show-me-overlay.ts). Missing: not available. */
   showMe?: (body: unknown, ctx: { projectId?: string; threadId?: string }) => { ok: boolean; text: string };
   preferredPort?: number;
@@ -111,11 +116,13 @@ export class NimbusGatewayServer {
   private lists: ListStore;
   private showMe: GatewayServerOptions['showMe'];
   private google: GatewayServerOptions['google'];
+  private vault: GatewayServerOptions['vault'];
 
-  constructor({ store, mcpHub, orchestrator, routines, lists, showMe, google, preferredPort = 47821, dataDir = store.dataDir ?? getDataDir() }: GatewayServerOptions) {
+  constructor({ store, mcpHub, orchestrator, routines, lists, showMe, google, vault, preferredPort = 47821, dataDir = store.dataDir ?? getDataDir() }: GatewayServerOptions) {
     this.lists = lists ?? new ListStore(dataDir);
     this.showMe = showMe;
     this.google = google;
+    this.vault = vault;
     this.store = store;
     this.mcpHub = mcpHub;
     this.orchestrator = orchestrator;
@@ -445,6 +452,27 @@ export class NimbusGatewayServer {
           open: this.orchestrator.googleOpen?.({ app: String(body.app || ''), account: typeof body.account === 'string' ? body.account : undefined }),
         });
         return this._sendJson(res, out.ok ? 200 : 400, out.ok ? { ok: true, text: out.text, account: out.account } : { ok: false, error: out.error });
+      }
+
+      // The bot's os_vault_* tools. Only words come back: values go straight into the page
+      if (req.method === 'POST' && p.startsWith('/api/vault/')) {
+        const body = await this._readJson(req);
+        const tool = p.slice('/api/vault/'.length);
+        const caller = this.orchestrator.vaultCaller?.(tool);
+        if (!this.vault || !caller) return this._sendJson(res, 400, { ok: false, text: 'The Vault needs the Nimbus app open.' });
+        const site = String(body.site || '');
+        const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
+        try {
+          const out =
+            tool === 'list' ? { ok: true, text: this.vault.describe(caller.bot) || 'The Vault has nothing this bot may use.' }
+            : tool === 'sign-in' ? await this.vault.signIn(caller, { site, username: text(body.username) })
+            : tool === 'new-login' ? await this.vault.newLogin(caller, { site, username: text(body.username) ?? '' })
+            : tool === 'card' ? await this.vault.payWith(caller, { site, card: text(body.card) })
+            : null;
+          return out ? this._sendJson(res, 200, out) : this._sendJson(res, 404, { ok: false, text: 'Not found' });
+        } catch (err) {
+          return this._sendJson(res, 400, { ok: false, text: (err as Error).message });
+        }
       }
 
       // The bot's os_show_me tool: the bot's cloud points at the screen, in the chat the bot is answering

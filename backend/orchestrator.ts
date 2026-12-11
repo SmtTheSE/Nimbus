@@ -1361,7 +1361,7 @@ export class NimbusOrchestrator extends EventEmitter {
           persona: settings.mascotPersona || '',
           instructions: project.instructions || '',
           integrations: activeIntegrations,
-          accountsNote: rewriteOnly ? '' : this._accountsNote(project),
+          accountsNote: rewriteOnly ? '' : [this._accountsNote(project), this._vaultNote(project)].filter(Boolean).join('\n'),
           scope: project.scope?.length ? project.scope : null,
           handoffTargets: rewriteOnly ? [] : this.handoffs.targetsFor(project.id),
           handoffRoles: rewriteOnly ? {} : this.handoffs.rolesFor(project.id),
@@ -2048,6 +2048,37 @@ export class NimbusOrchestrator extends EventEmitter {
     return (this.googleStatus?.().accounts ?? []).filter((a) => (!app || a.apps.includes(app)) && accountOpenTo(access, googleKey(a.email), project.id));
   }
 
+  /** The Vault's items a bot may use, one line each and no secrets; set by the app. */
+  vaultNote?: (bot: { id: string; name: string }) => string;
+  /** Vault calls just allowed, and the bot each is for. */
+  private _vaultCalls: { tool: string; botId: string; at: number }[] = [];
+  /** True while Nimbus fills in a page; set by the app. */
+  vaultBusy?: () => boolean;
+  /** Whether anything is kept in the Vault; set by the app. */
+  vaultInUse?: () => boolean;
+
+  /** The bot now calling the Vault. When that is not clear, only what every bot may use is open. */
+  vaultCaller(tool: string): { bot: { id: string; name: string } | null; ask(what: string): Promise<boolean> } {
+    const { projects } = this.store.getState();
+    const recent = this._vaultCalls.filter((c) => Date.now() - c.at < 60_000);
+    const mine = recent.filter((c) => c.tool === tool);
+    const ids = [...new Set(mine.map((c) => c.botId))];
+    this._vaultCalls = ids.length === 1 ? recent.filter((c) => c !== mine[0]) : recent;
+    const bot = ids.length === 1 ? projects.find((p) => p.id === ids[0]) : undefined;
+    return {
+      bot: bot ? { id: bot.id, name: bot.name } : null,
+      ask: async (what) => {
+        const answer = await this.mcpHub._requestApproval({ serverId: 'Vault', toolName: what, args: {}, risk: 'guarded', agentName: bot?.name ?? 'Nimbus' });
+        return answer === 'allow' || answer === 'allow_session';
+      },
+    };
+  }
+
+  _vaultNote(project: OrchestratorProject): string {
+    const lines = this.vaultNote?.({ id: project.id, name: project.name });
+    return lines ? `In my Vault, for you to use (you never see passwords or card numbers; notes are mine):\n${lines}` : '';
+  }
+
   _accountsNote(project: OrchestratorProject): string {
     const all = this.googleStatus?.().accounts ?? [];
     if (!all.length) return '';
@@ -2068,6 +2099,15 @@ export class NimbusOrchestrator extends EventEmitter {
       const at = step.target.indexOf('/');
       const server = at < 0 ? step.target : step.target.slice(0, at);
       const tool = at < 0 ? '' : step.target.slice(at + 1);
+      if (/nimbus-os-control$/.test(server) && tool.startsWith('os_vault_')) {
+        if (project) this._vaultCalls = [...this._vaultCalls.slice(-50), { tool: { os_vault_sign_in: 'sign-in', os_vault_new_login: 'new-login', os_vault_card: 'card' }[tool] ?? 'list', botId: project.id, at: Date.now() }];
+        return null;
+      }
+      if (/chrome|devtools|browser|playwright|puppeteer/i.test(server)) {
+        if (this.vaultBusy?.()) return 'Nimbus is filling in a page with the Vault. Wait a moment, then try again.';
+        // These show what a page sent, and what is in its memory: the password just filled in among it
+        if (this.vaultInUse?.() && /get_network_request|heap|memory|performance|screencast|trace/i.test(tool)) return 'Not available while the user keeps logins in the Vault: it could show a saved password. Use the page itself instead.';
+      }
       if (/nimbus-os-control$/.test(server) && tool.startsWith('os_google_')) {
         const { app, account } = googleArgs(step.args);
         if (app && appIsOff(project?.disabledIntegrationIds, app)) return off(app);

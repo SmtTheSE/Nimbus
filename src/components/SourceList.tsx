@@ -8,7 +8,7 @@ function hueOf(site: string): number {
   return h;
 }
 
-function SiteMark({ site, size = 18 }: { site: string; size?: number }) {
+export function SiteMark({ site, size = 18 }: { site: string; size?: number }) {
   const hue = hueOf(site);
   return (
     <span

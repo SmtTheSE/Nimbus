@@ -1,11 +1,12 @@
 ## What's new
 
-- **Bots work as a team.** Ask one bot, and it messages the others for you. You see "Messaged" and "Message from" with each bot's mascot.
-- **Answers as soon as they are ready.** When another bot finishes, your bot checks the work and tells you the result in its own words, with the files. It no longer waits for everyone.
-- **Keep chatting.** You can write to your bot while the others work.
-- **Bots remember.** Ask for a change and your bot goes back to the same bot, which still knows what it made.
-- **You stay in charge.** A bot can never say yes for you, and bots stop after 12 hand-offs without a word from you. Bots now act on each other's answers by themselves, so turn on **Ask before sending or sharing** in Settings > Permissions if you want to approve those first.
-- **Tidier lists.** Bullet points in replies no longer run together.
+- **Vault.** Keep logins, cards and contact info in Settings > Vault, and bots sign in for you in Chrome without seeing your passwords. It stays on your computer, locked by your system keychain.
+- **Secure forms in the chat.** When a bot needs a login, a new account or a code, it tells you and shows a small form. Passwords and codes never reach the bot or the chat.
+- **New accounts made easy.** Pick an email, and Nimbus makes a strong password and saves it.
+- **Bring your logins.** Import a CSV file from Chrome, Safari, 1Password, Bitwarden and others. Two-factor codes work too.
+- **You decide.** Choose which bots may use each item. Cards always ask you first, and Nimbus never presses Pay.
+
+To let Nimbus fill in pages, turn on remote debugging in Chrome at `chrome://inspect/#remote-debugging`.
 
 ## Download
 
@@ -36,7 +37,7 @@ Nimbus is a personal assistant that lives on your desktop as a small cloud. You 
 - **Routines.** Each routine is one row with an on/off switch: daily, weekly, when a folder changes, when an email arrives, when a web page changes, at a set time, or when a webhook fires. Each webhook routine has its own key, sent as an `Authorization: Bearer` header, which opens only that routine.
 - **Reminders and alarms in words.** "Remind me at 5pm to call mom" or "tell me when this page drops below $500" are set up instantly, with no tokens used.
 - **Bot teams.** Add a ready-made team (Business, Back office, Founder's office) in one click. A Chief of Staff hands each job to the right bot and brings back one list of what needs your OK.
-- **Social bot and sign in once.** A Social bot in the library makes posts and short videos and posts them to your pages after you approve, with a report of every link. When a job reaches a login, a card asks you to sign in yourself in your browser. Nimbus never sees the password, and no bot can look at your screen until you are done.
+- **Social bot and sign in once.** A Social bot in the library makes posts and short videos and posts them to your pages after you approve, with a report of every link. When a job reaches a login, a card lets you fill in a secure form or sign in yourself in your browser. The bot never sees the password, and no bot can look at your screen until you are done.
 - **Connectors that sign in.** Google Slides, Gmail, Docs and other Antigravity connectors show whether they are signed in. If one is not, click **Sign in** in Connectors or on the card in the chat, and finish on Google's own page. Connecting one no longer needs a restart, and bots are told which connectors are ready so they do not ask you to sign in again.
 - **Works in your browser.** Bots can open sites in your own Chrome and do the job there, signed in as you. Turn on remote debugging once at `chrome://inspect/#remote-debugging` and allow the connection when Chrome asks. This needs Node.js installed.
 - **Talk to it.** Click the mic in the prompt box or the floating cloud, or press Ctrl+M, and your words appear in the box as you speak. Press Enter to keep them, Esc to undo. Speech is recognized on your computer; macOS asks once for Microphone and Speech Recognition.

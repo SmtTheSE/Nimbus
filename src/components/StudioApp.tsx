@@ -5,7 +5,7 @@ import { OfferChoices } from './OfferChoices';
 import { SignInCard } from './SignInCard';
 import { PluginCard } from './PluginCard';
 import { PLUGIN_ID_RE } from '../../shared/plugin-auth.ts';
-import { signInOf } from '../../shared/sign-in.ts';
+import { signInOf, signInOutcome } from '../../shared/sign-in.ts';
 import { ThemePicker } from './ThemePicker';
 import { ThreadHistory } from './ThreadHistory';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
@@ -2677,6 +2677,9 @@ export const StudioApp: React.FC = () => {
                 new Date(msg.createdAt).getTime() - new Date(prev.createdAt).getTime() > 60 * 60 * 1000;
 
               if (handoffs.hidden.has(msg.id)) return null;
+              // The card above already says how it was answered
+              const asked = msg.role === 'user' && signInOf(prev?.orchestration);
+              if (asked && signInOutcome(asked, msg.content)) return null;
               const above = (handoffs.lines.get(msg.id) ?? []).map((line, i) => (
                 <HandoffLine key={i} before={line.kind === 'sent' ? 'Messaged' : 'Message from'} bots={line.notes.map((n) => lineBot(n.to, n.otherThreadId))} />
               ));
@@ -2927,6 +2930,9 @@ export const StudioApp: React.FC = () => {
                           return signIn ? (
                             <SignInCard
                               request={signIn}
+                              onSubmit={async (input) => (activeThread && (await window.nimbus?.vaultForm?.({ threadId: activeThread.id, messageId: msg.id, input }))) || { ok: false, text: 'Reopen this chat and try again.' }}
+                              onOpenVault={() => openSettings('vault')}
+                              reply={messages[idx + 1]?.role === 'user' ? messages[idx + 1].content : undefined}
                               onOpen={async () => { if (activeThread) await window.nimbus?.openSignIn(activeThread.id, msg.id); }}
                               active={idx === messages.length - 1}
                               disabled={isRunning}
