@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUp, ChevronDown, ArrowUpRight, LayoutGrid, MessageSquare, PanelLeft, Settings, Check, Copy, Download, Lock, Mic, Plus, RotateCcw, Search, X } from 'lucide-react';
+import { ArrowRight, ArrowUp, ChevronDown, ArrowUpRight, LayoutGrid, Menu, MessageSquare, PanelLeft, Settings, Check, Copy, Download, Lock, Mic, Plus, RotateCcw, X } from 'lucide-react';
+import pkg from '../../package.json';
 import type { MascotMood } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
+
+const APP_VERSION = `v${pkg.version}`;
 
 /**
  * Public landing page (GitHub Pages, or the app opened without the Electron bridge).
@@ -158,7 +161,7 @@ const Card: React.FC<{ title: string; body: string; children?: React.ReactNode; 
         <p className="mt-1 text-[14px] leading-[1.55] text-zinc-500">{body}</p>
       </div>
     </div>
-    <div className="relative flex-1 rounded-[16px] bg-gradient-to-b from-sky-50 to-indigo-50/50 p-4">{children}</div>
+    <div className="relative flex-1 rounded-[16px] bg-[#f1f5f9] p-4">{children}</div>
   </div>
 );
 
@@ -229,9 +232,147 @@ const USE_CASES = [
 
 const JOBS = [
   { b: BOTS[0], t: 'Inbox', d: 'Triages mail, drafts replies in your voice and leaves you a short review list.', rows: [['Northwind', 'Reply drafted'], ['Helios Freight', 'Invoice filed'], ['Newsletters', '38 archived']] },
-  { b: BOTS[4], t: 'Research', d: 'Compares options, collects prices and sources, and hands you a sheet you can decide from.', rows: [['Venue A', '$7,400 · May 14'], ['Venue B', 'No projector'], ['Venue C', '$7,950 · Full board']] },
-  { b: BOTS[1], t: 'Meetings', d: 'Reads your calendar, pulls the related docs and threads, and briefs you before each call.', rows: [['09:00', 'Brief ready'], ['11:30', '3 comments'], ['14:00', 'Notes ready']] },
-  { b: BOTS[3], t: 'Desktop', d: 'Arranges windows, launches your setup and handles the clicks you repeat every day.', rows: [['Writing setup', 'Chrome + Notes'], ['Sound', 'Muted'], ['End of day', 'Apps closed']] },
+  { b: BOTS[1], t: 'Docs & Meetings', d: 'Reads your calendar, pulls related docs and threads, and turns notes into clean briefs.', rows: [['09:00', 'Brief ready'], ['Launch notes', '2-page doc'], ['14:00', '3 comments']] },
+  { b: BOTS[2], t: 'Files', d: 'Sorts downloads, renames scans by date, and moves stale installers to Trash safely.', rows: [['Downloads', '214 sorted'], ['Scans', 'Renamed'], ['Old installers', 'In Trash']] },
+  { b: BOTS[4], t: 'Research & Desktop', d: 'Compares options into a Sheet, or arranges your windows and handles repeat clicks.', rows: [['Venues', '3 under $8k'], ['Writing setup', 'Chrome + Notes'], ['Sound', 'Muted']] },
+];
+
+const DIFFERENTIATORS = [
+  {
+    badge: 'Show me · v1.11',
+    title: 'Guides you live over any app',
+    nimbus: 'Floating step cards right over full-screen apps, plus screen-aware ⌘I / Ctrl+I.',
+    others: 'Walls of text you have to alt-tab between.',
+  },
+  {
+    badge: 'Teamwork · v1.17',
+    title: 'Bots hand off and report back',
+    nimbus: 'Specialized bots pass work along (up to 12 hand-offs) and report back in one thread.',
+    others: 'One generic chat window where you copy-paste between prompts.',
+  },
+  {
+    badge: 'Non-blocking · v1.15',
+    title: 'Keep talking while a bot works',
+    nimbus: 'Steer mid-task or send a follow-up without cancelling or waiting for a reply to finish.',
+    others: 'Locked input until generation stops.',
+  },
+  {
+    badge: 'Vault · v1.18',
+    title: 'Built-in Vault & secure sign-in forms',
+    nimbus: 'Store logins locally and let bots sign in through secure in-chat forms without exposing passwords.',
+    others: 'Paste credentials into chat or re-login manually every time.',
+  },
+  {
+    badge: 'Per-account · v1.19',
+    title: 'Switch Google accounts & pick bot access',
+    nimbus: 'Switch Google accounts directly in Nimbus and choose which bots can touch each account.',
+    others: 'All-or-nothing OAuth or manual API keys.',
+  },
+  {
+    badge: 'Zero extra bill',
+    title: 'Runs on your existing Google AI plan',
+    nimbus: 'Connects to your local Antigravity sign-in. No API keys, no separate token bill, MIT open source.',
+    others: 'Another $20+/mo subscription or metered API key.',
+  },
+];
+
+const MILESTONES = [
+  {
+    version: 'v1.19.4',
+    tag: 'Latest',
+    title: 'No crash alert after updates, GitHub for bots',
+    items: [
+      'GitHub MCP server now connects reliably with the full tool set for bots.',
+      'Stopped the "Nimbus quit unexpectedly" alert after updates.',
+    ],
+  },
+  {
+    version: 'v1.19.3',
+    title: 'Reports that always draw',
+    items: [
+      'Added an automatic report repair layer that reads what the bot meant and renders cleanly every time.',
+    ],
+  },
+  {
+    version: 'v1.19.1 – v1.19.2',
+    title: 'Reliable updates & accurate connection status',
+    items: [
+      'Fixed updater GitHub 403 rate limits so new releases always come through.',
+      'Connection rows and Workspace status dots accurately reflect when an app stops working.',
+    ],
+  },
+  {
+    version: 'v1.19.0',
+    title: 'Switch Google accounts',
+    items: [
+      'Switch between connected Google accounts directly inside Nimbus.',
+    ],
+  },
+  {
+    version: 'v1.18.0 – v1.18.1',
+    title: 'Built-in Vault for logins & secure forms in chat',
+    items: [
+      'New local Vault stores logins securely so bots can sign in from in-chat forms.',
+      'Improved self-update reliability across macOS and Windows.',
+    ],
+  },
+  {
+    version: 'v1.17.0',
+    title: 'Bots hand off and report back as a team',
+    items: [
+      'Multi-bot hand-offs now show clear "Messaged" and "Message from" lines in your thread (up to 12 hand-offs).',
+      'Bots report back automatically when a teammate finishes their part of the chore.',
+      'Persistent bot memory carries across follow-up edits and cleaner list formatting.',
+    ],
+  },
+  {
+    version: 'v1.16.0',
+    title: 'Simpler Settings & per-account bot access',
+    items: [
+      'Choose exactly which bots can access each connected Google account.',
+      'Streamlined Settings layout with clearer per-bot permissions.',
+    ],
+  },
+  {
+    version: 'v1.15.0',
+    title: 'Keep talking while a bot works',
+    items: [
+      'Send follow-ups or steer a bot mid-run without blocking or cancelling its current work.',
+      'Simpler, more reliable hand-offs between bots.',
+    ],
+  },
+  {
+    version: 'v1.14.0',
+    title: 'Previews for almost every file & smarter follow-ups',
+    items: [
+      'Built-in file viewer previews PDFs, spreadsheets, docs, and images directly in chat.',
+      'Contextual follow-up suggestions based on what the bot just produced.',
+    ],
+  },
+  {
+    version: 'v1.13.0',
+    title: 'Screenshots & files inline in chat',
+    items: [
+      'Bots attach screenshots and output files directly inside replies.',
+      'Fixed copy buttons across code blocks and reply cards.',
+    ],
+  },
+  {
+    version: 'v1.12.0 – v1.12.2',
+    title: 'Guided Antigravity setup & bulk app access',
+    items: [
+      'Guided first-run setup automatically installs and connects the Antigravity engine.',
+      'Grant app access to multiple bots at once and expand long replies with "See more".',
+    ],
+  },
+  {
+    version: 'v1.11.0 – v1.11.5',
+    title: 'Show me guides, screen-aware ⌘I & desktop triggers',
+    items: [
+      'New "Show me" mode floats interactive step cards over full-screen apps.',
+      'Screen-aware quick launch (⌘I / Ctrl+I) plus multiple accounts per app signed in inside Nimbus.',
+    ],
+  },
 ];
 
 /* -------------------------------------------------------- floating companion ----------------------------------------------------------- */
@@ -256,9 +397,10 @@ const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isM
 
   const wrapperRef = useRef<HTMLDivElement>(null);
   const tiltRef = useRef<HTMLDivElement>(null);
+  const hasCustomPosRef = useRef(false);
   const posRef = useRef<{ x: number; y: number }>({
-    x: typeof window !== 'undefined' ? Math.max(16, window.innerWidth - 104) : 24,
-    y: typeof window !== 'undefined' ? Math.max(16, window.innerHeight - 110) : 24,
+    x: typeof window !== 'undefined' ? Math.max(16, window.innerWidth - 96) : 24,
+    y: typeof window !== 'undefined' ? Math.max(16, window.innerHeight - 96) : 24,
   });
 
   const dragRef = useRef({
@@ -294,10 +436,15 @@ const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isM
     const p = posRef.current;
     applyPos(p.x, p.y, false);
     const keepInViewport = () => {
-      const next = {
-        x: Math.max(12, Math.min(window.innerWidth - 96, posRef.current.x)),
-        y: Math.max(12, Math.min(window.innerHeight - 96, posRef.current.y)),
-      };
+      const next = hasCustomPosRef.current
+        ? {
+            x: Math.max(12, Math.min(window.innerWidth - 96, posRef.current.x)),
+            y: Math.max(12, Math.min(window.innerHeight - 96, posRef.current.y)),
+          }
+        : {
+            x: Math.max(16, window.innerWidth - 96),
+            y: Math.max(16, window.innerHeight - 96),
+          };
       posRef.current = next;
       applyPos(next.x, next.y, false);
     };
@@ -405,6 +552,7 @@ const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isM
     applyTilt(1, 0, true);
     if (s.moved) {
       if (!cancelled) {
+        hasCustomPosRef.current = true;
         setTriedDrag(true);
         const maxX = Math.max(12, window.innerWidth - 96);
         const maxY = Math.max(12, window.innerHeight - 96);
@@ -437,7 +585,7 @@ const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isM
         zIndex: 60,
         willChange: dragging ? 'transform' : undefined,
       }}
-      className="select-none"
+      className="hidden select-none sm:block"
     >
       {open && !dragging && (
         <div
@@ -550,6 +698,9 @@ export const WebInstallPage: React.FC = () => {
   const [cardDragged, setCardDragged] = useState(false);
   const [cardDragging, setCardDragging] = useState(false);
   const [triedBotSwitch, setTriedBotSwitch] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeSection, setActiveSection] = useState<string>('product');
+  const [showAllMilestones, setShowAllMilestones] = useState(false);
   const castStageRef = useRef<HTMLDivElement>(null);
   const bannerStageRef = useRef<HTMLDivElement>(null);
   const floatingCardRef = useRef<HTMLDivElement>(null);
@@ -563,6 +714,22 @@ export const WebInstallPage: React.FC = () => {
   useEffect(() => {
     const t = window.setInterval(() => setTeamTick((m) => m + 1), 2400);
     return () => window.clearInterval(t);
+  }, []);
+  useEffect(() => {
+    const ids = ['product', 'why', 'bots', 'milestones', 'security', 'download'];
+    const els = ids.map((id) => document.getElementById(id)).filter(Boolean) as HTMLElement[];
+    if (!els.length || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible[0]?.target.id) setActiveSection(visible[0].target.id);
+      },
+      { rootMargin: '-20% 0px -60% 0px', threshold: 0 },
+    );
+    els.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
   }, []);
 
   const selectBot = (idx: number) => {
@@ -587,7 +754,7 @@ export const WebInstallPage: React.FC = () => {
         <h3 className="text-[18px] font-semibold tracking-[-0.015em]">{j.t}</h3>
       </div>
       <p className="px-4 pb-4 pt-2.5 text-[14px] leading-[1.55] text-zinc-500">{j.d}</p>
-      <div className="mt-auto rounded-[16px] bg-gradient-to-b from-sky-50 to-indigo-50/50 p-3">
+      <div className="mt-auto rounded-[16px] bg-[#f1f5f9] p-3">
         <Panel className="py-0.5">
           <RowList rows={j.rows} />
         </Panel>
@@ -598,36 +765,83 @@ export const WebInstallPage: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#f8f8f6] text-[#0a0a0a] selection:bg-[#0a0a0a] selection:text-white">
       {/* NAV */}
-      <header className="sticky top-0 z-40 bg-[#f8f8f6]/85 backdrop-blur-xl">
+      <header className="sticky top-0 z-40 border-b border-black/[0.04] bg-[#f8f8f6]/90 backdrop-blur-xl">
         <div className="mx-auto flex h-16 max-w-[1240px] items-center justify-between px-5 sm:px-6">
           <a href="#top" className="flex items-center gap-2">
             <CloudMascotAvatar mood="idle" size={30} />
             <span className="text-[16px] font-semibold tracking-[-0.02em]">Nimbus</span>
           </a>
           <nav className="hidden items-center gap-7 text-[14px] text-zinc-500 md:flex">
-            <a href="#product" className="font-medium text-[#0a0a0a]">Product</a>
-            <a href="#bots" className="transition hover:text-[#0a0a0a]">Bots</a>
-            <a href="#security" className="transition hover:text-[#0a0a0a]">Security</a>
+            {[
+              ['product', 'Product', '#product'],
+              ['why', 'Why Nimbus', '#why'],
+              ['bots', 'Bots', '#bots'],
+              ['milestones', 'Milestones', '#milestones'],
+              ['security', 'Security', '#security'],
+            ].map(([id, label, href]) => (
+              <a
+                key={id}
+                href={href}
+                className={`transition hover:text-[#0a0a0a] ${activeSection === id ? 'font-medium text-[#0a0a0a]' : ''}`}
+              >
+                {label}
+              </a>
+            ))}
             <a href={`${REPO_URL}#readme`} target="_blank" rel="noreferrer" className="transition hover:text-[#0a0a0a]">Docs</a>
-            <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="transition hover:text-[#0a0a0a]">Releases</a>
           </nav>
-          <div className="flex items-center gap-5">
+          <div className="flex items-center gap-3 sm:gap-5">
             <a href={REPO_URL} target="_blank" rel="noreferrer" className="hidden text-[14px] text-zinc-500 transition hover:text-[#0a0a0a] sm:inline">
               GitHub
             </a>
             <a href="#download" className="rounded-full bg-[#0a0a0a] px-4 py-2 text-[14px] font-medium text-white transition hover:bg-zinc-800">
               Download
             </a>
+            <button
+              type="button"
+              aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((o) => !o)}
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-black/[0.1] bg-white text-[#0a0a0a] md:hidden"
+            >
+              {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+            </button>
           </div>
         </div>
+        {mobileMenuOpen && (
+          <nav className="border-t border-black/[0.06] bg-[#f8f8f6] px-5 py-4 md:hidden">
+            <div className="flex flex-col gap-3 text-[15px] text-zinc-600">
+              {[
+                ['Product', '#product'],
+                ['Why Nimbus', '#why'],
+                ['Bots', '#bots'],
+                ['Milestones', '#milestones'],
+                ['Security', '#security'],
+              ].map(([label, href]) => (
+                <a
+                  key={label}
+                  href={href}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="py-1 font-medium text-[#0a0a0a]"
+                >
+                  {label}
+                </a>
+              ))}
+              <div className="mt-1 flex items-center gap-4 border-t border-black/[0.06] pt-3 text-[14px]">
+                <a href={`${REPO_URL}#readme`} target="_blank" rel="noreferrer" className="text-zinc-600">Docs</a>
+                <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="text-zinc-600">Releases</a>
+                <a href={REPO_URL} target="_blank" rel="noreferrer" className="text-zinc-600">GitHub</a>
+              </div>
+            </div>
+          </nav>
+        )}
       </header>
 
       <main id="top">
         {/* HERO */}
-        <section className="mx-auto max-w-[1240px] px-5 pt-14 sm:px-6 sm:pt-20" id="product">
-          <div className="flex items-center gap-3 text-[13px]">
+        <section className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-14 sm:px-6 sm:pt-20" id="product">
+          <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
             <span className="font-semibold uppercase tracking-[0.08em]">Nimbus Bot</span>
-            <span className="h-4 w-px bg-zinc-300" />
+            <span className="text-zinc-300">/</span>
             <span className="text-zinc-500">For Antigravity and Google AI plans</span>
           </div>
           <div className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-[1.4fr_1fr] lg:gap-16">
@@ -661,7 +875,9 @@ export const WebInstallPage: React.FC = () => {
                   {isMac ? 'Windows' : 'macOS'}
                 </button>
                 {' · '}
-                latest release
+                <a href="#milestones" className="font-mono text-zinc-500 transition hover:text-[#0a0a0a]">
+                  {APP_VERSION}
+                </a>
               </div>
             </div>
             <p className="text-[19px] leading-[1.55] text-zinc-500 lg:pt-3">
@@ -826,7 +1042,7 @@ export const WebInstallPage: React.FC = () => {
                   </button>
                 )}
               </div>
-              <div className="flex flex-wrap items-end gap-5 sm:gap-8">
+              <div className="flex flex-wrap items-end justify-center gap-6 sm:justify-around sm:gap-8">
                 {BOTS.map((b, i) => {
                   const isDragged = draggingBotId === b.id;
                   return (
@@ -869,7 +1085,7 @@ export const WebInstallPage: React.FC = () => {
         <section className="mx-auto max-w-[1240px] px-5 pt-20 sm:px-6">
           <div
             ref={bannerStageRef}
-            className="relative flex min-h-[440px] flex-col items-center justify-center overflow-hidden rounded-[28px] bg-[radial-gradient(circle_at_30%_20%,#bae6fd_0%,transparent_45%),radial-gradient(circle_at_75%_70%,#e9d5ff_0%,transparent_50%),linear-gradient(180deg,#e0f2fe_0%,#ede9fe_100%)] px-6 py-12 text-center"
+            className="relative flex min-h-[440px] flex-col items-center justify-center overflow-hidden rounded-[28px] bg-[#e6f2ff] px-6 py-12 text-center"
           >
             <DraggableMascot
               mode="free"
@@ -978,6 +1194,10 @@ export const WebInstallPage: React.FC = () => {
                     <div key={i} className="flex-1 rounded-t-md bg-indigo-300/80" style={{ height: `${h}%` }} />
                   ))}
                 </div>
+                <div className="mt-3 flex items-center justify-between border-t border-black/[0.06] pt-2.5 text-[12px] text-zinc-500">
+                  <span>Last run: Fri 5:00 PM</span>
+                  <Tag tone="green">3 files updated</Tag>
+                </div>
               </Panel>
             </Card>
 
@@ -998,31 +1218,71 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card bot={BOTS[2]} title="Bots pass work along" body="One bot can hand a piece to another, and every handoff shows up in your thread.">
+            <Card bot={BOTS[2]} title="Bots hand off and report back" body="One bot can pass a job to another and report back in your thread, up to 12 hand-offs.">
               <Panel className="space-y-3 p-4 text-[13.5px]">
                 <div className="flex items-start gap-2.5">
                   <BotFace bot={BOTS[2]} size={26} />
                   <p className="text-zinc-700">
                     <span className="font-medium text-[#0a0a0a]">Files Bot</span> Found 4 receipts in Downloads.{' '}
-                    <span className="rounded bg-sky-50 px-1 text-sky-700">@Inbox Bot</span> can you attach them to the expense email?
+                    <span className="rounded bg-sky-50 px-1 text-sky-700">@Inbox Bot</span> attach them to the expense draft?
                   </p>
                 </div>
-                <div className="flex items-center gap-2.5 text-zinc-400">
-                  <BotFace bot={{ ...BOTS[0], mood: 'thinking' }} size={26} />
-                  Thinking
+                <div className="flex items-center gap-2 border-y border-black/[0.05] py-1.5 text-[11.5px] text-zinc-400">
+                  <Tag>Messaged Inbox Bot</Tag>
+                  <span>→</span>
+                  <Tag tone="green">Reported back</Tag>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <BotFace bot={{ ...BOTS[0], mood: 'success' }} size={26} />
+                  <p className="text-zinc-700">
+                    <span className="font-medium text-[#0a0a0a]">Inbox Bot</span> Done — 4 receipts attached and ready for your review.
+                  </p>
                 </div>
               </Panel>
             </Card>
 
-            <Card bot={BOTS[4]} title="Remembers how you like it" body="Mention a preference once and it sticks, across every thread.">
-              <div className="flex h-[170px] flex-col justify-between">
-                <div className="self-end rounded-2xl bg-white px-3.5 py-2 text-[13.5px] shadow-sm">FYI, Alex only reads PDFs.</div>
-                <div className="flex items-center gap-2 text-[13px] text-zinc-500">
-                  <CloudMascotAvatar mood="thinking" size={28} />
-                  I'll attach PDFs for Alex from now on.
+            <Card bot={BOTS[4]} title="Remembers how you like it" body="Mention a preference once and it sticks across follow-up edits and every thread.">
+              <Panel className="space-y-3 p-4 text-[13.5px]">
+                <div className="ml-auto w-fit rounded-2xl bg-zinc-100 px-3.5 py-2 text-[#0a0a0a]">FYI, Alex only reads PDFs.</div>
+                <div className="flex items-start gap-2.5">
+                  <CloudMascotAvatar mood="success" size={26} />
+                  <p className="text-zinc-700">Got it — I'll export and attach PDFs for Alex from now on.</p>
+                </div>
+                <div className="flex items-center justify-between border-t border-black/[0.05] pt-2.5 text-[12px] text-zinc-500">
+                  <span>Saved to bot memory</span>
+                  <Tag tone="green">Alex → PDF</Tag>
+                </div>
+              </Panel>
+            </Card>
+          </div>
+        </section>
+
+        {/* WHY NIMBUS — DIFFERENTIATORS */}
+        <section id="why" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
+          <SectionHead
+            eyebrow="Why Nimbus"
+            title="Built to finish work, not just talk about it."
+            body="How Nimbus differs from browser chatbots and single-window AI assistants."
+          />
+          <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {DIFFERENTIATORS.map((d) => (
+              <div
+                key={d.title}
+                className="flex flex-col rounded-[22px] border border-black/[0.07] bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition hover:shadow-[0_14px_36px_rgba(30,41,99,0.08)]"
+              >
+                <div className="font-mono text-[11.5px] font-medium uppercase tracking-[0.06em] text-zinc-400">
+                  {d.badge}
+                </div>
+                <h3 className="mt-3 text-[18px] font-semibold tracking-[-0.015em] text-[#0a0a0a]">{d.title}</h3>
+                <p className="mt-2 text-[14px] leading-[1.55] text-zinc-700">{d.nimbus}</p>
+                <div className="mt-auto pt-4">
+                  <div className="rounded-xl bg-zinc-50 px-3 py-2 text-[12.5px] leading-snug text-zinc-500">
+                    <span className="font-medium text-zinc-400">Others: </span>
+                    {d.others}
+                  </div>
                 </div>
               </div>
-            </Card>
+            ))}
           </div>
         </section>
 
@@ -1047,7 +1307,7 @@ export const WebInstallPage: React.FC = () => {
                     <span className="rounded-full bg-emerald-50 px-3 py-1 font-medium text-emerald-700">{u.after}</span>
                   </div>
                 </div>
-                <div className="flex flex-col gap-3 rounded-[16px] bg-gradient-to-b from-sky-50 to-indigo-50/50 p-4 sm:p-5">
+                <div className="flex flex-col gap-3 rounded-[16px] bg-[#f1f5f9] p-4 sm:p-5">
                   <Panel className="py-1">
                     <RowList label="This morning" rows={u.rows} />
                   </Panel>
@@ -1084,13 +1344,13 @@ export const WebInstallPage: React.FC = () => {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:col-span-2">{JOBS.map(jobCard)}</div>
             <div
               ref={floatingCardRef}
-              className="hidden flex-col overflow-hidden rounded-[22px] border border-black/[0.07] bg-gradient-to-b from-sky-100 via-indigo-50 to-white p-5 lg:flex"
+              className="hidden flex-col overflow-hidden rounded-[22px] border border-black/[0.07] bg-[#edf4fc] p-5 lg:flex"
             >
               <div className="flex items-center justify-between text-[12.5px]">
                 <span className="font-medium text-zinc-600">Floating bot</span>
                 <span className="rounded-full bg-white px-2.5 py-0.5 font-medium text-zinc-500 shadow-sm">{shortcut} from any app</span>
               </div>
-              <div className="relative mt-6 flex flex-1 flex-col items-center">
+              <div className="relative mt-4 flex flex-1 flex-col items-center justify-center gap-5">
                 <DraggableMascot
                   mode="free"
                   boundsRef={floatingCardRef}
@@ -1100,7 +1360,7 @@ export const WebInstallPage: React.FC = () => {
                     setCardDragging(false);
                     setCardDragged(true);
                   }}
-                  className="mt-auto flex flex-col items-center"
+                  className="flex flex-col items-center"
                 >
                   <div className="landing-drift" style={{ animationPlayState: cardDragging ? 'paused' : 'running' }}>
                     <CloudMascotAvatar mood={cardDragging ? 'success' : 'speaking'} size={150} interactive hovered={cardDragging} />
@@ -1109,19 +1369,78 @@ export const WebInstallPage: React.FC = () => {
                     {cardDragging ? 'Smooth flight!' : cardDragged ? 'Double-click to reset' : 'Drag me around'}
                   </span>
                 </DraggableMascot>
-                <div className="mt-4 flex w-full items-center gap-2 rounded-full border border-black/[0.06] bg-white p-1.5 shadow-[0_14px_36px_rgba(30,41,99,0.12)]">
-                  <span className="inline-flex items-center gap-1 rounded-full bg-zinc-100 py-1 pl-1.5 pr-2 text-[12.5px] font-medium">
-                    <BotFace bot={BOTS[0]} size={18} /> Inbox Bot <ChevronDown className="h-3 w-3 text-zinc-400" />
+                <div className="mt-auto flex w-full items-center gap-2 rounded-full border border-black/[0.06] bg-white p-1.5 shadow-[0_14px_36px_rgba(30,41,99,0.12)]">
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-zinc-100 py-1 pl-1.5 pr-2 text-[12px] font-medium">
+                    <BotFace bot={BOTS[0]} size={18} /> Inbox <ChevronDown className="h-3 w-3 text-zinc-400" />
                   </span>
-                  <span className="flex-1 truncate text-[13px] text-zinc-400">Ask Nimbus anything...</span>
-                  <Mic className="h-3.5 w-3.5 text-zinc-500" />
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-500 text-white">
+                  <span className="flex-1 truncate text-[12.5px] text-zinc-400">Ask Nimbus...</span>
+                  <Mic className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-zinc-500 text-white">
                     <ArrowUp className="h-3.5 w-3.5" />
                   </span>
                 </div>
               </div>
             </div>
           </div>
+        </section>
+
+        {/* MILESTONES */}
+        <section id="milestones" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
+          <SectionHead
+            eyebrow="Milestones"
+            title="Shipped every week."
+            body="Recent Nimbus 1 releases and the concrete improvements in each update."
+            right={
+              <a
+                href={RELEASES_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#0a0a0a] transition hover:text-zinc-600"
+              >
+                All releases on GitHub <ArrowUpRight className="h-3.5 w-3.5" />
+              </a>
+            }
+          />
+          <div className="mt-12 space-y-3">
+            {(showAllMilestones ? MILESTONES : MILESTONES.slice(0, 4)).map((m) => (
+              <div
+                key={m.version}
+                className="grid grid-cols-1 gap-4 rounded-[22px] border border-black/[0.07] bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.03)] sm:grid-cols-[170px_1fr] sm:p-6"
+              >
+                <div className="flex flex-row items-center gap-2.5 sm:flex-col sm:items-start sm:gap-1">
+                  <span className="font-mono text-[14px] font-semibold text-[#0a0a0a]">{m.version}</span>
+                  {m.tag && (
+                    <span className="inline-flex items-center gap-1.5 text-[11.5px] font-medium text-emerald-700">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
+                      {m.tag}
+                    </span>
+                  )}
+                </div>
+                <div>
+                  <h3 className="text-[17px] font-semibold tracking-[-0.015em] text-[#0a0a0a]">{m.title}</h3>
+                  <ul className="mt-2.5 space-y-1.5 text-[14px] leading-[1.55] text-zinc-600">
+                    {m.items.map((item) => (
+                      <li key={item} className="flex items-start gap-2">
+                        <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            ))}
+          </div>
+          {MILESTONES.length > 4 && (
+            <div className="mt-5">
+              <button
+                type="button"
+                onClick={() => setShowAllMilestones((s) => !s)}
+                className="cursor-pointer rounded-full border border-black/[0.12] bg-white px-4 py-2 text-[13.5px] font-medium text-[#0a0a0a] transition hover:bg-zinc-50"
+              >
+                {showAllMilestones ? 'Show fewer updates' : `Show all ${MILESTONES.length} milestones`}
+              </button>
+            </div>
+          )}
         </section>
 
         {/* SECURITY */}
@@ -1232,18 +1551,21 @@ export const WebInstallPage: React.FC = () => {
             </a>
             .
           </p>
-          <div className="mt-6 flex max-w-[760px] items-center justify-between gap-3 rounded-2xl border border-black/[0.08] bg-white px-4 py-3">
-            <code className="overflow-x-auto whitespace-nowrap font-mono text-[12px] text-zinc-600">{SOURCE_CMD}</code>
-            <button type="button" onClick={copySource} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-zinc-200 px-3 py-1 text-[12px] font-medium">
-              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-              {copied ? 'Copied' : 'Build from source'}
-            </button>
+          <div className="mt-6 max-w-[880px] rounded-2xl border border-black/[0.08] bg-white px-4 py-3">
+            <div className="mb-1.5 text-[11.5px] font-medium text-zinc-400">Build from source</div>
+            <div className="flex items-center justify-between gap-3">
+              <code className="overflow-x-auto whitespace-nowrap font-mono text-[12px] text-zinc-600">{SOURCE_CMD}</code>
+              <button type="button" onClick={copySource} className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full border border-zinc-200 px-3 py-1 text-[12px] font-medium transition hover:bg-zinc-50">
+                {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+            </div>
           </div>
         </section>
       </main>
 
       {/* FOOTER */}
-      <footer className="mx-auto max-w-[1240px] px-5 pb-12 sm:px-6">
+      <footer className="mx-auto max-w-[1240px] px-5 pb-24 sm:px-6">
         <div className="grid grid-cols-2 gap-10 border-t border-black/[0.07] pt-10 md:grid-cols-[1.6fr_1fr_1fr_1fr]">
           <div className="col-span-2 max-w-[300px] md:col-span-1">
             <div className="flex items-center gap-2">
