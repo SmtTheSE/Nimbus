@@ -278,8 +278,15 @@ const DIFFERENTIATORS = [
 
 const MILESTONES = [
   {
-    version: 'v1.19.4',
+    version: 'v1.19.5',
     tag: 'Latest',
+    title: 'GitHub sign-in on any account',
+    items: [
+      'Sign in to GitHub on any account directly inside Nimbus — no GitHub CLI required.',
+    ],
+  },
+  {
+    version: 'v1.19.4',
     title: 'No crash alert after updates, GitHub for bots',
     items: [
       'GitHub MCP server now connects reliably with the full tool set for bots.',
