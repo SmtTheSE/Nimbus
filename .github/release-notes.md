@@ -1,8 +1,9 @@
 ## What's new
 
-- **Reports that always draw.** A report no longer fails with "I couldn't draw the report" because the bot made a small slip. Nimbus fixes the data first, so text that is too long is shortened (the full words stay in a table), unusual section types are understood, and a report cut off halfway still shows what it has.
-- **Clearer charts.** Charts with long labels or many bars turn on their side, so every label reads straight and the chart fits the page. Hover a bar to see its whole label.
-- **Better-looking reports.** Bots now lead with the key numbers, use charts only where they help, and put details in tables and next steps in lists.
+- **No more "Nimbus quit unexpectedly" after updates.** On Mac, the background helper that runs your routines is no longer stopped by macOS each time Nimbus updates. If it was stopped before, Nimbus starts it again on launch.
+- **GitHub always connects.** A GitHub server added with a github.com page as its address now connects to GitHub's real server, and errors show as one plain sentence instead of a whole web page.
+- **More GitHub for your bots.** Bots can now run and read Actions workflows and job logs, and work with notifications, discussions, labels, gists, security alerts and Projects, on top of repos, issues and pull requests.
+- **Calmer Windows updates.** An unexpected error is written to a log file instead of showing a JavaScript error dialog.
 
 ## Download
 
