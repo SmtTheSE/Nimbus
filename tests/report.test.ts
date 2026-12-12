@@ -91,7 +91,10 @@ test('stored reports: a reply becomes a link; ids cannot leave the reports folde
   assert.equal(store.remove(r.id), true);
   assert.equal(store.get(r.id), null);
   assert.equal(store.publishFromReply('plain reply').text, 'plain reply');
-  assert.match(store.publishFromReply('```nimbus-report\n{"title":"x","sections":[{"type":"bars","items":[{"label":"a","value":1}]}]}\n```').text, /^I couldn't draw the report: This report has numbers but no sources/);
+  // Numbers with no sources are still drawn, with a warning where the sources go
+  const unsourced = store.publishFromReply('```nimbus-report\n{"title":"x","sections":[{"type":"bars","items":[{"label":"a","value":1}]}]}\n```');
+  assert.equal(unsourced.reports.length, 1);
+  assert.match(store.html(unsourced.reports[0].id) || '', /did not say where these numbers came from/);
 });
 
 test('every bot is told to always deliver research and reports as a drawn report', () => {

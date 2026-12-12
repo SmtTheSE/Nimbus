@@ -1,4 +1,5 @@
 import { REPORT_FONT_LATIN, REPORT_FONT_LATIN_EXT } from './report-font.ts';
+import { parseLooseJson, repairReportSpec } from './report-repair.ts';
 
 /**
  * Reports: a bot writes a report as data, Nimbus draws it as a page.
@@ -10,7 +11,8 @@ import { REPORT_FONT_LATIN, REPORT_FONT_LATIN_EXT } from './report-font.ts';
  *   ```
  *
  *   parseReportSpec    checks the data; a report with numbers must say where they came from
- *   extractReports     takes the blocks out of a reply, valid ones and the errors of broken ones
+ *   extractReports     takes the blocks out of a reply; each goes through the repair layer
+ *                      (report-repair.ts) first, so a slip in the bot's data never loses the report
  *   renderReportHtml   one self-contained HTML page in the sketch style: handwriting, dotted paper,
  *                      wobbly boxes and bars, like a quick whiteboard talk. No network, no outside files.
  *
@@ -146,25 +148,31 @@ export function parseReportSpec(raw: unknown): ReportSpec {
   return { title, subtitle, sources, sections };
 }
 
-/** JSON, forgiving the slips models make most: a comma before a closing bracket. */
-function parseLoose(body: string): unknown {
+/**
+ * A report from whatever the bot wrote in its block: repaired, then checked. Should the repaired data
+ * still fail the check, every word of it is kept as a text-only report rather than lost.
+ */
+export function reportFromBlock(body: string): ReportSpec {
+  const raw = parseLooseJson(body);
+  const repaired = repairReportSpec(raw);
   try {
-    return JSON.parse(body);
-  } catch (err) {
-    const fixed = body.replace(/,(\s*[}\]])/g, '$1');
-    if (fixed === body) throw err;
-    return JSON.parse(fixed);
+    return parseReportSpec(repaired);
+  } catch {
+    const words = (v: unknown): string[] => (typeof v === 'string' ? [v] : typeof v === 'number' ? [String(v)] : Array.isArray(v) ? v.flatMap(words) : isObj(v) ? Object.entries(v).filter(([k]) => k !== 'type').flatMap(([, x]) => words(x)) : []);
+    const lines = words(repaired.sections).map((l) => l.trim()).filter(Boolean);
+    return parseReportSpec({ title: repaired.title, sources: [], sections: [{ type: 'text', text: (lines.join('\n\n') || 'This report came back empty.').slice(0, MAX_TEXT) }] });
   }
 }
 
-/** Reply text with each report block taken out, the reports found, and why any broken block was skipped. */
+/** Reply text with each report block taken out, the reports found, and why any block could not be read at all. */
 export function extractReports(reply: string): { text: string; reports: ReportSpec[]; errors: string[] } {
   const reports: ReportSpec[] = [];
   const errors: string[] = [];
-  const block = new RegExp('```' + REPORT_FENCE + '[^\\n]*\\n([\\s\\S]*?)\\n?```', 'g');
+  // A block cut off before its closing fence still counts: it runs to the end of the reply
+  const block = new RegExp('```' + REPORT_FENCE + '[^\\n]*\\n([\\s\\S]*?)(?:\\n?```|$(?![\\s\\S]))', 'g');
   const text = reply.replace(block, (_m, body: string) => {
     try {
-      reports.push(parseReportSpec(parseLoose(body)));
+      reports.push(reportFromBlock(body));
     } catch (err) {
       errors.push(err instanceof SyntaxError ? 'The report data was not valid JSON.' : (err as Error).message);
     }
@@ -235,21 +243,42 @@ function niceMax(v: number): number {
 
 const fmt = (n: number) => (Number.isInteger(n) ? n.toLocaleString('en-US') : n.toLocaleString('en-US', { maximumFractionDigits: 2 }));
 
+/** A label wrapped into at most two lines of `width` characters; the rest becomes an ellipsis. */
+function wrapLabel(label: string, width: number): string[] {
+  const parts = label.split(/\s+·\s+/);
+  if (parts.length === 2 && parts.every((p) => p.length <= width)) return parts;
+  const lines: string[] = [];
+  let line = '';
+  for (const word of label.split(/\s+/)) {
+    if (!line) line = word;
+    else if (`${line} ${word}`.length <= width) line = `${line} ${word}`;
+    else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  const out = lines.slice(0, 2).map((l) => (l.length > width ? `${l.slice(0, width - 1)}…` : l));
+  if (lines.length > 2) out[1] = `${out[1].slice(0, width - 1).replace(/[\s,.;:]+$/, '')}…`;
+  return out;
+}
+
 function barsSvg(s: Extract<ReportSection, { type: 'bars' }>, seed: string): string {
-  const rand = rng(seed);
   const n = s.items.length;
   const slot = Math.max(46, Math.min(110, 760 / n));
+  // Long labels split on " · " into two lines; when they still do not fit under a bar, or there are
+  // many bars, the chart turns on its side so every label reads straight
+  const lines = s.items.map((it) => it.label.split(/\s+·\s+/).slice(0, 2));
+  const widest = Math.max(...lines.flat().map((l) => l.length)) * 7.4;
+  if (widest > slot - 6 || n > 14) return hbarsSvg(s, seed);
+  const rand = rng(seed);
   const width = Math.max(320, slot * n + 20);
   const chartH = 220;
   const top = 34;
-  // Long labels split on " · " into two lines; still too wide for the slot, they tilt
-  const lines = s.items.map((it) => it.label.split(/\s+·\s+/).slice(0, 2));
-  const widest = Math.max(...lines.flat().map((l) => l.length)) * 7.4;
-  const tilt = widest > slot - 6;
-  const twoLine = !tilt && lines.some((l) => l.length > 1);
-  const height = top + chartH + (tilt ? Math.min(120, widest * 0.6 + 30) : twoLine ? 62 : 44);
+  const twoLine = lines.some((l) => l.length > 1);
+  const height = top + chartH + (twoLine ? 62 : 44);
   const max = niceMax(Math.max(...s.items.map((i) => i.value)));
-  const unit = s.unit ? ` ${s.unit}` : '';
+  const unit = s.unit ? (s.unit === '%' ? '%' : ` ${s.unit}`) : '';
   const bars = s.items
     .map((it, i) => {
       const h = Math.max(3, (it.value / max) * chartH);
@@ -260,14 +289,43 @@ function barsSvg(s: Extract<ReportSection, { type: 'bars' }>, seed: string): str
       const fill = hot ? '#2563eb' : '#93c5fd';
       const lx = 10 + i * slot + slot / 2;
       const ly = top + chartH + 22;
-      const label = tilt
-        ? `<text x="${r1(lx)}" y="${ly}" class="lbl${hot ? ' hot' : ''}" transform="rotate(-32 ${r1(lx)} ${ly})" text-anchor="end">${esc(it.label)}</text>`
-        : `<text x="${r1(lx)}" y="${ly}" class="lbl${hot ? ' hot' : ''}" text-anchor="middle">${lines[i].map((l, k) => `<tspan x="${r1(lx)}" dy="${k ? 17 : 0}">${esc(l)}</tspan>`).join('')}</text>`;
+      const label = `<text x="${r1(lx)}" y="${ly}" class="lbl${hot ? ' hot' : ''}" text-anchor="middle">${lines[i].map((l, k) => `<tspan x="${r1(lx)}" dy="${k ? 17 : 0}">${esc(l)}</tspan>`).join('')}</text>`;
       return `<g><path d="${roughRect(x, y, bw, h, rand, 1.2)}" fill="${fill}" stroke="#1f2937" stroke-width="1.6" stroke-linejoin="round"/><path d="${roughRect(x, y, bw, h, rand, 1.8)}" fill="none" stroke="#1f2937" stroke-width="0.8" opacity="0.55"/><text x="${r1(lx)}" y="${r1(y - 9)}" class="val${hot ? ' hot' : ''}" text-anchor="middle">${esc(fmt(it.value) + unit)}</text>${label}</g>`;
     })
     .join('');
   const base = `<path d="M4 ${top + chartH + 1} Q${r1(width / 2)} ${r1(top + chartH + 2 + rand() * 2)} ${width - 4} ${top + chartH}" stroke="#1f2937" stroke-width="1.6" fill="none" stroke-linecap="round"/>`;
   return `<figure class="chart">${s.title ? `<figcaption>${esc(s.title)}</figcaption>` : ''}<div class="chart-scroll"><svg viewBox="0 0 ${r1(width)} ${height}" width="${r1(width)}" height="${height}" role="img" aria-label="${esc(s.title || 'Bar chart')}">${bars}${base}</svg></div></figure>`;
+}
+
+/** Bars on their side: the label sits to the left of its bar, in up to two straight lines. */
+function hbarsSvg(s: Extract<ReportSection, { type: 'bars' }>, seed: string): string {
+  const rand = rng(seed);
+  const wrapped = s.items.map((it) => wrapLabel(it.label, 30));
+  const labelW = Math.min(250, Math.max(70, Math.max(...wrapped.flat().map((l) => l.length)) * 7.2 + 14));
+  const twoLine = wrapped.some((l) => l.length > 1);
+  const rowH = twoLine ? 46 : 34;
+  const chartW = 380;
+  const unit = s.unit ? (s.unit === '%' ? '%' : ` ${s.unit}`) : '';
+  const valueW = Math.max(...s.items.map((i) => (fmt(i.value) + unit).length)) * 8.4 + 16;
+  const width = r1(labelW + chartW + valueW);
+  const top = 8;
+  const height = top + s.items.length * rowH + 10;
+  const max = niceMax(Math.max(...s.items.map((i) => i.value)));
+  const bars = s.items
+    .map((it, i) => {
+      const hot = s.highlight === i;
+      const y = top + i * rowH;
+      const bh = Math.min(22, rowH * 0.55);
+      const by = y + (rowH - bh) / 2;
+      const w = Math.max(3, (it.value / max) * chartW);
+      const cy = y + rowH / 2;
+      const lines = wrapped[i];
+      const label = `<text x="${r1(labelW - 10)}" y="${r1(cy + 5 - (lines.length - 1) * 8.5)}" class="lbl${hot ? ' hot' : ''}" text-anchor="end">${lines.map((l, k) => `<tspan x="${r1(labelW - 10)}" dy="${k ? 17 : 0}">${esc(l)}</tspan>`).join('')}</text>`;
+      return `<g><title>${esc(it.label)}</title>${label}<path d="${roughRect(labelW, by, w, bh, rand, 1.2)}" fill="${hot ? '#2563eb' : '#93c5fd'}" stroke="#1f2937" stroke-width="1.6" stroke-linejoin="round"/><text x="${r1(labelW + w + 8)}" y="${r1(cy + 5)}" class="val${hot ? ' hot' : ''}">${esc(fmt(it.value) + unit)}</text></g>`;
+    })
+    .join('');
+  const axis = `<path d="M${r1(labelW)} ${top - 2} Q${r1(labelW + 1 + rand())} ${r1(height / 2)} ${r1(labelW)} ${height - 6}" stroke="#1f2937" stroke-width="1.6" fill="none" stroke-linecap="round"/>`;
+  return `<figure class="chart chart-h">${s.title ? `<figcaption>${esc(s.title)}</figcaption>` : ''}<div class="chart-scroll"><svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(s.title || 'Bar chart')}">${bars}${axis}</svg></div></figure>`;
 }
 
 function longestWord(text: string): number {
@@ -367,6 +425,7 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: now
 .chart figcaption { font-size: 21px; font-weight: 700; margin-bottom: 4px; }
 .chart-scroll { overflow-x: auto; }
 .chart svg { display: block; max-width: none; }
+.chart-h svg { max-width: 100%; height: auto; }
 .chart text { font-family: var(--hand); fill: var(--ink); }
 .chart .val { font-size: 15px; fill: var(--muted); }
 .chart .lbl { font-size: 14px; fill: var(--muted); }
@@ -489,4 +548,7 @@ export const REPORT_GUIDE = [
   ']}',
   '```',
   'The block must be valid JSON. Nimbus draws it as a hand-sketched page the user can open, save and share. Use only real data from tools, files and memory; a report with numbers must list its sources. Lead with the finding, keep each section short, and use bars for numbers over time or across things.',
+  'Make it read like a sharp analyst wrote it, not a template: open with stats (2 to 6 headline numbers, each value short like "86%" or "$1,154", the why in its hint), then the sections that answer the question, then what to do next as bullets.',
+  'Pick the form by the data: bars only for one number per thing (a label of 1 to 4 words like "25 Nov" or "Facebook", at most 15 bars, highlight the bar that matters); a table for several facts per thing or anything with words; bullets for causes, steps and actions; a note for one caveat. Never put a sentence in a bar label or a stat value: put it in a table, a bullet or the hint.',
+  'Keep text tight: headings under 8 words, bullets one or two lines, tables up to 6 columns. Use tabs only for 2 to 6 parallel parts (platforms, months, teams).',
 ].join('\n');
