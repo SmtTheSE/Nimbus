@@ -401,7 +401,7 @@ export class McpHub extends EventEmitter {
     // GitHub: one-click device sign-in with Nimbus's GitHub app, for whichever account the person
     // signs in to on github.com. Without the app: GitHub's token page, and the token is pasted.
     if (isGithubMcpUrl(server.url)) {
-      const clientId = githubClientId();
+      const clientId = this.githubClientId();
       if (clientId) {
         const res = await this.githubDevice({ clientId, openBrowser, onCode: (code, url) => this.emit('deviceCode', { serverId, code, url }) });
         if (!res.ok) return res;
@@ -435,6 +435,9 @@ export class McpHub extends EventEmitter {
     if (!server.enabled) return { ok: true };
     return this.connectServer(server);
   }
+
+  /** Nimbus's GitHub app, for one-click sign-in ('' falls back to the token page; replaced in tests). */
+  githubClientId: () => string = githubClientId;
 
   /** GitHub's device sign-in (replaced in tests). */
   githubDevice: typeof githubDeviceSignIn = (opts) => githubDeviceSignIn(opts);

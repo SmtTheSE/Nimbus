@@ -363,6 +363,7 @@ test('hub: GitHub signs in on any account: Sign in opens its token page, and a p
   const { GITHUB_MCP_URL, GITHUB_TOKEN_PAGE, githubLoginOf } = await import('../backend/github-token.ts');
   const dir = await tempDir('nimbus-hub-gh-');
   const hub = new McpHub(fakeStore(dir, [httpServer('github', GITHUB_MCP_URL, { enabled: false })]));
+  hub.githubClientId = () => ''; // no GitHub app: the token page
   const opened: string[] = [];
   const res = await hub.signInServer('github', (url) => { opened.push(url.toString()); });
   assert.deepEqual(opened, [GITHUB_TOKEN_PAGE]);
@@ -418,8 +419,8 @@ test('hub: with Nimbus\'s GitHub app, Sign in signs in in one go and keeps the t
   const { GITHUB_MCP_URL } = await import('../backend/github-token.ts');
   const dir = await tempDir('nimbus-hub-gh1-');
   const hub = new McpHub(fakeStore(dir, [httpServer('github', GITHUB_MCP_URL, { enabled: false })]));
-  process.env.NIMBUS_GITHUB_CLIENT_ID = 'Iv1.test';
   try {
+    assert.equal(hub.githubClientId(), 'Ov23liUOrA3CSvG5dtrV', 'Nimbus ships with its GitHub app');
     const codes: string[] = [];
     hub.on('deviceCode', (info: { code: string }) => codes.push(info.code));
     hub.githubDevice = async (opts) => { opts.onCode?.('WXYZ-0001', 'https://github.com/login/device'); return { ok: true, token: 'gho_friend' }; };
@@ -429,7 +430,6 @@ test('hub: with Nimbus\'s GitHub app, Sign in signs in in one go and keeps the t
     assert.deepEqual(codes, ['WXYZ-0001']);
     assert.equal(hub.httpCredentials(GITHUB_MCP_URL, {}).headers.Authorization, 'Bearer gho_friend');
   } finally {
-    delete process.env.NIMBUS_GITHUB_CLIENT_ID;
     await hub.shutdown();
   }
 });

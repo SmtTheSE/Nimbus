@@ -48,7 +48,7 @@ export const GITHUB_TOKEN_STEPS = 'GitHub opened in your browser. Click "Generat
  * like other apps: GitHub opens, the person clicks Authorize, and Nimbus has a token for that account.
  * Empty: the token page above instead. NIMBUS_GITHUB_CLIENT_ID overrides it.
  */
-export const GITHUB_OAUTH_CLIENT_ID = '';
+export const GITHUB_OAUTH_CLIENT_ID = 'Ov23liUOrA3CSvG5dtrV';
 export const GITHUB_SCOPES = 'repo workflow read:org notifications gist project security_events';
 
 export function githubClientId(): string {
