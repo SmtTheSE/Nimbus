@@ -19,7 +19,7 @@ import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from '.
 import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
 import { McpCredentialVault, NimbusOAuthProvider, accountUrl, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
 import type { SignInResult } from './mcp-auth.ts';
-import { ghCliToken, isGithubMcpUrl } from './github-token.ts';
+import { ghCliToken, isGithubMcpUrl, withGithubToolsets } from './github-token.ts';
 import { isMissingProgramError, missingProgramMessage, resolveLaunch } from './command-path.ts';
 
 /** Nimbus's own Node: the app binary run as Node under Electron, or this Node otherwise. Always present. */
@@ -335,7 +335,7 @@ export class McpHub extends EventEmitter {
         ? message
         : serverConfig.transport !== 'http' && isMissingProgramError(message)
           ? missingProgramMessage(serverConfig.name || serverConfig.id, serverConfig.command || 'node')
-          : explainMcpConnectError(message, serverConfig.name);
+          : explainMcpConnectError(message, serverConfig.name, serverConfig.url);
       this.connections.set(serverConfig.id, {
         client: null,
         transport: null,
@@ -360,7 +360,7 @@ export class McpHub extends EventEmitter {
     authProvider?: NimbusOAuthProvider;
     blocked: string | null;
   } {
-    const base = { ...(headers || {}) };
+    const base = withGithubToolsets(url, { ...(headers || {}) });
     if (hasAuthHeader(base)) return { headers: base, blocked: null };
     this.vault.reload();
     const key = accountUrl({ url, account });
@@ -610,7 +610,7 @@ export class McpHub extends EventEmitter {
       client: null,
       transport: null,
       status: 'error',
-      error: signIn ? (err instanceof SignInNeededError ? message : explainMcpConnectError(message, name)) : stoppedMessage(name),
+      error: signIn ? (err instanceof SignInNeededError ? message : explainMcpConnectError(message, name, server?.url)) : stoppedMessage(name),
       needsSignIn: signIn,
       tools: [],
     });

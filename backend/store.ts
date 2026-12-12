@@ -7,7 +7,7 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { legacySchedule, parseSchedule, ScheduleError } from '../shared/schedule.ts';
-import { GITHUB_MCP_URL } from './github-token.ts';
+import { GITHUB_MCP_URL, githubMcpUrlFor, isGithubMcpUrl } from './github-token.ts';
 import { DEFAULT_CLOUD_JOB, DEFAULT_CLOUD_PERSONA, dropCuteSounds } from '../shared/voice.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import type { MailCost } from './mail-source.ts';
@@ -560,6 +560,14 @@ export class NimbusStore {
         this.state.settings.studioShortcut = 'CommandOrControl+Shift+I';
         this.scheduleSave();
       }
+      // A GitHub server saved with a github.com page as its address (a profile or repo) never connects:
+      // it points at GitHub's MCP server instead, and a second copy of that server is dropped
+      const fixedGithub = this.state.mcpServers.map((m) => (m.transport === 'http' && m.url && githubMcpUrlFor(m.url) !== m.url ? { ...m, url: githubMcpUrlFor(m.url) } : m));
+      if (fixedGithub.some((m, i) => m !== this.state.mcpServers[i])) {
+        const firstGithub = fixedGithub.findIndex((m) => m.transport === 'http' && isGithubMcpUrl(m.url || '') && !m.account);
+        this.state.mcpServers = fixedGithub.filter((m, i) => !(m !== this.state.mcpServers[i] && i !== firstGithub && !m.account && isGithubMcpUrl(m.url || '')));
+        this.scheduleSave();
+      }
       // GitHub's own MCP server, signed in with the GitHub CLI's login (backend/github-token.ts). Added once.
       if (!this.state.settings.githubMcpSeeded) {
         if (!this.state.mcpServers.some((m) => m.id === GITHUB_SERVER.id || (m.url || '').includes('api.githubcopilot.com'))) {
@@ -854,7 +862,7 @@ export class NimbusStore {
       enabled: serverConfig.enabled !== false,
       command: serverConfig.command || '',
       args: Array.isArray(serverConfig.args) ? serverConfig.args : [],
-      url: serverConfig.url || '',
+      url: serverConfig.transport === 'http' ? githubMcpUrlFor(serverConfig.url || '') : serverConfig.url || '',
       headers: serverConfig.headers || {},
       env: serverConfig.env || {},
       cwd: serverConfig.cwd || '',

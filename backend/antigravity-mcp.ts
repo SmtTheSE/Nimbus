@@ -219,11 +219,38 @@ export function signInBlocked(url: string, headers: Record<string, string> | und
 
 /** A 401 from a remote server, however the SDK words it. */
 export function isUnauthorizedMessage(message: string): boolean {
+  if (isWebPageReply(message)) return false;
   return /\b401\b|unauthori[sz]ed|no access token provided|api key required|needs a sign-in|invalid[_ ]token/i.test(message);
 }
 
-/** Turn the two remote sign-in failures into the same sentence the preflight uses. */
-export function explainMcpConnectError(message: string, serverName?: string): string {
+/** An error whose text is a whole HTML page: the address is a website, not an MCP server. */
+export function isWebPageReply(message: string): boolean {
+  return /<!doctype html|<html[\s>]/i.test(message);
+}
+
+/** A network failure before any answer came back. */
+function isUnreachable(message: string): boolean {
+  return /fetch failed|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ETIMEDOUT|UND_ERR_CONNECT_TIMEOUT|ENETUNREACH|EHOSTUNREACH|connect timeout/i.test(message);
+}
+
+/**
+ * One plain sentence for a failed connect: the two remote sign-in failures read like the preflight, a
+ * website answering instead of a server says so (never the page's HTML), and an address that cannot be
+ * reached says so.
+ */
+export function explainMcpConnectError(message: string, serverName?: string, url?: string): string {
+  const name = serverName || 'This server';
+  let host = '';
+  try {
+    host = url ? new URL(url).hostname : '';
+  } catch {
+    // no host to name
+  }
+  if (isWebPageReply(message)) {
+    const status = /\b(4\d\d|5\d\d)\b/.exec(message.replace(/<[^>]*>/g, ' '))?.[1];
+    return `${name}'s address${host ? ` (${host})` : ''} is a web page, not an app server${status ? ` (HTTP ${status})` : ''}. Check the server address in its settings.`;
+  }
+  if (isUnreachable(message)) return `${name} could not be reached${host ? ` at ${host}` : ''}. Check your internet connection, VPN or firewall, then click Reconnect.`;
   if (/no access token provided/i.test(message)) return SIGN_IN_SUPABASE;
   if (/api key required/i.test(message)) return SIGN_IN_POSTMAN;
   if (isUnauthorizedMessage(message)) return signInGeneric(serverName);

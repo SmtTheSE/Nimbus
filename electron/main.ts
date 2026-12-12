@@ -108,6 +108,24 @@ import { createTeachOverlay, TEACH_HUD_TITLE, type TeachOverlayController } from
 import type { TeachSkillDraft, TranscriptSegment } from '../shared/teach-types.ts';
 import crypto from 'node:crypto';
 
+/**
+ * An error nothing caught (a helper that went away mid-update, a file Windows still had open) goes to
+ * logs/main-errors.log. Without this Electron shows its "A JavaScript error occurred in the main
+ * process" dialog, and the person can do nothing with it.
+ */
+function logMainError(kind: string, err: unknown): void {
+  try {
+    const dir = path.join(getDataDir(), 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    const text = err instanceof Error ? err.stack || err.message : String(err);
+    fs.appendFileSync(path.join(dir, 'main-errors.log'), `${new Date().toISOString()} ${kind} ${text}\n`);
+  } catch {
+    // nowhere to write: still no dialog
+  }
+}
+process.on('uncaughtException', (err) => logMainError('uncaught', err));
+process.on('unhandledRejection', (err) => logMainError('unhandled', err));
+
 type WindowMode = 'studio' | 'mascot';
 type SafetyMode = 'smart' | 'auto' | 'strict';
 
