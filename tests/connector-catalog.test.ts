@@ -207,3 +207,22 @@ test('a connected Antigravity plugin that is signed out shows as needing sign-in
     assert.equal(new Map((await catalog.get()).map((r) => [r.id, r])).get('agy:gslides')?.status, 'connected');
   } finally { await f.fake.close(); }
 });
+
+test('a Google plugin a Nimbus account covers is connected even when the engine has no sign-in for it', async () => {
+  const f = await fixture();
+  try {
+    await f.plugin('gsheets');
+    await f.plugin('gslides');
+    const catalog = new ConnectorCatalog(f.store, f.hub, () => {}, f.roots);
+    catalog.pluginAuth = async () => [
+      { plugin: 'gsheets', provider: 'google', type: 'oauth2', connected: false, optional: false, identity: '' },
+      { plugin: 'gslides', provider: 'google', type: 'oauth2', connected: false, optional: false, identity: '' },
+    ];
+    catalog.googleApps = () => ['gsheets'];
+    const byId = new Map((await catalog.get()).map((r) => [r.id, r]));
+    assert.equal(byId.get('agy:gsheets')?.status, 'connected', 'the bot reads Sheets through the account in Nimbus');
+    assert.equal(byId.get('agy:gslides')?.status, 'needs-sign-in', 'no account in Nimbus has Slides');
+    catalog.googleApps = () => { throw new Error('keychain locked'); };
+    assert.equal(new Map((await catalog.get()).map((r) => [r.id, r])).get('agy:gsheets')?.status, 'needs-sign-in');
+  } finally { await f.fake.close(); }
+});

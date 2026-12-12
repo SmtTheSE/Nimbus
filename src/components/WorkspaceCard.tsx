@@ -1,8 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { WorkspaceReport, WorkspaceService } from '../types';
 
-// First-pass UI for Phase 5 (Google Workspace coverage). TK to restyle.
-
 const CARD = 'rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5';
 const TITLE = 'text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint';
 const BUTTON = 'rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover disabled:opacity-40 cursor-pointer';
@@ -10,12 +8,13 @@ const BUTTON = 'rounded-full border border-hairline bg-raised px-3 py-1 text-[11
 const STATE: Record<WorkspaceService['state'], { dot: string; text: string }> = {
   ready: { dot: 'bg-success', text: 'Ready' },
   'signed-out': { dot: 'bg-warning', text: 'Not signed in' },
+  'not-allowed': { dot: 'bg-warning', text: 'Not for this bot' },
   'missing-commands': { dot: 'bg-warning', text: 'Needs an update' },
   'not-installed': { dot: 'bg-fg-faint', text: 'Not installed' },
   error: { dot: 'bg-danger', text: 'Could not check' },
 };
 
-/** Gmail, Calendar, Drive, Docs and Sheets through Antigravity's own Workspace tools. */
+/** Gmail, Calendar, Drive, Docs and Sheets: through Google accounts in Nimbus, or Antigravity's own sign-in. */
 export function WorkspaceCard({ projectId }: { projectId?: string }) {
   const [report, setReport] = useState<WorkspaceReport | null>(null);
   const [busy, setBusy] = useState<'local' | 'antigravity' | null>(null);
@@ -33,10 +32,11 @@ export function WorkspaceCard({ projectId }: { projectId?: string }) {
     }
   };
 
+  // Again for each bot: which accounts a bot may use is chosen per bot
   useEffect(() => {
     if (window.nimbus?.checkWorkspace) void check(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [projectId]);
 
   if (!window.nimbus?.checkWorkspace) return null; // older main process
   const signedOut = report?.services.some((s) => s.state === 'signed-out');
@@ -51,9 +51,10 @@ export function WorkspaceCard({ projectId }: { projectId?: string }) {
               <div className="flex items-center gap-2">
                 <span className={`h-1.5 w-1.5 rounded-full ${STATE[s.state].dot}`} aria-hidden />
                 <span className="font-medium">{s.label}</span>
-                <span className="text-fg-faint">
+                <span className="min-w-0 truncate text-fg-faint" title={s.accounts?.join(', ')}>
                   {STATE[s.state].text}
-                  {s.signedInVia === 'antigravity' ? ' (in Antigravity)' : ''}
+                  {s.signedInVia === 'nimbus' && s.accounts?.length ? ` · ${s.accounts.join(', ')}` : ''}
+                  {s.signedInVia === 'antigravity' ? ' · in Antigravity' : ''}
                 </span>
               </div>
               {s.next && <div className="pl-3.5 text-[10.5px] leading-snug text-fg-muted">{s.next}</div>}

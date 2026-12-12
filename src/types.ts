@@ -339,8 +339,10 @@ export type UpdateStatus =
 export interface WorkspaceService {
   id: 'gmail' | 'gcalendar' | 'gdrive' | 'gdocs' | 'gsheets';
   label: string;
-  state: 'ready' | 'signed-out' | 'missing-commands' | 'not-installed' | 'error';
-  signedInVia: 'shell' | 'antigravity' | null;
+  state: 'ready' | 'signed-out' | 'not-allowed' | 'missing-commands' | 'not-installed' | 'error';
+  signedInVia: 'nimbus' | 'shell' | 'antigravity' | null;
+  /** Google accounts in Nimbus this bot may use for the service. */
+  accounts?: string[];
   missing: string[];
   next: string;
 }
