@@ -242,7 +242,7 @@ export class NimbusOAuthProvider implements OAuthClientProvider {
   }
 }
 
-export type SignInResult = { ok: true } | { ok: false; error: string };
+export type SignInResult = { ok: true } | { ok: false; error: string; pasteToken?: boolean };
 
 const DONE_PAGE = (ok: boolean, text: string) => signInPage({ ok, text });
 const PAGE_HEADERS = { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' };

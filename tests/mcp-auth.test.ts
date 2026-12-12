@@ -358,3 +358,31 @@ test('Nimbus Hub bridge: lists Nimbus tools and forwards calls over the gateway 
     await client.close();
   }
 });
+
+test('hub: GitHub signs in on any account: Sign in opens its token page, and a pasted token is checked with GitHub first', async () => {
+  const { GITHUB_MCP_URL, GITHUB_TOKEN_PAGE, githubLoginOf } = await import('../backend/github-token.ts');
+  const dir = await tempDir('nimbus-hub-gh-');
+  const hub = new McpHub(fakeStore(dir, [httpServer('github', GITHUB_MCP_URL, { enabled: false })]));
+  const opened: string[] = [];
+  const res = await hub.signInServer('github', (url) => { opened.push(url.toString()); });
+  assert.deepEqual(opened, [GITHUB_TOKEN_PAGE]);
+  assert.equal(res.ok, false);
+  assert.equal((res as { pasteToken?: boolean }).pasteToken, true);
+  assert.match(GITHUB_TOKEN_PAGE, /scopes=repo,workflow/);
+
+  hub.githubLogin = async (t) => (t === 'ghp_friendsfriendsfriends123' ? { ok: true, login: 'friend' } : { ok: false, error: 'GitHub did not accept that token.' });
+  const wrong = await hub.setServerToken('github', 'ghp_wrongwrongwrongwrong1');
+  assert.equal(wrong.ok, false);
+  assert.equal(hub.getSnapshot().servers.find((s) => s.id === 'github')?.signIn, null, 'a refused token is not saved');
+  const good = await hub.setServerToken('github', '  Bearer ghp_friendsfriendsfriends123 ');
+  assert.equal(good.ok, true);
+  assert.equal(hub.getSnapshot().servers.find((s) => s.id === 'github')?.signIn, 'token');
+  assert.equal(hub.httpCredentials(GITHUB_MCP_URL, {}).headers.Authorization, 'Bearer ghp_friendsfriendsfriends123');
+
+  // githubLoginOf itself, with GitHub's answers faked
+  const answer = (status: number, body: unknown) => (async () => new Response(JSON.stringify(body), { status })) as unknown as typeof fetch;
+  assert.deepEqual(await githubLoginOf('ghp_aaaaaaaaaaaaaaaaaaaaaa', answer(200, { login: 'friend' })), { ok: true, login: 'friend' });
+  assert.match((await githubLoginOf('ghp_aaaaaaaaaaaaaaaaaaaaaa', answer(401, {})) as { error: string }).error, /did not accept/);
+  assert.match((await githubLoginOf('nope', answer(200, {})) as { error: string }).error, /not a GitHub token/);
+  await hub.shutdown();
+});

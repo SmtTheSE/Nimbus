@@ -793,7 +793,7 @@ export interface NimbusBridge {
   removeMcpServer: (serverId: string) => Promise<McpSnapshot>;
   toggleMcpServer: (serverId: string, enabled: boolean) => Promise<McpSnapshot>;
   reconnectMcpServer: (serverId: string) => Promise<McpSnapshot>;
-  signInMcpServer: (serverId: string) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
+  signInMcpServer: (serverId: string) => Promise<{ ok: boolean; error?: string; pasteToken?: boolean; snapshot: McpSnapshot }>;
   setMcpServerToken: (serverId: string, token: string) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
   signOutMcpServer: (serverId: string) => Promise<McpSnapshot>;
   callMcpTool: (

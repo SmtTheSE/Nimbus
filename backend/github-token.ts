@@ -34,6 +34,33 @@ export function withGithubToolsets(url: string, headers: Record<string, string>)
   return { ...headers, 'X-MCP-Toolsets': GITHUB_TOOLSETS };
 }
 
+/**
+ * GitHub's MCP server takes no browser sign-in from apps it does not know (no dynamic client
+ * registration), so "Sign in" opens GitHub's own token page, filled in for Nimbus: anyone, on any
+ * account, makes a token there and pastes it into Nimbus.
+ */
+export const GITHUB_TOKEN_PAGE =
+  'https://github.com/settings/tokens/new?description=Nimbus&scopes=repo,workflow,read:org,notifications,gist,project,security_events';
+export const GITHUB_TOKEN_STEPS = 'GitHub opened in your browser. Click "Generate token" at the bottom, copy the token, and paste it here.';
+
+/** The GitHub account a token belongs to, or why GitHub refused it. Never throws. */
+export async function githubLoginOf(token: string, doFetch: typeof fetch = fetch): Promise<{ ok: true; login: string } | { ok: false; error: string }> {
+  const t = token.trim().replace(/^(bearer|token)\s+/i, '');
+  if (!/^[\w-]{20,}$/.test(t)) return { ok: false, error: 'That is not a GitHub token. It starts with ghp_ or github_pat_.' };
+  try {
+    const res = await doFetch('https://api.github.com/user', {
+      headers: { Authorization: `Bearer ${t}`, Accept: 'application/vnd.github+json', 'User-Agent': 'Nimbus' },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (res.status === 401) return { ok: false, error: 'GitHub did not accept that token. It may be mistyped, expired or revoked.' };
+    if (!res.ok) return { ok: false, error: `GitHub answered ${res.status}. Try again in a minute.` };
+    const login = String(((await res.json()) as { login?: unknown }).login || '');
+    return login ? { ok: true, login } : { ok: false, error: 'GitHub did not say whose token that is.' };
+  } catch {
+    return { ok: false, error: 'GitHub could not be reached. Check your internet connection, then try again.' };
+  }
+}
+
 export function isGithubMcpUrl(url: string): boolean {
   try {
     return new URL(url).hostname.toLowerCase() === 'api.githubcopilot.com';

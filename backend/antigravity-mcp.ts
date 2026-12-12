@@ -154,7 +154,7 @@ export const NIMBUS_OWN_MCP_NAMES = new Set(['nimbus-os-control', NIMBUS_HUB_MCP
 const SIGN_IN_SUPABASE = 'Supabase needs a sign-in. Click Sign in to log in with your browser, or paste a personal access token.';
 const SIGN_IN_POSTMAN = 'Postman needs a sign-in. Click Sign in to log in with your browser, or paste a Postman API key.';
 const signInGeneric = (name = 'This server') => `${name} needs a sign-in. Click Sign in to log in with your browser, or paste a token.`;
-const SIGN_IN_GITHUB = 'GitHub needs a sign-in. Run "gh auth login" once in a terminal (Nimbus then uses that login), or paste a GitHub token.';
+const SIGN_IN_GITHUB = 'GitHub needs a sign-in. Click Sign in, make a token on the GitHub page that opens, and paste it here. Or sign in once with "gh auth login" and Nimbus uses that.';
 const AUTH_HEADER = /^(authorization|x-api-key|api-key)$/i;
 
 /**

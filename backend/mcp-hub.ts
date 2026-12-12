@@ -19,7 +19,7 @@ import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from '.
 import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
 import { McpCredentialVault, NimbusOAuthProvider, accountUrl, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
 import type { SignInResult } from './mcp-auth.ts';
-import { ghCliToken, isGithubMcpUrl, withGithubToolsets } from './github-token.ts';
+import { ghCliToken, githubLoginOf, GITHUB_TOKEN_PAGE, GITHUB_TOKEN_STEPS, isGithubMcpUrl, withGithubToolsets } from './github-token.ts';
 import { isMissingProgramError, missingProgramMessage, resolveLaunch } from './command-path.ts';
 
 /** Nimbus's own Node: the app binary run as Node under Electron, or this Node otherwise. Always present. */
@@ -398,6 +398,11 @@ export class McpHub extends EventEmitter {
     const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
     if (!server) return { ok: false, error: 'That server is not in Nimbus.' };
     if (server.transport !== 'http' || !server.url) return { ok: false, error: 'Only HTTP servers sign in. Add keys for a local server as environment variables.' };
+    // GitHub: its own token page, for whichever account the person is signed in to on github.com
+    if (isGithubMcpUrl(server.url)) {
+      await openBrowser(new URL(GITHUB_TOKEN_PAGE));
+      return { ok: false, error: GITHUB_TOKEN_STEPS, pasteToken: true };
+    }
     const res = await signInWithBrowser(this.vault, server.url, openBrowser, { serverName: server.name, vaultUrl: accountUrl(server) });
     if (!res.ok) return res;
     if (server.enabled) {
@@ -412,10 +417,19 @@ export class McpHub extends EventEmitter {
     const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
     if (!server) return { ok: false, error: 'That server is not in Nimbus.' };
     if (server.transport !== 'http' || !server.url) return { ok: false, error: 'Only HTTP servers take a token.' };
+    // A GitHub token is checked with GitHub first, so a wrong one is never saved
+    if (token.trim() && isGithubMcpUrl(server.url)) {
+      token = token.trim().replace(/^(bearer|token)\s+/i, '');
+      const who = await this.githubLogin(token);
+      if (!who.ok) return who;
+    }
     this.vault.setBearer(accountUrl(server), token);
     if (!server.enabled) return { ok: true };
     return this.connectServer(server);
   }
+
+  /** Whose GitHub token this is (replaced in tests). */
+  githubLogin: (token: string) => ReturnType<typeof githubLoginOf> = (token) => githubLoginOf(token);
 
   /** Forget the pasted token and browser sign-in for one server. */
   async signOutServer(serverId: string): Promise<void> {
