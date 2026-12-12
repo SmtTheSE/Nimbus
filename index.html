@@ -30,6 +30,19 @@
         } catch (e) {}
       })();
     </script>
+    <!-- Cloudflare Web Analytics (public HTTPS landing page only; skipped in Electron & localhost) -->
+    <script>
+      (function () {
+        try {
+          if (window.nimbus || location.protocol !== 'https:') return;
+          var s = document.createElement('script');
+          s.defer = true;
+          s.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+          s.setAttribute('data-cf-beacon', '{"token": "59f70f66970b4d4b913731de501e03a0"}');
+          document.head.appendChild(s);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
