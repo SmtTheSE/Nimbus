@@ -105,7 +105,7 @@ export function shQuote(s: string): string {
  * moves the checked new app into its place, and opens it. If the swap fails, the old app goes back,
  * so Nimbus always opens again.
  */
-export function macSwapScript(input: { pid: number; app: string; staged: string; backup: string }): string {
+export function macSwapScript(input: { pid: number; app: string; staged: string; backup: string; agentLabel?: string }): string {
   const app = shQuote(input.app);
   const staged = shQuote(input.staged);
   const backup = shQuote(input.backup);
@@ -114,6 +114,8 @@ export function macSwapScript(input: { pid: number; app: string; staged: string;
     `pid=${Math.floor(input.pid)}`,
     'i=0',
     'while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 240 ]; do sleep 0.5; i=$((i+1)); done',
+    // The background runner must not start from a half-swapped app; the new Nimbus loads it again
+    ...(input.agentLabel ? [`launchctl bootout "gui/$(id -u)/${input.agentLabel.replace(/[^A-Za-z0-9._-]/g, '')}" 2>/dev/null`] : []),
     `rm -rf ${backup}`,
     `if mv ${app} ${backup}; then`,
     `  if mv ${staged} ${app}; then rm -rf ${backup}; else mv ${backup} ${app}; fi`,

@@ -63,6 +63,9 @@ test('paths in the swap script are always one quoted word', () => {
   assert.match(script, /pid=42\n/);
   assert.ok(script.includes(`mv '/tmp/a b/x'\\''y.app' '/Applications/Nimbus.app'`));
   assert.ok(script.trimEnd().endsWith(`open '/Applications/Nimbus.app'`));
+  assert.doesNotMatch(script, /launchctl/, 'no agent named: nothing to pause');
+  const paused = macSwapScript({ pid: 42, app: '/A.app', staged: '/S.app', backup: '/B.app', agentLabel: 'com.nimbus.background-runner' });
+  assert.ok(paused.indexOf('launchctl bootout "gui/$(id -u)/com.nimbus.background-runner"') < paused.indexOf('mv '), 'the background runner is paused before the app is swapped');
 });
 
 test('the swap script replaces the app after Nimbus quits, and puts the old one back if the new one is missing', { skip: process.platform === 'win32' }, () => {
@@ -71,6 +74,8 @@ test('the swap script replaces the app after Nimbus quits, and puts the old one 
   fs.mkdirSync(bin);
   // A stand-in `open` that records what it was asked to open
   fs.writeFileSync(path.join(bin, 'open'), `#!/bin/sh\necho "$1" > ${shQuote(path.join(dir, 'opened'))}\n`, { mode: 0o755 });
+  // A stand-in `launchctl`, so the test never touches the real background runner
+  fs.writeFileSync(path.join(bin, 'launchctl'), `#!/bin/sh\necho "$@" > ${shQuote(path.join(dir, 'launchctl'))}\n`, { mode: 0o755 });
   const env = { ...process.env, PATH: `${bin}:/bin:/usr/bin` };
   const app = path.join(dir, 'Apps', 'Nimbus.app');
   const staged = path.join(dir, 'staged', 'Nimbus.app');
@@ -80,8 +85,9 @@ test('the swap script replaces the app after Nimbus quits, and puts the old one 
   }
   const done = 999_999; // a pid that is not running: no wait
   const script = path.join(dir, 'swap.sh');
-  fs.writeFileSync(script, macSwapScript({ pid: done, app, staged, backup: path.join(dir, 'previous.app') }));
+  fs.writeFileSync(script, macSwapScript({ pid: done, app, staged, backup: path.join(dir, 'previous.app'), agentLabel: 'com.nimbus.test-agent' }));
   execFileSync('/bin/sh', [script], { env });
+  assert.match(fs.readFileSync(path.join(dir, 'launchctl'), 'utf8'), /^bootout gui\/\d+\/com\.nimbus\.test-agent/, 'the background runner is paused for the swap');
   assert.equal(fs.readFileSync(path.join(app, 'version'), 'utf8'), 'new');
   assert.equal(fs.existsSync(path.join(dir, 'previous.app')), false, 'the old app is removed');
   assert.equal(fs.readFileSync(path.join(dir, 'opened'), 'utf8').trim(), app, 'Nimbus opens again');

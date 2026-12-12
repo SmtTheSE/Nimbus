@@ -14,6 +14,7 @@
  * stays ready after Nimbus quits, a failed check never hides one that was found, and a failure is
  * tried again within minutes.
  */
+import { AGENT_LABEL } from './background-runner.ts';
 import { execFile, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
@@ -294,7 +295,7 @@ export class SelfUpdater extends EventEmitter {
     const script = path.join(this.opts.dir, 'swap.sh');
     fs.writeFileSync(
       script,
-      macSwapScript({ pid: this.opts.pid ?? process.pid, app, staged: this.staged.path, backup: path.join(this.opts.dir, 'previous.app') }),
+      macSwapScript({ pid: this.opts.pid ?? process.pid, app, staged: this.staged.path, backup: path.join(this.opts.dir, 'previous.app'), agentLabel: AGENT_LABEL }),
       { mode: 0o700 },
     );
     launch('/bin/sh', [script]);

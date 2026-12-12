@@ -44,8 +44,9 @@ test('the app takes over from a running background runner', async () => {
 test('the login agent re-checks every 5 minutes and passes the data dir', () => {
   const plist = buildAgentPlist({ nodePath: '/usr/local/bin/node', runnerScript: '/x/scripts/nimbus-runner.mjs', dataDir: '/d & e', logFile: '/l.log' });
   assert.match(plist, /<key>StartInterval<\/key><integer>300<\/integer>/);
-  assert.match(plist, /<key>AssociatedBundleIdentifiers<\/key>/);
-  assert.match(plist, /io\.github\.smtthese\.nimbus/);
+  assert.doesNotMatch(plist, /AssociatedBundleIdentifiers/, 'an unsigned build is not tied to the app: macOS would kill it after each update');
+  const signed = buildAgentPlist({ nodePath: '/Applications/Nimbus.app/Contents/MacOS/Nimbus', runnerScript: '/x/r.js', dataDir: '/d', logFile: '/l.log', associated: true });
+  assert.match(signed, /<key>AssociatedBundleIdentifiers<\/key>\s*<array>\s*<string>io\.github\.smtthese\.nimbus<\/string>/);
   assert.match(plist, /<string>\/d &amp; e<\/string>/);
   assert.match(plist, /nimbus-runner\.mjs/);
 });

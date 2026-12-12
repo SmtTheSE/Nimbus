@@ -79,7 +79,7 @@ import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { backgroundRunnerStatus, setBackgroundRunner, windowsVbsPath } from '../backend/background-runner.ts';
+import { backgroundRunnerStatus, macAgentHealthy, macAgentPlist, setBackgroundRunner, windowsVbsPath } from '../backend/background-runner.ts';
 
 const execFileAsync = promisify(execFile);
 import { installEngine } from '../backend/antigravity-install.ts';
@@ -232,13 +232,17 @@ function backgroundRunnerOptions() {
   };
 }
 
-/** If Nimbus moved (an update, or switching from dev Electron to official Nimbus), point the background runner at where it is now. */
+/**
+ * After an update (or a move from dev Electron to official Nimbus) the background runner is put back:
+ * its plist is rewritten when it differs from what this Nimbus would write, and it is loaded again when
+ * the update paused it or macOS refused to start it.
+ */
 async function repairBackgroundRunner(): Promise<void> {
   const st = await backgroundRunnerStatus();
   if (!st.installed) return;
   if (process.platform === 'darwin' && st.plist) {
-    const plist = await readFile(st.plist, 'utf8');
-    if (plist.includes(process.execPath) && plist.includes('AssociatedBundleIdentifiers') && !plist.includes('/Contents/MacOS/Electron')) return;
+    const [current, wanted, healthy] = await Promise.all([readFile(st.plist, 'utf8').catch(() => ''), macAgentPlist(backgroundRunnerOptions()), macAgentHealthy()]);
+    if (current === wanted && healthy) return;
     await setBackgroundRunner(true, backgroundRunnerOptions());
     return;
   }

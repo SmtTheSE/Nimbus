@@ -21,6 +21,13 @@ export interface AgentPlistOptions {
   dataDir: string;
   logFile: string;
   env?: Record<string, string>;
+  /**
+   * Ties the agent to the Nimbus app, so Login Items lists it under Nimbus. macOS then keeps a code
+   * requirement for the agent's program. Only for a build signed with a developer ID: an unsigned
+   * build has a new identity every release, so after each update macOS would kill the agent at launch
+   * ("Nimbus quit unexpectedly", Launch Constraint Violation).
+   */
+  associated?: boolean;
 }
 
 export interface BackgroundRunnerStatus {
@@ -46,7 +53,7 @@ export function agentPlistPath(): string {
 
 const xml = (s: unknown): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-export function buildAgentPlist({ nodePath, runnerScript, dataDir, logFile, env = {} }: AgentPlistOptions): string {
+export function buildAgentPlist({ nodePath, runnerScript, dataDir, logFile, env = {}, associated = false }: AgentPlistOptions): string {
   const extraEnv = Object.entries(env)
     .map(([k, v]) => `\n    <key>${xml(k)}</key><string>${xml(v)}</string>`)
     .join('');
@@ -54,11 +61,15 @@ export function buildAgentPlist({ nodePath, runnerScript, dataDir, logFile, env 
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>${AGENT_LABEL}</string>
+  <key>Label</key><string>${AGENT_LABEL}</string>${
+    associated
+      ? `
   <key>AssociatedBundleIdentifiers</key>
   <array>
     <string>io.github.smtthese.nimbus</string>
-  </array>
+  </array>`
+      : ''
+  }
   <key>ProgramArguments</key>
   <array>
     <string>${xml(nodePath)}</string>
@@ -148,6 +159,51 @@ export function buildWindowsTaskXml(vbsPath: string): string {
 `;
 }
 
+/** The .app folder a program lives in, if any. */
+function bundleOf(program: string): string | null {
+  const m = /^(.*?\.app)\/Contents\//.exec(program);
+  return m ? m[1] : null;
+}
+
+/** Whether an app is signed with a developer ID (a Team ID), which stays the same from one release to the next. */
+export function hasTeamSignature(bundle: string): Promise<boolean> {
+  return new Promise((resolve) =>
+    execFile('/usr/bin/codesign', ['-dv', bundle], (err, stdout, stderr) => {
+      const team = /^TeamIdentifier=(.+)$/m.exec(`${stdout}${stderr}`)?.[1]?.trim();
+      resolve(!err && !!team && team !== 'not set');
+    })
+  );
+}
+
+/** The agent plist this Nimbus would write now (macOS). */
+export async function macAgentPlist({ nodePath = process.execPath, runnerScript = compiledScript('nimbus-runner'), dataDir, logDir, env = {} }: SetBackgroundRunnerOptions): Promise<string> {
+  // Prefer the installed /Applications/Nimbus.app binary over dev Electron so macOS Login Items shows "Nimbus", not "Electron".
+  let effectiveNodePath = nodePath;
+  let effectiveRunnerScript = runnerScript;
+  let effectiveEnv = { ...env };
+  const officialNimbusBin = '/Applications/Nimbus.app/Contents/MacOS/Nimbus';
+  const officialRunnerScript = '/Applications/Nimbus.app/Contents/Resources/app/dist-node/scripts/nimbus-runner.js';
+  if (/\/Contents\/MacOS\/Electron$/.test(nodePath)) {
+    const hasOfficial = await fs.access(officialNimbusBin).then(() => true, () => false);
+    if (hasOfficial) {
+      effectiveNodePath = officialNimbusBin;
+      effectiveEnv = { ...effectiveEnv, ELECTRON_RUN_AS_NODE: '1' };
+      if (await fs.access(officialRunnerScript).then(() => true, () => false)) {
+        effectiveRunnerScript = officialRunnerScript;
+      }
+    }
+  }
+  const bundle = bundleOf(effectiveNodePath);
+  const associated = bundle ? await hasTeamSignature(bundle) : false;
+  return buildAgentPlist({ nodePath: effectiveNodePath, runnerScript: effectiveRunnerScript, dataDir, env: effectiveEnv, logFile: path.join(logDir, 'background-runner.log'), associated });
+}
+
+/** Whether launchd has the agent loaded and its last start did not fail (macOS). */
+export async function macAgentHealthy(): Promise<boolean> {
+  const res = await launchctl(['print', `gui/${process.getuid!()}/${AGENT_LABEL}`]);
+  return res.ok && !/job state = spawn failed|last exit reason = OS_REASON_CODESIGNING/.test(res.out);
+}
+
 export async function backgroundRunnerStatus(): Promise<BackgroundRunnerStatus> {
   if (process.platform === 'darwin') {
     const installed = await fs.access(agentPlistPath()).then(() => true, () => false);
@@ -209,29 +265,7 @@ export async function setBackgroundRunner(
   }
   await fs.mkdir(path.dirname(plist), { recursive: true });
   await fs.mkdir(logDir, { recursive: true });
-
-  // Prefer the installed /Applications/Nimbus.app binary over dev Electron so macOS Login Items shows "Nimbus", not "Electron".
-  let effectiveNodePath = nodePath;
-  let effectiveRunnerScript = runnerScript;
-  let effectiveEnv = { ...env };
-  const officialNimbusBin = '/Applications/Nimbus.app/Contents/MacOS/Nimbus';
-  const officialRunnerScript = '/Applications/Nimbus.app/Contents/Resources/app/dist-node/scripts/nimbus-runner.js';
-  if (/\/Contents\/MacOS\/Electron$/.test(nodePath)) {
-    const hasOfficial = await fs.access(officialNimbusBin).then(() => true, () => false);
-    if (hasOfficial) {
-      effectiveNodePath = officialNimbusBin;
-      effectiveEnv = { ...effectiveEnv, ELECTRON_RUN_AS_NODE: '1' };
-      if (await fs.access(officialRunnerScript).then(() => true, () => false)) {
-        effectiveRunnerScript = officialRunnerScript;
-      }
-    }
-  }
-
-  await fs.writeFile(
-    plist,
-    buildAgentPlist({ nodePath: effectiveNodePath, runnerScript: effectiveRunnerScript, dataDir, env: effectiveEnv, logFile: path.join(logDir, 'background-runner.log') }),
-    'utf8'
-  );
+  await fs.writeFile(plist, await macAgentPlist({ nodePath, runnerScript, dataDir, logDir, env }), 'utf8');
   const res = await launchctl(['bootstrap', domain, plist]);
   return { ...(await backgroundRunnerStatus()), loaded: res.ok, detail: res.ok ? '' : res.out };
 }
