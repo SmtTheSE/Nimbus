@@ -86,7 +86,23 @@ export interface McpConnection {
   error?: string;
   /** The server answered 401: a sign-in or token would fix it. */
   needsSignIn?: boolean;
+  /** The program the server runs is not on this computer (or not on Nimbus's PATH). */
+  missingProgram?: boolean;
+  /** Set while Nimbus itself closes it, so the close is not taken for a crash. */
+  closing?: boolean;
   tools: HubTool[];
+}
+
+/** A call that failed because the connection is gone, not because the tool said no. */
+export function isConnectionLost(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  const message = (err as Error | null)?.message || String(err);
+  return code === -32000 || /connection closed|not connected|ECONNREFUSED|ECONNRESET|EPIPE|socket hang up|fetch failed/i.test(message);
+}
+
+/** What a row says once a connected server stops answering. */
+export function stoppedMessage(serverName: string): string {
+  return `${serverName} stopped answering. Click Reconnect to start it again.`;
 }
 
 export type ApprovalDecision = 'allow' | 'allow_session' | 'deny';
@@ -129,6 +145,8 @@ export interface McpServerSnapshot extends McpServerConfig {
   tools: HubTool[];
   /** The server refused for lack of a sign-in. */
   needsSignIn: boolean;
+  /** The program the server runs is missing. */
+  missingProgram: boolean;
   /** What Nimbus sends: a pasted token, a browser sign-in, or nothing. */
   signIn: 'token' | 'oauth' | null;
 }
@@ -271,7 +289,7 @@ export class McpHub extends EventEmitter {
         const found = resolveLaunch(serverConfig.builtin ? runtime.command : serverConfig.command || 'node', serverConfig.name || serverConfig.id, { bundledNode: bundledNode() });
         const launch = serverConfig.builtin ? { ...found, env: { ...runtime.env, ...found.env } } : found;
         if (launch.missing) {
-          this.connections.set(serverConfig.id, { client: null, transport: null, status: 'error', error: launch.missing, tools: [] });
+          this.connections.set(serverConfig.id, { client: null, transport: null, status: 'error', error: launch.missing, missingProgram: true, tools: [] });
           this.emit('status', this.getSnapshot());
           return { ok: false, error: launch.missing };
         }
@@ -284,6 +302,13 @@ export class McpHub extends EventEmitter {
         });
       }
 
+      // A server that exits or drops later says so on its row, instead of staying "connected"
+      client.onclose = () => {
+        const conn = this.connections.get(serverConfig.id);
+        if (!conn || conn.client !== client || conn.closing || conn.status !== 'connected') return;
+        this.connections.set(serverConfig.id, { client: null, transport: null, status: 'error', error: stoppedMessage(serverConfig.name || serverConfig.id), tools: [] });
+        this.emit('status', this.getSnapshot());
+      };
       await client.connect(transport);
       const { tools = [] } = await client.listTools();
       const enrichedTools: HubTool[] = tools.map((t) => ({
@@ -305,6 +330,7 @@ export class McpHub extends EventEmitter {
     } catch (err) {
       const message = (err as Error | undefined)?.message || String(err);
       const needsSignIn = serverConfig.transport === 'http' && (err instanceof SignInNeededError || (err as Error)?.name === 'UnauthorizedError' || isUnauthorizedMessage(message));
+      const missingProgram = serverConfig.transport !== 'http' && isMissingProgramError(message);
       const error = needsSignIn && err instanceof SignInNeededError
         ? message
         : serverConfig.transport !== 'http' && isMissingProgramError(message)
@@ -316,6 +342,7 @@ export class McpHub extends EventEmitter {
         status: 'error',
         error,
         needsSignIn,
+        missingProgram,
         tools: [],
       });
       this.emit('status', this.getSnapshot());
@@ -346,9 +373,24 @@ export class McpHub extends EventEmitter {
     if (account?.trim()) return { headers: base, blocked: `${serverName || 'This server'} (${account.trim()}) needs a sign-in. Click Sign in.` };
     // GitHub: the GitHub CLI's own login, read now and never stored
     if (isGithubMcpUrl(url) && !process.env.GITHUB_PERSONAL_ACCESS_TOKEN && !process.env.GITHUB_TOKEN && !process.env.GH_TOKEN) {
-      return httpAuthForConnect(url, base, { ...process.env, GH_TOKEN: ghCliToken() });
+      return httpAuthForConnect(url, base, { ...process.env, GH_TOKEN: this._ghToken() });
     }
     return httpAuthForConnect(url, base);
+  }
+
+  private _gh = { at: 0, token: '' };
+  /** The GitHub CLI's login, asked at most once a minute (it runs a program); kept in memory only. */
+  _ghToken(): string {
+    if (Date.now() - this._gh.at > 60_000) this._gh = { at: Date.now(), token: ghCliToken() };
+    return this._gh.token;
+  }
+
+  /**
+   * Why an HTTP server would be refused now, or null: the same credentials a connect sends (a header in
+   * its config, a token pasted in Nimbus, Nimbus's browser sign-in, the gh login, environment keys).
+   */
+  signInBlocked(url: string, headers?: Record<string, string>, serverName?: string): string | null {
+    return this.httpCredentials(url, headers, serverName).blocked;
   }
 
   /** Browser sign-in for one HTTP server, then reconnect it. */
@@ -385,6 +427,7 @@ export class McpHub extends EventEmitter {
 
   async disconnectServer(serverId: string): Promise<void> {
     const existing = this.connections.get(serverId);
+    if (existing) existing.closing = true;
     if (existing?.client) {
       try {
         await existing.client.close();
@@ -452,6 +495,7 @@ export class McpHub extends EventEmitter {
           toolCount: conn?.tools?.length || 0,
           tools: conn?.tools || [],
           needsSignIn: Boolean(conn?.needsSignIn),
+          missingProgram: Boolean(conn?.missingProgram),
           signIn: s.transport === 'http' && s.url ? this.vault.kind(accountUrl(s)) : null,
         };
       }),
@@ -514,10 +558,16 @@ export class McpHub extends EventEmitter {
     }
 
     const started = Date.now();
-    const raw = await conn.client.callTool({
-      name: toolName,
-      arguments: args || {},
-    });
+    let raw: any;
+    try {
+      raw = await conn.client.callTool({
+        name: toolName,
+        arguments: args || {},
+      });
+    } catch (err) {
+      this._noteCallFailure(serverId, conn, err);
+      throw err;
+    }
     const durationMs = Date.now() - started;
 
     const textParts = ((raw?.content || []) as Array<{ type: string; text?: string }>)
@@ -540,6 +590,31 @@ export class McpHub extends EventEmitter {
       parsed,
       raw,
     };
+  }
+
+  /**
+   * A call that failed because the sign-in ran out (401) or the server went away: the row says so now,
+   * not only after the user presses Reconnect. A tool's own error leaves the connection as it is.
+   */
+  _noteCallFailure(serverId: string, conn: McpConnection, err: unknown): void {
+    if (this.connections.get(serverId) !== conn) return;
+    const server = (this.store.getState().mcpServers || []).find((s) => s.id === serverId);
+    const name = server?.name || serverId;
+    const message = (err as Error | undefined)?.message || String(err);
+    const http = server?.transport === 'http';
+    const signIn = http && (err instanceof SignInNeededError || (err as Error)?.name === 'UnauthorizedError' || isUnauthorizedMessage(message));
+    if (!signIn && !isConnectionLost(err)) return;
+    conn.closing = true;
+    void conn.client?.close().catch(() => {});
+    this.connections.set(serverId, {
+      client: null,
+      transport: null,
+      status: 'error',
+      error: signIn ? (err instanceof SignInNeededError ? message : explainMcpConnectError(message, name)) : stoppedMessage(name),
+      needsSignIn: signIn,
+      tools: [],
+    });
+    this.emit('status', this.getSnapshot());
   }
 
   _requestApproval({ serverId, toolName, args, risk, agentName }: Omit<McpApprovalRequest, 'id' | 'createdAt'>): Promise<ApprovalDecision | 'expired'> {

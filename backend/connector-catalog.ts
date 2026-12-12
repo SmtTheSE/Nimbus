@@ -4,8 +4,8 @@ import type { ConnectorCatalogEntry } from '../src/types.ts';
 import type { NimbusStore } from './store.ts';
 import type { McpHub, McpServerSnapshot } from './mcp-hub.ts';
 import {
-  agyHubId, allowedPluginArchiveUrl, defaultAntigravityMcpRoots, httpAuthForConnect,
-  NIMBUS_OWN_MCP_NAMES, pluginIsEnabled, readCatalog, readGlobalMcpServers, readMcpServers,
+  agyHubId, allowedPluginArchiveUrl, defaultAntigravityMcpRoots,
+  NIMBUS_OWN_MCP_NAMES, pluginIsEnabled, readCatalog, readGlobalMcpServers, readMcpServers, signInBlocked,
   setAntigravityGlobalMcpConnected, setAntigravityPluginConnected,
   type AntigravityMcpRoots,
 } from './antigravity-mcp.ts';
@@ -60,6 +60,12 @@ export class ConnectorCatalog {
    * Nimbus's own sign-in, so the engine's sign-in for them does not decide the row.
    */
   googleApps: (() => Iterable<string>) | null = null;
+  /** Looks again while the engine has not said which plugins are signed in (it is starting up). */
+  private authRetry: ReturnType<typeof setTimeout> | null = null;
+  private authTries = 0;
+  /** How often, and how far apart (tests make it short). */
+  authRetryMs = 5_000;
+  authRetries = 24;
 
   constructor(
     store: Pick<NimbusStore, 'getState' | 'upsertMcpServer' | 'dataDir'>,
@@ -82,6 +88,7 @@ export class ConnectorCatalog {
       readGlobalMcpServers(this.roots),
       this.pluginAuth ? this.pluginAuth().catch(() => null) : null,
     ]);
+    this.lookAgainForAuth(auth);
     const google = new Set(this.googleApps ? (() => { try { return [...this.googleApps!()]; } catch { return []; } })() : []);
     const installed = new Set(dirs.filter((d) => d.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(d.name)).map((d) => d.name));
     const entries = new Map(catalog.filter(({ plugin }) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(plugin.name || '')).map((entry) => [entry.plugin.name!, entry]));
@@ -101,10 +108,14 @@ export class ConnectorCatalog {
       for (const [serverName, raw] of servers) {
         const hubId = agyHubId(pluginId, serverName);
         represented.add(hubId);
+        // Nimbus's own copy decides only when bots use it: Antigravity's engine runs its own copy (with its
+        // own sign-in and PATH) unless Nimbus holds this server's sign-in (McpHub.bridgeTools)
         const server = live.get(hubId);
-        if (enabled && server?.needsSignIn) status = 'needs-sign-in';
-        else if (enabled && server?.status === 'error' && status !== 'needs-sign-in') status = 'error';
-        else if (enabled && !server && httpAuthForConnect(raw.url || raw.serverUrl || raw.httpUrl || '', raw.headers).blocked) status = 'needs-sign-in';
+        const hubDecides = Boolean(server?.signIn);
+        const url = raw.url || raw.serverUrl || raw.httpUrl || '';
+        if (enabled && server?.needsSignIn && hubDecides) status = 'needs-sign-in';
+        else if (enabled && server?.status === 'error' && status !== 'needs-sign-in' && (hubDecides || (!server.needsSignIn && !server.missingProgram))) status = 'error';
+        else if (enabled && (!server || !hubDecides) && url && signInBlocked(url, raw.headers, name)) status = 'needs-sign-in';
       }
       const source = plugin.source;
       const connectable = installed.has(pluginId) || Boolean(source?.type === 'archive' && source.url && allowedPluginArchiveUrl(source.url) && /^[a-f0-9]{64}$/i.test(source.sha256 || ''));
@@ -122,7 +133,8 @@ export class ConnectorCatalog {
       const hubId = agyHubId('global', name);
       represented.add(hubId);
       const server = live.get(hubId);
-      const status = raw.disabled ? 'off' : server ? liveStatus(server) : httpAuthForConnect(raw.url || raw.serverUrl || raw.httpUrl || '', raw.headers).blocked ? 'needs-sign-in' : 'connected';
+      // Not running in Nimbus yet: "on" until a connect says otherwise, but a missing sign-in shows at once
+      const status = raw.disabled ? 'off' : server ? liveStatus(server) : signInBlocked(raw.url || raw.serverUrl || raw.httpUrl || '', raw.headers, name) ? 'needs-sign-in' : 'connected';
       result.push({ id: `mcp:${hubId}`, name, description: 'MCP server from Antigravity', keywords: ['mcp'], source: 'mcp', status,
         connectable: !NIMBUS_OWN_MCP_NAMES.has(name), section: status === 'connected' ? 'Connected' : 'Developer tools' });
     }
@@ -137,6 +149,35 @@ export class ConnectorCatalog {
     result.push({ id: 'builtin:nimbus-os-control', name: 'Nimbus OS Control', description: 'Control your computer, apps and files',
       keywords: ['computer', 'files', 'desktop'], source: 'builtin', status, connectable: false, section: status === 'connected' ? 'Connected' : 'Developer tools' });
     return result.sort((a, b) => Number(b.status === 'connected') - Number(a.status === 'connected') || a.name.localeCompare(b.name));
+  }
+
+  /**
+   * The engine says nothing about plugin sign-ins until it is up, so a fresh launch would show every
+   * plugin as fine. Until it answers, look again every few seconds and refresh the list when it does.
+   */
+  private lookAgainForAuth(auth: PluginAuthProvider[] | null): void {
+    if (auth || !this.pluginAuth) {
+      this.authTries = 0;
+      return;
+    }
+    if (this.authRetry || this.authTries >= this.authRetries) return;
+    this.authTries++;
+    this.authRetry = setTimeout(() => {
+      this.authRetry = null;
+      void (this.pluginAuth?.() ?? Promise.resolve(null)).catch(() => null).then((next) => {
+        if (next) {
+          this.authTries = 0;
+          this.updated();
+        } else this.lookAgainForAuth(null);
+      });
+    }, this.authRetryMs);
+    this.authRetry.unref?.();
+  }
+
+  /** Stops looking again (app quit, tests). */
+  dispose(): void {
+    if (this.authRetry) clearTimeout(this.authRetry);
+    this.authRetry = null;
   }
 
   private queueLogo(job: LogoJob) {

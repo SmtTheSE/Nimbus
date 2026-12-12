@@ -726,10 +726,13 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     return true;
   }
 
-  /** Antigravity plugins' sign-in providers (null when the engine is not up or not here). Cached for 15 s. */
+  /**
+   * Antigravity plugins' sign-in providers (null when the engine is not up or not here). An answer is
+   * cached for 15 s; "not known yet" is not, so the list shows sign-ins as soon as the engine is up.
+   */
   async pluginAuth(fresh = false): Promise<PluginAuthProvider[] | null> {
     const now = Date.now();
-    if (!fresh && now - this._pluginAuthCache.at < 15_000) return this._pluginAuthCache.value;
+    if (!fresh && this._pluginAuthCache.value && now - this._pluginAuthCache.at < 15_000) return this._pluginAuthCache.value;
     const engine = this.engine || (this._engineMade ? await this.ensureEngine() : null);
     let value: PluginAuthProvider[] | null = null;
     if (engine?.running) value = await engine.listPluginAuthProviders().then(parsePluginAuth, () => null);
