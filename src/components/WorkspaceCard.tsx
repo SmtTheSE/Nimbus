@@ -49,11 +49,13 @@ export function WorkspaceCard({ projectId }: { projectId?: string }) {
           {report.services.map((s) => (
             <li key={s.id} className="text-[11.5px] text-fg">
               <div className="flex items-center gap-2">
-                <span className={`h-1.5 w-1.5 rounded-full ${STATE[s.state].dot}`} aria-hidden />
-                <span className="font-medium">{s.label}</span>
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATE[s.state].dot}`} aria-hidden />
+                <span className="shrink-0 font-medium">{s.label}</span>
                 <span className="min-w-0 truncate text-fg-faint" title={s.accounts?.join(', ')}>
                   {STATE[s.state].text}
-                  {s.signedInVia === 'nimbus' && s.accounts?.length ? ` · ${s.accounts.join(', ')}` : ''}
+                  {s.signedInVia === 'nimbus' && s.accounts?.length
+                    ? ` · ${s.accounts[0]}${s.accounts.length > 1 ? ` +${s.accounts.length - 1}` : ''}`
+                    : ''}
                   {s.signedInVia === 'antigravity' ? ' · in Antigravity' : ''}
                 </span>
               </div>
