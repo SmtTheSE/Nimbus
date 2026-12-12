@@ -1,7 +1,8 @@
 ## What's new
 
-- **Updates that always get through.** Nimbus no longer stops with "GitHub answered 403" when it looks for a new version. Press **Update** once: a slim bar shows the download, then Nimbus checks the file and restarts into the new version. If something goes wrong, you get a plain message saying why.
-- **Connection status you can trust.** Gmail, Calendar, Drive, Docs and Sheets show as ready when your bot can use them, with the account it uses. An app that crashes or loses its sign-in says so right away instead of staying green. Each row shows the first account and how many more, with every account on hover.
+- **Reports that always draw.** A report no longer fails with "I couldn't draw the report" because the bot made a small slip. Nimbus fixes the data first, so text that is too long is shortened (the full words stay in a table), unusual section types are understood, and a report cut off halfway still shows what it has.
+- **Clearer charts.** Charts with long labels or many bars turn on their side, so every label reads straight and the chart fits the page. Hover a bar to see its whole label.
+- **Better-looking reports.** Bots now lead with the key numbers, use charts only where they help, and put details in tables and next steps in lists.
 
 ## Download
 
