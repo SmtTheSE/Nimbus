@@ -3,6 +3,7 @@ import { Check, ChevronDown, Loader2, Plus } from 'lucide-react';
 import type { GoogleAccountsStatus, McpServerStatus, Project } from '../types';
 import { accountOpenTo, googleKey, serverKey, type AccountBots } from '../../shared/account-access';
 import { BotMascot } from './BotAvatar';
+import { TokenPaste, useDeviceCodeMessage } from './McpServerSignIn';
 
 /**
  * The Accounts part of a connector's sheet in Settings → Connected apps. Google plugins sign in in Nimbus
@@ -192,8 +193,10 @@ export function WebAppAccounts({ server, servers, bots }: { server: McpServerSta
   const [name, setName] = useState('');
   const [adding, setAdding] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  if (server.transport !== 'http' || !server.url || server.builtin) return null;
+  const [pasteFor, setPasteFor] = useState<string | null>(null);
   const family = servers.filter((s) => s.transport === 'http' && s.url === server.url);
+  useDeviceCodeMessage(family.map((s) => s.id), setMessage);
+  if (server.transport !== 'http' || !server.url || server.builtin) return null;
   const signedInSomewhere = family.some((s) => s.signIn === 'oauth');
 
   const add = async () => {
@@ -213,8 +216,10 @@ export function WebAppAccounts({ server, servers, bots }: { server: McpServerSta
   const signIn = async (s: McpServerStatus) => {
     setBusy(s.id);
     setMessage('Finish signing in in your browser. Nimbus waits up to 5 minutes.');
-    const res = await api?.signInMcpServer?.(s.id).catch((err: Error) => ({ ok: false, error: err.message }));
+    const res: { ok: boolean; error?: string; pasteToken?: boolean } | undefined = await api?.signInMcpServer?.(s.id).catch((err: Error) => ({ ok: false, error: err.message }));
     setBusy(null);
+    // GitHub without one-click sign-in: its token page opened, and the token is pasted here
+    setPasteFor(res?.pasteToken ? s.id : null);
     setMessage(res?.ok ? null : res?.error || 'Sign-in did not finish.');
   };
 
@@ -235,6 +240,20 @@ export function WebAppAccounts({ server, servers, bots }: { server: McpServerSta
               <button type="button" className={`${link} text-fg`} onClick={() => void signIn(s)} disabled={busy !== null}>
                 {busy === s.id ? 'Waiting for your browser…' : 'Sign in'}
               </button>
+            )}
+            {!signedIn && pasteFor !== s.id && (
+              <button type="button" className={link} onClick={() => setPasteFor(s.id)} disabled={busy !== null}>
+                Paste a token
+              </button>
+            )}
+            {!signedIn && pasteFor === s.id && (
+              <TokenPaste
+                server={s}
+                onDone={(error) => {
+                  setMessage(error);
+                  if (!error) setPasteFor(null);
+                }}
+              />
             )}
             {(s.signIn || s.account) && (
               <button type="button" className={link} onClick={() => void signOut(s)} disabled={busy !== null}>

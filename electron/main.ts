@@ -2576,6 +2576,11 @@ function registerIpc(): void {
 }
 
 mcpHub.on('status', (snap: unknown) => broadcast('nimbus:mcp:status', snap));
+// GitHub's sign-in code: on the clipboard, so it is only pasted on GitHub's page, and shown in Nimbus
+mcpHub.on('deviceCode', (info: { serverId: string; code: string; url: string }) => {
+  clipboard.writeText(info.code);
+  broadcast('nimbus:mcp:deviceCode', info);
+});
 mcpHub.on('approval:request', (req: unknown) => {
   broadcast('nimbus:approval:request', req);
   if (mascotWindow && !mascotWindow.isDestroyed() && mascotWindow.isVisible()) {

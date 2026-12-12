@@ -386,3 +386,50 @@ test('hub: GitHub signs in on any account: Sign in opens its token page, and a p
   assert.match((await githubLoginOf('nope', answer(200, {})) as { error: string }).error, /not a GitHub token/);
   await hub.shutdown();
 });
+
+test('GitHub one-click sign-in: a code, GitHub opens, Nimbus waits for Authorize and keeps the token', async () => {
+  const { githubDeviceSignIn } = await import('../backend/github-token.ts');
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+  const polls = ['authorization_pending', 'slow_down', 'authorization_pending'];
+  const asked: string[] = [];
+  const doFetch = (async (url: string, init: RequestInit) => {
+    asked.push(`${url} ${String(init.body)}`);
+    if (url.endsWith('/login/device/code')) return json({ device_code: 'dev123', user_code: 'ABCD-1234', verification_uri: 'https://github.com/login/device', interval: 5, expires_in: 900 });
+    const next = polls.shift();
+    return json(next ? { error: next } : { access_token: 'gho_signedin' });
+  }) as unknown as typeof fetch;
+  const waits: number[] = [];
+  const opened: string[] = [];
+  let shown = '';
+  const res = await githubDeviceSignIn({ clientId: 'Iv1.test', doFetch, sleep: async (ms) => { waits.push(ms); }, openBrowser: (u) => { opened.push(u.toString()); }, onCode: (c) => { shown = c; } });
+  assert.deepEqual(res, { ok: true, token: 'gho_signedin' });
+  assert.equal(shown, 'ABCD-1234');
+  assert.deepEqual(opened, ['https://github.com/login/device']);
+  assert.deepEqual(waits, [5000, 5000, 10000, 10000], 'slow_down adds 5 seconds');
+  assert.match(asked[0], /client_id=Iv1\.test&scope=repo\+workflow/);
+
+  const denied = await githubDeviceSignIn({ clientId: 'x', sleep: async () => {}, openBrowser: () => {}, doFetch: (async (url: string) => json(url.endsWith('/code') ? { device_code: 'd', user_code: 'U', interval: 5 } : { error: 'access_denied' })) as unknown as typeof fetch });
+  assert.deepEqual(denied, { ok: false, error: 'GitHub sign-in was cancelled.' });
+  const offline = await githubDeviceSignIn({ clientId: 'x', openBrowser: () => {}, doFetch: (async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch });
+  assert.match((offline as { error: string }).error, /could not be reached/);
+});
+
+test('hub: with Nimbus\'s GitHub app, Sign in signs in in one go and keeps the token for that account', async () => {
+  const { GITHUB_MCP_URL } = await import('../backend/github-token.ts');
+  const dir = await tempDir('nimbus-hub-gh1-');
+  const hub = new McpHub(fakeStore(dir, [httpServer('github', GITHUB_MCP_URL, { enabled: false })]));
+  process.env.NIMBUS_GITHUB_CLIENT_ID = 'Iv1.test';
+  try {
+    const codes: string[] = [];
+    hub.on('deviceCode', (info: { code: string }) => codes.push(info.code));
+    hub.githubDevice = async (opts) => { opts.onCode?.('WXYZ-0001', 'https://github.com/login/device'); return { ok: true, token: 'gho_friend' }; };
+    hub.githubLogin = async () => ({ ok: true, login: 'friend' });
+    const res = await hub.signInServer('github', () => {});
+    assert.deepEqual(res, { ok: true });
+    assert.deepEqual(codes, ['WXYZ-0001']);
+    assert.equal(hub.httpCredentials(GITHUB_MCP_URL, {}).headers.Authorization, 'Bearer gho_friend');
+  } finally {
+    delete process.env.NIMBUS_GITHUB_CLIENT_ID;
+    await hub.shutdown();
+  }
+});

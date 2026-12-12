@@ -43,6 +43,78 @@ export const GITHUB_TOKEN_PAGE =
   'https://github.com/settings/tokens/new?description=Nimbus&scopes=repo,workflow,read:org,notifications,gist,project,security_events';
 export const GITHUB_TOKEN_STEPS = 'GitHub opened in your browser. Click "Generate token" at the bottom, copy the token, and paste it here.';
 
+/**
+ * Nimbus's GitHub OAuth app (public; device sign-in needs no secret). With it, "Sign in" is one click
+ * like other apps: GitHub opens, the person clicks Authorize, and Nimbus has a token for that account.
+ * Empty: the token page above instead. NIMBUS_GITHUB_CLIENT_ID overrides it.
+ */
+export const GITHUB_OAUTH_CLIENT_ID = '';
+export const GITHUB_SCOPES = 'repo workflow read:org notifications gist project security_events';
+
+export function githubClientId(): string {
+  return (process.env.NIMBUS_GITHUB_CLIENT_ID || GITHUB_OAUTH_CLIENT_ID).trim();
+}
+
+export type DeviceSignIn = { ok: true; token: string } | { ok: false; error: string };
+
+/**
+ * GitHub's device sign-in: Nimbus gets a short code, opens github.com/login/device (the code is shown
+ * to the person and put on the clipboard by the caller), then waits for them to click Authorize.
+ */
+export async function githubDeviceSignIn({
+  clientId,
+  openBrowser,
+  onCode,
+  doFetch = fetch,
+  sleep = (ms: number) => new Promise((r) => setTimeout(r, ms)),
+  timeoutMs = 10 * 60_000,
+}: {
+  clientId: string;
+  openBrowser: (url: URL) => void | Promise<void>;
+  onCode?: (code: string, url: string) => void;
+  doFetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<unknown>;
+  timeoutMs?: number;
+}): Promise<DeviceSignIn> {
+  const post = async (url: string, body: Record<string, string>) => {
+    const res = await doFetch(url, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'Nimbus' },
+      body: new URLSearchParams(body).toString(),
+      signal: AbortSignal.timeout(20_000),
+    });
+    return (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  };
+  try {
+    const start = await post('https://github.com/login/device/code', { client_id: clientId, scope: GITHUB_SCOPES });
+    const deviceCode = String(start.device_code || '');
+    const userCode = String(start.user_code || '');
+    const verify = String(start.verification_uri || 'https://github.com/login/device');
+    if (!deviceCode || !userCode) return { ok: false, error: `GitHub did not start the sign-in${start.error_description ? `: ${start.error_description}` : '.'}` };
+    onCode?.(userCode, verify);
+    await openBrowser(new URL(verify));
+    let wait = Math.max(5, Number(start.interval) || 5) * 1000;
+    const until = Date.now() + Math.min(timeoutMs, (Number(start.expires_in) || 900) * 1000);
+    while (Date.now() < until) {
+      await sleep(wait);
+      const reply = await post('https://github.com/login/oauth/access_token', {
+        client_id: clientId,
+        device_code: deviceCode,
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+      }).catch(() => ({ error: 'authorization_pending' }) as Record<string, unknown>);
+      if (typeof reply.access_token === 'string' && reply.access_token) return { ok: true, token: reply.access_token };
+      if (reply.error === 'authorization_pending') continue;
+      if (reply.error === 'slow_down') { wait += 5000; continue; }
+      if (reply.error === 'access_denied') return { ok: false, error: 'GitHub sign-in was cancelled.' };
+      if (reply.error === 'expired_token') break;
+      return { ok: false, error: `GitHub sign-in did not finish${reply.error_description ? `: ${reply.error_description}` : '.'}` };
+    }
+    return { ok: false, error: 'The GitHub code ran out. Click Sign in to get a new one.' };
+  } catch {
+    return { ok: false, error: 'GitHub could not be reached. Check your internet connection, then try again.' };
+  }
+}
+
 /** The GitHub account a token belongs to, or why GitHub refused it. Never throws. */
 export async function githubLoginOf(token: string, doFetch: typeof fetch = fetch): Promise<{ ok: true; login: string } | { ok: false; error: string }> {
   const t = token.trim().replace(/^(bearer|token)\s+/i, '');

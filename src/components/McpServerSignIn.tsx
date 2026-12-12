@@ -1,5 +1,68 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { McpServerStatus } from '../types';
+
+/** What to tell the person while GitHub's one-click sign-in waits: the code, already on the clipboard. */
+export function deviceCodeText(code: string): string {
+  return `GitHub opened in your browser. Paste the code ${code} (already copied), then click Authorize. Nimbus finishes by itself.`;
+}
+
+/** Shows the newest GitHub sign-in code for any of these servers. */
+export function useDeviceCodeMessage(serverIds: string[], onText: (text: string) => void): void {
+  const key = serverIds.join('|');
+  useEffect(() => {
+    const ids = key.split('|');
+    return window.nimbus?.onMcpDeviceCode?.((info) => {
+      if (ids.includes(info.serverId)) onText(deviceCodeText(info.code));
+    });
+    // onText is a state setter: stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+}
+
+const isGithubServer = (url?: string) => {
+  try {
+    return /(^|\.)githubcopilot\.com$/i.test(new URL(url || '').hostname);
+  } catch {
+    return false;
+  }
+};
+
+/** A box to paste a token into for one server; the token is checked before it is kept. */
+export const TokenPaste: React.FC<{ server: McpServerStatus; onDone: (error: string | null) => void }> = ({ server, onDone }) => {
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!window.nimbus?.setMcpServerToken || !token.trim()) return;
+    setBusy(true);
+    const res = await window.nimbus.setMcpServerToken(server.id, token).catch((err: Error) => ({ ok: false, error: err.message }));
+    setBusy(false);
+    if (res.ok) setToken('');
+    onDone(res.ok ? null : res.error || 'The server did not accept that token.');
+  };
+  return (
+    <form
+      className="flex items-center gap-1.5"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <input
+        type="password"
+        value={token}
+        onChange={(e) => setToken(e.target.value)}
+        placeholder={isGithubServer(server.url) ? 'Paste your GitHub token (ghp_… or github_pat_…)' : 'Paste an API key or access token'}
+        aria-label={`Token for ${server.name}`}
+        autoComplete="off"
+        autoFocus
+        className="min-w-0 flex-1 rounded-xl border-[0.8px] border-hairline bg-input px-2.5 py-1 font-mono text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+      />
+      <button type="submit" disabled={busy || !token.trim()} className="rounded-full border border-hairline bg-surface px-3 py-1 text-xs font-medium text-fg hover:bg-hover cursor-pointer disabled:opacity-50 disabled:cursor-default">
+        {busy ? 'Checking…' : 'Save'}
+      </button>
+    </form>
+  );
+};
 
 /**
  * Sign-in controls for one HTTP MCP server, all inside Nimbus: a browser sign-in, or a pasted token.
@@ -10,6 +73,7 @@ export const McpServerSignIn: React.FC<{ server: McpServerStatus; dense?: boolea
   const [tokenOpen, setTokenOpen] = useState(false);
   const [token, setToken] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  useDeviceCodeMessage([server.id], setMessage);
   const github = /(^|\.)githubcopilot\.com$/i.test((() => { try { return new URL(server.url || '').hostname; } catch { return ''; } })());
 
   if (server.transport !== 'http' || !server.url) return null;

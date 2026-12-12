@@ -216,6 +216,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   // Live Event Streams
   onStateUpdate: (cb: (payload: Payload) => void) => subscribe('nimbus:state:updated', cb),
   onMcpStatus: (cb: (payload: Payload) => void) => subscribe('nimbus:mcp:status', cb),
+  onMcpDeviceCode: (cb: (payload: Payload) => void) => subscribe('nimbus:mcp:deviceCode', cb),
   onOrchestratorEvent: (cb: (payload: Payload) => void) => subscribe('nimbus:orchestrator:event', cb),
   onMascotState: (cb: (payload: Payload) => void) => subscribe('nimbus:mascot:state', cb),
   onAntigravityUsage: (cb: (payload: Payload) => void) => subscribe('nimbus:antigravity:usage', cb),

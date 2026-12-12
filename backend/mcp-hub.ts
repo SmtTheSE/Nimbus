@@ -19,7 +19,7 @@ import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from '.
 import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
 import { McpCredentialVault, NimbusOAuthProvider, accountUrl, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
 import type { SignInResult } from './mcp-auth.ts';
-import { ghCliToken, githubLoginOf, GITHUB_TOKEN_PAGE, GITHUB_TOKEN_STEPS, isGithubMcpUrl, withGithubToolsets } from './github-token.ts';
+import { ghCliToken, githubClientId, githubDeviceSignIn, githubLoginOf, GITHUB_TOKEN_PAGE, GITHUB_TOKEN_STEPS, isGithubMcpUrl, withGithubToolsets } from './github-token.ts';
 import { isMissingProgramError, missingProgramMessage, resolveLaunch } from './command-path.ts';
 
 /** Nimbus's own Node: the app binary run as Node under Electron, or this Node otherwise. Always present. */
@@ -398,8 +398,16 @@ export class McpHub extends EventEmitter {
     const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
     if (!server) return { ok: false, error: 'That server is not in Nimbus.' };
     if (server.transport !== 'http' || !server.url) return { ok: false, error: 'Only HTTP servers sign in. Add keys for a local server as environment variables.' };
-    // GitHub: its own token page, for whichever account the person is signed in to on github.com
+    // GitHub: one-click device sign-in with Nimbus's GitHub app, for whichever account the person
+    // signs in to on github.com. Without the app: GitHub's token page, and the token is pasted.
     if (isGithubMcpUrl(server.url)) {
+      const clientId = githubClientId();
+      if (clientId) {
+        const res = await this.githubDevice({ clientId, openBrowser, onCode: (code, url) => this.emit('deviceCode', { serverId, code, url }) });
+        if (!res.ok) return res;
+        const saved = await this.setServerToken(serverId, res.token);
+        return saved.ok ? { ok: true } : { ok: false, error: saved.error || 'Signed in, but GitHub still refused.' };
+      }
       await openBrowser(new URL(GITHUB_TOKEN_PAGE));
       return { ok: false, error: GITHUB_TOKEN_STEPS, pasteToken: true };
     }
@@ -427,6 +435,9 @@ export class McpHub extends EventEmitter {
     if (!server.enabled) return { ok: true };
     return this.connectServer(server);
   }
+
+  /** GitHub's device sign-in (replaced in tests). */
+  githubDevice: typeof githubDeviceSignIn = (opts) => githubDeviceSignIn(opts);
 
   /** Whose GitHub token this is (replaced in tests). */
   githubLogin: (token: string) => ReturnType<typeof githubLoginOf> = (token) => githubLoginOf(token);

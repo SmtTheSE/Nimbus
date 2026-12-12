@@ -890,6 +890,8 @@ export interface NimbusBridge {
   dismissOffer: (id: string) => Promise<Offer | null>;
   onStateUpdate: (cb: (state: NimbusState) => void) => () => void;
   onMcpStatus: (cb: (snap: McpSnapshot) => void) => () => void;
+  /** GitHub's one-click sign-in: the code to enter on github.com/login/device (already on the clipboard). */
+  onMcpDeviceCode?: (cb: (info: { serverId: string; code: string; url: string }) => void) => () => void;
   onOrchestratorEvent: (cb: (ev: any) => void) => () => void;
   onMascotState: (cb: (ms: MascotState) => void) => () => void;
   onAntigravityUsage: (cb: (u: { threadKey: string; tokens: AntigravityTurnInfo['tokens']; totals: AntigravityBotStatus['usageToday'] }) => void) => () => void;
