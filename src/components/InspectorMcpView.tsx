@@ -212,7 +212,7 @@ export const InspectorMcpView: React.FC<Props> = ({
         : srv.status === 'error'
           ? 'error'
           : srv.enabled
-            ? 'connected'
+            ? srv.status === 'disconnected' ? 'error' : 'connected'
             : 'paused';
 
       const subtitle = srv.needsSignIn

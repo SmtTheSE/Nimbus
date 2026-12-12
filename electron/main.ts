@@ -64,7 +64,7 @@ import { DictationHub, resolveDictationHelper } from '../backend/dictation.ts';
 import { clampCloudWindowPos, cursorOverCloud, effectiveIgnore } from '../shared/mascot-hit.ts';
 import { REPIN_AFTER_MS, UNPIN_SETTLE_MS, activationAction, shouldRepinCloud, shouldUnpinCloud, type StudioState } from '../shared/app-activation.ts';
 import { antigravityAsk } from '../backend/ask.ts';
-import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity } from '../backend/workspace-check.ts';
+import { checkWorkspaceLocal, checkWorkspaceThroughAntigravity, nimbusGoogleFor } from '../backend/workspace-check.ts';
 import { defaultMailSource } from '../backend/mail-source.ts';
 import { BOT_TEAMS } from '../shared/bot-teams.ts';
 import { introMessages, firstNameOf } from '../shared/intro.ts';
@@ -1253,7 +1253,14 @@ function registerIpc(): void {
   const connectorCatalog = import('../backend/connector-catalog.ts').then(({ ConnectorCatalog }) =>
     new ConnectorCatalog(store, mcpHub, () => broadcast('nimbus:connectors:updated', undefined)));
   ipcMain.handle('nimbus:connectors:catalog', async () => (await connectorCatalog).get());
-  void connectorCatalog.then((catalog) => { catalog.pluginAuth = () => orchestrator.agBot.pluginAuth(); });
+  void connectorCatalog.then((catalog) => {
+    catalog.pluginAuth = () => orchestrator.agBot.pluginAuth();
+    // Google apps an account in Nimbus signs in for, and Nimbus can run
+    catalog.googleApps = () => {
+      const { accounts, apps } = googleAccounts.status();
+      return apps.filter((app) => app.ready && accounts.some((a) => a.apps.includes(app.id))).map((app) => app.id);
+    };
+  });
   ipcMain.handle('nimbus:connectors:connect', async (_e: IpcMainInvokeEvent, id: unknown) => {
     const res = await (await connectorCatalog).setConnected(typeof id === 'string' ? id : '', true);
     // A plugin with commands only (Google Slides, Gmail...) loads when the engine starts: Nimbus starts
@@ -1538,11 +1545,15 @@ function registerIpc(): void {
   });
 
   // Google Workspace coverage: the free local check, or (opt-in, one fast-model turn) through Antigravity
+  // The Google accounts signed in in Nimbus count first: they are how the bot reaches Google (os_google_* tools)
   ipcMain.handle('nimbus:workspace:check', (_e: IpcMainInvokeEvent, opts?: { throughAntigravity?: boolean; projectId?: string }) => {
-    if (!opts?.throughAntigravity) return checkWorkspaceLocal();
-    const projectId = typeof opts.projectId === 'string' ? opts.projectId : store.getState().projects[0]?.id;
-    if (!projectId || !store.getState().projects.some((p) => p.id === projectId)) throw new Error('Pick a bot first.');
-    return checkWorkspaceThroughAntigravity(ask, projectId);
+    const { projects, accountBots } = store.getState();
+    const bot = (typeof opts?.projectId === 'string' && projects.find((p) => p.id === opts.projectId)) || null;
+    const nimbus = nimbusGoogleFor(googleAccounts.status(), accountBots, bot as (typeof projects)[number] & { disabledIntegrationIds?: string[] });
+    if (!opts?.throughAntigravity) return checkWorkspaceLocal({ nimbus });
+    const projectId = bot?.id ?? projects[0]?.id;
+    if (!projectId) throw new Error('Pick a bot first.');
+    return checkWorkspaceThroughAntigravity(ask, projectId, { nimbus });
   });
 
   // Hand-offs between bots: the record of each, and the on/off and depth settings

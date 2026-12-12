@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { SERVICES, checkWorkspaceLocal, checkWorkspaceThroughAntigravity, helpCommands, parseSignedIn, workspaceCheckPrompt } from '../backend/workspace-check.ts';
+import { SERVICES, checkWorkspaceLocal, checkWorkspaceThroughAntigravity, helpCommands, nimbusGoogleFor, parseSignedIn, workspaceCheckPrompt } from '../backend/workspace-check.ts';
+import { googleKey } from '../shared/account-access.ts';
 import type { Run } from '../backend/mail-source.ts';
 
 const exe = (id: string) => (process.platform === 'win32' ? `${id}.exe` : id);
@@ -47,7 +48,7 @@ test('the free check tells ready, signed out, missing commands and not installed
   assert.equal(by.gmail.signedInVia, 'shell');
   assert.equal(by.gmail.next, '');
   assert.equal(by.gcalendar.state, 'signed-out');
-  assert.match(by.gcalendar.next, /gcalendar auth login/);
+  assert.match(by.gcalendar.next, /Settings → Connected apps/);
   assert.equal(by.gdrive.state, 'missing-commands');
   assert.deepEqual(by.gdrive.missing, ['mutate upload']);
   assert.equal(by.gdocs.state, 'error');
@@ -86,4 +87,64 @@ test('the opt-in check asks Antigravity only about services the shell sees as si
   assert.equal((await checkWorkspaceThroughAntigravity(noAsk, 'p1', { binDir: allLocal.dir, run: allLocal.run })).tokens, 0, 'no turn when everything is already ready');
   await assert.rejects(checkWorkspaceThroughAntigravity(async () => ({ text: 'I could not do that', tokens: 5 }), 'p1', { binDir: dir, run }), /not readable/);
   assert.equal(parseSignedIn('[true]'), null);
+});
+
+const allApps = SERVICES.map((s) => ({ id: s.id, ready: true }));
+
+test('a Google account in Nimbus makes a service ready even when the shell is signed out, as the bot sees it', async () => {
+  // The case from the field: every program says "Not logged in", yet the bot reads Sheets through Nimbus
+  const { dir, run } = fakeCli(SERVICES.map((s) => s.id));
+  const status = { apps: allApps, accounts: [{ email: 'me@example.com', apps: ['gsheets', 'gdrive', 'gmail'] }] };
+  const r = await checkWorkspaceLocal({ binDir: dir, run, nimbus: nimbusGoogleFor(status, {}, { id: 'bot1' }) });
+  const by = Object.fromEntries(r.services.map((s) => [s.id, s]));
+  for (const id of ['gsheets', 'gdrive', 'gmail'] as const) {
+    assert.equal(by[id].state, 'ready', id);
+    assert.equal(by[id].signedInVia, 'nimbus');
+    assert.deepEqual(by[id].accounts, ['me@example.com']);
+    assert.equal(by[id].next, '');
+  }
+  assert.equal(by.gcalendar.state, 'signed-out', 'no account in Nimbus has Calendar');
+  assert.match(by.gcalendar.next, /Add a Google account for Calendar in Settings → Connected apps/);
+  assert.deepEqual(by.gcalendar.accounts, []);
+});
+
+test('an account kept from this bot, or an app turned off for it, is not ready for it', async () => {
+  const { dir, run } = fakeCli(SERVICES.map((s) => s.id));
+  const status = { apps: allApps, accounts: [{ email: 'Work@Example.com', apps: ['gmail', 'gdocs'] }] };
+  const kept = { [googleKey('work@example.com')]: ['other-bot'] };
+  const forBot1 = await checkWorkspaceLocal({ binDir: dir, run, nimbus: nimbusGoogleFor(status, kept, { id: 'bot1' }) });
+  const gmail = forBot1.services.find((s) => s.id === 'gmail')!;
+  assert.equal(gmail.state, 'not-allowed');
+  assert.match(gmail.next, /not for this bot/);
+  const forOther = await checkWorkspaceLocal({ binDir: dir, run, nimbus: nimbusGoogleFor(status, kept, { id: 'other-bot', disabledIntegrationIds: ['plugin:gdocs'] }) });
+  assert.equal(forOther.services.find((s) => s.id === 'gmail')!.state, 'ready');
+  assert.equal(forOther.services.find((s) => s.id === 'gdocs')!.state, 'not-allowed', 'Docs is turned off for this bot');
+  const noBot = await checkWorkspaceLocal({ binDir: dir, run, nimbus: nimbusGoogleFor(status, kept, null) });
+  assert.equal(noBot.services.find((s) => s.id === 'gmail')!.state, 'not-allowed', 'with no bot, only what every bot may use counts');
+});
+
+test('Nimbus accounts do not hide a program that is broken or out of date, and count when only the launcher is missing', async () => {
+  const { dir, run } = fakeCli(['gmail', 'gdrive', 'gdocs'], { drop: { gdrive: ['mutate upload'] }, broken: ['gdocs'] });
+  const status = { apps: SERVICES.map((s) => ({ id: s.id, ready: s.id !== 'gcalendar' })), accounts: [{ email: 'me@example.com', apps: SERVICES.map((s) => s.id) }] };
+  const r = await checkWorkspaceLocal({ binDir: dir, run, nimbus: nimbusGoogleFor(status, undefined, { id: 'bot1' }) });
+  const by = Object.fromEntries(r.services.map((s) => [s.id, s]));
+  assert.equal(by.gmail.state, 'ready');
+  assert.equal(by.gdrive.state, 'missing-commands');
+  assert.equal(by.gdocs.state, 'error');
+  assert.equal(by.gsheets.state, 'ready', 'Nimbus found the program in its own folder');
+  assert.equal(by.gcalendar.state, 'not-installed', 'nothing to run');
+});
+
+test('the opt-in check spends no turn when Nimbus accounts already cover every service', async () => {
+  const { dir, run } = fakeCli(SERVICES.map((s) => s.id));
+  const status = { apps: allApps, accounts: [{ email: 'me@example.com', apps: SERVICES.map((s) => s.id) }] };
+  const r = await checkWorkspaceThroughAntigravity(
+    async () => {
+      throw new Error('should not spend tokens');
+    },
+    'p1',
+    { binDir: dir, run, nimbus: nimbusGoogleFor(status, undefined, { id: 'p1' }) }
+  );
+  assert.equal(r.tokens, 0);
+  assert.ok(r.services.every((s) => s.state === 'ready' && s.signedInVia === 'nimbus'));
 });

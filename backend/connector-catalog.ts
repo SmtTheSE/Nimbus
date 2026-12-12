@@ -55,6 +55,11 @@ export class ConnectorCatalog {
    * Slides sign in through the engine, not MCP, so this is how a connected but signed-out one shows.
    */
   pluginAuth: (() => Promise<PluginAuthProvider[] | null>) | null = null;
+  /**
+   * Google plugins a Google account in Nimbus covers (google-accounts.ts). The bot reaches those through
+   * Nimbus's own sign-in, so the engine's sign-in for them does not decide the row.
+   */
+  googleApps: (() => Iterable<string>) | null = null;
 
   constructor(
     store: Pick<NimbusStore, 'getState' | 'upsertMcpServer' | 'dataDir'>,
@@ -77,6 +82,7 @@ export class ConnectorCatalog {
       readGlobalMcpServers(this.roots),
       this.pluginAuth ? this.pluginAuth().catch(() => null) : null,
     ]);
+    const google = new Set(this.googleApps ? (() => { try { return [...this.googleApps!()]; } catch { return []; } })() : []);
     const installed = new Set(dirs.filter((d) => d.isDirectory() && /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(d.name)).map((d) => d.name));
     const entries = new Map(catalog.filter(({ plugin }) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(plugin.name || '')).map((entry) => [entry.plugin.name!, entry]));
     for (const id of installed) if (!entries.has(id)) entries.set(id, { marketplace: '', plugin: { name: id } });
@@ -91,7 +97,7 @@ export class ConnectorCatalog {
       const keywords = (plugin.keywords || manifest?.keywords || []).filter((word: unknown): word is string => typeof word === 'string');
       const enabled = installed.has(pluginId) && pluginIsEnabled(config?.plugins?.[pluginId], manifest);
       let status: ConnectorCatalogEntry['status'] = !installed.has(pluginId) ? 'available' : enabled ? 'connected' : 'off';
-      if (enabled && auth && pluginAuthState(auth, pluginId) === 'needs-sign-in') status = 'needs-sign-in';
+      if (enabled && auth && pluginAuthState(auth, pluginId) === 'needs-sign-in' && !google.has(pluginId)) status = 'needs-sign-in';
       for (const [serverName, raw] of servers) {
         const hubId = agyHubId(pluginId, serverName);
         represented.add(hubId);

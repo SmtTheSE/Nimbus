@@ -2,6 +2,10 @@
  * Google Workspace coverage: are Antigravity's Workspace programs (gmail, gcalendar, gdrive, gdocs,
  * gsheets) there, signed in, and do they have the commands the "Real requests" jobs need?
  *
+ * The bot mostly reaches Google through accounts signed in in Nimbus itself (google-accounts.ts: its
+ * os_google_read / os_google_act tools hand the program a token), so those count first: a service an
+ * account in Nimbus covers, and that this bot may use, is ready whatever the shell's own sign-in says.
+ *
  * The local check is free: it looks for the binaries, runs `auth status` (local, no network) and reads
  * `readonly --help` / `mutate --help`. Inside Antigravity's terminal the programs use Antigravity's
  * Google sign-in, which a plain shell may not see, so there is also an opt-in check that asks one
@@ -12,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { firstJsonObject, type Ask } from './ask.ts';
 import { runFile, type Run } from './mail-source.ts';
+import { accountOpenTo, appIsOff, googleKey, type AccountBots } from '../shared/account-access.ts';
 
 export type ServiceId = 'gmail' | 'gcalendar' | 'gdrive' | 'gdocs' | 'gsheets';
 
@@ -30,15 +35,25 @@ export const SERVICES: readonly ServiceSpec[] = Object.freeze([
   { id: 'gsheets', label: 'Sheets', needs: { readonly: ['read', 'list-sheets'], mutate: ['create', 'write', 'append'] } },
 ]);
 
-export type ServiceState = 'ready' | 'signed-out' | 'missing-commands' | 'not-installed' | 'error';
-/** Where sign-in was confirmed: this computer's shell, inside Antigravity, or nowhere yet. */
-export type SignedInVia = 'shell' | 'antigravity' | null;
+export type ServiceState = 'ready' | 'signed-out' | 'not-allowed' | 'missing-commands' | 'not-installed' | 'error';
+/** Where sign-in was confirmed: a Google account in Nimbus, this computer's shell, inside Antigravity, or nowhere yet. */
+export type SignedInVia = 'nimbus' | 'shell' | 'antigravity' | null;
+
+/** Google accounts signed in in Nimbus, as one bot sees them. */
+export interface NimbusGoogle {
+  /** Each account's apps (plugin ids), and those of them the bot may use. */
+  accounts: { email: string; apps: string[]; open: string[] }[];
+  /** Installed Google plugins, and whether Nimbus found the program to run. */
+  apps: { id: string; ready: boolean }[];
+}
 
 export interface ServiceStatus {
   id: ServiceId;
   label: string;
   state: ServiceState;
   signedInVia: SignedInVia;
+  /** The Nimbus accounts the bot may use for this service. */
+  accounts: string[];
   missing: string[];
   /** The next step, in words. Empty when ready. */
   next: string;
@@ -75,18 +90,57 @@ function nextStep(s: Pick<ServiceStatus, 'state' | 'label' | 'missing'>, id: Ser
     case 'missing-commands':
       return `This ${s.label} tool lacks ${s.missing.join(', ')}. Update Antigravity, then check again.`;
     case 'signed-out':
-      return `Sign in once: run \`${id} auth login\` in Antigravity's terminal, or try "Check through Antigravity".`;
+      return `Add a Google account for ${s.label} in Settings → Connected apps.`;
+    case 'not-allowed':
+      return `Signed in in Nimbus, but not for this bot. Allow it in Settings → Connected apps.`;
     default:
       return `Could not run ${s.label}'s tool. Check again; if it keeps failing, reinstall Antigravity.`;
   }
 }
 
-/** The free check: binaries, local sign-in state, needed commands. */
-export async function checkWorkspaceLocal({ binDir = defaultBinDir(), run = runFile }: { binDir?: string; run?: Run } = {}): Promise<WorkspaceReport> {
+/**
+ * The Google accounts in Nimbus as one bot sees them, by the same rules its google tools keep: an account
+ * given to the bot (or to every bot), and apps not turned off for it. No bot: only what every bot may use.
+ */
+export function nimbusGoogleFor(
+  status: { accounts: { email: string; apps: string[] }[]; apps: { id: string; ready: boolean }[] },
+  accountBots: AccountBots | undefined,
+  bot: { id: string; disabledIntegrationIds?: readonly string[] } | null
+): NimbusGoogle {
+  return {
+    apps: status.apps.map((a) => ({ id: a.id, ready: a.ready })),
+    accounts: status.accounts.map((a) => ({
+      email: a.email,
+      apps: [...a.apps],
+      open: accountOpenTo(accountBots, googleKey(a.email), bot?.id ?? null) ? a.apps.filter((id) => !appIsOff(bot?.disabledIntegrationIds, id)) : [],
+    })),
+  };
+}
+
+/** Lays the Nimbus accounts over what the programs themselves said. */
+export function withNimbusAccounts(services: ServiceStatus[], nimbus: NimbusGoogle | undefined): ServiceStatus[] {
+  if (!nimbus) return services;
+  return services.map((s): ServiceStatus => {
+    const open = nimbus.accounts.filter((a) => a.open.includes(s.id)).map((a) => a.email);
+    const appReady = nimbus.apps.some((a) => a.id === s.id && a.ready);
+    // A program that lacks commands or will not run fails for Nimbus's accounts too
+    if (open.length && appReady && (s.state === 'ready' || s.state === 'signed-out' || s.state === 'not-installed')) {
+      return { ...s, state: 'ready', signedInVia: 'nimbus', accounts: open, missing: [], next: '' };
+    }
+    if (s.state === 'signed-out' && nimbus.accounts.some((a) => a.apps.includes(s.id))) {
+      const st = { ...s, state: 'not-allowed' as const };
+      return { ...st, next: nextStep(st, s.id) };
+    }
+    return s;
+  });
+}
+
+/** The free check: binaries, local sign-in state, needed commands, and the Google accounts in Nimbus. */
+export async function checkWorkspaceLocal({ binDir = defaultBinDir(), run = runFile, nimbus }: { binDir?: string; run?: Run; nimbus?: NimbusGoogle } = {}): Promise<WorkspaceReport> {
   const services = await Promise.all(
     SERVICES.map(async (spec): Promise<ServiceStatus> => {
       const exe = path.join(binDir, exeName(spec.id));
-      const base = { id: spec.id, label: spec.label, signedInVia: null as SignedInVia, missing: [] as string[] };
+      const base = { id: spec.id, label: spec.label, signedInVia: null as SignedInVia, accounts: [] as string[], missing: [] as string[] };
       const done = (st: Omit<ServiceStatus, 'next'>): ServiceStatus => ({ ...st, next: nextStep(st, spec.id) });
       if (!fs.existsSync(exe)) return done({ ...base, state: 'not-installed' });
       try {
@@ -107,7 +161,7 @@ export async function checkWorkspaceLocal({ binDir = defaultBinDir(), run = runF
       }
     })
   );
-  return { checkedAt: new Date().toISOString(), via: 'local', tokens: 0, services };
+  return { checkedAt: new Date().toISOString(), via: 'local', tokens: 0, services: withNimbusAccounts(services, nimbus) };
 }
 
 /** The prompt for the opt-in check inside Antigravity. */
@@ -139,9 +193,9 @@ export function parseSignedIn(text: string): Partial<Record<ServiceId, boolean>>
 export async function checkWorkspaceThroughAntigravity(
   ask: Ask,
   projectId: string,
-  { binDir = defaultBinDir(), run = runFile }: { binDir?: string; run?: Run } = {}
+  { binDir = defaultBinDir(), run = runFile, nimbus }: { binDir?: string; run?: Run; nimbus?: NimbusGoogle } = {}
 ): Promise<WorkspaceReport> {
-  const local = await checkWorkspaceLocal({ binDir, run });
+  const local = await checkWorkspaceLocal({ binDir, run, nimbus });
   if (!local.services.some((s) => s.state === 'signed-out')) return local;
   const res = await ask({ projectId, threadKey: `workspace-check:${projectId}`, prompt: workspaceCheckPrompt(binDir) });
   const seen = parseSignedIn(res.text);

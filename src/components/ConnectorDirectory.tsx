@@ -143,7 +143,7 @@ function buildFallbackCatalog(
       : srv.status === 'error'
         ? 'error'
         : srv.enabled
-          ? 'connected'
+          ? srv.status === 'disconnected' ? 'error' : 'connected'
           : 'off';
     const desc = srv.builtin
       ? 'Control apps, files, clipboard, and desktop actions'
