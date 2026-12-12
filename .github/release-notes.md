@@ -1,7 +1,7 @@
 ## What's new
 
-- **GitHub on any account.** Sign in to GitHub from Nimbus without the GitHub CLI. Sign in opens GitHub's token page, already filled in for Nimbus. Make the token, paste it into Nimbus, and Nimbus checks it with GitHub before saving it, so a mistyped or expired token is caught right away.
-- **No more "Nimbus quit unexpectedly" after updates**, and your bots keep the fuller GitHub tool set (Actions, notifications, discussions, security alerts and more).
+- **One-click GitHub sign-in.** Click Sign in on GitHub and Nimbus opens GitHub with a short code already copied for you. Paste it, click Authorize, and Nimbus finishes by itself. It works for anyone's GitHub account, with no token to make.
+- **A paste box where it was missing.** If you'd rather use your own GitHub token, every account that needs a sign-in now has a "Paste a token" box. Nimbus checks the token with GitHub before saving it.
 
 ## Download
 
