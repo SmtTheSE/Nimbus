@@ -27,6 +27,7 @@ import {
   designatedRequirement,
   keepsPermissions,
   downloadInstaller,
+  readableUpdateError,
   macSwapScript,
   selfUpdateFileName,
   sha256,
@@ -90,6 +91,12 @@ export class SelfUpdater extends EventEmitter {
     } catch {
       return null;
     }
+  }
+
+  /** Whether an update can be downloaded and put in place here, with a restart. */
+  canSelfUpdate(): boolean {
+    const name = selfUpdateFileName(this.platform, this.arch);
+    return this.platform === 'win32' ? Boolean(name) : Boolean(name && this.swapTarget());
   }
 
   private set(status: UpdateStatus): UpdateStatus {
@@ -164,8 +171,7 @@ export class SelfUpdater extends EventEmitter {
       return this.setReady();
     }
     const name = selfUpdateFileName(this.platform, this.arch);
-    const canSelfUpdate = this.platform === 'win32' ? Boolean(name) : Boolean(name && this.swapTarget());
-    if (!canSelfUpdate) {
+    if (!this.canSelfUpdate()) {
       this.worked();
       return this.set(found);
     }
@@ -183,9 +189,10 @@ export class SelfUpdater extends EventEmitter {
       return this.setReady();
     } catch (err) {
       // Still offer the update, through the installer or the release page, and try again soon
+      const error = readableUpdateError(err, 'download');
       console.warn('[update] could not get the update ready:', (err as Error).message);
       this.failed();
-      return this.hasStaged ? this.setReady() : this.set(found);
+      return this.hasStaged ? this.setReady() : this.set({ ...found, error });
     }
   }
 

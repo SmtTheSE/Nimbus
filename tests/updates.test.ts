@@ -200,7 +200,8 @@ test('when GitHub’s API will not answer, the release page still finds the upda
   const file = Buffer.from('installer');
   const server = http.createServer((req, res) => {
     if (req.url === '/api') res.writeHead(403).end();
-    else if (req.url === '/latest') res.writeHead(302, { location: 'https://github.com/SmtTheSE/Nimbus/releases/tag/v1.4.0' }).end();
+    else if (req.url === '/latest') res.writeHead(302, { location: '/SmtTheSE/Nimbus/releases/tag/v1.4.0' }).end();
+    else if (req.url === '/SmtTheSE/Nimbus/releases/tag/v1.4.0') res.end('release page');
     else if (req.url === '/dl/v1.4.0/SHA256SUMS.txt') res.end(`${sha(file)}  Nimbus-win-x64.exe\n`);
     else if (req.url === '/dl/v1.4.0/Nimbus-win-x64.exe') res.end(file);
     else res.writeHead(404).end();

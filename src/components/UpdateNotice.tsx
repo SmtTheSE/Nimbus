@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { UpdateStatus } from '../types';
+import { plainError, UpdateProgress } from './UpdateCard';
 
 /**
  * A quiet update notice at the foot of the sidebar, like Claude's: once a newer Nimbus is downloaded
@@ -30,17 +31,16 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
     if (busy || !window.nimbus) return;
     setBusy(true);
     try {
-      if (ready) {
-        const res = await window.nimbus.restartToUpdate?.();
-        if (res && !res.ok) onNote(res.error);
-      } else if (status.state === 'available' && status.file) {
+      if (ready || (status.state === 'available' && status.file)) {
+        // One press: download (the percent shows here), check, put in place, relaunch
         const done = await window.nimbus.installUpdate();
-        if (!done.relaunching) onNote(`Nimbus ${done.version} is downloaded and checked. Follow the installer to finish.`);
+        if (!done.ok) onNote(done.error);
+        else if (!done.relaunching) onNote(`Nimbus ${done.version} is downloaded and checked. Follow the installer to finish.`);
       } else {
         void window.nimbus.openExternal(status.page);
       }
     } catch (err) {
-      onNote((err as Error).message);
+      onNote(plainError(err));
     } finally {
       setBusy(false);
     }
@@ -56,9 +56,8 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
     const label = `Downloading Nimbus ${status.latest}, ${percent}`;
     if (!expanded) return <span title={label} aria-label={label} className="mb-1 text-[10px] tabular-nums text-fg-muted">{percent}</span>;
     return (
-      <div title={label} className="mb-1.5 flex items-center justify-between gap-2 px-3 py-2 text-[12.5px] text-fg-muted">
-        <span className="truncate">Downloading update</span>
-        <span className="tabular-nums">{percent}</span>
+      <div title={label} className="mb-1.5 px-3">
+        <UpdateProgress percent={status.percent ?? 0} label="Downloading update" />
       </div>
     );
   }

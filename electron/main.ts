@@ -55,7 +55,7 @@ import { draftSkillFromTraceSteps } from '../backend/workflow-recorder.ts';
 import { isReminder, parseSchedule } from '../shared/schedule.ts';
 import type { ReportView } from '../shared/report-view.ts';
 import { PLUGIN_ID_RE, pluginAuthState } from '../shared/plugin-auth.ts';
-import { downloadInstaller, type UpdateStatus } from '../backend/updates.ts';
+import { downloadInstaller, readableUpdateError, type UpdateInstallResult, type UpdateStatus } from '../backend/updates.ts';
 import { SelfUpdater } from '../backend/self-update.ts';
 import { dictationPlan } from '../shared/dictation.ts';
 import { MAX_PROMPT_AUDIO_BYTES } from '../shared/prompt-voice.ts';
@@ -1428,7 +1428,17 @@ function registerIpc(): void {
   // Updates from GitHub Releases, like Claude's: a newer version downloads and is checked in the
   // background, the app shows an Update badge, and one restart puts it in place (backend/self-update.ts).
   // Where Nimbus can't replace itself, the verified installer opens instead.
-  const updater = new SelfUpdater({ version: app.getVersion(), dir: path.join(getDataDir(), 'updates'), exePath: app.getPath('exe') });
+  // Chromium's network stack first, so the system proxy, VPN and certificates apply, as in the browser.
+  // Node's own fetch is the second try when Chromium cannot connect at all.
+  const updateFetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    try {
+      return await net.fetch(input as Parameters<typeof net.fetch>[0], init as Parameters<typeof net.fetch>[1]);
+    } catch (err) {
+      if (init?.signal?.aborted) throw err;
+      return fetch(input, init);
+    }
+  }) as unknown as typeof fetch;
+  const updater = new SelfUpdater({ version: app.getVersion(), dir: path.join(getDataDir(), 'updates'), exePath: app.getPath('exe'), env: { fetch: updateFetch } });
   updater.on('status', (st: UpdateStatus) => {
     broadcast('nimbus:update:status', st);
     if (st.state === 'downloading') return;
@@ -1455,19 +1465,30 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:update:check', () => updater.check());
   ipcMain.handle('nimbus:update:status', () => updater.status);
   ipcMain.handle('nimbus:update:restart', () => restartToUpdate?.());
-  ipcMain.handle('nimbus:update:install', async () => {
-    // Like other apps: update in place and relaunch whenever Nimbus can replace itself. The installer
-    // only opens where it can't (an app folder it can't write to, a dev run).
-    const st = await updater.check();
-    if (st.state === 'ready' && restartToUpdate) {
-      const res = (await restartToUpdate()) as { ok: boolean; error?: string };
-      if (!res.ok) throw new Error(res.error ?? 'The update could not be put in place.');
-      return { version: st.latest, file: '', relaunching: true };
+  ipcMain.handle('nimbus:update:install', async (): Promise<UpdateInstallResult> => {
+    // One press does all of it, like other apps: find, download (the percent shows while it comes
+    // down), check, put in place and relaunch. The installer only opens where Nimbus can't replace
+    // itself (an app folder it can't write to, a dev run). Problems come back as words, never a throw.
+    try {
+      const st = updater.status?.state === 'ready' ? updater.status : await updater.check();
+      if (st.state === 'ready' && restartToUpdate) {
+        const res = (await restartToUpdate()) as { ok: boolean; error?: string };
+        if (!res.ok) return { ok: false, error: res.error ?? 'The update could not be put in place.' };
+        return { ok: true, version: st.latest, file: '', relaunching: true };
+      }
+      if (st.state === 'current') return { ok: false, error: `Nimbus ${st.version} is already the latest version.` };
+      if (st.state === 'error') return { ok: false, error: st.error };
+      if (st.state !== 'available') return { ok: false, error: 'The update is still downloading.' };
+      if (updater.canSelfUpdate()) return { ok: false, error: st.error ?? 'The update could not be got ready. Nimbus will try again in a minute.' };
+      const { file, version } = await downloadInstaller(path.join(getDataDir(), 'updates-installer'), { fetch: updateFetch }, undefined, (percent) =>
+        broadcast('nimbus:update:status', { state: 'downloading', version: st.version, latest: st.latest, page: st.page, checkedAt: st.checkedAt, percent }),
+      ).finally(() => updater.status && broadcast('nimbus:update:status', updater.status));
+      const err = await shell.openPath(file);
+      if (err) return { ok: false, error: `Nimbus ${version} was downloaded and checked, but its installer could not be opened: ${err}` };
+      return { ok: true, version, file };
+    } catch (err) {
+      return { ok: false, error: readableUpdateError(err, 'download') };
     }
-    const { file, version } = await downloadInstaller(path.join(getDataDir(), 'updates-installer'));
-    const err = await shell.openPath(file);
-    if (err) throw new Error(`The update ${version} was downloaded and checked, but could not be opened: ${err}`);
-    return { version, file };
   });
   // Like other apps: check on launch, then every 15 minutes, also when you come back to Nimbus or the
   // Mac or PC wakes. Looked at every minute, so a clock that stopped during sleep never skips one.

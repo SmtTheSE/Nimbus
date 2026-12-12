@@ -1,15 +1,35 @@
 import React, { useEffect, useState } from 'react';
 import type { UpdateStatus } from '../types';
 
-// First-pass UI for Phase 5 (updates). TK to restyle.
-
-const CARD = 'rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5';
 const TITLE = 'text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint';
-const BUTTON = 'rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover disabled:opacity-40 cursor-pointer';
-const PRIMARY = 'rounded-full bg-accent px-3 py-1 text-[11px] font-medium text-on-accent transition hover:opacity-90 disabled:opacity-40 cursor-pointer';
+const ROW = 'flex items-center justify-between gap-3 py-2 text-xs';
+const LINK = 'shrink-0 text-[11.5px] font-medium text-fg-muted transition hover:text-fg disabled:opacity-40 cursor-pointer';
+const PRIMARY = 'shrink-0 rounded-full bg-fg px-3 py-1 text-[11.5px] font-medium text-canvas transition hover:opacity-90 disabled:opacity-40 cursor-pointer';
 
-/** Is there a newer Nimbus on GitHub Releases, and a one-click verified download. */
+/** An IPC failure from an older main process, without Electron's "Error invoking remote method" wrapper. */
+export function plainError(err: unknown): string {
+  return String((err as Error)?.message ?? err).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+}
+
+/** A slim percent bar for a download. */
+export function UpdateProgress({ percent, label }: { percent: number; label: string }) {
+  const p = Math.max(0, Math.min(100, Math.round(percent)));
+  return (
+    <div className="space-y-1.5 py-2">
+      <div className="flex items-center justify-between text-xs text-fg-muted">
+        <span className="truncate">{label}</span>
+        <span className="tabular-nums">{p}%</span>
+      </div>
+      <div className="h-[3px] overflow-hidden rounded-full bg-hairline" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={p} aria-label={label}>
+        <div className="h-full rounded-full bg-fg transition-[width] duration-300 ease-out" style={{ width: `${p}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** Updates, in flat rows: what is installed, what is newer, how far the download is, and one button. */
 export function UpdateCard() {
+  const api = window.nimbus;
   const [status, setStatus] = useState<UpdateStatus | null>(null);
   const [busy, setBusy] = useState<'check' | 'install' | null>(null);
   const [note, setNote] = useState('');
@@ -18,75 +38,96 @@ export function UpdateCard() {
     setBusy('check');
     setNote('');
     try {
-      setStatus(await window.nimbus!.checkForUpdate());
+      setStatus(await api!.checkForUpdate());
     } catch (err) {
-      setNote((err as Error).message);
+      setNote(plainError(err));
     } finally {
       setBusy(null);
     }
   };
   useEffect(() => {
-    if (window.nimbus?.checkForUpdate) void check();
+    if (!api?.checkForUpdate) return;
+    // Live: the percent moves while the update comes down in the background
+    const stop = api.onUpdateStatus?.((s) => setStatus(s));
+    void check();
+    return stop;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  if (!window.nimbus?.checkForUpdate) return null; // older main process
+  if (!api?.checkForUpdate) return null; // older main process
 
   const install = async () => {
     setBusy('install');
     setNote('');
     try {
-      const done = await window.nimbus!.installUpdate();
-      if (!done.relaunching) setNote(`Version ${done.version} was downloaded, checked against its published checksum and opened. Close Nimbus when the installer asks.`);
+      const done = await api.installUpdate();
+      if (!done.ok) setNote(done.error);
+      else if (!done.relaunching) setNote(`Nimbus ${done.version} was downloaded, checked and opened. Follow the installer to finish.`);
     } catch (err) {
-      setNote((err as Error).message);
+      setNote(plainError(err));
     } finally {
       setBusy(null);
     }
   };
 
+  const error = status?.state === 'error' ? status.error : status?.state === 'available' ? status.error : undefined;
+
   return (
-    <div className={CARD}>
-      <div className={TITLE}>Updates</div>
-      <div className="text-xs text-fg" aria-live="polite">
-        {!status && 'Checking…'}
-        {status?.state === 'current' && `Nimbus ${status.version} is the latest.`}
-        {status?.state === 'available' && `Nimbus ${status.latest} is available (you have ${status.version}).`}
-        {status?.state === 'downloading' && `Getting Nimbus ${status.latest} ready…`}
-        {status?.state === 'ready' && `Nimbus ${status.latest} is downloaded and checked. Relaunch to update.${status.asksAgain ? ' macOS will ask again for Accessibility and Screen Recording, because this version is signed differently.' : ''}`}
-        {status?.state === 'error' && <span className="text-danger-text">Could not check: {status.error}</span>}
-      </div>
-      <div className="flex flex-wrap gap-1.5">
+    <div className="rounded-2xl border border-hairline bg-surface px-3.5 py-2.5">
+      <div className={`${TITLE} pb-1`}>Updates</div>
+      <div aria-live="polite">
+        {!status && <div className={`${ROW} text-fg-muted`}>Checking for updates…</div>}
+
+        {status?.state === 'current' && (
+          <div className={ROW}>
+            <span className="text-fg">Nimbus {status.version} is up to date</span>
+            <button type="button" className={LINK} disabled={busy !== null} onClick={check}>
+              {busy === 'check' ? 'Checking…' : 'Check again'}
+            </button>
+          </div>
+        )}
+
+        {status?.state === 'available' && (
+          <div className={ROW}>
+            <span className="min-w-0 truncate text-fg">
+              Nimbus {status.latest} <span className="text-fg-muted">· you have {status.version}</span>
+            </span>
+            {status.file ? (
+              <button type="button" className={PRIMARY} disabled={busy !== null} onClick={install}>
+                {busy === 'install' ? 'Updating…' : 'Update'}
+              </button>
+            ) : (
+              <a className={LINK} href={status.page} target="_blank" rel="noreferrer">
+                Release page
+              </a>
+            )}
+          </div>
+        )}
+
+        {status?.state === 'downloading' && <UpdateProgress percent={status.percent ?? 0} label={`Downloading Nimbus ${status.latest}`} />}
+
         {status?.state === 'ready' && (
-          <button
-            type="button"
-            className={PRIMARY}
-            disabled={busy !== null}
-            onClick={async () => {
-              setBusy('install');
-              const res = await window.nimbus!.restartToUpdate?.().catch((err: Error) => ({ ok: false as const, error: err.message }));
-              if (res && !res.ok) setNote(res.error);
-              setBusy(null);
-            }}
-          >
-            {busy === 'install' ? 'Relaunching…' : 'Relaunch to update'}
-          </button>
+          <div className={ROW}>
+            <span className="min-w-0 text-fg">Nimbus {status.latest} is ready</span>
+            <button type="button" className={PRIMARY} disabled={busy !== null} onClick={install}>
+              {busy === 'install' ? 'Relaunching…' : 'Relaunch'}
+            </button>
+          </div>
         )}
-        {status?.state === 'available' && status.file && (
-          <button type="button" className={PRIMARY} disabled={busy !== null} onClick={install}>
-            {busy === 'install' ? 'Updating…' : 'Update and relaunch'}
-          </button>
+        {status?.state === 'ready' && status.asksAgain && (
+          <div className="pb-2 text-[11px] leading-snug text-fg-muted">macOS will ask again for Accessibility and Screen Recording, because this version is signed differently.</div>
         )}
-        {status?.state === 'available' && !status.file && (
-          <a className={BUTTON} href={status.page} target="_blank" rel="noreferrer">
-            Open the release page
-          </a>
+
+        {status?.state === 'error' && (
+          <div className={ROW}>
+            <span className="text-fg">Could not check for updates</span>
+            <button type="button" className={LINK} disabled={busy !== null} onClick={check}>
+              {busy === 'check' ? 'Checking…' : 'Try again'}
+            </button>
+          </div>
         )}
-        <button type="button" className={BUTTON} disabled={busy !== null} onClick={check}>
-          {busy === 'check' ? 'Checking…' : 'Check again'}
-        </button>
       </div>
-      {note && <div className="text-[10.5px] leading-snug text-fg-muted">{note}</div>}
+      {(note || error) && <div className="pb-1.5 text-[11px] leading-snug text-fg-muted">{note || error}</div>}
     </div>
   );
 }

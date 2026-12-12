@@ -1,5 +1,6 @@
 /**
- * Updates from GitHub Releases. Checks the latest stable release, and downloads the installer for
+ * Updates from GitHub Releases. Finds the latest stable release by where github.com/<repo>/releases/latest
+ * leads (no hourly limit), with the REST API as a second way, and downloads the installer for
  * this platform only after checking it against the release's SHA256SUMS.txt. No install happens
  * here: the caller opens the verified file and the OS installer does the rest.
  *
@@ -32,12 +33,15 @@ export interface Release {
 }
 export type UpdateStatus =
   | { state: 'current'; version: string; checkedAt: string }
-  | { state: 'available'; version: string; latest: string; page: string; file: string | null; checkedAt: string }
+  | { state: 'available'; version: string; latest: string; page: string; file: string | null; checkedAt: string; error?: string }
   /** Downloading and checking the new version in the background. */
   | { state: 'downloading'; version: string; latest: string; page: string; checkedAt: string; percent?: number }
   /** Downloaded, checked and unpacked: one restart puts it in place. */
   | { state: 'ready'; version: string; latest: string; page: string; checkedAt: string; asksAgain?: boolean }
   | { state: 'error'; version: string; error: string; checkedAt: string };
+
+/** What pressing Update came to. `relaunching`: Nimbus is quitting to start the new version. */
+export type UpdateInstallResult = { ok: true; version: string; file: string; relaunching?: boolean } | { ok: false; error: string };
 
 export interface UpdateEnv {
   /** Where the release JSON and assets come from; tests point these at a local server. */
@@ -154,39 +158,105 @@ export function parseSums(text: string): Map<string, string> {
   return out;
 }
 
-/**
- * The release named by where GitHub's "latest" page leads. Used when the API will not answer: it
- * allows 60 requests an hour for everyone behind one internet address (an office, a school, a VPN).
- */
-async function latestFromPage(f: typeof fetch, page: string, prefix: string): Promise<Release | null> {
-  const res = await f(page, { redirect: 'manual', headers: { 'user-agent': 'nimbus-update-check' }, signal: AbortSignal.timeout(15_000) });
-  await res.body?.cancel().catch(() => {});
-  const tag = /\/releases\/tag\/(v[\d.]+)$/.exec(res.headers.get('location') ?? '')?.[1];
+/** Every file a release publishes (see artifactName in electron-builder.base.yml and release.yml). */
+export const RELEASE_FILES = [SUMS_NAME, 'Nimbus-mac-arm64.dmg', 'Nimbus-mac-arm64.zip', 'Nimbus-mac-x64.dmg', 'Nimbus-mac-x64.zip', 'Nimbus-win-x64.exe'] as const;
+
+/** The tag a `/releases/tag/<tag>` address names, or null. */
+export function tagFromUrl(url: string | null | undefined): string | null {
+  const tag = /\/releases\/tag\/(v?\d{1,6}\.\d{1,6}\.\d{1,6})\/?(?:[?#].*)?$/.exec(String(url ?? ''))?.[1];
+  return tag && parseVersion(tag) ? tag : null;
+}
+
+/** A release known only by its tag: its files sit at fixed addresses under the tag. */
+export function releaseFromTag(tag: string, prefix = DOWNLOAD_PREFIX): Release | null {
   const version = parseVersion(tag)?.join('.');
-  if (!tag || !version) return null;
-  const sums: ReleaseAsset = { name: SUMS_NAME, url: `${prefix}${tag}/${SUMS_NAME}`, size: null };
-  const listed = await f(sums.url, { signal: AbortSignal.timeout(15_000) });
-  if (!listed.ok) return null;
-  const files = [...parseSums(await listed.text()).keys()].filter((name) => /^[\w.-]+$/.test(name));
-  return { version, tag, page: `https://github.com/${REPO}/releases/tag/${tag}`, assets: [sums, ...files.map((name) => ({ name, url: `${prefix}${tag}/${name}`, size: null }))] };
+  if (!version) return null;
+  return {
+    version,
+    tag,
+    page: `https://github.com/${REPO}/releases/tag/${tag}`,
+    assets: RELEASE_FILES.map((name) => ({ name, url: `${prefix}${tag}/${name}`, size: null })),
+  };
+}
+
+/**
+ * The release that GitHub's "latest" page leads to. This is the first way Nimbus looks: unlike the API,
+ * which allows only 60 requests an hour for everyone behind one internet address (an office, a
+ * school, a VPN), it has no hourly limit. Reads the redirect itself or, where the network stack has
+ * already followed it, the address it ended at.
+ */
+async function latestFromPage(f: typeof fetch, page: string, prefix: string): Promise<Release> {
+  const res = await f(page, { method: 'HEAD', redirect: 'follow', headers: { 'user-agent': USER_AGENT }, signal: AbortSignal.timeout(15_000) });
+  await res.body?.cancel().catch(() => {});
+  const tag = tagFromUrl(res.headers.get('location')) ?? tagFromUrl(res.url);
+  if (!tag) throw new UpdateError(res.ok || (res.status >= 300 && res.status < 400) ? 'GitHub did not say which release is the latest.' : `GitHub answered ${res.status} for the latest release page.`);
+  return releaseFromTag(tag, prefix)!;
+}
+
+async function latestFromApi(f: typeof fetch, api: string, prefix?: string): Promise<Release> {
+  const res = await f(api, { headers: { accept: 'application/vnd.github+json', 'user-agent': USER_AGENT, 'x-github-api-version': '2022-11-28' }, signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    const limited = (res.status === 403 || res.status === 429) && (res.headers.get('x-ratelimit-remaining') === '0' || res.status === 429);
+    if (limited) throw new UpdateError(RATE_LIMITED);
+    throw new UpdateError(`GitHub answered ${res.status} when asking for the latest release.`);
+  }
+  const release = parseRelease(await res.json(), prefix);
+  if (!release) throw new UpdateError('The latest release on GitHub could not be read.');
+  return release;
+}
+
+const USER_AGENT = 'Nimbus-Updater';
+const RATE_LIMITED = 'GitHub is limiting update checks from this network for now. Nimbus will try again in a few minutes.';
+const OFFLINE = 'Nimbus could not reach GitHub. Check your internet connection, proxy or VPN, then try again.';
+
+/** An update problem already worded for people. */
+export class UpdateError extends Error {}
+
+/** Low-level network failures, from Node's fetch or Chromium's (net::ERR_...). */
+export function isNetworkError(err: unknown): boolean {
+  const e = err as { name?: string; message?: string; code?: string; cause?: { code?: string; name?: string } } | null;
+  if (!e || err instanceof UpdateError) return false;
+  if (e.name === 'AbortError' || e.name === 'TimeoutError' || e.cause?.name === 'ConnectTimeoutError') return true;
+  const code = e.code ?? e.cause?.code ?? '';
+  if (/^(E(CONN|NOTFOUND|AI_AGAIN|TIMEDOUT|HOSTUNREACH|NETUNREACH|PIPE|PROTO)|UND_ERR_)/.test(code)) return true;
+  return /fetch failed|net::ERR_|network|socket|timed? ?out|too slow|terminated/i.test(e.message ?? '');
+}
+
+/**
+ * Words any update failure for the person who clicked Update. Never a raw stack, never an IPC wrapper.
+ * `during` says what Nimbus was doing, so a failed download is told apart from a failed check.
+ */
+export function readableUpdateError(err: unknown, during: 'check' | 'download' = 'check'): string {
+  const raw = String((err as Error)?.message ?? err ?? '').replace(/^Error invoking remote method '[^']+': (?:Error: )?/, '');
+  if (err instanceof UpdateError) return raw;
+  if (isNetworkError(err)) {
+    return during === 'download'
+      ? "The download could not reach GitHub's file server. Check your internet connection, proxy or VPN. Nimbus will carry on from where it stopped."
+      : OFFLINE;
+  }
+  return raw || 'Something went wrong with the update.';
 }
 
 export async function fetchLatest(env: UpdateEnv = {}): Promise<Release> {
   const f = env.fetch ?? fetch;
-  let problem: Error;
-  try {
-    const res = await f(env.api ?? RELEASES_API, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'nimbus-update-check' }, signal: AbortSignal.timeout(15_000) });
-    if (!res.ok) throw new Error(`GitHub answered ${res.status} when asking for the latest release.`);
-    const release = parseRelease(await res.json(), env.prefix);
-    if (!release) throw new Error('The latest release on GitHub could not be read.');
-    return release;
-  } catch (err) {
-    problem = err as Error;
-  }
   const page = env.latestPage ?? (env.api ? null : LATEST_PAGE);
-  const release = page ? await latestFromPage(f, page, env.prefix ?? DOWNLOAD_PREFIX).catch(() => null) : null;
-  if (!release) throw problem;
-  return release;
+  const problems: unknown[] = [];
+  if (page) {
+    try {
+      return await latestFromPage(f, page, env.prefix ?? DOWNLOAD_PREFIX);
+    } catch (err) {
+      problems.push(err);
+    }
+  }
+  try {
+    return await latestFromApi(f, env.api ?? RELEASES_API, env.prefix);
+  } catch (err) {
+    problems.push(err);
+  }
+  // The most useful thing to say: offline beats a rate limit (that is why the page failed too)
+  if (problems.some(isNetworkError)) throw new UpdateError(OFFLINE);
+  throw new UpdateError(readableUpdateError(problems[problems.length - 1]));
 }
 
 export async function checkForUpdate(current: string, env: UpdateEnv = {}): Promise<UpdateStatus> {
@@ -198,7 +268,7 @@ export async function checkForUpdate(current: string, env: UpdateEnv = {}): Prom
     const has = file && release.assets.some((a) => a.name === file) && release.assets.some((a) => a.name === SUMS_NAME);
     return { state: 'available', version: current, latest: release.version, page: release.page, file: has ? file : null, checkedAt };
   } catch (err) {
-    return { state: 'error', version: current, error: (err as Error).message, checkedAt };
+    return { state: 'error', version: current, error: readableUpdateError(err), checkedAt };
   }
 }
 
@@ -247,7 +317,7 @@ async function fetchInto(part: string, url: string, size: number | null, env: Up
     }, patience.windowMs);
     let out: fs.promises.FileHandle | null = null;
     try {
-      const res = await f(url, { headers: have ? { range: `bytes=${have}-` } : {}, signal: stop.signal });
+      const res = await f(url, { headers: have ? { range: `bytes=${have}-`, 'user-agent': USER_AGENT } : { 'user-agent': USER_AGENT }, signal: stop.signal });
       if (res.status === 416) {
         // Nothing beyond what is here: either all of it, or not this file
         await res.body?.cancel().catch(() => {});
@@ -307,6 +377,14 @@ export async function sha256(file: string): Promise<string> {
  * came down before a failure stays, and the next call carries on from it.
  */
 export async function downloadInstaller(dir: string, env: UpdateEnv = {}, fileName?: string | null, onPercent?: (percent: number) => void): Promise<{ file: string; version: string }> {
+  try {
+    return await download(dir, env, fileName, onPercent);
+  } catch (err) {
+    throw err instanceof UpdateError ? err : new UpdateError(readableUpdateError(err, 'download'));
+  }
+}
+
+async function download(dir: string, env: UpdateEnv, fileName: string | null | undefined, onPercent?: (percent: number) => void): Promise<{ file: string; version: string }> {
   const f = env.fetch ?? fetch;
   const release = await fetchLatest(env);
   const name = fileName === undefined ? installerName(env.platform ?? process.platform, env.arch ?? process.arch) : fileName;
@@ -317,8 +395,8 @@ export async function downloadInstaller(dir: string, env: UpdateEnv = {}, fileNa
   if (!sums) throw new Error(`The release has no ${SUMS_NAME}, so the download cannot be checked. Nothing was downloaded.`);
   if (asset.size !== null && (asset.size <= 0 || asset.size > MAX_INSTALLER_BYTES)) throw new Error(`${name} has an unexpected size.`);
 
-  const sumsRes = await f(sums.url, { signal: AbortSignal.timeout(15_000) });
-  if (!sumsRes.ok) throw new Error(`Could not download ${SUMS_NAME} (${sumsRes.status}).`);
+  const sumsRes = await f(sums.url, { headers: { 'user-agent': USER_AGENT }, signal: AbortSignal.timeout(30_000) });
+  if (!sumsRes.ok) throw new UpdateError(`Nimbus ${release.version} was found, but its checksums could not be downloaded (GitHub answered ${sumsRes.status}).`);
   const want = parseSums(await sumsRes.text()).get(name);
   if (!want) throw new Error(`${SUMS_NAME} does not list ${name}, so the download cannot be checked. Nothing was downloaded.`);
 

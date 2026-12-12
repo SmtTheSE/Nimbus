@@ -332,7 +332,7 @@ export interface CancelRunResult {
 }
 export type UpdateStatus =
   | { state: 'current'; version: string; checkedAt: string }
-  | { state: 'available'; version: string; latest: string; page: string; file: string | null; checkedAt: string }
+  | { state: 'available'; version: string; latest: string; page: string; file: string | null; checkedAt: string; error?: string }
   | { state: 'downloading'; version: string; latest: string; page: string; checkedAt: string; percent?: number }
   | { state: 'ready'; version: string; latest: string; page: string; checkedAt: string; asksAgain?: boolean }
   | { state: 'error'; version: string; error: string; checkedAt: string };
@@ -824,8 +824,8 @@ export interface NimbusBridge {
   toggleMascot: (visible?: boolean) => Promise<boolean>;
   openStudio: () => Promise<boolean>;
   checkForUpdate: () => Promise<UpdateStatus>;
-  /** Updates in place and relaunches where Nimbus can replace itself; otherwise downloads the checked installer and opens it. */
-  installUpdate: () => Promise<{ version: string; file: string; relaunching?: boolean }>;
+  /** Updates in place and relaunches where Nimbus can replace itself; otherwise downloads the checked installer and opens it. Never throws: problems come back as `error`. */
+  installUpdate: () => Promise<{ ok: true; version: string; file: string; relaunching?: boolean } | { ok: false; error: string }>;
   getUpdateStatus?: () => Promise<UpdateStatus | null>;
   /** Puts a downloaded update in place and starts Nimbus again. */
   restartToUpdate?: () => Promise<{ ok: true } | { ok: false; error: string } | undefined>;
