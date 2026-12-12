@@ -226,3 +226,62 @@ test('a Google plugin a Nimbus account covers is connected even when the engine 
     assert.equal(new Map((await catalog.get()).map((r) => [r.id, r])).get('agy:gsheets')?.status, 'needs-sign-in');
   } finally { await f.fake.close(); }
 });
+
+test("Nimbus's own copy of an Antigravity server decides its row only when bots use that copy", async () => {
+  const f = await fixture();
+  try {
+    await f.plugin('dart', {}, { dart: { command: 'dart', args: ['mcp-server'] } });
+    await f.plugin('figma', {}, { figma: { url: 'https://mcp.figma.example/mcp' } });
+    await f.plugin('broken', {}, { broken: { command: 'node', args: ['x.mjs'] } });
+    const dartId = agyHubId('dart', 'dart');
+    const figmaId = agyHubId('figma', 'figma');
+    const brokenId = agyHubId('broken', 'broken');
+    f.store.upsertMcpServer({ id: dartId, name: 'Dart', transport: 'stdio', command: 'dart', enabled: true });
+    f.store.upsertMcpServer({ id: figmaId, name: 'Figma', transport: 'http', url: 'https://mcp.figma.example/mcp', enabled: true });
+    f.store.upsertMcpServer({ id: brokenId, name: 'Broken', transport: 'stdio', command: 'node', enabled: true });
+    // Nimbus's PATH lacks dart and its copy of Figma got a 401: the engine runs its own copy of both
+    f.hub.connections.set(dartId, { client: null, transport: null, status: 'error', error: 'Dart needs dart', missingProgram: true, tools: [] });
+    f.hub.connections.set(figmaId, { client: null, transport: null, status: 'error', error: 'Figma needs a sign-in', needsSignIn: true, tools: [] });
+    f.hub.connections.set(brokenId, { client: null, transport: null, status: 'error', error: 'SyntaxError in x.mjs', tools: [] });
+    const catalog = new ConnectorCatalog(f.store, f.hub, () => {}, f.roots);
+    let byId = new Map((await catalog.get()).map((r) => [r.id, r]));
+    assert.equal(byId.get('agy:dart')?.status, 'connected');
+    assert.equal(byId.get('agy:figma')?.status, 'connected');
+    assert.equal(byId.get('agy:broken')?.status, 'error', 'a server that fails to start fails in the engine too');
+    // Once Nimbus holds Figma's sign-in, bots use Nimbus's copy: its 401 is the truth
+    f.hub.vault.setBearer('https://mcp.figma.example/mcp', 'expired-token');
+    byId = new Map((await catalog.get()).map((r) => [r.id, r]));
+    assert.equal(byId.get('agy:figma')?.status, 'needs-sign-in');
+  } finally { await f.fake.close(); }
+});
+
+test('while the engine has not said which plugins are signed in, the list looks again and refreshes', async () => {
+  const f = await fixture();
+  try {
+    await f.plugin('gslides');
+    let updates = 0;
+    const catalog = new ConnectorCatalog(f.store, f.hub, () => { updates++; }, f.roots);
+    catalog.authRetryMs = 10;
+    let up = false;
+    catalog.pluginAuth = async () => (up ? [{ plugin: 'gslides', provider: 'google', type: 'oauth2', connected: false, optional: false, identity: '' }] : null);
+    assert.equal(new Map((await catalog.get()).map((r) => [r.id, r])).get('agy:gslides')?.status, 'connected', 'not known yet');
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(updates, 0);
+    up = true;
+    const end = Date.now() + 2000;
+    while (!updates && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(updates, 1, 'the list is refreshed once the engine answers');
+    assert.equal(new Map((await catalog.get()).map((r) => [r.id, r])).get('agy:gslides')?.status, 'needs-sign-in');
+    catalog.dispose();
+    // An engine that never comes gets a bounded number of looks
+    const never = new ConnectorCatalog(f.store, f.hub, () => {}, f.roots);
+    never.authRetryMs = 1;
+    never.authRetries = 3;
+    let asked = 0;
+    never.pluginAuth = async () => { asked++; return null; };
+    await never.get();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(asked, 1 + 3);
+    never.dispose();
+  } finally { await f.fake.close(); }
+});

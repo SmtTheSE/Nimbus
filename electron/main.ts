@@ -38,7 +38,7 @@ import { accountUrl } from '../backend/mcp-auth.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
-import { setAntigravityMcpConnected } from '../backend/antigravity-mcp.ts';
+import { setAntigravityMcpConnected, useSignInCheck } from '../backend/antigravity-mcp.ts';
 import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler } from '../backend/routines.ts';
@@ -575,6 +575,8 @@ function requireStudio(event: IpcMainInvokeEvent): void {
 // Written before anything else runs, and the outcome is logged so a miss can be traced.
 noteAutonomousDefault('startup');
 const mcpHub = new McpHub(store);
+// Status rows count every credential a connect would send, not only environment keys
+useSignInCheck((url, headers, name) => mcpHub.signInBlocked(url, headers, name));
 const orchestrator = new NimbusOrchestrator(store, mcpHub);
 const reportSharing = new ReportSharing(orchestrator.reports, store.dataDir);
 const ask = antigravityAsk(orchestrator.agBot, () => store.getState().projects);

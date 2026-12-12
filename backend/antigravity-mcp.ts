@@ -195,6 +195,28 @@ export function httpAuthForConnect(
   return { headers: next, blocked: null };
 }
 
+/** Why an HTTP server would be refused for lack of a sign-in, or null. */
+export type SignInCheck = (url: string, headers: Record<string, string> | undefined, serverName?: string) => string | null;
+const envSignInCheck: SignInCheck = (url, headers) => httpAuthForConnect(url, headers, process.env).blocked;
+let signInCheck: SignInCheck = envSignInCheck;
+
+/**
+ * The app hands in the hub's own check, so a status row counts every credential a connect would send:
+ * a pasted token, Nimbus's browser sign-in, the gh login, environment keys. Null: environment keys only.
+ */
+export function useSignInCheck(check: SignInCheck | null): void {
+  signInCheck = check || envSignInCheck;
+}
+
+/** The sign-in check status rows use. Never throws. */
+export function signInBlocked(url: string, headers: Record<string, string> | undefined, serverName?: string): string | null {
+  try {
+    return signInCheck(url, headers, serverName);
+  } catch {
+    return envSignInCheck(url, headers);
+  }
+}
+
 /** A 401 from a remote server, however the SDK words it. */
 export function isUnauthorizedMessage(message: string): boolean {
   return /\b401\b|unauthori[sz]ed|no access token provided|api key required|needs a sign-in|invalid[_ ]token/i.test(message);
@@ -305,7 +327,7 @@ async function loadConnectedAndCatalog(roots: AntigravityMcpRoots): Promise<{ op
     const category = manifest?.category || 'MCP';
     for (const [serverName, raw] of servers) {
       const transport = serverTransport(raw);
-      const needsSignIn = transport === 'http' && Boolean(httpAuthForConnect(serverUrl(raw), stringMap(raw.headers), {}).blocked);
+      const needsSignIn = transport === 'http' && Boolean(signInBlocked(serverUrl(raw), stringMap(raw.headers), serverName));
       options.push({
         id: mcpOptionId('plugin', pluginId, serverName),
         name: servers.length === 1 ? display : `${display} · ${serverName}`,
@@ -355,7 +377,7 @@ async function loadConnectedAndCatalog(roots: AntigravityMcpRoots): Promise<{ op
   for (const { name: serverName, raw } of await readGlobalMcpServers(roots)) {
     const builtin = NIMBUS_OWN_MCP_NAMES.has(serverName);
     const transport = serverTransport(raw);
-    const needsSignIn = transport === 'http' && Boolean(httpAuthForConnect(serverUrl(raw), stringMap(raw.headers), {}).blocked);
+    const needsSignIn = transport === 'http' && Boolean(signInBlocked(serverUrl(raw), stringMap(raw.headers), serverName));
     options.push({
       id: mcpOptionId('global', serverName),
       name: serverName === NIMBUS_HUB_MCP_NAME ? 'Nimbus Hub (servers added in Nimbus)' : builtin ? 'Nimbus Whole-OS Control' : serverName,

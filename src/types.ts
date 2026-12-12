@@ -417,6 +417,8 @@ export interface McpServerStatus {
   tools: McpToolInfo[];
   /** The server refused for lack of a sign-in. */
   needsSignIn?: boolean;
+  /** The program the server runs is missing. */
+  missingProgram?: boolean;
   /** What Nimbus sends: a pasted token, a browser sign-in, or nothing. */
   signIn?: 'token' | 'oauth' | null;
 }
