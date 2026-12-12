@@ -1,9 +1,7 @@
 ## What's new
 
-- **No more "Nimbus quit unexpectedly" after updates.** On Mac, the background helper that runs your routines is no longer stopped by macOS each time Nimbus updates. If it was stopped before, Nimbus starts it again on launch.
-- **GitHub always connects.** A GitHub server added with a github.com page as its address now connects to GitHub's real server, and errors show as one plain sentence instead of a whole web page.
-- **More GitHub for your bots.** Bots can now run and read Actions workflows and job logs, and work with notifications, discussions, labels, gists, security alerts and Projects, on top of repos, issues and pull requests.
-- **Calmer Windows updates.** An unexpected error is written to a log file instead of showing a JavaScript error dialog.
+- **GitHub on any account.** Sign in to GitHub from Nimbus without the GitHub CLI. Sign in opens GitHub's token page, already filled in for Nimbus. Make the token, paste it into Nimbus, and Nimbus checks it with GitHub before saving it, so a mistyped or expired token is caught right away.
+- **No more "Nimbus quit unexpectedly" after updates**, and your bots keep the fuller GitHub tool set (Actions, notifications, discussions, security alerts and more).
 
 ## Download
 
