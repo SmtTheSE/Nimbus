@@ -1,7 +1,7 @@
 ## What's new
 
 - **Updates that always get through.** Nimbus no longer stops with "GitHub answered 403" when it looks for a new version. Press **Update** once: a slim bar shows the download, then Nimbus checks the file and restarts into the new version. If something goes wrong, you get a plain message saying why.
-- **Connection status you can trust.** Gmail, Calendar, Drive, Docs and Sheets show as ready when your bot can use them, with the account it uses. An app that crashes or loses its sign-in says so right away instead of staying green.
+- **Connection status you can trust.** Gmail, Calendar, Drive, Docs and Sheets show as ready when your bot can use them, with the account it uses. An app that crashes or loses its sign-in says so right away instead of staying green. Each row shows the first account and how many more, with every account on hover.
 
 ## Download
 
