@@ -48,12 +48,12 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
 
   const action = busy ? 'Updating…' : ready ? 'Relaunch' : 'Update';
   const title = ready
-    ? `Nimbus ${status.latest} is ready. Relaunch to update.${status.asksAgain ? ' macOS will ask again for Accessibility and Screen Recording, because this version is signed differently.' : ''}`
-    : `Nimbus ${status.latest} is available.`;
+    ? `The update is ready. Relaunch to update.${status.asksAgain ? ' macOS will ask again for Accessibility and Screen Recording, because this version is signed differently.' : ''}`
+    : 'A new version of Nimbus is available.';
 
   if (status.state === 'downloading') {
     const percent = `${status.percent ?? 0}%`;
-    const label = `Downloading Nimbus ${status.latest}, ${percent}`;
+    const label = `Downloading update, ${percent}`;
     if (!expanded) return <span title={label} aria-label={label} className="mb-1 text-[10px] tabular-nums text-fg-muted">{percent}</span>;
     return (
       <div title={label} className="mb-1.5 px-3">
@@ -86,7 +86,7 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
         type="button"
         onClick={() => void act()}
         disabled={busy}
-        aria-label={ready ? `Relaunch to update to Nimbus ${status.latest}` : `Update to Nimbus ${status.latest}`}
+        aria-label={ready ? 'Relaunch to update Nimbus' : 'Update Nimbus'}
         className="h-7 shrink-0 rounded-full bg-fg px-3 text-[12px] font-semibold text-canvas transition hover:opacity-90 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas cursor-pointer disabled:cursor-default disabled:opacity-60"
       >
         {action}

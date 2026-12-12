@@ -80,7 +80,7 @@ export function UpdateCard() {
 
         {status?.state === 'current' && (
           <div className={ROW}>
-            <span className="text-fg">Nimbus {status.version} is up to date</span>
+            <span className="text-fg">Nimbus is up to date</span>
             <button type="button" className={LINK} disabled={busy !== null} onClick={check}>
               {busy === 'check' ? 'Checking…' : 'Check again'}
             </button>
@@ -90,7 +90,7 @@ export function UpdateCard() {
         {status?.state === 'available' && (
           <div className={ROW}>
             <span className="min-w-0 truncate text-fg">
-              Nimbus {status.latest} <span className="text-fg-muted">· you have {status.version}</span>
+              A new version of Nimbus is available
             </span>
             {status.file ? (
               <button type="button" className={PRIMARY} disabled={busy !== null} onClick={install}>
@@ -104,11 +104,11 @@ export function UpdateCard() {
           </div>
         )}
 
-        {status?.state === 'downloading' && <UpdateProgress percent={status.percent ?? 0} label={`Downloading Nimbus ${status.latest}`} />}
+        {status?.state === 'downloading' && <UpdateProgress percent={status.percent ?? 0} label="Downloading update" />}
 
         {status?.state === 'ready' && (
           <div className={ROW}>
-            <span className="min-w-0 text-fg">Nimbus {status.latest} is ready</span>
+            <span className="min-w-0 text-fg">The update is ready</span>
             <button type="button" className={PRIMARY} disabled={busy !== null} onClick={install}>
               {busy === 'install' ? 'Relaunching…' : 'Relaunch'}
             </button>

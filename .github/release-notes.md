@@ -1,6 +1,7 @@
 ## What's new
 
-- **Switch Google accounts.** Settings > General shows the account your bots run on, with a **Switch account** button. Plan usage, models and Antigravity connectors follow the new account. Your bots, chats and Vault stay as they are.
+- **Updates that always get through.** Nimbus no longer stops with "GitHub answered 403" when it looks for a new version. Press **Update** once: a slim bar shows the download, then Nimbus checks the file and restarts into the new version. If something goes wrong, you get a plain message saying why.
+- **Connection status you can trust.** Gmail, Calendar, Drive, Docs and Sheets show as ready when your bot can use them, with the account it uses. An app that crashes or loses its sign-in says so right away instead of staying green.
 
 ## Download
 
@@ -38,6 +39,6 @@ Nimbus is a personal assistant that lives on your desktop as a small cloud. You 
 - **Reports you can share.** Ask for research and get a hand-drawn report page with real sources, shareable with a private link.
 - **On your phone too.** Chat from your phone's browser on the same Wi-Fi, or through Telegram.
 - **Private by default.** Everything stays on your computer until you share it. Permissions for files, shell, mail, messages and computer control are each set to Always, Ask or Never.
-- **Updates itself.** New versions download in the background. When one is ready, an **Update** card appears at the bottom of the sidebar: click **Relaunch** and Nimbus restarts into it. No installer to open and no dragging to Applications. On a Mac, Accessibility and Screen Recording stay granted from one release to the next.
+- **Updates itself.** When a new version is out, an **Update** button appears at the bottom of the sidebar. Click it once: Nimbus downloads it with a progress bar and restarts into it. No installer to open and no dragging to Applications. On a Mac, Accessibility and Screen Recording stay granted from one release to the next.
 
 Open source under the MIT license.
