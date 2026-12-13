@@ -46,6 +46,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",
+    "cross-spawn": "^7.1.2",
     "lucide-react": "^0.511.0",
     "pdfjs-dist": "6.5.438",
     "react": "^19.1.0",

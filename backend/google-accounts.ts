@@ -16,6 +16,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { signInPage } from '../shared/sign-in-page.ts';
+import { pluginPlatformKey } from './antigravity-bot/acp-protocol.ts';
 
 export const GOOGLE_ACCOUNTS_FILE = 'google-accounts.json';
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
@@ -126,30 +127,83 @@ function readJson(file: string): any {
   }
 }
 
-/** The pinned build when downloaded (newest), else the plugin's launcher, else nothing. */
-function findExe(roots: GoogleRoots, id: string, cli: string): string | null {
+const isFile = (f: string) => {
+  try {
+    return fs.statSync(f).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The pinned build when downloaded (newest), else the plugin's launcher, else nothing. On Windows only
+ * a real program (.exe) counts: the plugins' launchers there are POSIX shell scripts that cannot run.
+ * Antigravity keeps builds in plugin_data/<id>/bin (<cli>-<build>) and plugin_bin/<cli>/<cli>.
+ */
+export function findExe(roots: GoogleRoots, id: string, cli: string, platform: NodeJS.Platform = process.platform): string | null {
+  const win = platform === 'win32';
+  const runnable = (f: string) => (win ? /\.exe$/i.test(f) : true);
   const binDir = path.join(roots.appData, 'plugin_data', id, 'bin');
   const builds = (() => {
     try {
-      return fs.readdirSync(binDir).filter((f) => f === cli || f.startsWith(`${cli}-`));
+      return fs.readdirSync(binDir).filter((f) => {
+        const base = win ? f.replace(/\.exe$/i, '') : f;
+        return (base === cli || base.startsWith(`${cli}-`)) && runnable(f);
+      });
     } catch {
       return [];
     }
   })()
     .map((f) => path.join(binDir, f))
-    .filter((f) => {
-      try {
-        return fs.statSync(f).isFile();
-      } catch {
-        return false;
-      }
-    })
+    .filter(isFile)
     .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
   if (builds[0]) return builds[0];
-  for (const launcher of [path.join(roots.appData, 'bin', cli), path.join(roots.plugins, id, 'bin', cli)]) {
-    if (fs.existsSync(launcher)) return launcher;
+  const ext = win ? '.exe' : '';
+  for (const file of [
+    path.join(roots.appData, 'plugin_bin', cli, cli + ext),
+    path.join(roots.appData, 'bin', cli + ext),
+    path.join(roots.plugins, id, 'bin', cli + ext),
+  ]) {
+    if (isFile(file)) return file;
   }
   return null;
+}
+
+/** Where the plugin's own list says this computer's build of `cli` is, with its fingerprint. */
+export function pluginDownload(roots: GoogleRoots, id: string, cli: string, platform: NodeJS.Platform = process.platform, arch: string = process.arch): { url: string; sha256: string } | null {
+  const key = pluginPlatformKey(platform, arch);
+  const entry = key ? readJson(path.join(roots.plugins, id, 'binaries.json'))?.binaries?.[cli]?.[key] : null;
+  const url = String(entry?.url || '');
+  const sha256 = String(entry?.sha256 || '').toLowerCase();
+  // Only Google's own storage, and only with a fingerprint to check it against
+  if (!/^https:\/\/storage\.googleapis\.com\//.test(url) || !/^[a-f0-9]{64}$/.test(sha256)) return null;
+  return { url, sha256 };
+}
+
+/**
+ * Downloads the plugin's build for this computer when Antigravity has not yet (a new user who never
+ * opened it, or Windows where only shell launchers exist). Checked against the plugin's own SHA-256
+ * before it is kept. Returns the program, or null.
+ */
+export async function downloadPluginExe(
+  roots: GoogleRoots,
+  id: string,
+  cli: string,
+  { fetchImpl = fetch, platform = process.platform, arch = process.arch }: { fetchImpl?: typeof fetch; platform?: NodeJS.Platform; arch?: string } = {},
+): Promise<string | null> {
+  const where = pluginDownload(roots, id, cli, platform, arch);
+  if (!where) return null;
+  const res = await fetchImpl(where.url, { signal: AbortSignal.timeout(120_000) });
+  if (!res.ok) throw new Error(`could not download ${cli} (HTTP ${res.status})`);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (crypto.createHash('sha256').update(bytes).digest('hex') !== where.sha256) throw new Error(`the downloaded ${cli} did not match its fingerprint, so it was not kept`);
+  const dir = path.join(roots.appData, 'plugin_data', id, 'bin');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, `${cli}-${where.sha256.slice(0, 12)}${platform === 'win32' ? '.exe' : ''}`);
+  const tmp = `${file}.${process.pid}.part`;
+  fs.writeFileSync(tmp, bytes, { mode: 0o755 });
+  fs.renameSync(tmp, file);
+  return file;
 }
 
 /** Every installed plugin whose auth.json has a Google OAuth sign-in handed to a CLI through the env. */
@@ -304,7 +358,7 @@ export class GoogleAccounts {
     const apps = this.apps();
     return {
       accounts: this.load().map((a) => ({ email: a.email, addedAt: a.addedAt, apps: apps.filter((app) => a.grants[app.clientId]).map((app) => app.id) })),
-      apps: apps.map((a) => ({ id: a.id, label: a.label, ready: Boolean(a.exe) })),
+      apps: apps.map((a) => ({ id: a.id, label: a.label, ready: Boolean(a.exe || pluginDownload(this.roots, a.id, a.cli)) })),
     };
   }
 
@@ -445,7 +499,14 @@ export class GoogleAccounts {
     const apps = this.apps();
     const app = apps.find((a) => a.id === appId || a.cli === appId);
     if (!app) return { ok: false, error: `No Google plugin called "${appId}". Installed: ${apps.map((a) => a.id).join(', ') || 'none'}.` };
-    if (!app.exe) return { ok: false, error: `${app.label}'s tool is not on this computer yet. Open Antigravity once with the ${app.label} plugin on, or reinstall the plugin.` };
+    if (!app.exe) {
+      try {
+        app.exe = await downloadPluginExe(this.roots, app.id, app.cli, { fetchImpl: this.fetch });
+      } catch (err) {
+        return { ok: false, error: `${app.label}'s tool could not be downloaded: ${(err as Error).message}. Check the internet connection and try again.` };
+      }
+      if (!app.exe) return { ok: false, error: `${app.label}'s tool is not on this computer yet. Open Antigravity once with the ${app.label} plugin on, or reinstall the plugin.` };
+    }
     const argv = (Array.isArray(args) ? args : []).map(String).filter((a) => a.length > 0 && a.length < 20_000);
     if (!argv.length) return { ok: false, error: `Give the command, e.g. ["readonly","search","is:unread","--max","5","--json"]. Run ["help"] for ${app.cli}'s commands.` };
     if (argv[0] === 'auth') return { ok: false, error: 'Accounts are signed in and out in Nimbus Settings → Connected apps → Google accounts, not with auth commands.' };

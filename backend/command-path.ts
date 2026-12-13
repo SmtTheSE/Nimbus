@@ -142,11 +142,23 @@ function isExecutable(file: string, platform: NodeJS.Platform): boolean {
   }
 }
 
+/**
+ * The file endings to try for `command` on Windows, in order. A name with no ending never matches the
+ * bare file: npm puts a bash script called `npx` (no ending) next to `npx.cmd`, and every global npm
+ * program has the same pair, so the bare file would be picked and fail to start ("bash is not
+ * recognized"). A name that already ends in .exe, .cmd and so on is taken as given.
+ */
+export function windowsExtensions(command: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const exts = (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').map((e) => e.trim().toLowerCase()).filter(Boolean);
+  const own = path.win32.extname(command).toLowerCase();
+  return own && exts.includes(own) ? [''] : exts;
+}
+
 /** Full path of `command` on `pathValue`, or null. A path with a slash is checked as given. */
 export function findCommand(command: string, pathValue: string, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string | null {
   if (!command) return null;
   const p = platform === 'win32' ? path.win32 : path.posix;
-  const exts = platform === 'win32' ? ['', ...(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').map((e) => e.toLowerCase())] : [''];
+  const exts = platform === 'win32' ? windowsExtensions(command, env) : [''];
   if (command.includes('/') || (platform === 'win32' && command.includes('\\'))) {
     for (const ext of exts) if (isExecutable(command + ext, platform)) return command + ext;
     return null;

@@ -266,7 +266,8 @@ export function pluginIsEnabled(entry: PluginConfigEntry | undefined, manifest: 
 
 export function unsafeArchivePath(name: string): boolean {
   const normalized = name.replace(/\\/g, '/');
-  if (normalized.startsWith('/') || normalized.includes('\0')) return true;
+  // Also C:/… and C:… (a drive on Windows)
+  if (normalized.startsWith('/') || normalized.includes('\0') || /^[a-z]:/i.test(normalized)) return true;
   return normalized.split('/').some((part) => part === '..');
 }
 
@@ -617,15 +618,24 @@ async function installCatalogPlugin(roots: AntigravityMcpRoots, entry: CatalogEn
   }
 }
 
+/**
+ * Windows's own tar (bsdtar, reads zip). Git for Windows puts GNU tar on the PATH, which cannot read a
+ * zip and takes C:\\… for a remote host, so the PATH one is never used there.
+ */
+export function tarProgram(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  return platform === 'win32' ? path.win32.join(env.SystemRoot || env.windir || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+}
+
 /** Extract a plugin zip. Rejects absolute paths and `..` before writing. */
 export async function extractPluginArchive(zipPath: string, destDir: string): Promise<void> {
-  const listed = await execFileAsync('tar', ['-tf', zipPath], { timeout: 20000, maxBuffer: 4 * 1024 * 1024 });
+  const tar = tarProgram();
+  const listed = await execFileAsync(tar, ['-tf', zipPath], { timeout: 20000, maxBuffer: 4 * 1024 * 1024 });
   const names = listed.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const unsafe = names.find(unsafeArchivePath);
   if (unsafe) throw new Error('The plugin archive contains an unsafe path.');
   await fs.rm(destDir, { recursive: true, force: true });
   await fs.mkdir(destDir, { recursive: true });
-  await execFileAsync('tar', ['-xf', zipPath, '-C', destDir], { timeout: 30000 });
+  await execFileAsync(tar, ['-xf', zipPath, '-C', destDir], { timeout: 30000 });
   await hoistPluginRoot(destDir);
 }
 

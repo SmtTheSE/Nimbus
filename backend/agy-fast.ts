@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { projectRoot } from '../shared/paths.ts';
+import { hookCommand } from './hook-command.ts';
 
 /**
  * agy-fast (github.com/INK-Q/agy-fast, MIT), bundled with Nimbus and kept in Antigravity's plugins folder,
@@ -32,8 +33,6 @@ export interface AgyFastRuntime {
   electron: boolean;
 }
 
-const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;
-
 /** The plugin's MCP server entry: lazy tools (eager left four of five disabled on agy 1.5.25), run by Nimbus. */
 export function agyFastMcpConfig(rt: AgyFastRuntime): object {
   return {
@@ -48,9 +47,17 @@ export function agyFastMcpConfig(rt: AgyFastRuntime): object {
 }
 
 /** The once-per-session workspace snapshot, run the same way as Nimbus's approval hook. */
-export function agyFastHooks(rt: AgyFastRuntime, pluginDir: string): object {
+export function agyFastHooks(rt: AgyFastRuntime, pluginDir: string, platform: NodeJS.Platform = process.platform): object {
   const script = path.join(pluginDir, 'dist', 'session-start.mjs');
-  const command = `${rt.electron ? "ELECTRON_RUN_AS_NODE='1' " : ''}${shq(rt.execPath)} ${shq(script)}`;
+  const command = hookCommand({
+    name: 'agy-fast-snapshot',
+    program: rt.execPath,
+    script,
+    env: rt.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {},
+    // Outside the plugin folder, which is replaced on every update
+    launcherDir: path.join(os.homedir(), '.gemini', 'antigravity', 'nimbus-hooks'),
+    platform,
+  });
   return { 'agy-fast-snapshot': { SessionStart: [{ type: 'command', command, timeout: 5 }] } };
 }
 
@@ -114,6 +121,15 @@ export async function ensureAgyFast(opts: { enabled: boolean; runtime: AgyFastRu
   const old = path.join(parent, '.agy-fast.nimbus-old');
   await fs.rm(old, { recursive: true, force: true });
   const had = await fs.rename(dir, old).then(() => true, () => false);
+  if (!had && (await fs.access(dir).then(() => true, () => false))) {
+    // Windows will not move a folder Antigravity has open (a plugin server runs from it): copy over it instead
+    for (const f of [...FILES, 'mcp_config.json', 'hooks.json', MARKER]) {
+      await fs.mkdir(path.dirname(path.join(dir, f)), { recursive: true });
+      await fs.copyFile(path.join(tmp, f), path.join(dir, f));
+    }
+    await fs.rm(tmp, { recursive: true, force: true });
+    return 'installed';
+  }
   try {
     await fs.rename(tmp, dir);
   } catch (err) {

@@ -25,5 +25,6 @@ const GOOGLE_PROGRAMS = ['gmail', 'gdrive', 'gdocs', 'gsheets', 'gslides', 'gcal
 
 /** The Google programs a shell command runs. */
 export function googlePrograms(command: string): string[] {
-  return GOOGLE_PROGRAMS.filter((p) => new RegExp(`(?:^|[;&|(\`'"/]|\\s)${p}(?=\\s+(?:readonly|mutate|help|auth|--)|\\s*$)`, 'm').test(command));
+  // Also Windows forms: gmail.exe, .\\gmail.exe, & 'C:\\…\\gmail.exe' (quoted, any case)
+  return GOOGLE_PROGRAMS.filter((p) => new RegExp(`(?:^|[;&|(\`'"/\\\\]|\\s)${p}(?:\\.exe)?['"]?(?=\\s+(?:readonly|mutate|help|auth|--)|\\s*$)`, 'im').test(command));
 }

@@ -1,9 +1,12 @@
-import { spawn, execFile } from 'node:child_process';
+import { execFile } from 'node:child_process';
+// Starts npm's .cmd launchers on Windows with their arguments quoted for cmd (plain spawn cannot)
+import spawn from 'cross-spawn';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { nodeRuntime } from '../shared/paths.ts';
+import { findCommand, mergePath, toolEnv } from './command-path.ts';
 import { CLOUD_VOICE_RULE } from '../shared/voice.ts';
 import { bundledCodexPaths, codexArgs, routeChatgpt, parseCodexEvent, writeNimbusProfile, type CodexMcpServer, type CodexSafety } from './chatgpt-engine.ts';
 
@@ -135,9 +138,8 @@ export function getEnrichedEnv(): NodeJS.ProcessEnv {
           '/usr/bin',
           '/bin',
         ];
-  const current = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
-  const merged = Array.from(new Set([...extraPaths, ...current])).join(path.delimiter);
-  return { ...process.env, PATH: merged };
+  // One PATH key, under the name the environment uses (Windows spells it Path): two would race
+  return toolEnv(process.env, mergePath([extraPaths.join(path.delimiter), process.env.PATH || process.env.Path]));
 }
 
 const CLI_SPECS: CliSpec[] = [
@@ -175,14 +177,9 @@ const CLI_SPECS: CliSpec[] = [
 
 async function findBinary(binary: string): Promise<string | null> {
   const env = getEnrichedEnv();
-  try {
-    const cmd = process.platform === 'win32' ? 'where' : 'which';
-    const { stdout } = await execFileAsync(cmd, [binary], { env, timeout: 2500, windowsHide: true });
-    const found = stdout.trim().split(/\r?\n/)[0];
-    if (found) return found;
-  } catch {
-    // not on PATH
-  }
+  // npm puts a bash script with no ending next to each .cmd on Windows: findCommand takes the .cmd
+  const found = findCommand(binary, String(env.PATH || env.Path || ''));
+  if (found) return found;
   // ChatGPT's desktop app carries Codex inside it
   if (binary === 'codex') {
     for (const p of bundledCodexPaths()) {
@@ -271,10 +268,15 @@ export async function ensureGeminiCliMcpRegistered(builtinMcpPath: string): Prom
       json = {};
     }
     if (!json.mcpServers || typeof json.mcpServers !== 'object') json.mcpServers = {};
-    if (!json.mcpServers['nimbus-os-control']) {
+    // Run by Nimbus's own runtime: a computer without Node (most new Windows users) can still start it
+    const rt = nodeRuntime();
+    const current = json.mcpServers['nimbus-os-control'];
+    const stale = current?.command === 'node' && rt.command !== 'node';
+    if (!current || stale) {
       json.mcpServers['nimbus-os-control'] = {
-        command: 'node',
+        command: rt.command,
         args: [builtinMcpPath],
+        ...(Object.keys(rt.env).length ? { env: rt.env } : {}),
       };
       await fs.writeFile(settingsPath, JSON.stringify(json, null, 2) + '\n', 'utf8');
     }

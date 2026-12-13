@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { hookCommand } from '../hook-command.ts';
 import os from 'node:os';
 
 /**
@@ -48,14 +49,10 @@ export function hooksFile(): string {
  */
 export const HOOK_MATCHER = '*';
 
-const shq = (s: unknown): string => `'${String(s).replace(/'/g, `'\\''`)}'`;
-
-export function buildHookEntry({ nodePath, script, dataDir, env = {} }: HookEntryOptions): HookEntry {
-  const vars = Object.entries({ NIMBUS_DATA_DIR: dataDir, ...env })
-    .map(([k, v]) => `${k}=${shq(v)}`)
-    .join(' ');
+export function buildHookEntry({ nodePath, script, dataDir, env = {} }: HookEntryOptions, platform: NodeJS.Platform = process.platform): HookEntry {
+  const command = hookCommand({ name: 'approval-hook', program: nodePath, script, env: { NIMBUS_DATA_DIR: dataDir, ...env }, launcherDir: path.join(dataDir, 'hooks'), platform });
   return {
-    PreToolUse: [{ matcher: HOOK_MATCHER, hooks: [{ type: 'command', command: `${vars} ${shq(nodePath)} ${shq(script)}`, timeout: 10 }] }],
+    PreToolUse: [{ matcher: HOOK_MATCHER, hooks: [{ type: 'command', command, timeout: 10 }] }],
   };
 }
 
@@ -81,7 +78,10 @@ export async function approvalHookStatus(file: string = hooksFile()): Promise<Ap
   const entry = data[HOOK_NAME] as { enabled?: unknown; PreToolUse?: { matcher?: string }[] } | undefined;
   const installed = !!entry && entry.enabled !== false;
   // Installed by an older Nimbus that only watched run_command: reinstall to cover every tool
-  const outdated = installed && !(entry?.PreToolUse || []).some((g) => g.matcher === HOOK_MATCHER);
+  // Or, on Windows, in the POSIX shell form Windows cannot run
+  const commands = (entry?.PreToolUse || []).flatMap((g) => ((g as { hooks?: { command?: string }[] }).hooks || []).map((h) => String(h.command || '')));
+  const posixOnWindows = process.platform === 'win32' && commands.some((c) => !/\.cmd"?$/i.test(c.trim()));
+  const outdated = installed && (!(entry?.PreToolUse || []).some((g) => g.matcher === HOOK_MATCHER) || posixOnWindows);
   return { installed, outdated, file };
 }
 
