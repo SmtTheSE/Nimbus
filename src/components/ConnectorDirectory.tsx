@@ -22,6 +22,7 @@ import type {
 } from '../types';
 import { ConnectorLogo } from './ConnectorLogo';
 import { McpServerSignIn } from './McpServerSignIn';
+import { isGithubServer } from './GithubConnect';
 import { PaneHeader, controlClass } from './settings/ui';
 import { GoogleAppAccounts, WebAppAccounts } from './ConnectorAccounts';
 import { createPortal } from 'react-dom';
@@ -630,7 +631,8 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
             </button>
           )}
 
-          {srv && !srv.builtin && (
+          {/* GitHub is there for everyone: it can be disconnected, not removed */}
+          {srv && !srv.builtin && !(isGithubServer(srv) && !srv.account) && (
             <button
               type="button"
               onClick={() => {

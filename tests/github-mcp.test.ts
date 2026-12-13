@@ -36,7 +36,7 @@ async function withStore(state: unknown, fn: (store: NimbusStore) => void): Prom
   }
 }
 
-test('GitHub is in the tool list of a new install and is added once to an existing one; a removal sticks', async () => {
+test('GitHub is in the tool list of a new install and of every existing one; turning it off sticks', async () => {
   assert.equal(createDefaultState().mcpServers.some((m) => m.id === 'github'), true);
   const old = createDefaultState();
   old.mcpServers = old.mcpServers.filter((m) => m.id !== 'github');
@@ -47,8 +47,13 @@ test('GitHub is in the tool list of a new install and is added once to an existi
     assert.equal(github[0].url, GITHUB_MCP_URL);
     assert.deepEqual(github[0].headers, {}, 'no token is ever saved');
   });
+  // Missing from a setup that was already seeded (removed by an older Nimbus, or lost): put back
   const removed = createDefaultState();
   removed.mcpServers = removed.mcpServers.filter((m) => m.id !== 'github');
   removed.settings.githubMcpSeeded = true;
-  await withStore(removed, (store) => assert.equal(store.getState().mcpServers.some((m) => m.id === 'github'), false));
+  await withStore(removed, (store) => assert.equal(store.getState().mcpServers.some((m) => m.id === 'github'), true));
+  // Turned off by the person: stays off
+  const off = createDefaultState();
+  off.mcpServers = off.mcpServers.map((m) => (m.id === 'github' ? { ...m, enabled: false } : m));
+  await withStore(off, (store) => assert.equal(store.getState().mcpServers.find((m) => m.id === 'github')?.enabled, false));
 });

@@ -62,3 +62,30 @@ test('bots get GitHub\'s fuller tool sets (Actions, notifications, security…),
   assert.deepEqual(withGithubToolsets(GITHUB_MCP_URL, { 'x-mcp-toolsets': 'repos' }), { 'x-mcp-toolsets': 'repos' });
   assert.deepEqual(withGithubToolsets('https://mcp.figma.com/mcp', {}), {});
 });
+
+test('GitHub is there for everyone from the first launch, and is never lost', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nimbus-gh-always-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new NimbusStore(dir);
+  await store.load();
+  const github = () => store.getState().mcpServers.filter((m) => m.url === GITHUB_MCP_URL && !m.account);
+  assert.equal(github().length, 1, 'a new user starts with GitHub');
+
+  // Removing it turns it off instead
+  assert.equal(store.removeMcpServer(github()[0].id), true);
+  assert.equal(github().length, 1);
+  assert.equal(github()[0].enabled, false);
+
+  // A second account is removed for real
+  store.getState().mcpServers.push({ ...github()[0], id: 'gh-work', account: 'work', enabled: true });
+  assert.equal(store.removeMcpServer('gh-work'), true);
+  assert.ok(!store.getState().mcpServers.some((m) => m.id === 'gh-work'));
+
+  // A saved setup without GitHub (an older Nimbus, or one lost) gets it back on the next launch
+  store.getState().mcpServers = store.getState().mcpServers.filter((m) => m.url !== GITHUB_MCP_URL);
+  store.getState().settings.githubMcpSeeded = true;
+  await store.saveNow();
+  const again = new NimbusStore(dir);
+  await again.load();
+  assert.equal(again.getState().mcpServers.filter((m) => m.url === GITHUB_MCP_URL && !m.account).length, 1);
+});

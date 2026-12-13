@@ -568,11 +568,14 @@ export class NimbusStore {
         this.state.mcpServers = fixedGithub.filter((m, i) => !(m !== this.state.mcpServers[i] && i !== firstGithub && !m.account && isGithubMcpUrl(m.url || '')));
         this.scheduleSave();
       }
-      // GitHub's own MCP server, signed in with the GitHub CLI's login (backend/github-token.ts). Added once.
+      // GitHub's own MCP server is always there, for everyone, from the first launch: nobody has to find
+      // and add it. Signing in is GitHub's device sign-in (or the GitHub CLI's login). Removing it only
+      // turns it off (removeMcpServer), so it is never lost; one that went missing is put back.
+      if (!this.state.mcpServers.some((m) => m.id === GITHUB_SERVER.id || (m.transport === 'http' && isGithubMcpUrl(m.url || '') && !m.account))) {
+        this.state.mcpServers.push({ ...GITHUB_SERVER, headers: {}, env: {}, args: [] });
+        this.scheduleSave();
+      }
       if (!this.state.settings.githubMcpSeeded) {
-        if (!this.state.mcpServers.some((m) => m.id === GITHUB_SERVER.id || (m.url || '').includes('api.githubcopilot.com'))) {
-          this.state.mcpServers.push({ ...GITHUB_SERVER, headers: {}, env: {}, args: [] });
-        }
         this.state.settings.githubMcpSeeded = true;
         this.scheduleSave();
       }
@@ -879,6 +882,12 @@ export class NimbusStore {
   removeMcpServer(serverId: string): boolean {
     const target = this.state.mcpServers.find((s) => s.id === serverId);
     if (!target || target.builtin) return false;
+    // GitHub (the main account) stays for everyone: removing it turns it off
+    if (target.transport === 'http' && !target.account && isGithubMcpUrl(target.url || '') && !this.state.mcpServers.some((s) => s !== target && s.transport === 'http' && !s.account && isGithubMcpUrl(s.url || ''))) {
+      target.enabled = false;
+      this.scheduleSave();
+      return true;
+    }
     this.state.mcpServers = this.state.mcpServers.filter((s) => s.id !== serverId);
     this.scheduleSave();
     return true;
