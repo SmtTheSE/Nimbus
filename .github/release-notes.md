@@ -1,7 +1,9 @@
 ## What's new
 
-- **One-click GitHub sign-in.** Click Sign in on GitHub and Nimbus opens GitHub with a short code already copied for you. Paste it, click Authorize, and Nimbus finishes by itself. It works for anyone's GitHub account, with no token to make.
-- **A paste box where it was missing.** If you'd rather use your own GitHub token, every account that needs a sign-in now has a "Paste a token" box. Nimbus checks the token with GitHub before saving it.
+- **GitHub connects as soon as you sign in.** Signing in switches GitHub on and connects it right away, even if it had been turned off.
+- **See your GitHub account.** GitHub's settings show who is linked, with your avatar and @name, and how many tools your bots get. If GitHub stops accepting the sign-in, Nimbus says so and offers Sign in again.
+- **A clearer sign-in.** Click Sign in with GitHub. Nimbus shows the code in large type, already copied. Paste it on GitHub, click Authorize, and Nimbus finishes by itself.
+- **Your bots' names, everywhere.** When you rename a bot, your other bots use the new name too: when they hand work over, mention each other or talk about themselves.
 
 ## Download
 
