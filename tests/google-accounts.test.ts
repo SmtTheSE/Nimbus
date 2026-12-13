@@ -34,7 +34,8 @@ function plugin(root: string, id: string, clientId: string, scopes: string[], ex
   );
   const bin = path.join(root, 'appdata', 'plugin_data', id, 'bin');
   fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(path.join(bin, `${id}-1`), '#!/bin/sh\n', { mode: 0o755 });
+  // Windows only runs a real program: the stand-in build is named like one there
+  fs.writeFileSync(path.join(bin, `${id}-1${process.platform === 'win32' ? '.exe' : ''}`), '#!/bin/sh\n', { mode: 0o755 });
 }
 
 function setup() {
@@ -80,7 +81,7 @@ test('discovers Google plugins, keeps only token env vars and Google endpoints',
   const apps = discoverGoogleApps(roots);
   assert.deepEqual(apps.map((a) => a.id), ['gcalendar', 'gdrive', 'gmail']);
   for (const a of apps) assert.deepEqual(Object.keys(a.env), ['GCLI_ACCESS_TOKEN']);
-  assert.ok(apps.every((a) => a.exe?.endsWith(`${a.id}-1`)));
+  assert.ok(apps.every((a) => a.exe?.replace(/\.exe$/, "").endsWith(`${a.id}-1`)));
 });
 
 test('the plugin policy decides what only reads', () => {

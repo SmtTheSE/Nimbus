@@ -42,7 +42,7 @@ test('run by Nimbus itself, tools loaded lazily, no updater', () => {
     mcpServers: { fast: { command: RT.execPath, args: ['${PLUGIN_ROOT}/dist/mcp-server.mjs'], env: { ELECTRON_RUN_AS_NODE: '1' } } },
   });
   assert.deepEqual(agyFastMcpConfig({ execPath: 'node', electron: false }), { mcpServers: { fast: { command: 'node', args: ['${PLUGIN_ROOT}/dist/mcp-server.mjs'] } } });
-  const hooks = agyFastHooks(RT, '/p/agy-fast') as { 'agy-fast-snapshot': { SessionStart: { command: string }[] } };
+  const hooks = agyFastHooks(RT, '/p/agy-fast', 'darwin') as { 'agy-fast-snapshot': { SessionStart: { command: string }[] } };
   assert.equal(hooks['agy-fast-snapshot'].SessionStart[0].command, `ELECTRON_RUN_AS_NODE='1' '/Applications/Nimbus.app/Contents/MacOS/Nimbus' '${path.join('/p/agy-fast', 'dist', 'session-start.mjs')}'`);
   assert.equal(newerVersion('0.3.10', '0.3.4'), true);
   assert.equal(newerVersion('0.3.4', '0.3.4'), false);
