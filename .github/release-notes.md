@@ -1,6 +1,6 @@
 ## What's new
 
-- **See your ChatGPT limits in Nimbus.** When your bots run on ChatGPT, the usage meter in Settings and the chip at the top show your ChatGPT session limit (5 hours) and weekly limit, with when each resets. You don't need to open the ChatGPT app to check.
+- **Routines keep running after an update.** On some Macs the helper that runs your routines while Nimbus is closed could switch itself off right after an update. Nimbus now makes sure it's back on and stays on.
 
 ## Download
 
