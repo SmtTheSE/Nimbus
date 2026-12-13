@@ -72,6 +72,7 @@ import { isAutonomous } from '../mcp-server/autonomous.mjs';
 import { endSignInPause, startSignInPause } from '../mcp-server/sign-in-pause.mjs';
 import { BOT_TEAMS } from '../shared/bot-teams.ts';
 import { isLeadTemplate, shouldStartLeadRun } from '../shared/tasks.ts';
+import { renamedBots, withOwnNames } from '../shared/bot-names.ts';
 
 /** The app and account in a Google call's arguments (an object, or JSON text of one). */
 function googleArgs(raw: unknown): { app?: string; account?: string } {
@@ -1359,7 +1360,8 @@ export class NimbusOrchestrator extends EventEmitter {
           prompt: effectivePrompt,
           botName: project.name || 'Nimbus',
           persona: settings.mascotPersona || '',
-          instructions: project.instructions || '',
+          // Template text names bots by the template's names; the user's names are used instead
+          instructions: withOwnNames(project.instructions || '', renamedBots(this.store.getState().projects)),
           integrations: activeIntegrations,
           accountsNote: rewriteOnly ? '' : [this._accountsNote(project), this._vaultNote(project)].filter(Boolean).join('\n'),
           scope: project.scope?.length ? project.scope : null,

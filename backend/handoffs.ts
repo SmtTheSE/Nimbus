@@ -12,6 +12,7 @@
  */
 import crypto from 'node:crypto';
 import type { AppState, MessageInput, Project, Thread } from './store.ts';
+import { renamedBots, withOwnNames } from '../shared/bot-names.ts';
 
 export interface HandoffSettings {
   enabled: boolean;
@@ -142,6 +143,8 @@ export function extractHandoffs(reply: string): { text: string; requests: Handof
 export interface BotRef {
   id: string;
   name: string;
+  /** Its template's name, when the user renamed it: a bot that still writes that name reaches it. */
+  aliases?: string[];
 }
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -188,7 +191,8 @@ export function planHandoff({
   toName: string;
   index?: number;
 }): HandoffPlan {
-  const to = bots.find((b) => b.name.trim().toLowerCase() === toName.trim().toLowerCase()) ?? null;
+  const wanted = toName.trim().toLowerCase();
+  const to = bots.find((b) => b.name.trim().toLowerCase() === wanted) ?? bots.find((b) => b.aliases?.some((a) => a.toLowerCase() === wanted)) ?? null;
   const refuse = (refusal: Refusal): HandoffPlan => ({ ok: false, refusal, to, reason: REFUSALS[refusal](to?.name ?? toName, settings) });
   if (!settings.enabled) return refuse('disabled');
   if (index >= settings.maxParallel) return refuse('too_many');
@@ -300,7 +304,7 @@ export class Handoffs {
     if (!this.settings().enabled) return {};
     const roles: Record<string, string> = {};
     for (const p of this.store.getState().projects as Project[]) {
-      if (p.id !== projectId && p.description?.trim()) roles[p.name || 'Nimbus'] = p.description.trim().slice(0, 200);
+      if (p.id !== projectId && p.description?.trim()) roles[p.name || 'Nimbus'] = withOwnNames(p.description.trim(), renamedBots(this.store.getState().projects as Project[])).slice(0, 200);
     }
     return roles;
   }
@@ -688,7 +692,12 @@ export class Handoffs {
   }
 
   private _bots(): BotRef[] {
-    return this.store.getState().projects.map((p: Project) => ({ id: p.id, name: p.name || 'Nimbus' }));
+    const projects = this.store.getState().projects as Project[];
+    const renames = renamedBots(projects);
+    return projects.map((p: Project) => {
+      const from = renames.find((r) => r.to === (p.name || '').trim())?.from;
+      return { id: p.id, name: p.name || 'Nimbus', ...(from ? { aliases: [from] } : {}) };
+    });
   }
 
   private _name(projectId: string | null): string {

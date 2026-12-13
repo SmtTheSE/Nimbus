@@ -112,7 +112,7 @@ export function buildPersonaPreamble({
       : '',
     handoffTargets.length
       ? [
-          `Other bots you can hand work to: ${handoffTargets.join(', ')}.`,
+          `Other bots you can hand work to: ${handoffTargets.join(', ')}. These are their names: use exactly these when you hand work over or mention them, never another name for them.`,
           ...(handoffTargets.some((n) => handoffRoles[n])
             ? ['What each one does:', ...handoffTargets.filter((n) => handoffRoles[n]).map((n) => `- ${n}: ${handoffRoles[n]}`), 'Give each part to the bot whose job it is.']
             : []),
