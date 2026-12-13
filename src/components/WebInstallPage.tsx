@@ -278,8 +278,15 @@ const DIFFERENTIATORS = [
 
 const MILESTONES = [
   {
-    version: 'v1.19.12',
+    version: 'v1.19.13',
     tag: 'Latest',
+    title: 'Update notice, Vault and sidebar polish',
+    items: [
+      'Polished the update notice, Vault UI, and sidebar layout across desktop.',
+    ],
+  },
+  {
+    version: 'v1.19.12',
     title: 'Connections and updates work on Windows',
     items: [
       'App connections and Google tools now run reliably on Windows.',
