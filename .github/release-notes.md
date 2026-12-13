@@ -1,9 +1,11 @@
 ## What's new
 
-- **A cleaner update notice.** The update button in the sidebar is now a quiet row with one icon: "Update available", then "Relaunch to update".
-- **Vault looks tidier.** The Vault page and its mascot dock have been polished.
-- **Smoother sidebar menus.** Menus in the sidebar highlight more cleanly on hover.
-- Includes everything from the last update: connections and updates work on Windows.
+- **No more "operation not permitted" on Windows.** Saving settings could fail with an EPERM error while Antigravity had a settings file open. Nimbus now waits for the file and, if Windows still holds it, writes the new settings over it.
+- **Nimbus finds your tools on Windows.** Programs installed after you signed in to Windows, or with nvm-windows, Volta, fnm, Scoop, pip (uvx), Cargo, Bun, Deno or Docker, are now found without restarting Windows.
+- **Antigravity found wherever it's installed.** Nimbus looks where Windows says Antigravity is installed, on any drive or folder.
+- **Second accounts with the command-line engines.** When bots run on the Gemini, Claude, Codex or Grok command-line tools, each account of the same app keeps its own sign-in, and approval cards still show.
+- **Grok works without Node.** Grok's connection to Nimbus now runs on Nimbus's own runtime.
+- Desktop polish: accessibility, dialogs, the composer menu and thread actions.
 
 ## Download
 
