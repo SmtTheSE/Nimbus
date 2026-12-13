@@ -129,6 +129,7 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
       return next;
     });
   const [menuId, setMenuId] = useState<string | null>(null);
+  const [menuFlipUp, setMenuFlipUp] = useState(false);
   const [menuActiveIdx, setMenuActiveIdx] = useState(0);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -385,8 +386,9 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                     <div
                       data-thread-actions={thread.id}
                       style={{
-                        background:
-                          'linear-gradient(90deg, transparent 0%, var(--bg-hover, var(--bg-surface)) 42%, var(--bg-hover, var(--bg-surface)) 100%)',
+                        background: isActive
+                          ? 'linear-gradient(90deg, transparent 0%, var(--bg-subtle, var(--bg-surface)) 42%, var(--bg-subtle, var(--bg-surface)) 100%)'
+                          : 'linear-gradient(90deg, transparent 0%, var(--bg-hover, var(--bg-surface)) 42%, var(--bg-hover, var(--bg-surface)) 100%)',
                       }}
                       className={`absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-8 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
                         menuId === thread.id
@@ -394,8 +396,18 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                           : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'
                       }`}
                     >
-                      <button type="button" ref={(el) => { if (el) actionRefs.current.set(thread.id, el); else actionRefs.current.delete(thread.id); }} disabled={disabled} aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menuId === thread.id} onClick={() => { setConfirmId(null); setMenuActiveIdx(0); setMenuId(menuId === thread.id ? null : thread.id); }} className={`flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50 cursor-pointer ${menuId === thread.id ? 'bg-hover text-fg' : ''}`}><MoreHorizontal aria-hidden className="h-4 w-4" /></button>
-                      {menuId === thread.id && <div ref={menuRef} role="menu" aria-label={`Actions for ${name}`} className="[--menu-origin:top_right] absolute right-1.5 top-full mt-1 z-20 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg" onKeyDown={(event) => {
+                      <button type="button" ref={(el) => { if (el) actionRefs.current.set(thread.id, el); else actionRefs.current.delete(thread.id); }} disabled={disabled} aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menuId === thread.id} onClick={(event) => {
+                        setConfirmId(null);
+                        setMenuActiveIdx(0);
+                        if (menuId === thread.id) {
+                          setMenuId(null);
+                        } else {
+                          const rect = event.currentTarget.getBoundingClientRect();
+                          setMenuFlipUp(rect.bottom + 210 > window.innerHeight);
+                          setMenuId(thread.id);
+                        }
+                      }} className={`flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50 cursor-pointer ${focus} ${menuId === thread.id ? 'bg-hover text-fg' : ''}`}><MoreHorizontal aria-hidden className="h-4 w-4" /></button>
+                      {menuId === thread.id && <div ref={menuRef} role="menu" aria-label={`Actions for ${name}`} className={`${menuFlipUp ? '[--menu-origin:bottom_right] bottom-full mb-1' : '[--menu-origin:top_right] top-full mt-1'} absolute right-1.5 z-20 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg`} onKeyDown={(event) => {
                         if (event.nativeEvent.isComposing) return;
                         const count = event.currentTarget.querySelectorAll('[role="menuitem"]').length;
                         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(thread.id); }

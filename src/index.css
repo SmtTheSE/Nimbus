@@ -145,7 +145,7 @@
     --fg-faint: rgba(230, 229, 227, 0.47);
     --accent-text: #749bff;
     --accent-tint: rgba(49, 134, 255, 0.18);
-    --on-accent: #1e1d1d;
+    --on-accent: #ffffff;
     --success-text: #00b95c;
     --success-tint: rgba(0, 185, 92, 0.16);
     --warning-text: #fbbc04;
@@ -180,7 +180,7 @@
   --fg-faint: rgba(230, 229, 227, 0.47);
   --accent-text: #749bff;
   --accent-tint: rgba(49, 134, 255, 0.18);
-  --on-accent: #1e1d1d;
+  --on-accent: #ffffff;
   --success-text: #00b95c;
   --success-tint: rgba(0, 185, 92, 0.16);
   --warning-text: #fbbc04;

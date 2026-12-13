@@ -194,6 +194,52 @@ export function BotLibraryModal({
     });
   }, [query, category]);
 
+  const detailRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (tab !== 'library' || !selectedId) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const el = detailRef.current;
+    const getFocusable = () =>
+      el
+        ? Array.from(
+            el.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            ),
+          ).filter((n) => n.offsetParent !== null)
+        : [];
+    const timer = requestAnimationFrame(() => {
+      getFocusable()[0]?.focus();
+    });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setSelectedId(null);
+        return;
+      }
+      if (e.key === 'Tab' && el) {
+        const focusable = getFocusable();
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !el.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !el.contains(document.activeElement))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      cancelAnimationFrame(timer);
+      window.removeEventListener('keydown', onKey, true);
+      prevFocus?.focus?.();
+    };
+  }, [tab, selectedId]);
+
   const selectedBot = useMemo(
     () => BOT_TEMPLATES.find((t) => t.id === selectedId) ?? null,
     [selectedId],
@@ -668,7 +714,7 @@ export function BotLibraryModal({
           }}
           className="absolute inset-0 z-30 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[1px]"
         >
-          <div className="w-full max-w-lg rounded-2xl border border-hairline bg-surface p-5 shadow-2xl">
+          <div ref={detailRef} className="w-full max-w-lg rounded-2xl border border-hairline bg-surface p-5 shadow-2xl">
             <div className="flex items-start gap-4">
               <span
                 className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl"
@@ -718,37 +764,18 @@ export function BotLibraryModal({
                   ))}
                 </div>
 
-                {/* Routine chip with toggle (off by default) */}
+                {/* Default routine preview badge (read-only until routine wiring is added) */}
                 {selectedBot.routines[0] && (
                   <div className="mt-3">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={routineOn}
-                      onClick={() => setRoutineOn((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] transition cursor-pointer ${
-                        routineOn
-                          ? 'border-accent bg-accent-tint text-accent-text'
-                          : 'border-hairline bg-raised text-fg-muted hover:text-fg'
-                      }`}
+                    <span
+                      title="You can enable or edit this routine in Settings → Routines after adding the bot."
+                      className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-raised px-2.5 py-1 text-[12px] text-fg-muted"
                     >
                       <Clock className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
                       <span>
                         {describeSchedule(selectedBot.routines[0].schedule)} · {selectedBot.routines[0].name}
                       </span>
-                      <span
-                        aria-hidden
-                        className={`ml-1 inline-block h-3.5 w-6 rounded-full p-0.5 transition ${
-                          routineOn ? 'bg-accent' : 'bg-fg-faint/40'
-                        }`}
-                      >
-                        <span
-                          className={`block h-2.5 w-2.5 rounded-full bg-white transition-transform ${
-                            routineOn ? 'translate-x-2.5' : ''
-                          }`}
-                        />
-                      </span>
-                    </button>
+                    </span>
                   </div>
                 )}
 
