@@ -10,12 +10,13 @@
  * Archive downloads stay on https://*.gstatic.com, the host Antigravity's
  * marketplace uses, and the sha256 in that marketplace entry has to match.
  */
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { renameRetrying } from './durable-file.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -121,7 +122,12 @@ export function defaultAntigravityMcpRoots(): AntigravityMcpRoots {
 }
 
 /** Where `agy-node` lives. Antigravity runs that name as its own Electron binary with ELECTRON_RUN_AS_NODE. */
-export function agyNodeCandidates(platform: NodeJS.Platform = process.platform, home = os.homedir(), env: NodeJS.ProcessEnv = process.env): string[] {
+export function agyNodeCandidates(
+  platform: NodeJS.Platform = process.platform,
+  home = os.homedir(),
+  env: NodeJS.ProcessEnv = process.env,
+  installedFolders: () => string[] = () => windowsInstallFolders('Antigravity'),
+): string[] {
   // Each platform's paths use that platform's separators, whatever machine this runs on (tests run all three).
   const p = platform === 'win32' ? path.win32 : path.posix;
   const helper = p.join('Contents', 'Frameworks', 'Antigravity Helper.app', 'Contents', 'MacOS', 'Antigravity Helper');
@@ -135,15 +141,52 @@ export function agyNodeCandidates(platform: NodeJS.Platform = process.platform, 
   }
   if (platform === 'win32') {
     const local = env.LOCALAPPDATA || p.join(home, 'AppData', 'Local');
-    return [
-      p.join(local, 'Programs', 'Antigravity', 'Antigravity.exe'),
-      p.join(local, 'Programs', 'Antigravity IDE', 'Antigravity.exe'),
+    const programFiles = env.ProgramFiles || 'C:\\Program Files';
+    const folders = [
+      // Where Windows says it is installed (any drive or folder the person picked), then the usual places
+      ...installedFolders(),
+      p.join(local, 'Programs', 'Antigravity'),
+      p.join(local, 'Programs', 'Antigravity IDE'),
+      p.join(programFiles, 'Antigravity'),
+      p.join(programFiles, 'Antigravity IDE'),
+      p.join(programFiles, 'Google', 'Antigravity'),
     ];
+    return [...new Set(folders.flatMap((f) => [p.join(f, 'Antigravity.exe'), p.join(f, 'Antigravity IDE.exe')]))];
   }
   return [
     p.join(home, '.local', 'share', 'antigravity', 'antigravity'),
     '/usr/bin/antigravity',
   ];
+}
+
+/**
+ * Install folders Windows records for apps whose name contains `name` (Apps & features), yours first.
+ * Empty off Windows or when the registry cannot be read.
+ */
+export function windowsInstallFolders(name: string, query: (key: string) => string = regQueryTree): string[] {
+  if (process.platform !== 'win32' && query === regQueryTree) return [];
+  const out: string[] = [];
+  for (const root of ['HKCU', 'HKLM']) {
+    const text = query(`${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`);
+    // One block per app: its key line, then its values
+    for (const block of text.split(/\r?\n(?=HKEY_)/)) {
+      const display = block.match(/^\s*DisplayName\s+REG_\w+\s+(.*)$/im)?.[1]?.trim() || '';
+      if (!display.toLowerCase().includes(name.toLowerCase())) continue;
+      const loc = block.match(/^\s*InstallLocation\s+REG_\w+\s+(.*)$/im)?.[1]?.trim().replace(/^"|"$/g, '');
+      const icon = block.match(/^\s*DisplayIcon\s+REG_\w+\s+(.*)$/im)?.[1]?.trim().replace(/^"|"$/g, '').replace(/,\d+$/, '');
+      if (loc) out.push(loc.replace(/[\\/]+$/, ''));
+      if (icon && /\.exe$/i.test(icon)) out.push(path.win32.dirname(icon));
+    }
+  }
+  return [...new Set(out)];
+}
+
+function regQueryTree(key: string): string {
+  try {
+    return execFileSync('reg.exe', ['query', key, '/s'], { encoding: 'utf8', timeout: 5000, windowsHide: true, maxBuffer: 16 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    return '';
+  }
 }
 
 /** The Nimbus Hub bridge's name in Antigravity's MCP config. Never opened by the hub itself. */
@@ -671,7 +714,7 @@ async function writePluginEnabled(
   await fs.mkdir(roots.configDir, { recursive: true });
   const tmp = path.join(roots.configDir, `.config.json.nimbus-${crypto.randomBytes(4).toString('hex')}`);
   await fs.writeFile(tmp, JSON.stringify(json, null, 2) + '\n', 'utf8');
-  await fs.rename(tmp, file);
+  await renameRetrying(tmp, file, { tries: 40 }); // Antigravity reads it often: up to ~7 s
 }
 
 function parseOptionId(id: string): { kind: 'global'; name: string } | { kind: 'plugin'; pluginId: string; serverName: string | null } | null {
@@ -738,7 +781,7 @@ export async function setAntigravityGlobalMcpConnected(name: string, enabled: bo
     json.mcpServers[name].disabled = !enabled;
     const tmp = `${file}.nimbus-${crypto.randomBytes(4).toString('hex')}`;
     await fs.writeFile(tmp, JSON.stringify(json, null, 2) + '\n', 'utf8');
-    await fs.rename(tmp, file);
+    await renameRetrying(tmp, file, { tries: 40 }); // Antigravity reads it often: up to ~7 s
   }
   return { ok: true };
 }

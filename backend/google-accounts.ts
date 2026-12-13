@@ -17,6 +17,7 @@ import { execFile } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { signInPage } from '../shared/sign-in-page.ts';
 import { pluginPlatformKey } from './antigravity-bot/acp-protocol.ts';
+import { renameRetryingSync } from './durable-file.ts';
 
 export const GOOGLE_ACCOUNTS_FILE = 'google-accounts.json';
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000;
@@ -202,7 +203,7 @@ export async function downloadPluginExe(
   const file = path.join(dir, `${cli}-${where.sha256.slice(0, 12)}${platform === 'win32' ? '.exe' : ''}`);
   const tmp = `${file}.${process.pid}.part`;
   fs.writeFileSync(tmp, bytes, { mode: 0o755 });
-  fs.renameSync(tmp, file);
+  renameRetryingSync(tmp, file);
   return file;
 }
 
@@ -347,7 +348,7 @@ export class GoogleAccounts {
     const tmp = `${this.file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     try {
       fs.writeFileSync(tmp, `${body}\n`, { mode: 0o600, flag: 'wx' });
-      fs.renameSync(tmp, this.file);
+      renameRetryingSync(tmp, this.file);
     } catch (err) {
       fs.rmSync(tmp, { force: true });
       throw err;

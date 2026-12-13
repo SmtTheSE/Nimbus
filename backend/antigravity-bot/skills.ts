@@ -4,6 +4,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import type { SkillRunLogEntry, SkillVersionEntry, TeachSkillMeta } from '../../shared/teach-types.ts';
+import { renameRetrying } from '../durable-file.ts';
 
 /**
  * Bot skills: workflows the user taught the bot (watch → correct → save as skill → routine).
@@ -115,7 +116,7 @@ async function atomicWrite(file: string, content: string): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(3).toString('hex')}.tmp`;
   await fs.writeFile(tmp, content, 'utf8');
-  await fs.rename(tmp, file);
+  await renameRetrying(tmp, file);
 }
 
 export class SkillStore {

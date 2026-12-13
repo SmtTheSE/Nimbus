@@ -17,13 +17,30 @@ export function commonToolDirs(platform: NodeJS.Platform = process.platform, hom
     const appData = env.APPDATA || path.win32.join(home, 'AppData', 'Roaming');
     const local = env.LOCALAPPDATA || path.win32.join(home, 'AppData', 'Local');
     const programFiles = env.ProgramFiles || 'C:\\Program Files';
+    const programFilesX86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
     return [
+      // Node: the installer, nvm-windows (its link), Volta, fnm, Scoop
       path.win32.join(programFiles, 'nodejs'),
+      ...(env.NVM_SYMLINK ? [env.NVM_SYMLINK] : []),
       path.win32.join(appData, 'npm'),
+      path.win32.join(local, 'Volta', 'bin'),
+      path.win32.join(programFiles, 'Volta'),
+      path.win32.join(appData, 'fnm', 'aliases', 'default'),
+      path.win32.join(home, 'scoop', 'shims'),
+      // Python and uv (the uv installer, pip's user Scripts and each Python's own Scripts)
       path.win32.join(local, 'Programs', 'Python', 'Launcher'),
       path.win32.join(home, '.local', 'bin'),
+      ...windowsPythonDirs(home, env),
+      // Others MCP servers are often run with
+      path.win32.join(home, '.cargo', 'bin'),
+      path.win32.join(home, '.bun', 'bin'),
+      path.win32.join(home, '.deno', 'bin'),
+      path.win32.join(programFiles, 'Docker', 'Docker', 'resources', 'bin'),
+      path.win32.join(programFiles, 'Git', 'cmd'),
+      path.win32.join(programFilesX86, 'Git', 'cmd'),
       path.win32.join(home, 'flutter', 'bin'),
       path.win32.join(local, 'Pub', 'Cache', 'bin'),
+      path.win32.join(programFiles, 'dotnet'),
     ];
   }
   return [
@@ -43,6 +60,30 @@ export function commonToolDirs(platform: NodeJS.Platform = process.platform, hom
     '/usr/sbin',
     '/sbin',
   ];
+}
+
+/** Each installed Python's folder and Scripts folder (where pip puts uvx.exe and friends), newest first. */
+export function windowsPythonDirs(home = os.homedir(), env: NodeJS.ProcessEnv = process.env, readdir: (dir: string) => string[] = (d) => fs.readdirSync(d)): string[] {
+  const appData = env.APPDATA || path.win32.join(home, 'AppData', 'Roaming');
+  const local = env.LOCALAPPDATA || path.win32.join(home, 'AppData', 'Local');
+  const out: string[] = [];
+  for (const [root, withExe] of [
+    [path.win32.join(local, 'Programs', 'Python'), true],
+    [path.win32.join(appData, 'Python'), false],
+  ] as const) {
+    let names: string[] = [];
+    try {
+      names = readdir(root).filter((n) => /^Python\d+/i.test(n));
+    } catch {
+      continue;
+    }
+    names.sort((a, b) => Number(b.replace(/\D/g, '')) - Number(a.replace(/\D/g, '')));
+    for (const n of names) {
+      if (withExe) out.push(path.win32.join(root, n));
+      out.push(path.win32.join(root, n, 'Scripts'));
+    }
+  }
+  return out;
 }
 
 /** The newest nvm Node's bin folder, if nvm is installed (nvm only sets PATH in interactive shells). */
@@ -68,7 +109,10 @@ let cachedShellPath: string | null | undefined;
 export function loginShellPath(): string | null {
   if (cachedShellPath !== undefined) return cachedShellPath;
   cachedShellPath = null;
-  if (process.platform === 'win32') return null;
+  if (process.platform === 'win32') {
+    cachedShellPath = windowsSavedPath();
+    return cachedShellPath;
+  }
   const shell = process.env.SHELL || (process.platform === 'darwin' ? '/bin/zsh' : '/bin/sh');
   try {
     const marker = '__NIMBUS_PATH__';
@@ -84,6 +128,34 @@ export function loginShellPath(): string | null {
     cachedShellPath = null;
   }
   return cachedShellPath;
+}
+
+/**
+ * Windows's PATH as it is saved now (the machine's, then yours), not the copy Nimbus got when you
+ * signed in: a Node, Python or uv installed since then is found without signing out first.
+ */
+export function windowsSavedPath(query: (key: string) => string = regQuery, env: NodeJS.ProcessEnv = process.env): string | null {
+  const read = (key: string): string => {
+    const m = query(key).match(/^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/im);
+    return m ? m[1].trim() : '';
+  };
+  const machine = read('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment');
+  const user = read('HKCU\\Environment');
+  const joined = [machine, user].filter(Boolean).join(';');
+  if (!joined) return null;
+  // %USERPROFILE%\… and the like, as Windows would expand them
+  return joined.replace(/%([^%;]+)%/g, (all, name: string) => {
+    const key = Object.keys(env).find((k) => k.toUpperCase() === name.toUpperCase());
+    return key ? String(env[key]) : all;
+  });
+}
+
+function regQuery(key: string): string {
+  try {
+    return execFileSync('reg.exe', ['query', key, '/v', 'Path'], { encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  } catch {
+    return '';
+  }
 }
 
 /** For tests. */

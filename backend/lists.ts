@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { applyListCommand, listKey, parseListCommand, splitItems, type ListCommand, type ListsState } from '../shared/lists.ts';
+import { renameRetryingSync } from './durable-file.ts';
 
 export const LISTS_FILE = 'lists.json';
 
@@ -36,7 +37,7 @@ export class ListStore {
     const tmp = `${this.file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
     if (fs.existsSync(this.file)) fs.copyFileSync(this.file, `${this.file}.bak`);
-    fs.renameSync(tmp, this.file);
+    renameRetryingSync(tmp, this.file);
   }
 
   /** Carries out a request and saves; returns what to say. */

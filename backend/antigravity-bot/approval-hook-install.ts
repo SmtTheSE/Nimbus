@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { hookCommand } from '../hook-command.ts';
 import os from 'node:os';
+import { renameRetrying } from '../durable-file.ts';
 
 /**
  * Installs / removes the Nimbus approval hook in Antigravity's global hooks.json, keeping any other
@@ -70,7 +71,7 @@ async function writeHooks(file: string, data: HooksFile): Promise<void> {
   await fs.mkdir(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  await fs.rename(tmp, file);
+  await renameRetrying(tmp, file);
 }
 
 export async function approvalHookStatus(file: string = hooksFile()): Promise<ApprovalHookStatus> {

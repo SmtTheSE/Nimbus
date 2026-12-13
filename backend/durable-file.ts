@@ -46,16 +46,59 @@ export async function writeDurable(file: string, text: string, { mode = 0o600 }:
 /** Windows refuses to replace a file another process has open for a moment (antivirus, the search
  * indexer, the approval hook reading it): EPERM / EBUSY / EACCES. Retry briefly, then give up. */
 const BUSY = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const isBusy = (err: unknown) => BUSY.has((err as NodeJS.ErrnoException)?.code || '');
 export async function renameRetrying(from: string, to: string, { tries = 10, wait = (ms: number) => new Promise((r) => setTimeout(r, ms)) } = {}): Promise<void> {
   for (let i = 1; ; i++) {
     try {
       return await fs.rename(from, to);
     } catch (err) {
-      if (!BUSY.has((err as NodeJS.ErrnoException).code || '') || i >= tries) {
+      if (isBusy(err) && i >= tries) {
+        // Still held (a program that opened it without letting others replace it, such as Antigravity):
+        // writing into the file is usually still allowed where replacing it is not
+        try {
+          await fs.copyFile(from, to);
+          await fs.rm(from, { force: true }).catch(() => {});
+          return;
+        } catch {
+          /* fall through: report the rename's error */
+        }
+      }
+      if (!isBusy(err) || i >= tries) {
         await fs.rm(from, { force: true }).catch(() => {});
         throw err;
       }
       await wait(Math.min(25 * i, 200));
+    }
+  }
+}
+
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+
+/** renameRetrying for code that saves synchronously. */
+export function renameRetryingSync(from: string, to: string, { tries = 10, wait = pause }: { tries?: number; wait?: (ms: number) => unknown } = {}): void {
+  for (let i = 1; ; i++) {
+    try {
+      fsSync.renameSync(from, to);
+      return;
+    } catch (err) {
+      if (isBusy(err) && i >= tries) {
+        try {
+          fsSync.copyFileSync(from, to);
+          fsSync.rmSync(from, { force: true });
+          return;
+        } catch {
+          /* fall through */
+        }
+      }
+      if (!isBusy(err) || i >= tries) {
+        try {
+          fsSync.rmSync(from, { force: true });
+        } catch {
+          /* ignore */
+        }
+        throw err;
+      }
+      wait(Math.min(25 * i, 200));
     }
   }
 }

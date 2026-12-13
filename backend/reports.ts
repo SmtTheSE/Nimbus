@@ -5,6 +5,7 @@ import path from 'node:path';
 import { parseReportSpec, renderReportHtml, reportLink, extractReports, reportAsText, REPORT_OFFER } from '../shared/report.ts';
 import type { ReportSpec } from '../shared/report.ts';
 import type { ReportShare } from './report-share.ts';
+import { renameRetryingSync } from './durable-file.ts';
 
 export interface ReportMeta {
   id: string;
@@ -69,7 +70,7 @@ export class ReportStore {
     const temp = `${file}.${crypto.randomUUID()}.tmp`;
     try {
       fs.writeFileSync(temp, JSON.stringify(report, null, 2), { mode: 0o600, flag: 'wx', flush: true });
-      fs.renameSync(temp, file);
+      renameRetryingSync(temp, file);
     } finally {
       fs.rmSync(temp, { force: true });
     }

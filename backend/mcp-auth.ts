@@ -19,6 +19,7 @@ import type { AddressInfo } from 'node:net';
 import { auth } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientProvider, OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { renameRetryingSync } from './durable-file.ts';
 
 export const MCP_AUTH_FILE = 'mcp-auth.json';
 /** How long the browser sign-in waits for the person before giving up. */
@@ -102,7 +103,7 @@ export class McpCredentialVault {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    renameRetryingSync(tmp, this.file);
   }
 
   get(url: string): McpCredential | undefined {

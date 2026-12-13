@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { normalizeOrders, type StandingKind, type StandingOrders, type StandingUse } from '../shared/standing.ts';
+import { renameRetryingSync } from './durable-file.ts';
 
 /**
  * Where standing permissions live. The orders file is a control file (bots can read it, never change
@@ -28,7 +29,7 @@ export function writeOrders(dataDir: string, orders: StandingOrders): StandingOr
   // Windows refuses to replace a file the hook has open for a moment: retry briefly
   for (let i = 1; ; i++) {
     try {
-      fs.renameSync(tmp, file);
+      renameRetryingSync(tmp, file);
       break;
     } catch (err) {
       if (!['EPERM', 'EBUSY', 'EACCES'].includes((err as NodeJS.ErrnoException).code || '') || i >= 10) {

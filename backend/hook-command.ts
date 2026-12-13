@@ -66,3 +66,41 @@ export function windowsShortPath(file: string): string {
     return '';
   }
 }
+
+/**
+ * A program file that runs `script` on `program` with `env`, for tools that take a command and its
+ * arguments but no environment (a CLI's `mcp add … -- <command>`): a .cmd on Windows, a shell script
+ * elsewhere. Returns its path.
+ */
+export function launcherFile({
+  name,
+  program,
+  script,
+  env = {},
+  dir,
+  platform = process.platform,
+}: {
+  name: string;
+  program: string;
+  script: string;
+  env?: Record<string, string>;
+  dir: string;
+  platform?: NodeJS.Platform;
+}): string {
+  fs.mkdirSync(dir, { recursive: true });
+  const base = name.replace(/[^\w.-]/g, '-');
+  if (platform === 'win32') {
+    const file = path.join(dir, `${base}.cmd`);
+    fs.writeFileSync(file, windowsLauncher(program, script, env), 'utf8');
+    return file;
+  }
+  const shq = (s: string) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+  const vars = Object.entries(env)
+    .filter(([k]) => /^\w+$/.test(k))
+    .map(([k, v]) => `${k}=${shq(v)} `)
+    .join('');
+  const file = path.join(dir, base);
+  fs.writeFileSync(file, `#!/bin/sh\n${vars}exec ${shq(program)} ${shq(script)} "$@"\n`, { mode: 0o755 });
+  fs.chmodSync(file, 0o755);
+  return file;
+}

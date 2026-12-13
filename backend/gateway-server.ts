@@ -11,6 +11,7 @@ import type { McpApprovalRequest, McpHub, McpHubSnapshot } from './mcp-hub.ts';
 import { bearerMatches, type RoutineScheduler } from './routines.ts';
 import { getDataDir } from './store.ts';
 import type { NimbusStore } from './store.ts';
+import { renameRetryingSync } from './durable-file.ts';
 
 /** File in the data dir holding the gateway token (mode 0600), for Apple Shortcuts, Raycast and curl. */
 export const GATEWAY_TOKEN_FILE = 'gateway-token';
@@ -157,7 +158,7 @@ export class NimbusGatewayServer {
     // Write to a private temp file, then rename, so the token is never readable by others even briefly
     const tmp = `${this.tokenFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, `${token}\n`, { mode: 0o600 });
-    fs.renameSync(tmp, this.tokenFile);
+    renameRetryingSync(tmp, this.tokenFile);
     this._token = token;
     return token;
   }

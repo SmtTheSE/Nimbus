@@ -10,6 +10,7 @@ import type { Sealer } from './google-accounts.ts';
 import type { BrowserFill } from './browser-fill.ts';
 import type { SignInRequest } from '../shared/sign-in.ts';
 import { cardBrand, loginsFromCsv, parseSite, parseTotp, siteFamily, siteMatches, validCardNumber, type VaultCard, type VaultDraft, type VaultItem, type VaultLogin, type VaultView } from '../shared/vault.ts';
+import { renameRetryingSync } from './durable-file.ts';
 
 export const VAULT_FILE = 'vault.json';
 const MAX_ITEMS = 2000;
@@ -101,7 +102,7 @@ export class Vault {
     const tmp = `${this.file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     try {
       fs.writeFileSync(tmp, body, { mode: 0o600, flag: 'wx' });
-      fs.renameSync(tmp, this.file);
+      renameRetryingSync(tmp, this.file);
     } catch (err) {
       fs.rmSync(tmp, { force: true });
       throw err;

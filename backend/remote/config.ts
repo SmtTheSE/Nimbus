@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { RemoteSession } from './core.ts';
+import { renameRetryingSync } from '../durable-file.ts';
 
 /** What the phone remote keeps between launches. Holds secrets, so the file is 0600 and never logged. */
 /** One message to the phone: text (with Approve/Deny when asked), or a file sent as a document. */
@@ -60,7 +61,7 @@ export class RemoteConfigFile {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    renameRetryingSync(tmp, this.file);
     try {
       fs.chmodSync(this.file, 0o600);
     } catch {

@@ -120,3 +120,101 @@ test('per-bot Google access also sees the Windows ways of running the tools', ()
   assert.deepEqual(googlePrograms('GDRIVE.EXE help'), ['gdrive']);
   assert.deepEqual(googlePrograms('gmailx readonly'), []);
 });
+
+test('Windows PATH as saved now: machine then user, %VARS% expanded', async () => {
+  const { windowsSavedPath } = await import('../backend/command-path.ts');
+  const reg: Record<string, string> = {
+    'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment': '\r\nHKEY_LOCAL_MACHINE\\...\r\n    Path    REG_EXPAND_SZ    C:\\Windows\\system32;C:\\Program Files\\nodejs\\\r\n',
+    'HKCU\\Environment': '\r\nHKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    %USERPROFILE%\\.local\\bin;%LocalAppData%\\Programs\\Python\\Python313\\Scripts\r\n',
+  };
+  const got = windowsSavedPath((k) => reg[k] || '', { USERPROFILE: 'C:\\Users\\Zwe Lin', LOCALAPPDATA: 'C:\\Users\\Zwe Lin\\AppData\\Local' });
+  assert.equal(got, 'C:\\Windows\\system32;C:\\Program Files\\nodejs\\;C:\\Users\\Zwe Lin\\.local\\bin;C:\\Users\\Zwe Lin\\AppData\\Local\\Programs\\Python\\Python313\\Scripts');
+  assert.equal(windowsSavedPath(() => ''), null);
+});
+
+test('Windows tool folders include nvm-windows, Volta, Scoop, Docker and each Python\'s Scripts', async () => {
+  const { commonToolDirs, windowsPythonDirs } = await import('../backend/command-path.ts');
+  const env = { APPDATA: 'C:\\U\\AppData\\Roaming', LOCALAPPDATA: 'C:\\U\\AppData\\Local', ProgramFiles: 'C:\\Program Files', NVM_SYMLINK: 'C:\\nvm4w\\nodejs' };
+  const dirs = commonToolDirs('win32', 'C:\\U', env);
+  for (const d of ['C:\\nvm4w\\nodejs', 'C:\\U\\AppData\\Local\\Volta\\bin', 'C:\\U\\scoop\\shims', 'C:\\Program Files\\Docker\\Docker\\resources\\bin', 'C:\\U\\.cargo\\bin']) assert.ok(dirs.includes(d), d);
+  const py = windowsPythonDirs('C:\\U', env, (d) => (d.endsWith('Programs\\Python') ? ['Python311', 'Python313', 'Launcher'] : d.endsWith('Roaming\\Python') ? ['Python313'] : []));
+  assert.deepEqual(py, [
+    'C:\\U\\AppData\\Local\\Programs\\Python\\Python313',
+    'C:\\U\\AppData\\Local\\Programs\\Python\\Python313\\Scripts',
+    'C:\\U\\AppData\\Local\\Programs\\Python\\Python311',
+    'C:\\U\\AppData\\Local\\Programs\\Python\\Python311\\Scripts',
+    'C:\\U\\AppData\\Roaming\\Python\\Python313\\Scripts',
+  ]);
+});
+
+test('Antigravity is found where Windows says it is installed', async () => {
+  const { agyNodeCandidates, windowsInstallFolders } = await import('../backend/antigravity-mcp.ts');
+  const reg = [
+    'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{abc}_is1',
+    '    DisplayName    REG_SZ    Antigravity',
+    '    InstallLocation    REG_SZ    D:\\Apps\\Antigravity\\',
+    '    DisplayIcon    REG_SZ    D:\\Apps\\Antigravity\\Antigravity.exe,0',
+    'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\other',
+    '    DisplayName    REG_SZ    Something Else',
+    '    InstallLocation    REG_SZ    C:\\Else',
+  ].join('\r\n');
+  assert.deepEqual(windowsInstallFolders('Antigravity', (k) => (k.startsWith('HKCU') ? reg : '')), ['D:\\Apps\\Antigravity']);
+  const c = agyNodeCandidates('win32', 'C:\\U', { LOCALAPPDATA: 'C:\\U\\AppData\\Local' }, () => ['D:\\Apps\\Antigravity']);
+  assert.equal(c[0], 'D:\\Apps\\Antigravity\\Antigravity.exe');
+  assert.ok(c.includes('C:\\U\\AppData\\Local\\Programs\\Antigravity\\Antigravity.exe'));
+});
+
+test('a launcher file runs the script on Nimbus\'s runtime, for CLIs that take no environment', async () => {
+  const { launcherFile } = await import('../backend/hook-command.ts');
+  const dir = tmp();
+  const sh = launcherFile({ name: 'nimbus-os-control', program: "/A/Nim'bus", script: '/s.mjs', env: { ELECTRON_RUN_AS_NODE: '1' }, dir, platform: 'darwin' });
+  assert.equal(fs.readFileSync(sh, 'utf8'), `#!/bin/sh\nELECTRON_RUN_AS_NODE='1' exec '/A/Nim'\\''bus' '/s.mjs' "$@"\n`);
+  const cmd = launcherFile({ name: 'nimbus-os-control', program: 'C:\\P\\Nimbus.exe', script: 'C:\\s.mjs', env: { ELECTRON_RUN_AS_NODE: '1' }, dir, platform: 'win32' });
+  assert.ok(cmd.endsWith('.cmd'));
+  assert.match(fs.readFileSync(cmd, 'utf8'), /set "ELECTRON_RUN_AS_NODE=1"\r\n"C:\\P\\Nimbus\.exe" "C:\\s\.mjs" %\*/);
+});
+
+test('command-line engines reach added servers through the Hub, so each account keeps its own sign-in', async () => {
+  const { writeRuntimeMcpConfig } = await import('../backend/cli-agent-runner.ts');
+  const dir = tmp();
+  const servers = [
+    { id: 'os', name: 'OS', transport: 'stdio', command: 'node', args: ['__BUILTIN_OS_MCP__'], enabled: true, builtin: true },
+    { id: 'gh', name: 'GitHub', transport: 'http', url: 'https://api.githubcopilot.com/mcp/', enabled: true, builtin: false },
+    { id: 'gh-2', name: 'GitHub (work)', transport: 'http', url: 'https://api.githubcopilot.com/mcp/', account: 'work', enabled: true, builtin: false },
+  ];
+  const file = await writeRuntimeMcpConfig(dir, { getState: () => ({ mcpServers: servers }) } as any, '/app/mcp-server/os-control.mjs');
+  const json = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(Object.keys(json.mcpServers).sort(), ['nimbus-hub', 'os']);
+  assert.equal(json.mcpServers['nimbus-hub'].args[0], path.join('/app/mcp-server', 'nimbus-hub-mcp.mjs'));
+});
+
+test('a save Windows will not let Nimbus replace is written over instead', async () => {
+  const { renameRetrying, renameRetryingSync } = await import('../backend/durable-file.ts');
+  // Stand-in for "the file is busy": rename refused, writing allowed
+  const fsp = (await import('node:fs/promises')).default;
+  const dir = tmp();
+  const target = path.join(dir, 'config.json');
+  fs.writeFileSync(target, 'old');
+  const tmpFile = path.join(dir, '.config.json.nimbus-1');
+  fs.writeFileSync(tmpFile, 'new');
+  const realRename = fsp.rename;
+  const busy = Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
+  (fsp as any).rename = async () => { throw busy; };
+  try {
+    await renameRetrying(tmpFile, target, { tries: 3, wait: async () => {} });
+  } finally {
+    (fsp as any).rename = realRename;
+  }
+  assert.equal(fs.readFileSync(target, 'utf8'), 'new');
+  assert.equal(fs.existsSync(tmpFile), false, 'no temp file left behind');
+
+  fs.writeFileSync(tmpFile, 'newer');
+  const realSync = fs.renameSync;
+  (fs as any).renameSync = () => { throw busy; };
+  try {
+    renameRetryingSync(tmpFile, target, { tries: 3, wait: () => {} });
+  } finally {
+    (fs as any).renameSync = realSync;
+  }
+  assert.equal(fs.readFileSync(target, 'utf8'), 'newer');
+});

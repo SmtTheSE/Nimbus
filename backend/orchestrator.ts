@@ -1258,7 +1258,7 @@ export class NimbusOrchestrator extends EventEmitter {
         if (!rewriteOnly && settings.provider === 'cli-gemini') {
           await ensureGeminiCliMcpRegistered(this.mcpHub.getBuiltinMcpPath());
         } else if (!rewriteOnly && settings.provider === 'cli-grok') {
-          await ensureGrokCliMcpRegistered(this.mcpHub.getBuiltinMcpPath());
+          await ensureGrokCliMcpRegistered(this.mcpHub.getBuiltinMcpPath(), this.store.dataDir);
         }
 
         const existingSessionId = thread.cliSessions?.[settings.provider] || null;

@@ -21,6 +21,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { MAX_PROMPT_AUDIO_BYTES } from '../shared/prompt-voice.ts';
 import { DICTATION_SAMPLE_RATE, cleanSpoken, dictationMessage, parseDictationLine, pcm16Wav } from '../shared/voice-dictation.ts';
+import { renameRetryingSync } from './durable-file.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -128,7 +129,7 @@ async function compileMacHelper(dataDir: string): Promise<string | null> {
       fs.mkdirSync(path.dirname(out), { recursive: true });
       await execFileAsync('/usr/bin/swiftc', ['-swift-version', '5', '-O', src, '-o', tmp], { timeout: 180_000, maxBuffer: 4 * 1024 * 1024 });
       fs.chmodSync(tmp, 0o755);
-      fs.renameSync(tmp, out);
+      renameRetryingSync(tmp, out);
       return out;
     } catch (err) {
       console.warn('[voice] could not compile the dictation helper:', err instanceof Error ? err.message.split('\n')[0] : err);

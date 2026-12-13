@@ -33,6 +33,7 @@ import {
   type PermissionRequest,
 } from './acp-protocol.ts';
 import type { LsJson, LsConversation, PermissionResponse, RunState } from './ls-client.ts';
+import { renameRetrying } from '../durable-file.ts';
 
 const LS_SVC = 'exa.language_server_pb.LanguageServerService';
 /** The answer to a wait that ended when the engine restarted, sent as a message instead. */
@@ -648,7 +649,7 @@ export async function seedPluginBinaries({
       await fsp.mkdir(path.dirname(dest), { recursive: true });
       await fsp.copyFile(path.join(appBin, p.name, p.file), tmp);
       await fsp.chmod(tmp, 0o755);
-      await fsp.rename(tmp, dest);
+      await renameRetrying(tmp, dest);
       copied.push(p.name);
     } catch {
       await fsp.rm(tmp, { force: true }).catch(() => {});

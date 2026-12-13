@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { renameRetryingSync } from './durable-file.ts';
 
 /**
  * Which chat runs are in flight, written to disk as each one starts and ends, so a run cut off by a crash,
@@ -57,7 +58,7 @@ export class RunLedger {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const tmp = `${this.file}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ runs: [...this.open.values()] }), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      renameRetryingSync(tmp, this.file);
     } catch {
       // A ledger that cannot be written only costs the after-crash note, never the run
     }

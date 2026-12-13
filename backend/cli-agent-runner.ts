@@ -6,6 +6,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { nodeRuntime } from '../shared/paths.ts';
+import { NIMBUS_HUB_MCP_NAME } from './antigravity-mcp.ts';
+import { launcherFile } from './hook-command.ts';
 import { findCommand, mergePath, toolEnv } from './command-path.ts';
 import { CLOUD_VOICE_RULE } from '../shared/voice.ts';
 import { bundledCodexPaths, codexArgs, routeChatgpt, parseCodexEvent, writeNimbusProfile, type CodexMcpServer, type CodexSafety } from './chatgpt-engine.ts';
@@ -227,23 +229,22 @@ export async function writeRuntimeMcpConfig(
   const mcpServers: Record<string, McpConfigEntry> = {};
   const enabled = (store.getState().mcpServers || []).filter((s) => s.enabled);
 
-  for (const s of enabled) {
-    if (s.transport === 'http' && s.url) {
-      mcpServers[s.id] = {
-        type: 'http',
-        url: s.url,
-        ...(s.headers && Object.keys(s.headers).length ? { headers: s.headers } : {}),
-      };
-    } else {
-      const resolvedArgs = (s.args || []).map((a) => (a === '__BUILTIN_OS_MCP__' ? builtinMcpPath : a));
-      const runtime = nodeRuntime();
-      const env = { ...(s.builtin ? runtime.env : {}), ...(s.env || {}) };
-      mcpServers[s.id] = {
-        command: s.builtin ? runtime.command : s.command || 'node',
-        args: resolvedArgs,
-        ...(Object.keys(env).length ? { env } : {}),
-      };
-    }
+  const runtime = nodeRuntime();
+  for (const s of enabled.filter((x) => x.builtin)) {
+    const resolvedArgs = (s.args || []).map((a) => (a === '__BUILTIN_OS_MCP__' ? builtinMcpPath : a));
+    const env = { ...runtime.env, ...(s.env || {}) };
+    mcpServers[s.id] = { command: runtime.command, args: resolvedArgs, ...(Object.keys(env).length ? { env } : {}) };
+  }
+  // Every other server goes through Nimbus's Hub bridge, as it does for Antigravity: the hub holds each
+  // account's own sign-in (a second GitHub or Notion account stays apart from the first), finds the
+  // program on Windows, and shows approval cards. Listing them here directly would connect without any
+  // of that.
+  if (enabled.some((x) => !x.builtin)) {
+    mcpServers[NIMBUS_HUB_MCP_NAME] = {
+      command: runtime.command,
+      args: [path.join(path.dirname(builtinMcpPath), 'nimbus-hub-mcp.mjs')],
+      ...(Object.keys(runtime.env).length ? { env: runtime.env } : {}),
+    };
   }
 
   const outPath = path.join(dataDir, 'nimbus-runtime-mcp.json');
@@ -286,23 +287,40 @@ export async function ensureGeminiCliMcpRegistered(builtinMcpPath: string): Prom
 }
 
 let grokMcpChecked = false;
-export async function ensureGrokCliMcpRegistered(builtinMcpPath: string): Promise<void> {
+/**
+ * Registers Nimbus's OS server with the Grok CLI. Grok takes a command and no environment, so it gets a
+ * small launcher that runs the server on Nimbus's own runtime: most computers (new Windows users above
+ * all) have no `node` of their own. A registration from an older Nimbus that used `node` is replaced.
+ */
+export async function ensureGrokCliMcpRegistered(builtinMcpPath: string, dataDir: string): Promise<void> {
   if (grokMcpChecked) return;
   grokMcpChecked = true;
   const grokBin = await findBinary('grok');
   if (!grokBin) return;
   try {
+    const rt = nodeRuntime();
+    const launcher = launcherFile({ name: 'nimbus-os-control', program: rt.command, script: builtinMcpPath, env: rt.env, dir: path.join(dataDir, 'launchers') });
     const configPath = path.join(os.homedir(), '.grok', 'config.toml');
     const existing = await fs.readFile(configPath, 'utf8').catch(() => '');
-    if (existing.includes('nimbus-os-control')) return;
-    await execFileAsync(
-      grokBin,
-      ['mcp', 'add', 'nimbus-os-control', '--', 'node', builtinMcpPath],
-      { env: getEnrichedEnv(), timeout: 8000, windowsHide: true }
-    );
+    if (existing.includes(launcher) || existing.includes(launcher.replace(/\\/g, '\\\\'))) return;
+    if (existing.includes('nimbus-os-control')) await runCli(grokBin, ['mcp', 'remove', 'nimbus-os-control']);
+    await runCli(grokBin, ['mcp', 'add', 'nimbus-os-control', '--', launcher]);
   } catch {
     // non-fatal
   }
+}
+
+/** Runs a CLI (a .cmd on Windows too) and waits for it, up to 8 s. */
+function runCli(bin: string, args: string[]): Promise<number> {
+  return new Promise((resolve) => {
+    const child = spawn(bin, args, { env: getEnrichedEnv(), windowsHide: true, stdio: 'ignore' });
+    const timer = setTimeout(() => child.kill(), 8000);
+    child.on('error', () => resolve(-1));
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve(code ?? -1);
+    });
+  });
 }
 
 const HUMAN_ASSISTANT_RULE =
