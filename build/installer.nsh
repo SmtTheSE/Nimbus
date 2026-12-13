@@ -56,16 +56,10 @@
     !insertmacro nimbusLook 0
     ${If} $R8 == 10
       ${If} ${Silent}
-        ; An update started by Nimbus itself, which is on its way out
-        StrCpy $R9 0
-        ${DoWhile} $R8 == 10
-          ${If} $R9 >= 8
-            ${ExitDo}
-          ${EndIf}
-          Sleep 500
-          !insertmacro nimbusLook 0
-          IntOp $R9 $R9 + 1
-        ${Loop}
+        ; An update started by Nimbus itself: it saved everything and is quitting. A short pause, then
+        ; whatever is left is closed below. (Asking PowerShell again and again here cost up to half a
+        ; minute with nothing on screen.)
+        Sleep 1500
       ${ElseIf} ${Cmd} `MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(appRunning)" /SD IDOK IDCANCEL`
         Quit
       ${EndIf}

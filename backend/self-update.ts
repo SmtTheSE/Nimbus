@@ -22,6 +22,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import {
   WINDOWS_SILENT_ARGS,
+  windowsRelaunchArgs,
   appBundleOf,
   checkForUpdate,
   compareVersions,
@@ -48,12 +49,25 @@ export interface SelfUpdaterOptions {
   platform?: NodeJS.Platform;
   arch?: string;
   env?: UpdateEnv;
-  /** Tests replace how the swap script or installer is started. */
-  launch?: (command: string, args: string[]) => void;
+  /** Tests replace how the swap script or installer is started. Returns the started process's id. */
+  launch?: (command: string, args: string[]) => number | void;
   /** Tests replace how an app's signing requirement is read (codesign). */
   readRequirement?: (bundle: string) => Promise<string | null>;
   /** Waits before trying again after failures, one after another. */
   retryMs?: number[];
+}
+
+/**
+ * Removes an old download. On Windows a file still in use (the installer that is finishing right
+ * after Nimbus reopens) cannot be deleted yet: it is left for the next check, never an error.
+ */
+export function removeQuietly(target: string): void {
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES' && code !== 'ENOTEMPTY') throw err;
+  }
 }
 
 /** The update that is ready, kept beside it so it is still ready after Nimbus quits. */
@@ -164,7 +178,7 @@ export class SelfUpdater extends EventEmitter {
       // Nothing newer: drop any download a restart never used
       this.worked();
       this.staged = null;
-      fs.rmSync(this.opts.dir, { recursive: true, force: true });
+      removeQuietly(this.opts.dir);
       return this.set(found);
     }
     if (this.hasStaged && this.staged?.version === found.latest) {
@@ -202,7 +216,7 @@ export class SelfUpdater extends EventEmitter {
     const { version, path: file, asksAgain, page } = this.staged!;
     const keep = path.relative(this.opts.dir, file).split(path.sep)[0];
     for (const name of fs.readdirSync(this.opts.dir)) {
-      if (name !== keep) fs.rmSync(path.join(this.opts.dir, name), { recursive: true, force: true });
+      if (name !== keep) removeQuietly(path.join(this.opts.dir, name));
     }
     fs.writeFileSync(path.join(this.opts.dir, READY_FILE), JSON.stringify({ version, file: path.relative(this.opts.dir, file), asksAgain, page, sha256: this.stagedHash }), { mode: 0o600 });
   }
@@ -284,10 +298,18 @@ export class SelfUpdater extends EventEmitter {
     const launch =
       this.opts.launch ??
       ((command: string, args: string[]) => {
-        spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        const child = spawn(command, args, { detached: true, stdio: 'ignore', windowsHide: true });
+        child.on('error', () => {}); // a missing PowerShell must never crash the update
+        child.unref();
+        return child.pid;
       });
     if (this.platform === 'win32') {
-      launch(this.staged.path, [...WINDOWS_SILENT_ARGS]);
+      const installerPid = launch(this.staged.path, [...WINDOWS_SILENT_ARGS]);
+      // Opens Nimbus again after the installer, should its own start at the end not happen
+      if (typeof installerPid === 'number' && installerPid > 0) {
+        const powershell = `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+        launch(powershell, windowsRelaunchArgs({ installerPid, exe: this.opts.exePath }));
+      }
       return { ok: true, how: 'installer' };
     }
     const app = this.swapTarget();
