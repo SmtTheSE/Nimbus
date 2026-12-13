@@ -278,8 +278,16 @@ const DIFFERENTIATORS = [
 
 const MILESTONES = [
   {
-    version: 'v1.19.11',
+    version: 'v1.19.12',
     tag: 'Latest',
+    title: 'Connections and updates work on Windows',
+    items: [
+      'App connections and Google tools now run reliably on Windows.',
+      'Windows updates reopen Nimbus sooner and reliably confirm when an update finishes.',
+    ],
+  },
+  {
+    version: 'v1.19.11',
     title: 'Routines keep running after an update',
     items: [
       'Background runner stays loaded automatically after an app update or reload.',
