@@ -1,6 +1,7 @@
 ## What's new
 
-- **Routines keep running after an update.** On some Macs the helper that runs your routines while Nimbus is closed could switch itself off right after an update. Nimbus now makes sure it's back on and stays on.
+- **Connections work on Windows.** Apps and tools you connect in Nimbus now start properly on Windows PCs: ones run with npx, Google accounts (Gmail, Calendar, Drive, Docs, Sheets), and the ones that come from Antigravity. You don't need to set anything up first: Nimbus downloads what a Google app needs and checks it before using it.
+- **Updates on Windows finish by themselves.** After an update, Nimbus opens again on its own, sooner than before, and tells you it's doing so.
 
 ## Download
 
