@@ -1,8 +1,9 @@
 ## What's new
 
-- **Run your bots on your ChatGPT plan.** In Settings, click Sign in with ChatGPT and sign in in your browser. Your bots then run on your own ChatGPT plan, and the ChatGPT app does not need to be open.
-- **Auto picks the ChatGPT model.** Quick questions go to a light model so your plan lasts longer. Bigger jobs get a stronger model that thinks harder, and a correction makes it think harder still. Fast and Max are there too.
-- **Plain messages from ChatGPT.** If your plan's limit is used up, Nimbus says when it resets.
+- **Switch between Antigravity and ChatGPT.** If you have both, Settings shows them as two rows. The one your bots run on has a check, and the other has Use. You can also switch from the + menu in the chat box. Your speed (Auto, Fast or Max) stays the same.
+- **New bot: Bug Repro.** Every morning it tries each new bug report itself, and tells you whether the bug is real, already fixed, or needs more detail, with what it saw.
+- **New bot: Feedback.** It collects bugs, complaints and ideas from your mail, Slack and X, and turns them into one short brief per owner. Every Friday it sums up the week.
+- **New team: Product feedback loop.** Your Chief of Staff with Feedback, Bug Repro and Support.
 
 ## Download
 
