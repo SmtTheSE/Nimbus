@@ -1,8 +1,7 @@
 ## What's new
 
-- **GitHub is ready for everyone.** GitHub is now in every Nimbus from the first launch, so nobody has to find and add it. Sign in once with GitHub's own sign-in; bots can then work with your repos, issues, pull requests and Actions.
-- **GitHub never goes missing.** If GitHub was removed or lost in an earlier version, it comes back. You can still disconnect it any time.
-- The landing page now shows each release as it ships.
+- **The landing page keeps itself up to date.** Each release's milestones and version now show on the Nimbus page as soon as it ships.
+- Includes everything from the last update: GitHub ready for every user from the first launch, and the Windows fixes for saving settings and finding your tools.
 
 ## Download
 
