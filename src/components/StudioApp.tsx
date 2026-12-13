@@ -2242,31 +2242,43 @@ export const StudioApp: React.FC = () => {
                 )}
 
                 {railExpanded && renamingBot?.id !== bot.id && (
-                  <button
-                    type="button"
-                    data-bot-menu-btn={bot.id}
-                    aria-label={`Actions for ${displayNameOf(bot)}`}
-                    aria-haspopup="menu"
-                    aria-expanded={botContextMenu?.botId === bot.id}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (botContextMenu?.botId === bot.id) { setBotContextMenu(null); return; }
-                      const r = e.currentTarget.getBoundingClientRect();
-                      const menuW = 160;
-                      const menuH = 140;
-                      setConfirmDeleteBot(null);
-                      setBotContextMenu({
-                        botId: bot.id,
-                        x: Math.max(8, Math.min(r.right - menuW, window.innerWidth - menuW - 8)),
-                        y: Math.max(8, Math.min(r.bottom + 4, window.innerHeight - menuH - 8)),
-                      });
+                  <div
+                    style={{
+                      background:
+                        'linear-gradient(90deg, transparent 0%, var(--bg-hover, var(--bg-rail)) 42%, var(--bg-hover, var(--bg-rail)) 100%)',
                     }}
-                    className={`absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 items-center justify-center rounded-md text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-                      botContextMenu?.botId === bot.id ? 'flex' : 'hidden group-hover/bot:flex group-focus-within/bot:flex'
+                    className={`absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-7 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
+                      botContextMenu?.botId === bot.id
+                        ? 'opacity-100 pointer-events-auto'
+                        : 'opacity-0 pointer-events-none group-hover/bot:opacity-100 group-hover/bot:pointer-events-auto group-focus-within/bot:opacity-100 group-focus-within/bot:pointer-events-auto'
                     }`}
                   >
-                    <MoreHorizontal aria-hidden className="h-4 w-4" />
-                  </button>
+                    <button
+                      type="button"
+                      data-bot-menu-btn={bot.id}
+                      aria-label={`Actions for ${displayNameOf(bot)}`}
+                      aria-haspopup="menu"
+                      aria-expanded={botContextMenu?.botId === bot.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (botContextMenu?.botId === bot.id) { setBotContextMenu(null); return; }
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const menuW = 160;
+                        const menuH = 140;
+                        setConfirmDeleteBot(null);
+                        setBotContextMenu({
+                          botId: bot.id,
+                          x: Math.max(8, Math.min(r.right - menuW, window.innerWidth - menuW - 8)),
+                          y: Math.max(8, Math.min(r.bottom + 4, window.innerHeight - menuH - 8)),
+                        });
+                      }}
+                      className={`flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                        botContextMenu?.botId === bot.id ? 'bg-hover text-fg' : ''
+                      }`}
+                    >
+                      <MoreHorizontal aria-hidden className="h-4 w-4" />
+                    </button>
+                  </div>
                 )}
 
                 {active && (

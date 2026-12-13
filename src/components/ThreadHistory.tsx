@@ -384,10 +384,18 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                     </button>
                     <div
                       data-thread-actions={thread.id}
-                      className={`shrink-0 items-center pr-1.5 pt-[calc(var(--d-pad-y)-3px)] ${menuId === thread.id ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'}`}
+                      style={{
+                        background:
+                          'linear-gradient(90deg, transparent 0%, var(--bg-hover, var(--bg-surface)) 42%, var(--bg-hover, var(--bg-surface)) 100%)',
+                      }}
+                      className={`absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-8 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
+                        menuId === thread.id
+                          ? 'opacity-100 pointer-events-auto'
+                          : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'
+                      }`}
                     >
-                      <button type="button" ref={(el) => { if (el) actionRefs.current.set(thread.id, el); else actionRefs.current.delete(thread.id); }} disabled={disabled} aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menuId === thread.id} onClick={() => { setConfirmId(null); setMenuActiveIdx(0); setMenuId(menuId === thread.id ? null : thread.id); }} className="flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition hover:bg-hover hover:text-fg disabled:opacity-50"><MoreHorizontal aria-hidden className="h-4 w-4" /></button>
-                      {menuId === thread.id && <div ref={menuRef} role="menu" aria-label={`Actions for ${name}`} className="[--menu-origin:top_right] absolute right-2 top-10 z-20 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg" onKeyDown={(event) => {
+                      <button type="button" ref={(el) => { if (el) actionRefs.current.set(thread.id, el); else actionRefs.current.delete(thread.id); }} disabled={disabled} aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menuId === thread.id} onClick={() => { setConfirmId(null); setMenuActiveIdx(0); setMenuId(menuId === thread.id ? null : thread.id); }} className={`flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50 cursor-pointer ${menuId === thread.id ? 'bg-hover text-fg' : ''}`}><MoreHorizontal aria-hidden className="h-4 w-4" /></button>
+                      {menuId === thread.id && <div ref={menuRef} role="menu" aria-label={`Actions for ${name}`} className="[--menu-origin:top_right] absolute right-1.5 top-full mt-1 z-20 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg" onKeyDown={(event) => {
                         if (event.nativeEvent.isComposing) return;
                         const count = event.currentTarget.querySelectorAll('[role="menuitem"]').length;
                         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(thread.id); }

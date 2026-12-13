@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { RotateCw } from 'lucide-react';
 import type { UpdateStatus } from '../types';
 import { plainError, UpdateProgress } from './UpdateCard';
 
@@ -51,7 +52,7 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
     }
   };
 
-  const action = busy ? 'Updating…' : ready ? 'Relaunch' : 'Update';
+  const action = busy ? 'Updating…' : ready ? 'Relaunch to update' : 'Update available';
   const title = ready
     ? `The update is ready. Relaunch to update.${status.asksAgain ? ' macOS will ask again for Accessibility and Screen Recording, because this version is signed differently.' : ''}`
     : 'A new version of Nimbus is available.';
@@ -75,27 +76,25 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
         disabled={busy}
         title={title}
         aria-label={title}
-        className="nimbus-update-notice mb-1 h-6 shrink-0 rounded-full bg-fg px-1.5 text-[10px] font-semibold text-canvas transition hover:opacity-90 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default disabled:opacity-60"
+        className="nimbus-update-notice mb-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-tint text-accent-text transition-colors hover:bg-accent/20 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default disabled:opacity-60"
       >
-        {busy ? '…' : 'Update'}
+        <RotateCw aria-hidden className={`h-4 w-4 stroke-[1.85] ${busy ? 'animate-spin' : ''}`} />
       </button>
     );
   }
 
   return (
-    <div role="status" className="nimbus-update-notice mb-1.5 flex items-center gap-2 rounded-xl border-[0.8px] border-hairline bg-surface py-2 pl-3 pr-2">
-      <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-fg" title={title}>
-        Update
-      </span>
-      <button
-        type="button"
-        onClick={() => void act()}
-        disabled={busy}
-        aria-label={ready ? 'Relaunch to update Nimbus' : 'Update Nimbus'}
-        className="h-7 shrink-0 rounded-full bg-fg px-3 text-[12px] font-semibold text-canvas transition hover:opacity-90 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas cursor-pointer disabled:cursor-default disabled:opacity-60"
-      >
-        {action}
-      </button>
-    </div>
+    <button
+      type="button"
+      role="status"
+      onClick={() => void act()}
+      disabled={busy}
+      title={title}
+      aria-label={ready ? 'Relaunch to update Nimbus' : 'Update Nimbus'}
+      className="nimbus-update-notice mb-1.5 flex w-full items-center gap-2 rounded-lg bg-accent-tint px-2.5 py-2 text-[12.5px] font-medium text-accent-text transition-colors hover:bg-accent/20 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default disabled:opacity-60"
+    >
+      <RotateCw aria-hidden className={`h-3.5 w-3.5 shrink-0 stroke-[1.85] ${busy ? 'animate-spin' : ''}`} />
+      <span className="min-w-0 flex-1 truncate text-left">{action}</span>
+    </button>
   );
 }

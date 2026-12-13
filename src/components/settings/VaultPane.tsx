@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, CreditCard, Plus, Search, UserRound } from 'lucide-react';
+import { ChevronLeft, ChevronRight, CreditCard, Plus, Search, UserRound } from 'lucide-react';
 import type { Project } from '../../types';
 import type { VaultDraft, VaultKind, VaultResult, VaultView } from '../../../shared/vault.ts';
-import { BotMascot } from '../BotAvatar';
+import { BotMascot, tint } from '../BotAvatar';
 import { SiteMark } from '../SourceList';
 import { GroupTitle, PaneHeader, SettingRow, Switch, controlClass, inputClass } from './ui';
 
@@ -56,6 +56,7 @@ function ItemForm({ kind, item, bots, onDone, onCancel }: { kind: VaultKind; ite
   const [values, setValues] = useState<Partial<Record<FieldName, string>>>(() => ({ site: item?.url, username: item?.username, expiry: item?.expiry, name: item?.name, postal: item?.postal, email: item?.email, phone: item?.phone, address: item?.address, note: item?.note }));
   const [ask, setAsk] = useState(Boolean(item?.ask));
   const [who, setWho] = useState<string[] | null>(item?.bots ?? null);
+  const [botQuery, setBotQuery] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -71,16 +72,29 @@ function ItemForm({ kind, item, bots, onDone, onCancel }: { kind: VaultKind; ite
   };
   const save = (e: React.FormEvent) => {
     e.preventDefault();
+    if (who !== null && who.length === 0) {
+      setError('Pick at least one bot, or switch back to Every bot.');
+      return;
+    }
     const typed = Object.fromEntries(Object.entries(secrets.current).map(([k, el]) => [k, el?.value ?? '']));
     void send(() => window.nimbus?.vaultPut({ id: item?.id, kind, ...values, ...typed, ask, bots: who }));
   };
-  const flip = (id: string) => setWho((w) => ((w ?? []).includes(id) ? (w ?? []).filter((x) => x !== id) : [...(w ?? []), id]));
-  const option = (key: string, on: boolean, onClick: () => void, content: React.ReactNode) => (
-    <button key={key} type="button" role="checkbox" aria-checked={on} onClick={onClick} className={`-mx-3 flex min-h-[44px] w-[calc(100%+1.5rem)] items-center gap-3 rounded-xl px-3 text-left text-sm text-fg ${press}`}>
-      {content}
-      {on && <Check aria-hidden className="h-4 w-4 shrink-0 stroke-[2]" />}
-    </button>
-  );
+  const flip = (id: string) => {
+    setError('');
+    setWho((w) => {
+      if (w === null) {
+        return bots.map((b) => b.id).filter((x) => x !== id);
+      }
+      return w.includes(id) ? w.filter((x) => x !== id) : [...w, id];
+    });
+  };
+  const allSelected = who === null || (bots.length > 0 && bots.every((b) => who.includes(b.id)));
+  const selectedNames = who === null
+    ? []
+    : bots.filter((b) => who.includes(b.id)).map((b) => b.name);
+  const filteredBots = botQuery.trim()
+    ? bots.filter((b) => b.name.toLowerCase().includes(botQuery.trim().toLowerCase()))
+    : bots;
 
   return (
     <form onSubmit={save} autoComplete="off" className="space-y-5">
@@ -118,20 +132,85 @@ function ItemForm({ kind, item, bots, onDone, onCancel }: { kind: VaultKind; ite
       )}
       {kind === 'card' && <p className="text-[13px] text-fg-muted">Bots ask you every time before using a card.</p>}
 
-      <div>
-        <GroupTitle>Who can use it</GroupTitle>
-        {option('every', who === null, () => setWho(who === null ? [] : null), <span className="flex-1">Every bot</span>)}
-        {bots.map((b) =>
-          option(
-            b.id,
-            who?.includes(b.id) ?? false,
-            () => flip(b.id),
-            <>
-              <BotMascot botId={b.id} accent={b.accent} size={28} />
-              <span className="min-w-0 flex-1 truncate">{b.name}</span>
-            </>,
-          ),
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13px] font-medium text-fg">Who can use it</span>
+          <button
+            type="button"
+            onClick={() => {
+              setError('');
+              setWho(allSelected ? [] : null);
+            }}
+            className="text-[12.5px] text-fg-muted transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded px-1 cursor-pointer"
+          >
+            {allSelected ? 'Clear all' : 'Every bot'}
+          </button>
+        </div>
+
+        {bots.length > 8 && (
+          <div className="relative">
+            <Search aria-hidden className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-faint" />
+            <input
+              type="text"
+              value={botQuery}
+              onChange={(e) => setBotQuery(e.target.value)}
+              placeholder="Filter bots…"
+              aria-label="Filter bots"
+              className={`${inputClass} h-8 pl-8 text-[13px]`}
+            />
+          </div>
         )}
+
+        <div role="group" aria-label="Allowed bots" className="flex flex-wrap items-end gap-2.5 pt-1.5">
+          {filteredBots.map((b) => {
+            const selected = who === null || who.includes(b.id);
+            return (
+              <button
+                key={b.id}
+                type="button"
+                role="checkbox"
+                aria-checked={selected}
+                onClick={() => flip(b.id)}
+                className={`group flex w-14 flex-col items-center gap-1.5 rounded-xl py-1 transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                  selected
+                    ? '-translate-y-0.5 opacity-100 hover:-translate-y-1.5'
+                    : 'opacity-40 hover:-translate-y-1 hover:opacity-80'
+                }`}
+              >
+                <span
+                  className={`inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-full transition-shadow duration-150 ${
+                    selected ? 'ring-2 ring-fg/85 ring-offset-2 ring-offset-canvas' : ''
+                  }`}
+                  style={{ backgroundColor: tint(b.accent, selected ? 0.22 : 0.14) }}
+                >
+                  <BotMascot
+                    botId={b.id}
+                    accent={b.accent}
+                    size={28}
+                  />
+                </span>
+                <span
+                  className={`max-w-full truncate text-[11px] leading-tight ${
+                    selected ? 'font-medium text-fg' : 'text-fg-muted'
+                  }`}
+                >
+                  {b.name}
+                </span>
+              </button>
+            );
+          })}
+          {filteredBots.length === 0 && (
+            <p className="text-[12.5px] text-fg-muted">No bots match “{botQuery.trim()}”.</p>
+          )}
+        </div>
+
+        <p className="text-[12px] text-fg-muted">
+          {allSelected
+            ? 'Every bot'
+            : selectedNames.length > 0
+              ? `Allowed: ${selectedNames.join(', ')}`
+              : 'Select at least one bot, or click Every bot.'}
+        </p>
       </div>
 
       {error && <p role="alert" className="text-[13px] text-danger-text">{error}</p>}
