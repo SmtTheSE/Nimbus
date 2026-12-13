@@ -107,6 +107,8 @@ export interface ChatgptRouteInput {
   /** 'auto' | 'fast' | 'max', or a model slug the user picked (routing off). */
   setting?: string;
   models?: ChatgptModel[];
+  /** The bot has other bots to hand work to. */
+  team?: boolean;
 }
 
 export interface ChatgptRouteDecision {
@@ -124,7 +126,7 @@ function clampEffort(effort: string, model: ChatgptModel | undefined): string {
 }
 
 /** Picks the model and reasoning effort for one ChatGPT turn. Pure, so it is tested like Antigravity's. */
-export function routeChatgpt({ prompt, setting = 'auto', models = chatgptModels() }: ChatgptRouteInput): ChatgptRouteDecision {
+export function routeChatgpt({ prompt, setting = 'auto', models = chatgptModels(), team = false }: ChatgptRouteInput): ChatgptRouteDecision {
   const byslug = (slug: string) => models.find((m) => m.slug === slug);
   const pinned = setting && !['auto', 'fast', 'max', 'default'].includes(setting) ? byslug(setting) : undefined;
   if (pinned) return { route: 'task', model: pinned.slug, effort: clampEffort('medium', pinned), reason: pinned.label };
@@ -141,7 +143,9 @@ export function routeChatgpt({ prompt, setting = 'auto', models = chatgptModels(
   let effort = plan.effort;
   if (mode === 'fast') effort = 'low';
   if (mode === 'max' || correction) effort = EFFORTS[Math.min(EFFORTS.indexOf(effort) + 1, EFFORTS.length - 1)];
-  const model = mode === 'fast' && route === 'task' ? pick.light : pick[plan.model];
+  // A bot with teammates hands work over with a <handoff> block; the light model often skips it and
+  // does their part itself, so it keeps the main model (still quick: the effort stays low)
+  const model = team ? pick.main : mode === 'fast' && route === 'task' ? pick.light : pick[plan.model];
   const reason = correction ? 'More thinking after your correction' : `${ROUTE_LABEL[route]}${c.signals[0] ? ` · ${c.signals[0]}` : ''}`;
   return { route, model, effort: clampEffort(effort, byslug(model)), reason };
 }
@@ -290,6 +294,8 @@ export interface CodexEvent {
   toolEnd: { id: string | null; name: string | null; status: 'error' | 'done'; output: string } | null;
   isFinal: boolean;
   errorMessage?: string;
+  /** ChatGPT's own to-do list for the job, shown as Nimbus's live checklist. */
+  checklist?: { content: string; done: boolean }[];
 }
 
 const clip = (s: unknown, n = 4000): string => (typeof s === 'string' ? s : JSON.stringify(s ?? '')).slice(0, n);
@@ -314,6 +320,12 @@ export function parseCodexEvent(obj: any): CodexEvent | null {
       if (/reconnecting/i.test(String(obj.message || ''))) return out;
       out.errorMessage = friendlyCodexError(String(obj.message || 'ChatGPT returned an error.'));
       return out;
+    case 'item.updated': {
+      // Progress on ChatGPT's to-do list arrives as updates
+      const items = obj.item?.type === 'todo_list' && Array.isArray(obj.item.items) ? obj.item.items : null;
+      if (items) out.checklist = items.map((t: { text?: string; completed?: boolean }) => ({ content: String(t.text || '').trim(), done: Boolean(t.completed) })).filter((t: { content: string }) => t.content);
+      return out;
+    }
     case 'item.started':
     case 'item.completed': {
       const item = obj.item || {};
@@ -345,7 +357,13 @@ export function parseCodexEvent(obj: any): CodexEvent | null {
         out.toolEnd = { id, name: 'edit_files', status: item.status === 'failed' ? 'error' : 'done', output: files };
         return out;
       }
-      // "error" items are warnings (e.g. missing model metadata); reasoning and todo lists are internal
+      if (item.type === 'todo_list' && Array.isArray(item.items)) {
+        out.checklist = item.items
+          .map((t: { text?: string; completed?: boolean }) => ({ content: String(t.text || '').trim(), done: Boolean(t.completed) }))
+          .filter((t: { content: string }) => t.content);
+        return out;
+      }
+      // "error" items are warnings (e.g. missing model metadata); reasoning is internal
       return out;
     }
     default:

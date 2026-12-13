@@ -18,7 +18,13 @@ import { discoverAntigravityCustomizations } from './antigravity-pro.ts';
 import { findMissingConnector } from '../shared/connector-hints.ts';
 import { AntigravityBot, BotError } from './antigravity-bot/bot.ts';
 import type { AntigravityBotOptions, Approval, ChecklistItem, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
-import { milestoneLine } from './antigravity-bot/checklist.ts';
+import { foldChecklist, looseChecklist, milestoneLine, stripChecklist } from './antigravity-bot/checklist.ts';
+import { buildFollowUpMessage, buildOpeningMessage, buildPersonaPreamble } from './antigravity-bot/persona.ts';
+import { isSilentReply } from './antigravity-bot/ls-client.ts';
+import { splitNextSteps } from '../shared/next-steps.ts';
+import { splitSignIn } from '../shared/sign-in.ts';
+import { hashText } from '../mcp-server/memory-file.mjs';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { RunLedger, interruptedNote } from './run-ledger.ts';
 import { quickAnswer } from '../shared/quick-answers.ts';
@@ -1265,26 +1271,91 @@ export class NimbusOrchestrator extends EventEmitter {
         const stepByToolId = new Map<string, TraceStep>();
 
         const prepNote = await this._prepNote(project, thread, availableTools);
+        // The same Nimbus bot on every engine: its name, job, memory, teammates for hand-offs, the earlier
+        // chat and Nimbus's reply style, sent the way Antigravity gets them (a full brief when the engine
+        // starts a new session, then only what changed)
+        const cliBotName = project.name || 'Nimbus';
+        const cliPrior = (thread.messages || []).filter((message) => message.id !== userMsg?.id && message.id !== steered.message?.id && message.handoff?.relay !== 'pending');
+        const cliExtra = rewriteOnly ? '' : [this._accountsNote(project), this._vaultNote(project)].filter(Boolean).join('\n');
+        const cliPrep = [prepNote, cliExtra].filter(Boolean).join('\n');
+        let cliPrompt = effectivePrompt;
+        if (!rewriteOnly) {
+          if (!existingSessionId) {
+            const [memory, aboutMe, memoryRaw, aboutMeRaw] = await Promise.all([
+              this.agBot.readMemory(cliBotName).catch(() => ''),
+              this.agBot.readAboutMe().catch(() => ''),
+              fs.readFile(this.agBot.memoryFile(cliBotName), 'utf8').catch(() => ''),
+              fs.readFile(this.agBot.aboutMeFile, 'utf8').catch(() => ''),
+            ]);
+            const brief = (history: string, mem: string) =>
+              buildOpeningMessage({
+                preamble: buildPersonaPreamble({
+                  engine: 'cli',
+                  botName: cliBotName,
+                  persona: settings.mascotPersona || '',
+                  instructions: withOwnNames(project.instructions || '', renamedBots(this.store.getState().projects)),
+                  integrations: this.store.getState().mcpServers.filter((m) => m.enabled).map((m) => m.name),
+                  memoryFile: this.agBot.memoryFile(cliBotName),
+                  memory: mem,
+                  memoryHash: hashText(memoryRaw),
+                  aboutMeFile: this.agBot.aboutMeFile,
+                  aboutMe,
+                  aboutMeHash: hashText(aboutMeRaw),
+                  handoffTargets: this.handoffs.targetsFor(project.id),
+                  handoffRoles: this.handoffs.rolesFor(project.id),
+                  autonomous: isAutonomous(this.store.dataDir),
+                }),
+                historyContext: history,
+                prompt: effectivePrompt,
+                prep: cliPrep,
+              });
+            cliPrompt = brief(recentChat(cliPrior), memory);
+            // Engines that take the message on the command line: Windows allows 32,767 characters there
+            const onCommandLine = process.platform === 'win32' && !['cli-codex', 'cli-claude'].includes(settings.provider);
+            if (onCommandLine && cliPrompt.length > 26000) cliPrompt = brief('', memory);
+            if (onCommandLine && cliPrompt.length > 26000) cliPrompt = brief('', memory.slice(-2000));
+          } else {
+            cliPrompt = buildFollowUpMessage({ prompt: effectivePrompt, prep: cliPrep, missed: continuing ? undefined : missedChat(cliPrior, existingSessionId) });
+          }
+        }
+        const cliChecklist = (items: ChecklistItem[]) => {
+          if (!items.length) return;
+          const next = items.map((item) => ({ ...item, content: plainProgressLabel(item.content, item.status !== 'completed') }));
+          if (JSON.stringify(next) === JSON.stringify(trace.checklist || [])) return;
+          trace.checklist = next;
+          this.emit('orchestrator:event', { type: 'checklist', threadId: thread.id, trace });
+          const line = milestoneLine(trace.checklist);
+          if (line) this.setMascotState({ mood: 'orchestrating', statusText: line, activeTool: null });
+        };
+        const cliShown = (txt: string) => splitSignIn(splitNextSteps(stripChecklist(txt)).text).text;
         // ChatGPT: Auto picks the model and how hard it thinks for each message, like Antigravity's routing
-        const chatgptRoute = settings.provider === 'cli-codex' ? routeChatgpt({ prompt: effectivePrompt, setting: settings.model }) : null;
+        const chatgptRoute = settings.provider === 'cli-codex' ? routeChatgpt({ prompt: effectivePrompt, setting: settings.model, team: !rewriteOnly && this.handoffs.targetsFor(project.id).length > 0 }) : null;
         if (chatgptRoute) console.log('[nimbus] chatgpt route', chatgptRoute.route, chatgptRoute.model, chatgptRoute.effort, chatgptRoute.reason);
         const cliRes = await runNativeCliAgent({
           engineId: settings.provider,
-          prompt: effectivePrompt,
-          systemInstructions: project.instructions || '',
-          prepNote,
+          prompt: cliPrompt,
+          // The job, memory and prep are in the brief; a rewrite keeps the short rules
+          systemInstructions: rewriteOnly ? project.instructions || '' : '',
+          prepNote: rewriteOnly ? prepNote : '',
           safetyMode: settings.safetyMode || 'smart',
           sessionId: existingSessionId,
           mcpConfigPath,
           model: chatgptRoute?.model ?? (settings.model || 'default'),
           ...(chatgptRoute ? { effort: chatgptRoute.effort } : {}),
           onPartialText: (txt: string) => {
-            emitStream(txt);
+            cliChecklist(foldChecklist([txt]));
+            const shown = cliShown(txt);
+            emitStream(shown);
             this.setMascotState({
               mood: 'speaking',
               statusText: 'Writing reply…',
-              lastReplyPreview: txt.slice(-140),
+              lastReplyPreview: shown.slice(-140),
             });
+          },
+          onChecklist: (items) => {
+            // ChatGPT's own to-do list: the first open one is in progress
+            const firstOpen = items.findIndex((t) => !t.done);
+            cliChecklist(items.map((t, i) => ({ id: `todo-${i + 1}`, content: t.content, status: t.done ? 'completed' : i === firstOpen ? 'in_progress' : 'pending' })));
           },
           onToolStart: (tool: CliToolStart) => {
             const agent = assignAgentForTool('nimbus-os-control', tool.name);
@@ -1341,7 +1412,29 @@ export class NimbusOrchestrator extends EventEmitter {
           thread.cliSessions = { ...(thread.cliSessions || {}), [settings.provider]: cliRes.sessionId };
           this.store.scheduleSave();
         }
-        finalReply = cliRes.text;
+        if (rewriteOnly) {
+          finalReply = cliRes.text;
+        } else {
+          // The same clean-up as an Antigravity reply: progress lists, next steps and sign-in cards
+          // are not part of the answer, and "nothing to say" stays quiet
+          const folded = foldChecklist([cliRes.text], trace.checklist || []);
+          cliChecklist(folded.length ? folded : looseChecklist(cliRes.text));
+          const { text: withoutNext, next } = splitNextSteps(stripChecklist(cliRes.text));
+          const answer = splitSignIn(withoutNext).text;
+          const silent = isSilentReply(answer) && !cliRes.cancelled;
+          finalReply = silent ? 'Checked: nothing needs your attention.' : answer || cliRes.text;
+          trace.antigravity = {
+            // The engine's session, so the chat can tell what this bot has not seen yet
+            conversationId: cliRes.sessionId || '',
+            tokens: { input: 0, output: 0, cacheRead: 0 },
+            pending: false,
+            approval: null,
+            silent,
+            cancelled: cliRes.cancelled,
+            ...(next.length && !silent ? { next } : {}),
+          } as AntigravityTraceInfo;
+          if (!silent && !cliRes.cancelled && finalReply) void this.agBot._logWork(cliBotName, prompt, finalReply).catch(() => {});
+        }
       } else if (settings.provider === 'antigravity-pro') {
         this.setMascotState({
           mood: 'orchestrating',

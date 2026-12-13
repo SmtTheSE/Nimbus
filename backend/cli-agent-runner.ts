@@ -79,6 +79,8 @@ export interface CliRunOptions {
   onPartialText?: (text: string) => void;
   onToolStart?: (tool: CliToolStart) => void;
   onToolEnd?: (tool: CliToolEnd) => void;
+  /** The engine's own to-do list for the job (ChatGPT), for the live checklist. */
+  onChecklist?: (items: { content: string; done: boolean }[]) => void;
   registerCancel?: (cancel: () => void) => void;
 }
 
@@ -105,6 +107,8 @@ interface CliInvocation {
   cmd: string;
   args: string[];
   cwd: string;
+  /** Sent on stdin: a whole bot brief is too long for a command line on Windows (32,767 characters). */
+  stdin?: string;
 }
 
 interface ParsedCliEvent {
@@ -115,6 +119,7 @@ interface ParsedCliEvent {
   toolEnd: CliToolEnd | null;
   isFinal: boolean;
   errorMessage?: string;
+  checklist?: { content: string; done: boolean }[];
 }
 
 /**
@@ -377,8 +382,9 @@ async function buildCliInvocation({
     await writeNimbusProfile((['strict', 'smart', 'auto'].includes(String(safetyMode)) ? safetyMode : 'smart') as CodexSafety, await codexServersFrom(mcpConfigPath));
     // A routing mode (Auto / Fast / Max) or no model: route this message here
     const routed = effort && model && !['auto', 'fast', 'max', 'default'].includes(model) ? { model, effort } : routeChatgpt({ prompt, setting: model });
-    const args = codexArgs({ prompt, instructions: mergedRules, model: routed.model, effort: routed.effort, sessionId, cwd });
-    return { cmd: binPath, args, cwd };
+    // "-": the message comes on stdin
+    const args = codexArgs({ prompt: '-', instructions: '', model: routed.model, effort: routed.effort, sessionId, cwd });
+    return { cmd: binPath, args, cwd, stdin: `[Instructions: ${mergedRules}]\n\n${prompt}` };
   }
 
   if (engineId === 'cli-grok') {
@@ -411,9 +417,9 @@ async function buildCliInvocation({
 
   if (engineId === 'cli-claude') {
     const perm = safetyMode === 'strict' ? 'default' : safetyMode === 'smart' ? 'acceptEdits' : 'bypassPermissions';
+    // The message comes on stdin
     const args = [
       '-p',
-      prompt,
       '--output-format',
       'stream-json',
       '--verbose',
@@ -426,7 +432,7 @@ async function buildCliInvocation({
     if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
     if (sessionId) args.push('--resume', sessionId);
     if (model && model !== 'default') args.push('--model', model);
-    return { cmd: binPath, args, cwd };
+    return { cmd: binPath, args, cwd, stdin: prompt };
   }
 
   if (engineId === 'cli-gemini') {
@@ -580,7 +586,7 @@ function parseNdjsonEvent(obj: any): ParsedCliEvent | null {
 function codexToParsed(e: ReturnType<typeof parseCodexEvent>): ParsedCliEvent | null {
   if (!e) return null;
   // Codex sends whole messages; the latest one is the reply so far
-  return { sessionId: e.sessionId, deltaText: '', replaceText: e.replaceText, toolStart: e.toolStart, toolEnd: e.toolEnd, isFinal: e.isFinal || Boolean(e.replaceText), ...(e.errorMessage ? { errorMessage: e.errorMessage } : {}) };
+  return { sessionId: e.sessionId, deltaText: '', replaceText: e.replaceText, toolStart: e.toolStart, toolEnd: e.toolEnd, isFinal: e.isFinal || Boolean(e.replaceText), ...(e.errorMessage ? { errorMessage: e.errorMessage } : {}), ...(e.checklist ? { checklist: e.checklist } : {}) };
 }
 
 /**
@@ -600,6 +606,7 @@ export async function runNativeCliAgent({
   onPartialText,
   onToolStart,
   onToolEnd,
+  onChecklist,
   registerCancel,
 }: CliRunOptions): Promise<CliRunResult> {
   const spec = CLI_SPECS.find((s) => s.id === engineId);
@@ -609,7 +616,7 @@ export async function runNativeCliAgent({
     throw new Error(`${spec.name} (\`${spec.binary}\`) is not installed on PATH. Pick another detected bot runtime in the composer.`);
   }
 
-  const { cmd, args, cwd } = await buildCliInvocation({
+  const { cmd, args, cwd, stdin } = await buildCliInvocation({
     engineId,
     binPath,
     prompt,
@@ -627,9 +634,13 @@ export async function runNativeCliAgent({
     const child = spawn(cmd, args, {
       cwd,
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       windowsHide: true,
-    });
+    }) as unknown as import('node:child_process').ChildProcessWithoutNullStreams;
+    if (stdin !== undefined) {
+      child.stdin.on('error', () => {}); // an engine that exits early closes the pipe
+      child.stdin.end(stdin);
+    }
 
     let cancelled = false;
     if (typeof registerCancel === 'function') {
@@ -675,6 +686,7 @@ export async function runNativeCliAgent({
         if (parsed.toolEnd && typeof onToolEnd === 'function') {
           onToolEnd(parsed.toolEnd);
         }
+        if (parsed.checklist?.length && typeof onChecklist === 'function') onChecklist(parsed.checklist);
         if (parsed.deltaText) {
           accumulatedText += parsed.deltaText;
           if (typeof onPartialText === 'function') onPartialText(accumulatedText);

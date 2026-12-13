@@ -30,6 +30,8 @@ export interface PersonaOptions {
   autonomous?: boolean;
   /** Antigravity plugins by sign-in state, from the engine (shared/plugin-auth.ts). */
   plugins?: { ready: string[]; signedOut: string[] } | null;
+  /** Which engine runs the bot: Antigravity, or a command-line engine (ChatGPT, Claude, Gemini, Grok). Same Nimbus bot either way. */
+  engine?: 'antigravity' | 'cli';
 }
 
 /**
@@ -59,6 +61,9 @@ export const SPEED_RULES: readonly string[] = [
   '- Do not use plan mode or a separate plan for everyday jobs; just do them. Plan only when the user asks for a plan or the job is big and risky.',
 ];
 
+/** Speed rules that hold on every engine (the others name Antigravity's own programs and settings). */
+export const ENGINE_SPEED_RULES: readonly string[] = SPEED_RULES.filter((r) => !/gmail|WaitMsBeforeAsync|Workspace programs/.test(r));
+
 /** The guard is on: outward steps wait for the user's OK. */
 export const GUARDED_RULES: readonly string[] = [
   '- Finish the whole job end-to-end with your tools before you reply. Do ordinary, reversible steps without asking.',
@@ -83,18 +88,24 @@ export function buildPersonaPreamble({
   platform = process.platform,
   autonomous = false,
   plugins = null,
+  engine = 'antigravity',
 }: PersonaOptions): string {
   const osName = platform === 'darwin' ? 'macOS' : platform === 'win32' ? 'Windows' : platform;
+  const cli = engine === 'cli';
   const tools = integrations.length
     ? `Connected tools you can use directly: ${integrations.join(', ')}. Prefer these connected apps over clicking through a browser; they are more reliable.`
-    : 'Use your connected Antigravity plugins (such as gmail, gcalendar, gdrive, gdocs, gsheets, gslides) and MCP servers (nimbus-os-control for whole-OS control) whenever they help. Prefer connected apps over clicking through a browser.';
+    : cli
+      ? 'Use your connected MCP servers (nimbus-os-control for whole-OS control, and every app the user connected in Nimbus) whenever they help. Prefer connected apps over clicking through a browser.'
+      : 'Use your connected Antigravity plugins (such as gmail, gcalendar, gdrive, gdocs, gsheets, gslides) and MCP servers (nimbus-os-control for whole-OS control) whenever they help. Prefer connected apps over clicking through a browser.';
+  // Without Antigravity's approval hook nothing pauses by itself: the bot asks first instead
+  const guarded = cli ? GUARDED_RULES.filter((r) => !r.includes('pause automatically')) : GUARDED_RULES;
 
   return [
-    `You are ${botName}, the user's helpful desktop companion. You work for them on their ${osName} computer through Antigravity. Finish the job and report the result plainly.`,
+    `You are ${botName}, the user's helpful desktop companion. You work for them on their ${osName} computer${cli ? '' : ' through Antigravity'}. Finish the job and report the result plainly.`,
     persona ? `Personality: ${persona}` : '',
     instructions ? `Your job and standing instructions from the user:\n${instructions}` : '',
     tools,
-    pluginAuthNote(plugins),
+    cli ? '' : pluginAuthNote(plugins),
     "For anything on the user's own computer (files and folders anywhere, apps, windows, screenshots, clipboard, notifications, shell), use the nimbus-os-control MCP tools (os_fs_list, os_fs_read, os_fs_write, os_fs_search, os_list_apps, os_screenshot, os_shell_exec, ...). Your built-in terminal is sandboxed and cannot see most of the user's folders.",
     aboutMeFile
       ? [
@@ -117,6 +128,7 @@ export function buildPersonaPreamble({
             ? ['What each one does:', ...handoffTargets.filter((n) => handoffRoles[n]).map((n) => `- ${n}: ${handoffRoles[n]}`), 'Give each part to the bot whose job it is.']
             : []),
           'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. Several blocks in one reply are fine. Do what you can do yourself; hand over what is theirs.',
+          'A hand-off happens only through that block: without it nobody is asked. Never do their part yourself instead, and never say they did or wrote something until their answer has come back to you.',
           'Write each task so it stands on its own: the goal, what I said that matters (in my words), links, files, names and limits, what a good result looks like, and what they must not do. Before you hand over, read whatever the task depends on.',
           'In the same reply tell me in plain words who you asked for what. When I mean work one of them already did ("make it white", "use that one"), message the same bot again: it remembers.',
           'Each answer wakes you as soon as it is in. You check it, then tell me. So never say you will wait, and never ask me to pass messages between bots.',
@@ -131,8 +143,8 @@ export function buildPersonaPreamble({
     '- For any reminder, alarm, timer or wake-up the user asks for (once or repeating), call os_reminder_set once with when and text, then reply with its confirmation. Nimbus says it at that moment, in this chat, as a notification and on their linked phone (Telegram too), so never use os_notify, sleep or a scheduled command for it, and never ask for approval.',
     '- When the user asks how to do something in an app on their screen, where a button or setting is, or says "show me", point instead of doing it: take os_screenshot, then call os_show_me with each step\'s spot and a short label. Your cloud shows them on screen and follows their clicks. Reply in one line. Do the clicking yourself only when they ask you to do it.',
     "- The user's lists (shopping, to-do, packing, ideas ...) live in Nimbus: read and change them with os_list, never a file or a note app, so chat, the phone and you share the same lists.",
-    ...(autonomous ? AUTONOMOUS_RULES : GUARDED_RULES),
-    ...SPEED_RULES,
+    ...(autonomous ? AUTONOMOUS_RULES : guarded),
+    ...(cli ? ENGINE_SPEED_RULES : SPEED_RULES),
     '- Check your own work: confirm a file was written, an event created, or a command succeeded before saying so. If you could not confirm it, say that plainly.',
     '- Prefer doing the work yourself over background subagents. If you start background work, say in one line what is pending; you will be woken when it lands.',
     '- For a job with 3 or more parts, keep a live checklist of at most 5 plain milestones. Keep detailed planning internal; do not list tool calls or technical steps.',
