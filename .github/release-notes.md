@@ -1,11 +1,8 @@
 ## What's new
 
-- **No more "operation not permitted" on Windows.** Saving settings could fail with an EPERM error while Antigravity had a settings file open. Nimbus now waits for the file and, if Windows still holds it, writes the new settings over it.
-- **Nimbus finds your tools on Windows.** Programs installed after you signed in to Windows, or with nvm-windows, Volta, fnm, Scoop, pip (uvx), Cargo, Bun, Deno or Docker, are now found without restarting Windows.
-- **Antigravity found wherever it's installed.** Nimbus looks where Windows says Antigravity is installed, on any drive or folder.
-- **Second accounts with the command-line engines.** When bots run on the Gemini, Claude, Codex or Grok command-line tools, each account of the same app keeps its own sign-in, and approval cards still show.
-- **Grok works without Node.** Grok's connection to Nimbus now runs on Nimbus's own runtime.
-- Desktop polish: accessibility, dialogs, the composer menu and thread actions.
+- **GitHub is ready for everyone.** GitHub is now in every Nimbus from the first launch, so nobody has to find and add it. Sign in once with GitHub's own sign-in; bots can then work with your repos, issues, pull requests and Actions.
+- **GitHub never goes missing.** If GitHub was removed or lost in an earlier version, it comes back. You can still disconnect it any time.
+- The landing page now shows each release as it ships.
 
 ## Download
 
