@@ -68,6 +68,8 @@ interface AttachMenuProps {
   engine?: string;
   engines?: { id: string; label: string }[];
   onEngineChange?: (id: string) => void;
+  /** Locks speed & engine rows in a disabled state while a run is active. */
+  runControlsLocked?: boolean;
 }
 
 function AttachMenu({
@@ -85,6 +87,7 @@ function AttachMenu({
   engine,
   engines = [],
   onEngineChange,
+  runControlsLocked = false,
 }: AttachMenuProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -102,6 +105,7 @@ function AttachMenu({
       hint?: string;
       chevron?: boolean;
       keepOpen?: boolean;
+      disabled?: boolean;
       action: () => void;
     }[] = [
       { id: 'files', label: 'Files or photos', icon: Paperclip, hint: isMacPlatform ? '⌘U' : 'Ctrl+U', action: onPickFiles },
@@ -125,7 +129,16 @@ function AttachMenu({
           ...tiers.map((o) => ({ id: `speed-${o.id}`, label: names[o.id], icon: o.id === speed ? Check : Gauge, action: () => { if (o.id !== speed) onSpeedChange(o.id); } })),
         ] as typeof list;
       }
-      list.push({ id: 'speed', label: `Reply speed: ${names[speed || 'auto'] || 'Auto'}`, icon: Gauge, chevron: true, keepOpen: true, action: () => { setView('speed'); setActiveIndex(1); } });
+      list.push({
+        id: 'speed',
+        label: `Reply speed: ${names[speed || 'auto'] || 'Auto'}`,
+        icon: Gauge,
+        hint: runControlsLocked ? 'Busy' : undefined,
+        chevron: !runControlsLocked,
+        keepOpen: true,
+        disabled: runControlsLocked,
+        action: () => { if (!runControlsLocked) { setView('speed'); setActiveIndex(1); } },
+      });
     }
     // Antigravity or ChatGPT: only for someone who has both
     if (onEngineChange && engines.length > 1) {
@@ -136,10 +149,19 @@ function AttachMenu({
         ] as typeof list;
       }
       const current = engines.find((e) => e.id === engine)?.label || engines[0].label;
-      list.push({ id: 'engine', label: `Runs on: ${current}`, icon: Cpu, chevron: true, keepOpen: true, action: () => { setView('engine'); setActiveIndex(1); } });
+      list.push({
+        id: 'engine',
+        label: `Runs on: ${current}`,
+        icon: Cpu,
+        hint: runControlsLocked ? 'Busy' : undefined,
+        chevron: !runControlsLocked,
+        keepOpen: true,
+        disabled: runControlsLocked,
+        action: () => { if (!runControlsLocked) { setView('engine'); setActiveIndex(1); } },
+      });
     }
     return list;
-  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill, onTeachTask, teachingActive, view, speed, speedOptions, onSpeedChange, engine, engines, onEngineChange]);
+  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill, onTeachTask, teachingActive, view, speed, speedOptions, onSpeedChange, engine, engines, onEngineChange, runControlsLocked]);
 
   useEffect(() => {
     if (!open) return;
@@ -242,11 +264,17 @@ function AttachMenu({
                 }}
                 type="button"
                 role="menuitem"
+                disabled={item.disabled}
+                aria-disabled={item.disabled || undefined}
                 tabIndex={i === activeIndex ? 0 : -1}
                 onFocus={() => setActiveIndex(i)}
                 onMouseMove={() => setActiveIndex(i)}
-                onClick={() => triggerItem(item)}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-fg outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent cursor-pointer ${i === activeIndex ? 'bg-hover' : 'hover:bg-hover'}`}
+                onClick={() => { if (!item.disabled) triggerItem(item); }}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+                  item.disabled
+                    ? 'cursor-not-allowed text-fg-faint opacity-60'
+                    : `cursor-pointer text-fg ${i === activeIndex ? 'bg-hover' : 'hover:bg-hover'}`
+                }`}
               >
                 <Icon aria-hidden className="h-4 w-4 shrink-0 text-fg-muted" />
                 <span className="min-w-0 flex-1 truncate">{item.label}</span>
@@ -542,11 +570,12 @@ export function Composer({
                   requestAnimationFrame(() => inputRef.current?.focus());
                 }}
                 speed={model}
-                speedOptions={running || modelBusy ? [] : models}
+                speedOptions={models}
                 onSpeedChange={onModelChange}
                 engine={engine}
-                engines={running || modelBusy ? [] : engines}
+                engines={engines}
                 onEngineChange={onEngineChange}
+                runControlsLocked={running || modelBusy}
                 onTeachTask={onTeachTask}
                 teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
                 onUseSkill={() => {
