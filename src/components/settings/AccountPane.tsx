@@ -322,8 +322,7 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
 
       {/* Group 2: Plan usage (slim PlanUsagePanel inside grouped card) */}
       <div className="empty:hidden">
-        {/* Antigravity's quota: not what ChatGPT runs on */}
-        {provider !== 'cli-codex' && (isConnected || planUsage) && <PlanUsagePanel usage={planUsage} connected={planConnected} />}
+        {(isConnected || planUsage) && <PlanUsagePanel usage={planUsage} connected={planConnected} />}
       </div>
 
       {/* Group 3: Model, Provider & collapsible Advanced */}

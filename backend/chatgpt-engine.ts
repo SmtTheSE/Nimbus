@@ -16,6 +16,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { classify, type Route, type RoutingMode, ROUTE_LABEL } from './antigravity-bot/model-router.ts';
+import type { PlanUsage, PlanWindow } from '../shared/plan-usage.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -360,4 +361,92 @@ export function friendlyCodexError(message: string): string {
   if (/not supported when using codex with a chatgpt account/i.test(m)) return 'This model is not part of your ChatGPT plan. Set the ChatGPT model to Auto in Settings.';
   if (/not logged in|login required|unauthori[sz]ed|401|refresh token|sign in again/i.test(m)) return 'ChatGPT is signed out. Open Settings and click Sign in with ChatGPT.';
   return m.replace(/\s*\([^)]*https?:\/\/[^)]*\)/g, '').replace(/\s*https?:\/\/\S+/g, '').trim() || 'ChatGPT could not finish this turn.';
+}
+
+// ---- usage limits ---------------------------------------------------------------------------
+
+interface CodexWindow {
+  usedPercent?: number;
+  windowDurationMins?: number;
+  resetsAt?: number;
+}
+
+/** A Codex rate-limit window as a plan-usage window: the 5-hour session or the week. */
+function usageWindow(w: CodexWindow | null | undefined): PlanWindow | null {
+  if (!w || typeof w.usedPercent !== 'number') return null;
+  const mins = Number(w.windowDurationMins || 0);
+  const used = Math.max(0, Math.min(100, w.usedPercent));
+  const weekly = mins >= 7 * 24 * 60;
+  return {
+    id: weekly ? 'weekly' : mins === 300 ? 'five_hour' : `w${mins}`,
+    label: weekly ? 'Weekly' : mins === 300 ? 'Session (5 hours)' : `${Math.round(mins / 60)} hours`,
+    usedPercent: used,
+    remainingPercent: 100 - used,
+    resetTime: typeof w.resetsAt === 'number' && w.resetsAt > 0 ? new Date(w.resetsAt * 1000).toISOString() : null,
+    disabled: false,
+    detail: null,
+  };
+}
+
+/** Codex's `account/rateLimits/read` answer, shaped like Antigravity's plan usage so the same meter shows it. */
+// `any`: a third-party JSON-RPC result
+export function chatgptUsageFrom(result: any, now = new Date()): PlanUsage | null {
+  const limits = result?.rateLimitsByLimitId?.codex ?? result?.rateLimits;
+  if (!limits) return null;
+  const windows = [usageWindow(limits.primary), usageWindow(limits.secondary)].filter((w): w is PlanWindow => Boolean(w));
+  if (!windows.length) return null;
+  const fullest = windows.reduce((a, b) => ((b.usedPercent ?? 0) > (a.usedPercent ?? 0) ? b : a));
+  const plan = typeof limits.planType === 'string' && limits.planType ? `ChatGPT ${limits.planType.charAt(0).toUpperCase()}${limits.planType.slice(1)}` : 'ChatGPT';
+  return {
+    usedPercent: fullest.usedPercent,
+    remainingPercent: fullest.remainingPercent,
+    resetTime: fullest.resetTime,
+    plan,
+    pools: [{ id: 'chatgpt', label: 'ChatGPT', windows }],
+    fetchedAt: now.toISOString(),
+    source: 'user_status',
+  };
+}
+
+/**
+ * The live ChatGPT limits, read from Codex's local app server (the same numbers ChatGPT shows):
+ * the 5-hour session window and the weekly one. Null when Codex is missing, signed out or slow.
+ */
+export function chatgptUsage(bin: string, timeoutMs = 15_000): Promise<PlanUsage | null> {
+  return new Promise((resolve) => {
+    const child = spawn(bin, ['app-server'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    let buf = '';
+    let done = false;
+    const finish = (value: PlanUsage | null) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      child.kill();
+      resolve(value);
+    };
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    const send = (msg: object) => child.stdin?.write(`${JSON.stringify(msg)}\n`);
+    child.on('error', () => finish(null));
+    child.on('close', () => finish(null));
+    child.stdout?.on('data', (d: Buffer) => {
+      buf += d.toString('utf8');
+      const lines = buf.split('\n');
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        let msg: { id?: number; result?: unknown; error?: unknown };
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (msg.id === 1) {
+          send({ method: 'initialized' });
+          send({ id: 2, method: 'account/rateLimits/read' });
+        } else if (msg.id === 2) {
+          finish(msg.error ? null : chatgptUsageFrom(msg.result));
+        }
+      }
+    });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'nimbus', version: '1' } } });
+  });
 }

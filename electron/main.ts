@@ -37,7 +37,7 @@ import { McpHub } from '../backend/mcp-hub.ts';
 import { accountUrl } from '../backend/mcp-auth.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
-import { chatgptSignIn, chatgptSignOut, chatgptStatus } from '../backend/chatgpt-engine.ts';
+import { chatgptSignIn, chatgptSignOut, chatgptStatus, chatgptUsage } from '../backend/chatgpt-engine.ts';
 import { findCodexBinary } from '../backend/cli-agent-runner.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
 import { setAntigravityMcpConnected, useSignInCheck } from '../backend/antigravity-mcp.ts';
@@ -2430,6 +2430,15 @@ function registerIpc(): void {
       bringAppToFront();
     }
     return { ok, ...(ok ? {} : { error: res.error || 'Sign-in did not finish.' }), account };
+  });
+  // ChatGPT's session and weekly limits, live from Codex; at most one read a minute
+  let chatgptUsageCache: { at: number; value: Awaited<ReturnType<typeof chatgptUsage>> } | null = null;
+  ipcMain.handle('nimbus:chatgpt:usage', async () => {
+    if (chatgptUsageCache && Date.now() - chatgptUsageCache.at < 60_000) return chatgptUsageCache.value;
+    const bin = await findCodexBinary();
+    const value = bin ? await chatgptUsage(bin) : null;
+    chatgptUsageCache = { at: Date.now(), value };
+    return value;
   });
   ipcMain.handle('nimbus:chatgpt:signOut', async () => {
     const bin = await findCodexBinary();

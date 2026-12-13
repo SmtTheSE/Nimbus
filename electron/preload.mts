@@ -149,6 +149,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   chatgptStatus: () => ipcRenderer.invoke('nimbus:chatgpt:status'),
   chatgptSignIn: () => ipcRenderer.invoke('nimbus:chatgpt:signIn'),
   chatgptSignOut: () => ipcRenderer.invoke('nimbus:chatgpt:signOut'),
+  chatgptUsage: () => ipcRenderer.invoke('nimbus:chatgpt:usage'),
   callMcpTool: (serverId: string, toolName: string, args?: Record<string, unknown>) =>
     ipcRenderer.invoke('nimbus:mcp:callTool', { serverId, toolName, args }),
   importMcpConfig: (source: Payload) => ipcRenderer.invoke('nimbus:mcp:import', source),

@@ -410,6 +410,18 @@ export const StudioApp: React.FC = () => {
   const [antigravity, setAntigravity] = useState<AntigravityStatus | null>(null);
   // Signed in to ChatGPT: with Antigravity too, the user can switch which one bots run on
   const [chatgptReady, setChatgptReady] = useState(false);
+  // On ChatGPT, the plan meter shows ChatGPT's session and weekly limits instead of Antigravity's
+  const [chatgptUsage, setChatgptUsage] = useState<PlanUsage | null>(null);
+  const onChatgpt = state?.settings.provider === 'cli-codex';
+  useEffect(() => {
+    if (!onChatgpt) return;
+    let cancel = false;
+    const pull = () => void window.nimbus?.chatgptUsage?.().then((u) => { if (!cancel) setChatgptUsage(u ?? null); }).catch(() => {});
+    pull();
+    const id = window.setInterval(pull, 60_000);
+    window.addEventListener('focus', pull);
+    return () => { cancel = true; window.clearInterval(id); window.removeEventListener('focus', pull); };
+  }, [onChatgpt]);
   useEffect(() => {
     const check = () => void window.nimbus?.chatgptStatus?.().then((s) => setChatgptReady(Boolean(s?.signedIn))).catch(() => {});
     check();
@@ -422,6 +434,8 @@ export const StudioApp: React.FC = () => {
   const [accountEmail, setAccountEmail] = useState('');
   /** null until the first quota read comes back. */
   const [planConnected, setPlanConnected] = useState<boolean | null>(null);
+  const shownUsage = onChatgpt ? chatgptUsage : planUsage;
+  const shownUsageConnected = onChatgpt ? (chatgptUsage ? true : null) : planConnected;
   const [installStatus, setInstallStatus] = useState<InstallStatus | null>(null);
   const [permissions, setPermissions] = useState<PermissionsStatus | null>(null);
   const [hotkeyStatus, setHotkeyStatus] = useState<HotkeyStatus | null>(null);
@@ -2580,7 +2594,7 @@ export const StudioApp: React.FC = () => {
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 app-no-drag">
-            <PlanUsageChip usage={planUsage} connected={planConnected} />
+            <PlanUsageChip usage={shownUsage} connected={shownUsageConnected} />
             {!state.settings.onboardingCompleted && (
               <button
                 type="button"
@@ -3602,9 +3616,9 @@ export const StudioApp: React.FC = () => {
         mcp={{ ...mcp, servers: mcp.servers.filter((s) => !pendingServerIds.has(s.id)) }}
         routines={(state.routines || []).filter((r) => !pendingRoutineIds.has(r.id))}
         hasSentMessage={state.threads.some((t) => t.messages.length > 0)}
-        planUsage={planUsage}
+        planUsage={shownUsage}
         accountEmail={accountEmail}
-        planConnected={planConnected}
+        planConnected={shownUsageConnected}
         onSaveSettings={async (patch) => {
           await window.nimbus?.updateSettings(patch);
           showToast('Saved');

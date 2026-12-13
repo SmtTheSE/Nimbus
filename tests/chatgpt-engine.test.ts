@@ -126,3 +126,26 @@ test('Codex errors read plainly', () => {
   assert.match(friendlyCodexError('401 Unauthorized'), /Sign in with ChatGPT/);
   assert.equal(friendlyCodexError('Something broke (see https://x.y/z)'), 'Something broke');
 });
+
+test('ChatGPT limits read like Antigravity plan usage: the 5-hour session and the week', async () => {
+  const { chatgptUsageFrom } = await import('../backend/chatgpt-engine.ts');
+  // The shape `codex app-server` answered with for account/rateLimits/read
+  const u = chatgptUsageFrom({
+    rateLimits: {
+      limitId: 'codex',
+      primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 1797144318 },
+      secondary: { usedPercent: 32, windowDurationMins: 10080, resetsAt: 1797658199 },
+      planType: 'plus',
+      rateLimitReachedType: 'rate_limit_reached',
+    },
+  })!;
+  assert.equal(u.plan, 'ChatGPT Plus');
+  assert.equal(u.usedPercent, 100, 'the meter shows the fullest window');
+  assert.equal(u.resetTime, new Date(1797144318 * 1000).toISOString());
+  assert.deepEqual(u.pools[0].windows.map((w) => [w.id, w.label, w.usedPercent, w.remainingPercent]), [
+    ['five_hour', 'Session (5 hours)', 100, 0],
+    ['weekly', 'Weekly', 32, 68],
+  ]);
+  assert.equal(chatgptUsageFrom({}), null);
+  assert.equal(chatgptUsageFrom({ rateLimits: { primary: null, secondary: null } }), null);
+});

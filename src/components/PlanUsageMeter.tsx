@@ -20,7 +20,7 @@ function usageWindows(usage: PlanUsage | null) {
     .map((window) => ({
       ...window,
       key: `${pool.id}-${window.id}`,
-      label: `${/claude|gpt/i.test(pool.label) ? 'Claude/GPT' : pool.label} · ${window.id === 'weekly' ? 'week' : window.id === 'five_hour' ? '5h' : window.label}`,
+      label: `${/claude|gpt/i.test(pool.label) && !/chatgpt/i.test(pool.label) ? 'Claude/GPT' : pool.label} · ${window.id === 'weekly' ? 'week' : window.id === 'five_hour' ? '5h' : window.label}`,
     })));
 }
 

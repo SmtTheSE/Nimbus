@@ -811,6 +811,8 @@ export interface NimbusBridge {
   chatgptStatus?: () => Promise<ChatgptAccount>;
   chatgptSignIn?: () => Promise<{ ok: boolean; error?: string; account: ChatgptAccount | null }>;
   chatgptSignOut?: () => Promise<ChatgptAccount>;
+  /** ChatGPT's session (5-hour) and weekly limits, shaped like Antigravity's plan usage. */
+  chatgptUsage?: () => Promise<import('../shared/plan-usage.ts').PlanUsage | null>;
   callMcpTool: (
     serverId: string,
     toolName: string,
