@@ -276,7 +276,98 @@ const DIFFERENTIATORS = [
   },
 ];
 
-const MILESTONES = [
+interface Milestone {
+  version: string;
+  tag?: string;
+  title: string;
+  items: string[];
+}
+
+const RELEASES_API_URL = 'https://api.github.com/repos/SmtTheSE/Nimbus/releases?per_page=10';
+const RELEASES_CACHE_KEY = 'nimbus_web_releases_v1';
+const RELEASES_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function parseSemver(tag: string): [number, number, number] | null {
+  const m = tag.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) return 0;
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] - pb[i];
+  }
+  return 0;
+}
+
+function stripMd(text: string): string {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseReleaseToMilestone(rel: {
+  tag_name?: string;
+  name?: string;
+  body?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+}): Milestone | null {
+  if (!rel || rel.draft || rel.prerelease || !rel.tag_name) return null;
+  const version = rel.tag_name.startsWith('v') ? rel.tag_name : `v${rel.tag_name}`;
+  if (!parseSemver(version)) return null;
+  const body = typeof rel.body === 'string' ? rel.body : '';
+
+  let section = body;
+  const whatsNewMatch = body.match(/##\s+What['’]s new\s*\r?\n([\s\S]*?)(?=\r?\n##\s+|$)/i);
+  if (whatsNewMatch) section = whatsNewMatch[1];
+
+  const rawBullets = section
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => /^[-*]\s+/.test(l))
+    .map((l) => l.replace(/^[-*]\s+/, '').trim());
+
+  const rawName = (rel.name || '').trim();
+  const isGenericName = !rawName || /^nimbus\s*1$/i.test(rawName) || rawName === version || rawName === rel.tag_name;
+  let title = isGenericName ? '' : rawName;
+
+  if (!title && rawBullets[0]) {
+    const boldLead = rawBullets[0].match(/^\*\*([^*]+)\*\*/);
+    if (boldLead) {
+      title = boldLead[1].replace(/[.:\s]+$/, '').trim();
+    } else {
+      const cleanedFirst = stripMd(rawBullets[0]);
+      title = cleanedFirst.length > 72 ? `${cleanedFirst.slice(0, 69).trim()}…` : cleanedFirst;
+    }
+  }
+  if (!title) title = `Nimbus 1 (${version})`;
+
+  const cleaned = rawBullets.map(stripMd).filter(Boolean);
+  const nonBoilerplate = cleaned.filter((b) => !/^includes everything from the last update/i.test(b));
+  const items = (nonBoilerplate.length > 0 ? nonBoilerplate : cleaned).slice(0, 4);
+  if (items.length === 0) return null;
+
+  return { version, title, items };
+}
+
+function mergeMilestones(live: Milestone[], fallback: Milestone[]): Milestone[] {
+  const newestFallback = fallback[0]?.version || 'v0.0.0';
+  const newerLive = live.filter((m) => compareSemver(m.version, newestFallback) > 0);
+  if (newerLive.length === 0) return fallback;
+  return [
+    ...newerLive.map((m, i) => (i === 0 ? { ...m, tag: 'Latest' } : { ...m, tag: undefined })),
+    ...fallback.map((m) => ({ ...m, tag: undefined })),
+  ];
+}
+
+const MILESTONES: Milestone[] = [
   {
     version: 'v1.19.13',
     tag: 'Latest',
@@ -747,6 +838,7 @@ export const WebInstallPage: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<string>('product');
   const [showAllMilestones, setShowAllMilestones] = useState(false);
+  const [milestones, setMilestones] = useState<Milestone[]>(MILESTONES);
   const castStageRef = useRef<HTMLDivElement>(null);
   const bannerStageRef = useRef<HTMLDivElement>(null);
   const floatingCardRef = useRef<HTMLDivElement>(null);
@@ -755,11 +847,59 @@ export const WebInstallPage: React.FC = () => {
   const bot = BOTS[botIdx];
   const primaryHref = isMac ? DOWNLOADS.macArm : DOWNLOADS.win;
   const shortcut = isMac ? '⌘I' : 'Ctrl+I';
+  const displayVersion =
+    milestones[0]?.version && compareSemver(milestones[0].version, APP_VERSION) > 0
+      ? milestones[0].version
+      : APP_VERSION;
 
   useEffect(() => setApproved(null), [botIdx]);
   useEffect(() => {
     const t = window.setInterval(() => setTeamTick((m) => m + 1), 2400);
     return () => window.clearInterval(t);
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    const applyLive = (live: Milestone[]) => {
+      if (!cancelled && live.length > 0) {
+        setMilestones(mergeMilestones(live, MILESTONES));
+      }
+    };
+    try {
+      const cachedRaw = window.sessionStorage?.getItem(RELEASES_CACHE_KEY);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as { ts?: number; items?: Milestone[] };
+        if (cached.ts && Date.now() - cached.ts < RELEASES_CACHE_TTL_MS && Array.isArray(cached.items)) {
+          applyLive(cached.items);
+          return;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    fetch(RELEASES_API_URL, {
+      headers: { Accept: 'application/vnd.github+json' },
+      signal: controller?.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data)) return;
+        const parsed = data.map(parseReleaseToMilestone).filter((m): m is Milestone => m !== null);
+        if (parsed.length === 0) return;
+        try {
+          window.sessionStorage?.setItem(RELEASES_CACHE_KEY, JSON.stringify({ ts: Date.now(), items: parsed }));
+        } catch {
+          // ignore storage quota errors
+        }
+        applyLive(parsed);
+      })
+      .catch(() => {
+        // silent fallback to static MILESTONES on network/rate-limit errors
+      });
+    return () => {
+      cancelled = true;
+      controller?.abort();
+    };
   }, []);
   useEffect(() => {
     const ids = ['product', 'why', 'bots', 'milestones', 'security', 'download'];
@@ -922,7 +1062,7 @@ export const WebInstallPage: React.FC = () => {
                 </button>
                 {' · '}
                 <a href="#milestones" className="font-mono text-zinc-500 transition hover:text-[#0a0a0a]">
-                  {APP_VERSION}
+                  {displayVersion}
                 </a>
               </div>
             </div>
@@ -1448,7 +1588,7 @@ export const WebInstallPage: React.FC = () => {
             }
           />
           <div className="mt-12 space-y-3">
-            {(showAllMilestones ? MILESTONES : MILESTONES.slice(0, 4)).map((m) => (
+            {(showAllMilestones ? milestones : milestones.slice(0, 4)).map((m) => (
               <div
                 key={m.version}
                 className="grid grid-cols-1 gap-4 rounded-[22px] border border-black/[0.07] bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.03)] sm:grid-cols-[170px_1fr] sm:p-6"
@@ -1476,14 +1616,14 @@ export const WebInstallPage: React.FC = () => {
               </div>
             ))}
           </div>
-          {MILESTONES.length > 4 && (
+          {milestones.length > 4 && (
             <div className="mt-5">
               <button
                 type="button"
                 onClick={() => setShowAllMilestones((s) => !s)}
                 className="cursor-pointer rounded-full border border-black/[0.12] bg-white px-4 py-2 text-[13.5px] font-medium text-[#0a0a0a] transition hover:bg-zinc-50"
               >
-                {showAllMilestones ? 'Show fewer updates' : `Show all ${MILESTONES.length} milestones`}
+                {showAllMilestones ? 'Show fewer updates' : `Show all ${milestones.length} milestones`}
               </button>
             </div>
           )}
