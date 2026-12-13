@@ -248,6 +248,8 @@ test('macOS: the app zip is checked, unpacked and read back before it is offered
     const bin = path.join(dir, 'bin');
     fs.mkdirSync(bin);
     fs.writeFileSync(path.join(bin, 'open'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    // A stand-in `launchctl` too: the real one would unload this Mac's own background runner
+    fs.writeFileSync(path.join(bin, 'launchctl'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     execFileSync('/bin/sh', [scripts[0]], { env: { ...process.env, PATH: `${bin}:/bin:/usr/bin` } });
     assert.equal(fs.readFileSync(exePath, 'utf8'), '2.0.0', 'the new app is in place');
   } finally {

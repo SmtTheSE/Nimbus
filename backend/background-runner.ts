@@ -94,6 +94,50 @@ export function buildAgentPlist({ nodePath, runnerScript, dataDir, logFile, env 
 const launchctl = (args: string[]): Promise<{ ok: boolean; out: string }> =>
   new Promise((resolve) => execFile('launchctl', args, (err, stdout, stderr) => resolve({ ok: !err, out: `${stdout}${stderr}`.trim() })));
 
+type Launchctl = (args: string[]) => Promise<{ ok: boolean; out: string }>;
+
+/**
+ * Unloads and loads the agent again, safely. `launchctl bootout` returns before launchd has finished
+ * tearing the job down, so a bootstrap straight after it can be undone by the late teardown: the
+ * agent runs once (RunAtLoad) and is gone, and routines stop while Nimbus is closed. This waits for
+ * the old job to be gone, retries a bootstrap launchd refuses while still busy, and checks the new
+ * job is still loaded a moment later, loading it again once if not.
+ */
+export async function reloadAgent(
+  domain: string,
+  label: string,
+  plist: string,
+  { run = launchctl, sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms)) }: { run?: Launchctl; sleep?: (ms: number) => Promise<void> } = {}
+): Promise<{ ok: boolean; out: string }> {
+  const target = `${domain}/${label}`;
+  const loaded = async () => (await run(['print', target])).ok;
+  const bootstrap = async () => {
+    let res = { ok: false, out: '' };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      res = await run(['bootstrap', domain, plist]);
+      if (res.ok) break;
+      await sleep(500);
+    }
+    return res;
+  };
+  // Only an agent that is loaded needs unloading (an update already unloaded it): no teardown to race
+  if (await loaded()) {
+    await run(['bootout', target]);
+    for (let i = 0; i < 25 && (await loaded()); i++) await sleep(200);
+  }
+  let res = await bootstrap();
+  if (!res.ok) return res;
+  // A late teardown can still remove it seconds later: look again over ~12 s and load it back if gone
+  for (const wait of [1000, 3000, 8000]) {
+    await sleep(wait);
+    if (!(await loaded())) {
+      res = await bootstrap();
+      if (!res.ok) return res;
+    }
+  }
+  return res;
+}
+
 const schtasks = (args: string[]): Promise<{ ok: boolean; out: string }> =>
   new Promise((resolve) =>
     execFile('schtasks.exe', args, { windowsHide: true }, (err, stdout, stderr) =>
@@ -258,14 +302,14 @@ export async function setBackgroundRunner(
   if (process.platform !== 'darwin') return { supported: false, installed: false };
   const plist = agentPlistPath();
   const domain = `gui/${process.getuid!()}`;
-  await launchctl(['bootout', `${domain}/${AGENT_LABEL}`]); // ignore "not loaded"
   if (!enabled) {
+    await launchctl(['bootout', `${domain}/${AGENT_LABEL}`]); // ignore "not loaded"
     await fs.rm(plist, { force: true });
     return backgroundRunnerStatus();
   }
   await fs.mkdir(path.dirname(plist), { recursive: true });
   await fs.mkdir(logDir, { recursive: true });
   await fs.writeFile(plist, await macAgentPlist({ nodePath, runnerScript, dataDir, logDir, env }), 'utf8');
-  const res = await launchctl(['bootstrap', domain, plist]);
+  const res = await reloadAgent(domain, AGENT_LABEL, plist);
   return { ...(await backgroundRunnerStatus()), loaded: res.ok, detail: res.ok ? '' : res.out };
 }
