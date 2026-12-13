@@ -1,7 +1,9 @@
 ## What's new
 
-- **The landing page keeps itself up to date.** Each release's milestones and version now show on the Nimbus page as soon as it ships.
-- Includes everything from the last update: GitHub ready for every user from the first launch, and the Windows fixes for saving settings and finding your tools.
+- **Bots on ChatGPT work like Nimbus bots.** A bot running on ChatGPT (or Claude, Gemini or Grok) now gets the same setup as one on Antigravity: its job, memory, personality and Nimbus's way of replying. Replies are short and plain instead of raw model output.
+- **Hand-offs on every engine.** Bots on ChatGPT know their teammates and pass work to them, like on Antigravity.
+- **Live progress and next steps.** Checklists, next-step buttons and work notes in the bot's memory now show for ChatGPT bots too.
+- Landing page refresh: ChatGPT and Antigravity, simpler rows and better link previews.
 
 ## Download
 
