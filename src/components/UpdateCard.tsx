@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import type { UpdateStatus } from '../types';
 
+const UPDATING_NOTE = 'Nimbus is updating and opens again by itself in about a minute.';
+const onWindows = (): boolean => (window.nimbus?.platform ?? (/Windows/i.test(navigator.userAgent) ? 'win32' : '')) === 'win32';
+
 const TITLE = 'text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint';
 const ROW = 'flex items-center justify-between gap-3 py-2 text-xs';
 const LINK = 'shrink-0 text-[11.5px] font-medium text-fg-muted transition hover:text-fg disabled:opacity-40 cursor-pointer';
@@ -60,6 +63,8 @@ export function UpdateCard() {
     setBusy('install');
     setNote('');
     try {
+      // Windows installs with no window of its own: say what happens while Nimbus closes
+      if (status?.state === 'ready' && onWindows()) setNote(UPDATING_NOTE);
       const done = await api.installUpdate();
       if (!done.ok) setNote(done.error);
       else if (!done.relaunching) setNote(`Nimbus ${done.version} was downloaded, checked and opened. Follow the installer to finish.`);

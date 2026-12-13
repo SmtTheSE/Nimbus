@@ -1492,6 +1492,10 @@ function registerIpc(): void {
     await saveAndStop();
     const res = updater.apply();
     if (!res.ok) app.relaunch();
+    // Windows installs with no window of its own: say so, or the wait looks like Nimbus never came back
+    if (res.ok && process.platform === 'win32' && Notification.isSupported()) {
+      new Notification({ title: 'Updating Nimbus', body: 'Nimbus opens again by itself in a moment.', silent: true }).show();
+    }
     app.exit(0);
     return res;
   };

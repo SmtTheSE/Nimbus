@@ -7,8 +7,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { appBundleOf, macSwapScript, selfUpdateFileName, shQuote, WINDOWS_SILENT_ARGS } from '../backend/updates.ts';
-import { SelfUpdater, BUNDLE_ID } from '../backend/self-update.ts';
+import { appBundleOf, macSwapScript, selfUpdateFileName, shQuote, WINDOWS_SILENT_ARGS, windowsRelaunchArgs } from '../backend/updates.ts';
+import { SelfUpdater, BUNDLE_ID, removeQuietly } from '../backend/self-update.ts';
 import type { UpdateStatus } from '../backend/updates.ts';
 
 const sha = (b: Buffer) => crypto.createHash('sha256').update(b).digest('hex');
@@ -105,16 +105,18 @@ test('Windows: the checked setup exe is downloaded in the background, then run s
   try {
     const launched: Array<[string, string[]]> = [];
     const seen: string[] = [];
-    const u = new SelfUpdater({ version: '1.0.0', dir: tmp(), exePath: 'C:\\Nimbus\\Nimbus.exe', platform: 'win32', arch: 'x64', env: gh.env, launch: (c, a) => launched.push([c, a]) });
+    const u = new SelfUpdater({ version: '1.0.0', dir: tmp(), exePath: 'C:\\Nimbus\\Nimbus.exe', platform: 'win32', arch: 'x64', env: gh.env, launch: (c, a) => { launched.push([c, a]); return 4242; } });
     u.on('status', (s: UpdateStatus) => seen.push(s.state));
     assert.deepEqual(u.apply(), { ok: false, error: 'No update is ready yet.' });
     const st = await u.check();
     assert.equal(st.state, 'ready');
     assert.deepEqual([...new Set(seen)], ['downloading', 'ready']);
     assert.deepEqual(u.apply(), { ok: true, how: 'installer' });
-    assert.equal(launched.length, 1);
+    assert.equal(launched.length, 2, 'the installer, then the watcher that opens Nimbus again');
     assert.deepEqual(fs.readFileSync(launched[0][0]), exe, 'the file run is the checked download');
     assert.deepEqual(launched[0][1], ['/S', '--force-run']);
+    assert.match(launched[1][0], /powershell\.exe$/i);
+    assert.deepEqual(launched[1][1], windowsRelaunchArgs({ installerPid: 4242, exe: 'C:\\Nimbus\\Nimbus.exe' }));
     assert.equal((await u.check()).state, 'ready', 'a second check keeps the download');
   } finally {
     gh.close();
@@ -296,5 +298,34 @@ test('macOS: the app zip is checked, unpacked and read back before it is offered
     } finally {
       bad.close();
     }
+  }
+});
+
+test('Windows: Nimbus opens again after the installer, only if the installer did not open it', () => {
+  const args = windowsRelaunchArgs({ installerPid: 77, exe: "C:\\Users\\o'brien\\Nimbus\\Nimbus.exe" });
+  assert.deepEqual(args.slice(0, 6), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden']);
+  const script = args[args.length - 1];
+  assert.ok(script.indexOf('Wait-Process -Id $p') < script.indexOf('Start-Process'), 'waits for the installer first');
+  assert.match(script, /\$p = 77;/);
+  assert.ok(script.includes("$exe = 'C:\\Users\\o''brien\\Nimbus\\Nimbus.exe'"), 'the path is one quoted PowerShell string');
+  assert.match(script, /Get-Process -Name 'Nimbus'/);
+  assert.match(script, /\$running\.Count -eq 0/, 'a Nimbus the installer already opened is left alone');
+  assert.match(script, /-Timeout 600/);
+});
+
+test('an old download that Windows still holds open is left for later, never an error', () => {
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, 'x'), 'x');
+  removeQuietly(dir);
+  assert.equal(fs.existsSync(dir), false);
+  removeQuietly(path.join(dir, 'missing'));
+  const orig = fs.rmSync;
+  try {
+    (fs as { rmSync: unknown }).rmSync = () => { throw Object.assign(new Error('EPERM: operation not permitted, unlink'), { code: 'EPERM' }); };
+    assert.doesNotThrow(() => removeQuietly('C:\\busy'));
+    (fs as { rmSync: unknown }).rmSync = () => { throw Object.assign(new Error('boom'), { code: 'EINVAL' }); };
+    assert.throws(() => removeQuietly('C:\\other'), /boom/);
+  } finally {
+    (fs as { rmSync: unknown }).rmSync = orig;
   }
 });

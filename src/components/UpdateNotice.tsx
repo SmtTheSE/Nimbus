@@ -2,6 +2,9 @@ import React, { useEffect, useState } from 'react';
 import type { UpdateStatus } from '../types';
 import { plainError, UpdateProgress } from './UpdateCard';
 
+const UPDATING_NOTE = 'Nimbus is updating and opens again by itself in about a minute.';
+const onWindows = (): boolean => (window.nimbus?.platform ?? (/Windows/i.test(navigator.userAgent) ? 'win32' : '')) === 'win32';
+
 /**
  * A quiet update notice at the foot of the sidebar, like Claude's: once a newer Nimbus is downloaded
  * and checked, one line says so with a Relaunch link. Where Nimbus can't replace itself, the link
@@ -33,6 +36,8 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
     try {
       if (ready || (status.state === 'available' && status.file)) {
         // One press: download (the percent shows here), check, put in place, relaunch
+        // Windows installs with no window of its own: say what happens while Nimbus closes
+        if (ready && onWindows()) onNote(UPDATING_NOTE);
         const done = await window.nimbus.installUpdate();
         if (!done.ok) onNote(done.error);
         else if (!done.relaunching) onNote(`Nimbus ${done.version} is downloaded and checked. Follow the installer to finish.`);

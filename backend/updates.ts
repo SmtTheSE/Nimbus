@@ -128,6 +128,25 @@ export function macSwapScript(input: { pid: number; app: string; staged: string;
 /** Windows: the setup exe installs silently over the current install, then starts Nimbus. */
 export const WINDOWS_SILENT_ARGS = ['/S', '--force-run'] as const;
 
+/**
+ * Windows: a hidden PowerShell that opens Nimbus again once the installer is done, in case the
+ * installer's own start at the end does not (it relies on Explorer, and sometimes nothing opens).
+ * It waits for the installer to exit (at most 10 minutes), then starts Nimbus only if it is not running.
+ */
+export function windowsRelaunchArgs(input: { installerPid: number; exe: string }): string[] {
+  const exe = `'${input.exe.replace(/'/g, "''")}'`;
+  const name = `'${(input.exe.split(/[\\/]/).pop() ?? 'Nimbus.exe').replace(/\.exe$/i, '').replace(/'/g, "''")}'`;
+  const script = [
+    `$p = ${Math.floor(input.installerPid)}`,
+    `$exe = ${exe}`,
+    'Wait-Process -Id $p -Timeout 600 -ErrorAction SilentlyContinue',
+    'Start-Sleep -Seconds 2',
+    `$running = @(Get-Process -Name ${name} -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })`,
+    'if ($running.Count -eq 0 -and (Test-Path -LiteralPath $exe)) { Start-Process -FilePath $exe }',
+  ].join('; ');
+  return ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-Command', script];
+}
+
 /** Reads a release from the GitHub API reply. Null when it is not a usable stable release. */
 export function parseRelease(json: unknown, prefix = DOWNLOAD_PREFIX): Release | null {
   if (!json || typeof json !== 'object') return null;
