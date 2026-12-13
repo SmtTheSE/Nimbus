@@ -33,6 +33,7 @@ import { REMINDER_TOOL_NOTE, asksForReminder } from '../shared/reminders.ts';
 import { SHOW_ME_TOOL_NOTE, asksToBeShown } from '../shared/show-me.ts';
 import type { FastToolResult } from './fast-router.ts';
 import {
+  cliFailure,
   runNativeCliAgent,
   writeRuntimeMcpConfig,
   ensureGeminiCliMcpRegistered,
@@ -58,7 +59,7 @@ import { WorkflowRecorder } from './workflow-recorder.ts';
 import { CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
 import { plainReply } from '../shared/plain-reply.ts';
 import { findDisallowedJargon, buildJargonRewritePrompt } from '../shared/jargon.ts';
-import { asksForProgress, missedChat, pendingConversation, recentChat } from '../shared/chat-context.ts';
+import { asksForProgress, missedChat, NO_ANSWER_NUDGE, pendingConversation, recentChat } from '../shared/chat-context.ts';
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
 import { openingLine } from '../shared/progress-line.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
@@ -1331,14 +1332,14 @@ export class NimbusOrchestrator extends EventEmitter {
         // ChatGPT: Auto picks the model and how hard it thinks for each message, like Antigravity's routing
         const chatgptRoute = settings.provider === 'cli-codex' ? routeChatgpt({ prompt: effectivePrompt, setting: settings.model, team: !rewriteOnly && this.handoffs.targetsFor(project.id).length > 0 }) : null;
         if (chatgptRoute) console.log('[nimbus] chatgpt route', chatgptRoute.route, chatgptRoute.model, chatgptRoute.effort, chatgptRoute.reason);
-        const cliRes = await runNativeCliAgent({
+        const cliRun = (cliIn: string, cliSession: string | null | undefined) => runNativeCliAgent({
           engineId: settings.provider,
-          prompt: cliPrompt,
+          prompt: cliIn,
           // The job, memory and prep are in the brief; a rewrite keeps the short rules
           systemInstructions: rewriteOnly ? project.instructions || '' : '',
           prepNote: rewriteOnly ? prepNote : '',
           safetyMode: settings.safetyMode || 'smart',
-          sessionId: existingSessionId,
+          sessionId: cliSession || undefined,
           mcpConfigPath,
           model: chatgptRoute?.model ?? (settings.model || 'default'),
           ...(chatgptRoute ? { effort: chatgptRoute.effort } : {}),
@@ -1406,6 +1407,25 @@ export class NimbusOrchestrator extends EventEmitter {
             this._registerCancel(thread.id, trace, fn);
           },
         });
+        // A failure is said the way an Antigravity bot says it, and a busy service or dropped line gets one more try
+        const cliFailed = (err: unknown) => {
+          const failure = cliFailure(settings.provider, (err as Error | undefined)?.message || err);
+          return { failure, error: new BotError(failure.kind, failure.text, (err as Error | undefined)?.message || String(err)) };
+        };
+        let cliRes: Awaited<ReturnType<typeof runNativeCliAgent>>;
+        try {
+          cliRes = await cliRun(cliPrompt, existingSessionId);
+        } catch (err) {
+          const { failure, error } = cliFailed(err);
+          if (!failure.retry || steered.stopped) throw error;
+          this.setMascotState({ mood: 'orchestrating', statusText: 'Trying again', activeTool: null });
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          try {
+            cliRes = await cliRun(cliPrompt, existingSessionId);
+          } catch (again) {
+            throw cliFailed(again).error;
+          }
+        }
 
         this._clearProviderCancel(thread.id, trace);
         if (cliRes.sessionId) {
@@ -1417,12 +1437,30 @@ export class NimbusOrchestrator extends EventEmitter {
         } else {
           // The same clean-up as an Antigravity reply: progress lists, next steps and sign-in cards
           // are not part of the answer, and "nothing to say" stays quiet
-          const folded = foldChecklist([cliRes.text], trace.checklist || []);
-          cliChecklist(folded.length ? folded : looseChecklist(cliRes.text));
-          const { text: withoutNext, next } = splitNextSteps(stripChecklist(cliRes.text, trace.checklist || []));
-          const answer = splitSignIn(withoutNext).text;
+          const cleaned = (text: string) => {
+            const folded = foldChecklist([text], trace.checklist || []);
+            cliChecklist(folded.length ? folded : looseChecklist(text));
+            const { text: withoutNext, next } = splitNextSteps(stripChecklist(text, trace.checklist || []));
+            const { text: answer, signIn } = splitSignIn(withoutNext);
+            return { answer, next, signIn };
+          };
+          let { answer, next, signIn } = cleaned(cliRes.text);
+          // Only a step list or nothing came back: ask once for the answer, as an Antigravity bot does
+          if (!answer && !cliRes.cancelled && !steered.stopped) {
+            const asked = await cliRun(NO_ANSWER_NUDGE, cliRes.sessionId || existingSessionId).catch(() => null);
+            if (asked && !asked.cancelled) {
+              ({ answer, next, signIn } = cleaned(asked.text));
+              if (asked.sessionId) cliRes = { ...cliRes, sessionId: asked.sessionId };
+            }
+          }
+          // Files it says it wrote are looked for on disk and sends are read back, as for an Antigravity bot
+          if (answer && !cliRes.cancelled && !isSilentReply(answer)) {
+            answer = await this.agBot.checkEngineReply(thread.id, answer, trace.steps, startedAt).catch(() => answer);
+          }
           const silent = isSilentReply(answer) && !cliRes.cancelled;
-          finalReply = silent ? 'Checked: nothing needs your attention.' : answer || cliRes.text;
+          finalReply = silent
+            ? 'Checked: nothing needs your attention.'
+            : answer || (cliRes.cancelled ? 'Stopped.' : 'No answer came back. Please try again.');
           trace.antigravity = {
             // The engine's session, so the chat can tell what this bot has not seen yet
             conversationId: cliRes.sessionId || '',
@@ -1432,7 +1470,10 @@ export class NimbusOrchestrator extends EventEmitter {
             silent,
             cancelled: cliRes.cancelled,
             ...(next.length && !silent ? { next } : {}),
+            ...(signIn && !silent ? { signIn } : {}),
           } as AntigravityTraceInfo;
+          // "Sign in below": the same sign-in card and pause as an Antigravity bot
+          if (signIn && !silent) this._startSignInPause(thread.id, signIn.site);
           if (!silent && !cliRes.cancelled && finalReply) void this.agBot._logWork(cliBotName, prompt, finalReply).catch(() => {});
         }
       } else if (settings.provider === 'antigravity-pro') {

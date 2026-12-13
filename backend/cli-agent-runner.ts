@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { classifyError, type ErrorKind } from './antigravity-bot/ls-client.ts';
 // Starts npm's .cmd launchers on Windows with their arguments quoted for cmd (plain spawn cannot)
 import spawn from 'cross-spawn';
 import { promisify } from 'node:util';
@@ -719,7 +720,7 @@ export async function runNativeCliAgent({
       const finalText = (accumulatedText || plainFallback).trim();
       if (cancelled) {
         return resolve({
-          text: finalText || '_Stopped by user._',
+          text: finalText || 'Stopped.',
           sessionId: discoveredSessionId,
           cancelled: true,
         });
@@ -737,4 +738,33 @@ export async function runNativeCliAgent({
       });
     });
   });
+}
+
+const ENGINE_NAMES: Record<string, string> = {
+  'cli-agy': 'Antigravity',
+  'cli-gemini': 'Gemini',
+  'cli-grok': 'Grok',
+  'cli-claude': 'Claude',
+  'cli-codex': 'ChatGPT',
+};
+
+/**
+ * An engine's failure, said the way an Antigravity bot says it: what happened and what to do,
+ * naming the engine the user picked. `retry` is true for a busy service or a dropped connection.
+ */
+export function cliFailure(engineId: string, message: unknown): { kind: ErrorKind; text: string; retry: boolean } {
+  // The command-line tools' own sign-in wording: "Not logged in", "Please run /login", "Invalid API key"
+  const kind: ErrorKind = /not logged in|\/login\b|please log ?in|invalid api key|unauthori[sz]ed|authentication (failed|required)/i.test(String(message || ''))
+    ? 'auth'
+    : classifyError(message);
+  const engine = ENGINE_NAMES[engineId] || 'the engine';
+  const text: Record<ErrorKind, string> = {
+    quota: `Your ${engine} usage limit has been reached. Please try again after it resets.`,
+    auth: `Please sign in to ${engine} on this computer, then try again.`,
+    overloaded: `${engine} is busy. Please try again in a minute.`,
+    network: 'The connection was lost. Check your internet connection, then try again.',
+    model_access: 'That model is not available for your account. Choose another in Settings.',
+    model: 'I could not finish that. Please try again.',
+  };
+  return { kind, text: text[kind], retry: kind === 'overloaded' || kind === 'network' };
 }

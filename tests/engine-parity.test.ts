@@ -42,3 +42,24 @@ test('a ChatGPT bot with teammates keeps the main model on Fast, so hand-offs ar
   assert.equal(team.model, 'gpt-main');
   assert.equal(team.effort, 'low');
 });
+
+test('an engine failure is said like an Antigravity one, naming the engine, and busy or offline gets a retry', async () => {
+  const { cliFailure } = await import('../backend/cli-agent-runner.ts');
+  assert.deepEqual(cliFailure('cli-codex', "You've hit your usage limit. Upgrade to Pro"), {
+    kind: 'quota',
+    text: 'Your ChatGPT usage limit has been reached. Please try again after it resets.',
+    retry: false,
+  });
+  assert.equal(cliFailure('cli-claude', 'Invalid API key · Please run /login').kind, 'auth');
+  assert.equal(cliFailure('cli-claude', 'Please log in again').text, 'Please sign in to Claude on this computer, then try again.');
+  assert.equal(cliFailure('cli-codex', 'stream disconnected: connection reset').retry, true);
+  assert.equal(cliFailure('cli-gemini', '503 overloaded').text, 'Gemini is busy. Please try again in a minute.');
+  // Never the raw error
+  assert.equal(cliFailure('cli-codex', 'codex exited 1: panicked at src/main.rs').text, 'I could not finish that. Please try again.');
+});
+
+test('the bot rules name the checklist block, so no engine writes step lines into the answer', () => {
+  const cli = buildPersonaPreamble({ botName: 'Zed', instructions: '', engine: 'cli' });
+  assert.ok(cli.includes('`<checklist>` and `</checklist>`'));
+  assert.ok(cli.includes('Never write these lines outside the block.'));
+});

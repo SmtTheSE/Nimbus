@@ -1822,6 +1822,31 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     return flagUnconfirmedSends(flagUnverifiedWrites(reply, t.toolCalls), t.toolCalls, t.toolResults, readBackProblems);
   }
 
+  /**
+   * The same check for a reply from another engine (ChatGPT, Claude, ...): files it says it wrote
+   * are looked for on disk, and sends are read back. Its shell commands count as command lines.
+   */
+  async checkEngineReply(
+    threadKey: string,
+    reply: string,
+    steps: readonly { toolName: string; args: Record<string, unknown>; status: string; outputPreview: string }[],
+    sinceMs: number,
+  ): Promise<string> {
+    const toolCalls: TranscriptToolCall[] = steps.map((s, i) => ({
+      id: `step-${i}`,
+      step: i,
+      name: s.toolName,
+      args: s.toolName === 'shell' && typeof s.args.command === 'string' ? { ...s.args, CommandLine: s.args.command } : s.args,
+    }));
+    const toolResults: TranscriptToolResult[] = steps.map((s, i) => ({
+      step: i,
+      status: s.status === 'error' ? 'error' : s.status === 'done' ? 'done' : 'running',
+      output: s.outputPreview || '',
+      error: s.status === 'error' ? s.outputPreview || 'failed' : null,
+    }));
+    return this._checkReply(threadKey, reply, { toolCalls, toolResults }, sinceMs);
+  }
+
   /** Stops the inbox and Nimbus's engine (Nimbus quitting). */
   async stopAll(): Promise<void> {
     this.stopInbox();
