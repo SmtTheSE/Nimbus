@@ -2401,11 +2401,15 @@ function registerIpc(): void {
   // Sign-ins for HTTP servers, done in Nimbus: a browser sign-in or a pasted token.
   ipcMain.handle('nimbus:mcp:signIn', async (_e: IpcMainInvokeEvent, serverId: string) => {
     const res = await mcpHub.signInServer(String(serverId), (url) => shell.openExternal(url.toString()));
+    // A sign-in turns the server on: the app's lists see that too
+    broadcast('nimbus:state:updated', store.getState());
+    if (res.ok) bringAppToFront();
     return { ...res, snapshot: mcpHub.getSnapshot() };
   });
 
   ipcMain.handle('nimbus:mcp:setToken', async (_e: IpcMainInvokeEvent, { serverId, token }: { serverId: string; token: string }) => {
     const res = await mcpHub.setServerToken(String(serverId), typeof token === 'string' ? token : '');
+    broadcast('nimbus:state:updated', store.getState());
     return { ...res, snapshot: mcpHub.getSnapshot() };
   });
 

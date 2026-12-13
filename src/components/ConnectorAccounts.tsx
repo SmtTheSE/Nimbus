@@ -4,6 +4,7 @@ import type { GoogleAccountsStatus, McpServerStatus, Project } from '../types';
 import { accountOpenTo, googleKey, serverKey, type AccountBots } from '../../shared/account-access';
 import { BotMascot } from './BotAvatar';
 import { TokenPaste, useDeviceCodeMessage } from './McpServerSignIn';
+import { GithubConnect, isGithubServer } from './GithubConnect';
 
 /**
  * The Accounts part of a connector's sheet in Settings → Connected apps. Google plugins sign in in Nimbus
@@ -230,23 +231,44 @@ export function WebAppAccounts({ server, servers, bots }: { server: McpServerSta
     setBusy(null);
   };
 
+  const github = isGithubServer(server);
+  const main = family.find((s) => !s.account) || server;
+
   return (
     <Frame message={failed ? 'Could not save that. Try again.' : message}>
+      {/* GitHub: its account at the top, signed in and out there */}
+      {github && (
+        <div className="px-3">
+          <GithubConnect server={main} />
+        </div>
+      )}
       {family.map((s) => {
         const signedIn = Boolean(s.signIn) && !s.needsSignIn;
+        const ghMain = github && s.id === main.id;
+        // GitHub's own account: who can use it, once it is connected
+        if (ghMain && s.status !== 'connected') return null;
         return (
-          <AccountRow key={s.id} accountKey={serverKey(s.id)} bots={bots} access={access} save={save} startOpen={added === s.id} title={s.account || 'Main account'} problem={signedIn ? undefined : 'Needs a sign-in'}>
-            {!signedIn && (
+          <AccountRow
+            key={s.id}
+            accountKey={serverKey(s.id)}
+            bots={bots}
+            access={access}
+            save={save}
+            startOpen={added === s.id}
+            title={ghMain ? 'Bots that use this account' : s.account || 'Main account'}
+            problem={signedIn || ghMain ? undefined : 'Needs a sign-in'}
+          >
+            {!signedIn && !ghMain && (
               <button type="button" className={`${link} text-fg`} onClick={() => void signIn(s)} disabled={busy !== null}>
                 {busy === s.id ? 'Waiting for your browser…' : 'Sign in'}
               </button>
             )}
-            {!signedIn && pasteFor !== s.id && (
+            {!signedIn && !ghMain && pasteFor !== s.id && (
               <button type="button" className={link} onClick={() => setPasteFor(s.id)} disabled={busy !== null}>
                 Paste a token
               </button>
             )}
-            {!signedIn && pasteFor === s.id && (
+            {!signedIn && !ghMain && pasteFor === s.id && (
               <TokenPaste
                 server={s}
                 onDone={(error) => {
@@ -255,7 +277,7 @@ export function WebAppAccounts({ server, servers, bots }: { server: McpServerSta
                 }}
               />
             )}
-            {(s.signIn || s.account) && (
+            {(s.signIn || s.account) && !ghMain && (
               <button type="button" className={link} onClick={() => void signOut(s)} disabled={busy !== null}>
                 {s.account ? 'Remove account' : 'Sign out'}
               </button>

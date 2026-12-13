@@ -421,6 +421,8 @@ export interface McpServerStatus {
   missingProgram?: boolean;
   /** What Nimbus sends: a pasted token, a browser sign-in, or nothing. */
   signIn?: 'token' | 'oauth' | null;
+  /** Who it is signed in as (GitHub: the login and avatar), once connected. */
+  signedInAs?: { name: string; avatar?: string } | null;
 }
 
 export interface PendingApproval {

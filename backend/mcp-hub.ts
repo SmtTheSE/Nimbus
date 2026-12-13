@@ -91,6 +91,8 @@ export interface McpConnection {
   /** Set while Nimbus itself closes it, so the close is not taken for a crash. */
   closing?: boolean;
   tools: HubTool[];
+  /** The account the server is signed in as (GitHub: the login), when it says. */
+  account?: { name: string; avatar?: string };
 }
 
 /** A call that failed because the connection is gone, not because the tool said no. */
@@ -149,6 +151,8 @@ export interface McpServerSnapshot extends McpServerConfig {
   missingProgram: boolean;
   /** What Nimbus sends: a pasted token, a browser sign-in, or nothing. */
   signIn: 'token' | 'oauth' | null;
+  /** Who it is signed in as (GitHub: the login and avatar), once connected. */
+  signedInAs: { name: string; avatar?: string } | null;
 }
 
 export interface AntigravityExportSnippet {
@@ -326,6 +330,21 @@ export class McpHub extends EventEmitter {
         tools: enrichedTools,
       });
       this.emit('status', this.getSnapshot());
+      // GitHub: which account this is, for the card ("@login"); asked once, never in the way
+      if (serverConfig.transport === 'http' && isGithubMcpUrl(serverConfig.url || '') && enrichedTools.some((t) => t.name === 'get_me')) {
+        void client
+          .callTool({ name: 'get_me', arguments: {} })
+          .then((res) => {
+            const text = ((res.content as Array<{ type: string; text?: string }>) || []).find((c) => c.type === 'text')?.text || '{}';
+            const me = JSON.parse(text) as { login?: unknown; avatar_url?: unknown; details?: { avatar_url?: unknown } };
+            const conn = this.connections.get(serverConfig.id);
+            if (!conn || conn.client !== client || typeof me.login !== 'string') return;
+            const avatar = typeof me.avatar_url === 'string' ? me.avatar_url : typeof me.details?.avatar_url === 'string' ? me.details.avatar_url : undefined;
+            conn.account = { name: me.login, ...(avatar?.startsWith('https://avatars.githubusercontent.com/') ? { avatar } : {}) };
+            this.emit('status', this.getSnapshot());
+          })
+          .catch(() => {});
+      }
       return { ok: true, toolCount: enrichedTools.length };
     } catch (err) {
       const message = (err as Error | undefined)?.message || String(err);
@@ -432,8 +451,10 @@ export class McpHub extends EventEmitter {
       if (!who.ok) return who;
     }
     this.vault.setBearer(accountUrl(server), token);
-    if (!server.enabled) return { ok: true };
-    return this.connectServer(server);
+    if (!token.trim()) return server.enabled ? this.connectServer(server) : { ok: true };
+    // Signing in means "use it": a server that was off is turned on
+    const on = server.enabled ? server : this.store.upsertMcpServer({ ...server, enabled: true });
+    return this.connectServer(on);
   }
 
   /** Nimbus's GitHub app, for one-click sign-in ('' falls back to the token page; replaced in tests). */
@@ -525,6 +546,7 @@ export class McpHub extends EventEmitter {
           needsSignIn: Boolean(conn?.needsSignIn),
           missingProgram: Boolean(conn?.missingProgram),
           signIn: s.transport === 'http' && s.url ? this.vault.kind(accountUrl(s)) : null,
+          signedInAs: conn?.status === 'connected' ? conn.account || null : null,
         };
       }),
       totalTools: this.getAllTools().length,
