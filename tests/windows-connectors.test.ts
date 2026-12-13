@@ -156,6 +156,10 @@ test('Antigravity is found where Windows says it is installed', async () => {
     '    DisplayIcon    REG_SZ    D:\\Apps\\Antigravity\\Antigravity.exe,0',
     'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\other',
     '    DisplayName    REG_SZ    Something Else',
+    'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\empty',
+    '    DisplayName    REG_SZ    Antigravity Tools',
+    '    InstallLocation    REG_SZ    ',
+    '    InstallSource    REG_SZ    D:\\temp',
     '    InstallLocation    REG_SZ    C:\\Else',
   ].join('\r\n');
   assert.deepEqual(windowsInstallFolders('Antigravity', (k) => (k.startsWith('HKCU') ? reg : '')), ['D:\\Apps\\Antigravity']);

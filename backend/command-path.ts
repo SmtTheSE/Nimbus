@@ -136,7 +136,7 @@ export function loginShellPath(): string | null {
  */
 export function windowsSavedPath(query: (key: string) => string = regQuery, env: NodeJS.ProcessEnv = process.env): string | null {
   const read = (key: string): string => {
-    const m = query(key).match(/^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/im);
+    const m = query(key).match(/^[ \t]*Path[ \t]+REG_(?:EXPAND_)?SZ[ \t]+(.*)$/im);
     return m ? m[1].trim() : '';
   };
   const machine = read('HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment');

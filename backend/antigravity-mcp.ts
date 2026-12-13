@@ -170,10 +170,10 @@ export function windowsInstallFolders(name: string, query: (key: string) => stri
     const text = query(`${root}\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall`);
     // One block per app: its key line, then its values
     for (const block of text.split(/\r?\n(?=HKEY_)/)) {
-      const display = block.match(/^\s*DisplayName\s+REG_\w+\s+(.*)$/im)?.[1]?.trim() || '';
+      const display = block.match(/^[ \t]*DisplayName[ \t]+REG_\w+[ \t]+(.*)$/im)?.[1]?.trim() || '';
       if (!display.toLowerCase().includes(name.toLowerCase())) continue;
-      const loc = block.match(/^\s*InstallLocation\s+REG_\w+\s+(.*)$/im)?.[1]?.trim().replace(/^"|"$/g, '');
-      const icon = block.match(/^\s*DisplayIcon\s+REG_\w+\s+(.*)$/im)?.[1]?.trim().replace(/^"|"$/g, '').replace(/,\d+$/, '');
+      const loc = block.match(/^[ \t]*InstallLocation[ \t]+REG_\w+[ \t]+(.*)$/im)?.[1]?.trim().replace(/^"|"$/g, '');
+      const icon = block.match(/^[ \t]*DisplayIcon[ \t]+REG_\w+[ \t]+(.*)$/im)?.[1]?.trim().replace(/^"|"$/g, '').replace(/,\d+$/, '');
       if (loc) out.push(loc.replace(/[\\/]+$/, ''));
       if (icon && /\.exe$/i.test(icon)) out.push(path.win32.dirname(icon));
     }
