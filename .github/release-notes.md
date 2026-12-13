@@ -1,9 +1,6 @@
 ## What's new
 
-- **Switch between Antigravity and ChatGPT.** If you have both, Settings shows them as two rows. The one your bots run on has a check, and the other has Use. You can also switch from the + menu in the chat box. Your speed (Auto, Fast or Max) stays the same.
-- **New bot: Bug Repro.** Every morning it tries each new bug report itself, and tells you whether the bug is real, already fixed, or needs more detail, with what it saw.
-- **New bot: Feedback.** It collects bugs, complaints and ideas from your mail, Slack and X, and turns them into one short brief per owner. Every Friday it sums up the week.
-- **New team: Product feedback loop.** Your Chief of Staff with Feedback, Bug Repro and Support.
+- **See your ChatGPT limits in Nimbus.** When your bots run on ChatGPT, the usage meter in Settings and the chip at the top show your ChatGPT session limit (5 hours) and weekly limit, with when each resets. You don't need to open the ChatGPT app to check.
 
 ## Download
 
