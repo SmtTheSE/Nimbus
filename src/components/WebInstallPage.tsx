@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUp, ChevronDown, ArrowUpRight, LayoutGrid, Menu, MessageSquare, PanelLeft, Settings, Check, Copy, Download, Lock, Mic, Plus, RotateCcw, X } from 'lucide-react';
 import pkg from '../../package.json';
+import latestReleaseNotes from '../../.github/release-notes.md?raw';
 import type { MascotMood } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
@@ -512,6 +513,16 @@ const MILESTONES: Milestone[] = [
   },
 ];
 
+const BUNDLED_LATEST = parseReleaseToMilestone({
+  tag_name: APP_VERSION,
+  name: 'Nimbus 1',
+  body: latestReleaseNotes,
+});
+
+const INITIAL_MILESTONES: Milestone[] = BUNDLED_LATEST
+  ? mergeMilestones([BUNDLED_LATEST], MILESTONES)
+  : MILESTONES;
+
 /* -------------------------------------------------------- floating companion ----------------------------------------------------------- */
 
 interface FloatingCompanionProps {
@@ -838,7 +849,7 @@ export const WebInstallPage: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<string>('product');
   const [showAllMilestones, setShowAllMilestones] = useState(false);
-  const [milestones, setMilestones] = useState<Milestone[]>(MILESTONES);
+  const [milestones, setMilestones] = useState<Milestone[]>(INITIAL_MILESTONES);
   const castStageRef = useRef<HTMLDivElement>(null);
   const bannerStageRef = useRef<HTMLDivElement>(null);
   const floatingCardRef = useRef<HTMLDivElement>(null);
@@ -861,7 +872,7 @@ export const WebInstallPage: React.FC = () => {
     let cancelled = false;
     const applyLive = (live: Milestone[]) => {
       if (!cancelled && live.length > 0) {
-        setMilestones(mergeMilestones(live, MILESTONES));
+        setMilestones(mergeMilestones(live, INITIAL_MILESTONES));
       }
     };
     try {
