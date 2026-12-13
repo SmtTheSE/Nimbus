@@ -134,19 +134,22 @@ export function foldChecklist(texts: readonly string[], initial: readonly Checkl
     while ((match = BLOCK_RE.exec(text))) {
       state = applyChecklist(state, match[1] || '', match[2] || '');
     }
+    // "- [x] setup" lines outside a block move the marks too, so the list keeps up with the words
+    BLOCK_RE.lastIndex = 0;
+    state = applyBareSteps(state, text.replace(BLOCK_RE, ''));
   }
   return state;
 }
 
 /** Remove checklist blocks from a reply. An unclosed block is cut off so the markup never shows. */
-export function stripChecklist(text: string): string {
+export function stripChecklist(text: string, known: readonly ChecklistItem[] = []): string {
   BLOCK_RE.lastIndex = 0;
   const closed = text.replace(BLOCK_RE, '');
   const open = closed.search(/<checklist\b/i);
   const cut = (open >= 0 ? closed.slice(0, open) : closed)
     // A checklist written as a code block instead of a <checklist> block is progress too, not the answer
     .replace(/```[a-z]*\n((?:[ \t]*[-*][ \t]+\[[^\]\n]*\][^\n]*\n?)+)```\n?/gi, '');
-  return stripLooseChecklist(cut).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return stripLooseChecklist(cut, new Set(known.map((i) => i.id))).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 // A step written outside a <checklist> block: "- [x] setup | Set up the project", also several on one line
@@ -165,8 +168,59 @@ export function looseChecklist(text: string): ChecklistItem[] {
   return items;
 }
 
-/** Remove loose step lines: the chat shows progress in words, never "[x] setup | …". */
-function stripLooseChecklist(text: string): string {
+// A status-only step written outside a block: "- [x] heresy", "- [>] publications". One id, no words.
+const BARE_STEP_RE = /^[ \t]*[-*•][ \t]*\[(x|X| |>|-)?\][ \t]*([A-Za-z0-9][A-Za-z0-9_.:-]{0,63})[ \t]*$/;
+// The last line of a reply still streaming in, cut inside its mark: "- [", "- [>"
+const HALF_STEP_RE = /\n?[ \t]*[-*•][ \t]*\[[^\]\n]{0,12}$/;
+
+/**
+ * Runs of status-only lines that are progress, not a to-do list the user asked for:
+ * the run uses a progress-only mark (> doing, - dropped), or every id is already on the live list.
+ */
+function bareRuns(text: string, known: ReadonlySet<string>): { lines: Set<number>; steps: { id: string; status: ChecklistStatus }[] } {
+  const all = String(text || '').split('\n');
+  const lines = new Set<number>();
+  const steps: { id: string; status: ChecklistStatus }[] = [];
+  for (let i = 0; i < all.length; ) {
+    const run: { at: number; mark: string; id: string }[] = [];
+    let m: RegExpExecArray | null;
+    while (i < all.length && (m = BARE_STEP_RE.exec(all[i]))) {
+      run.push({ at: i, mark: m[1] ?? '', id: m[2] });
+      i++;
+    }
+    if (!run.length) {
+      i++;
+      continue;
+    }
+    if (run.some((r) => r.mark === '>' || r.mark === '-') || run.every((r) => known.has(r.id))) {
+      for (const r of run) {
+        lines.add(r.at);
+        steps.push({ id: r.id, status: statusOf(r.mark) ?? 'pending' });
+      }
+    }
+  }
+  return { lines, steps };
+}
+
+/** Apply loose status-only steps to the list. A new id joins the list under its own name. */
+export function applyBareSteps(state: readonly ChecklistItem[], text: string): ChecklistItem[] {
+  const next = state.map((item) => ({ ...item }));
+  for (const step of bareRuns(text, new Set(state.map((i) => i.id))).steps) {
+    const existing = next.find((item) => item.id === step.id);
+    if (existing) existing.status = step.status;
+    else next.push({ id: step.id, content: step.id.replace(/[-_.:]+/g, ' ').replace(/^\p{Ll}/u, (c) => c.toUpperCase()), status: step.status });
+  }
+  return next;
+}
+
+/** Remove loose step lines: the chat shows progress in words, never "[x] setup | …" or "- [>] setup". */
+function stripLooseChecklist(text: string, known: ReadonlySet<string> = new Set()): string {
+  const { lines } = bareRuns(text, known);
+  text = text
+    .split('\n')
+    .filter((_, i) => !lines.has(i))
+    .join('\n')
+    .replace(HALF_STEP_RE, '');
   if (!looseChecklist(text).length) return text;
   return text
     .replace(LOOSE_ITEM_RE, '')

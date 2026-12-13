@@ -136,3 +136,30 @@ test('a loose step list with a bare step in it is removed whole', () => {
   assert.equal(stripChecklist('- [x] colors\n- [>] redesign | Rebuild the site\n- [ ] verify | Check it'), '');
   assert.equal(stripChecklist('- [x] milk\n- [ ] eggs'), '- [x] milk\n- [ ] eggs', 'a real to-do list stays');
 });
+
+test('status lines written outside a block never show in the chat and still move the list', () => {
+  const reply = [
+    '- [x] heresy',
+    '- [x] fiction',
+    '- [>] publications',
+    '- [ ] counts',
+    'The app announcement covers a digital shop across several Warhammer settings.',
+  ].join('\n');
+  assert.equal(stripChecklist(reply), 'The app announcement covers a digital shop across several Warhammer settings.');
+  const planned = '<checklist>\n- [>] heresy | Check Horus Heresy\n- [ ] publications | Compare publications\n</checklist>';
+  const list = foldChecklist([planned, reply]);
+  assert.deepEqual(list.map((i) => [i.id, i.status, i.content]), [
+    ['heresy', 'completed', 'Check Horus Heresy'],
+    ['publications', 'in_progress', 'Compare publications'],
+    ['fiction', 'completed', 'Fiction'],
+    ['counts', 'pending', 'Counts'],
+  ]);
+});
+
+test('a step line cut off mid-stream does not flash in the chat', () => {
+  assert.equal(stripChecklist('Checking the lists now.\n- [>'), 'Checking the lists now.');
+  assert.equal(stripChecklist('Checking the lists now.\n- ['), 'Checking the lists now.');
+  // A real to-do list with words stays: it is the answer
+  const todo = 'Pack for the trip:\n- [ ] buy sunscreen\n- [x] book the hotel';
+  assert.equal(stripChecklist(todo), todo);
+});

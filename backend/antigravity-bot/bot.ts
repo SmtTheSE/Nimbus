@@ -1231,7 +1231,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       if (edit && result.toolCalls.some((c) => typeof c.args.CommandLine === 'string' && compareToEdit(c.args.CommandLine, edit) === 'exact')) {
         sess.editedCommand = null;
       }
-      const { text: withoutNext, next: offered } = splitNextSteps(stripChecklist(result.reply));
+      const { text: withoutNext, next: offered } = splitNextSteps(stripChecklist(result.reply, result.checklist || sess.checklist || []));
       const { text: withoutCards, plugins } = splitPluginCards(withoutNext);
       const { text: answer, signIn } = splitSignIn(withoutCards);
       // Waiting on a sign-in: the card is the next step, not suggestions
@@ -1598,7 +1598,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         lastChecklistKey = key;
         onChecklist?.(checklist);
       }
-      const spoken = plainReply(stripChecklist(t.reply));
+      const spoken = plainReply(stripChecklist(t.reply, checklist));
       if (spoken && spoken !== lastText && !isSilentReply(t.reply)) {
         lastText = spoken;
         idleStreak = 0;
@@ -1724,7 +1724,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           if (!found || this._active.has(threadKey) || this._chains.has(threadKey)) continue;
           if (await this._answerByRule(sess.conversationId, found)) continue;
           const approval = this._holdApproval(threadKey, sess, found);
-          const lead = t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply) ? stripChecklist(t.reply) : '';
+          const lead = t.reply && t.replyStep > t.lastUserStep && !isSilentReply(t.reply) ? stripChecklist(t.reply, sess.checklist || []) : '';
           const checklist = foldChecklist(t.plannerTexts, sess.checklist || []);
           try {
             await this.deliverInboxResult(sess, { threadKey, text: formatApproval(lead, approval), approval, tokens: t.tokens, checklist }, t.maxStep);

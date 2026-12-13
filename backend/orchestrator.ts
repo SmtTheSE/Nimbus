@@ -1327,7 +1327,7 @@ export class NimbusOrchestrator extends EventEmitter {
           const line = milestoneLine(trace.checklist);
           if (line) this.setMascotState({ mood: 'orchestrating', statusText: line, activeTool: null });
         };
-        const cliShown = (txt: string) => splitSignIn(splitNextSteps(stripChecklist(txt)).text).text;
+        const cliShown = (txt: string) => splitSignIn(splitNextSteps(stripChecklist(txt, trace.checklist || [])).text).text;
         // ChatGPT: Auto picks the model and how hard it thinks for each message, like Antigravity's routing
         const chatgptRoute = settings.provider === 'cli-codex' ? routeChatgpt({ prompt: effectivePrompt, setting: settings.model, team: !rewriteOnly && this.handoffs.targetsFor(project.id).length > 0 }) : null;
         if (chatgptRoute) console.log('[nimbus] chatgpt route', chatgptRoute.route, chatgptRoute.model, chatgptRoute.effort, chatgptRoute.reason);
@@ -1419,7 +1419,7 @@ export class NimbusOrchestrator extends EventEmitter {
           // are not part of the answer, and "nothing to say" stays quiet
           const folded = foldChecklist([cliRes.text], trace.checklist || []);
           cliChecklist(folded.length ? folded : looseChecklist(cliRes.text));
-          const { text: withoutNext, next } = splitNextSteps(stripChecklist(cliRes.text));
+          const { text: withoutNext, next } = splitNextSteps(stripChecklist(cliRes.text, trace.checklist || []));
           const answer = splitSignIn(withoutNext).text;
           const silent = isSilentReply(answer) && !cliRes.cancelled;
           finalReply = silent ? 'Checked: nothing needs your attention.' : answer || cliRes.text;
