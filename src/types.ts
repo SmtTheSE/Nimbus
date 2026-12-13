@@ -38,12 +38,22 @@ export type ProviderId =
   | 'cli-gemini'
   | 'cli-grok'
   | 'cli-claude'
+  | 'cli-codex'
   | 'antigravity-pro'
   | 'xai'
   | 'anthropic'
   | 'openai'
   | 'ollama'
   | 'local';
+
+/** The ChatGPT account bots can run on (backend/chatgpt-engine.ts ChatgptStatus). */
+export interface ChatgptAccount {
+  installed: boolean;
+  signedIn: boolean;
+  email?: string;
+  plan?: string;
+  apiKey?: boolean;
+}
 
 export interface CliAgentInfo {
   id: string;
@@ -798,6 +808,9 @@ export interface NimbusBridge {
   signInMcpServer: (serverId: string) => Promise<{ ok: boolean; error?: string; pasteToken?: boolean; snapshot: McpSnapshot }>;
   setMcpServerToken: (serverId: string, token: string) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
   signOutMcpServer: (serverId: string) => Promise<McpSnapshot>;
+  chatgptStatus?: () => Promise<ChatgptAccount>;
+  chatgptSignIn?: () => Promise<{ ok: boolean; error?: string; account: ChatgptAccount | null }>;
+  chatgptSignOut?: () => Promise<ChatgptAccount>;
   callMcpTool: (
     serverId: string,
     toolName: string,

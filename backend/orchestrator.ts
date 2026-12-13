@@ -73,6 +73,7 @@ import { endSignInPause, startSignInPause } from '../mcp-server/sign-in-pause.mj
 import { BOT_TEAMS } from '../shared/bot-teams.ts';
 import { isLeadTemplate, shouldStartLeadRun } from '../shared/tasks.ts';
 import { renamedBots, withOwnNames } from '../shared/bot-names.ts';
+import { routeChatgpt } from './chatgpt-engine.ts';
 
 /** The app and account in a Google call's arguments (an object, or JSON text of one). */
 function googleArgs(raw: unknown): { app?: string; account?: string } {
@@ -1264,6 +1265,9 @@ export class NimbusOrchestrator extends EventEmitter {
         const stepByToolId = new Map<string, TraceStep>();
 
         const prepNote = await this._prepNote(project, thread, availableTools);
+        // ChatGPT: Auto picks the model and how hard it thinks for each message, like Antigravity's routing
+        const chatgptRoute = settings.provider === 'cli-codex' ? routeChatgpt({ prompt: effectivePrompt, setting: settings.model }) : null;
+        if (chatgptRoute) console.log('[nimbus] chatgpt route', chatgptRoute.route, chatgptRoute.model, chatgptRoute.effort, chatgptRoute.reason);
         const cliRes = await runNativeCliAgent({
           engineId: settings.provider,
           prompt: effectivePrompt,
@@ -1272,7 +1276,8 @@ export class NimbusOrchestrator extends EventEmitter {
           safetyMode: settings.safetyMode || 'smart',
           sessionId: existingSessionId,
           mcpConfigPath,
-          model: settings.model || 'default',
+          model: chatgptRoute?.model ?? (settings.model || 'default'),
+          ...(chatgptRoute ? { effort: chatgptRoute.effort } : {}),
           onPartialText: (txt: string) => {
             emitStream(txt);
             this.setMascotState({

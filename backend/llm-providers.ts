@@ -107,6 +107,12 @@ export const MODEL_CATALOG: ModelCatalog = {
     { id: 'grok-4.7', label: 'Grok · Deep (grok-4.7)' },
     { id: 'grok-4.6', label: 'Grok · 4.6' },
   ],
+  // Auto routes each message (backend/chatgpt-engine.ts); Fast and Max cap or raise it
+  'cli-codex': [
+    { id: 'auto', label: 'Auto' },
+    { id: 'fast', label: 'Fast' },
+    { id: 'max', label: 'Max' },
+  ],
   'cli-claude': [
     { id: 'default', label: 'Claude Bot (Signed-in claude CLI · Auto)' },
     { id: 'sonnet', label: 'Claude Bot · Sonnet' },

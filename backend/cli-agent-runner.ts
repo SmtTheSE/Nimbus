@@ -5,10 +5,11 @@ import path from 'node:path';
 import os from 'node:os';
 import { nodeRuntime } from '../shared/paths.ts';
 import { CLOUD_VOICE_RULE } from '../shared/voice.ts';
+import { bundledCodexPaths, codexArgs, routeChatgpt, parseCodexEvent, writeNimbusProfile, type CodexMcpServer, type CodexSafety } from './chatgpt-engine.ts';
 
 const execFileAsync = promisify(execFile);
 
-export type CliEngineId = 'cli-agy' | 'cli-gemini' | 'cli-grok' | 'cli-claude';
+export type CliEngineId = 'cli-agy' | 'cli-gemini' | 'cli-grok' | 'cli-claude' | 'cli-codex';
 export type SafetyMode = 'strict' | 'smart' | 'auto';
 
 export interface CliSpec {
@@ -68,6 +69,8 @@ export interface CliRunOptions {
   sessionId?: string | null;
   mcpConfigPath?: string | null;
   model?: string;
+  /** Reasoning effort, for engines that take one (ChatGPT). */
+  effort?: string;
   onPartialText?: (text: string) => void;
   onToolStart?: (tool: CliToolStart) => void;
   onToolEnd?: (tool: CliToolEnd) => void;
@@ -90,6 +93,7 @@ interface CliInvocationOptions {
   sessionId?: string | null;
   mcpConfigPath?: string | null;
   model?: string;
+  effort?: string;
 }
 
 interface CliInvocation {
@@ -161,6 +165,12 @@ const CLI_SPECS: CliSpec[] = [
     name: 'Claude Bot (claude CLI)',
     tagline: 'Anthropic Claude Code streaming agent + MCP',
   },
+  {
+    id: 'cli-codex',
+    binary: 'codex',
+    name: 'ChatGPT',
+    tagline: 'Your ChatGPT plan, run quietly through Codex',
+  },
 ];
 
 async function findBinary(binary: string): Promise<string | null> {
@@ -169,10 +179,26 @@ async function findBinary(binary: string): Promise<string | null> {
     const cmd = process.platform === 'win32' ? 'where' : 'which';
     const { stdout } = await execFileAsync(cmd, [binary], { env, timeout: 2500, windowsHide: true });
     const found = stdout.trim().split(/\r?\n/)[0];
-    return found || null;
+    if (found) return found;
   } catch {
-    return null;
+    // not on PATH
   }
+  // ChatGPT's desktop app carries Codex inside it
+  if (binary === 'codex') {
+    for (const p of bundledCodexPaths()) {
+      try {
+        await fs.access(p);
+        return p;
+      } catch {
+        // not here
+      }
+    }
+  }
+  return null;
+}
+
+export async function findCodexBinary(): Promise<string | null> {
+  return findBinary('codex');
 }
 
 /**
@@ -295,6 +321,19 @@ async function getLightweightCwd(): Promise<string> {
   return dir;
 }
 
+/** Nimbus's tools (the runtime MCP config) in the shape Codex's profile takes. */
+async function codexServersFrom(mcpConfigPath?: string | null): Promise<CodexMcpServer[]> {
+  if (!mcpConfigPath) return [];
+  try {
+    const json = JSON.parse(await fs.readFile(mcpConfigPath, 'utf8')) as { mcpServers?: Record<string, McpConfigEntry> };
+    return Object.entries(json.mcpServers || {}).map(([id, e]) =>
+      'url' in e ? { id, url: e.url, headers: e.headers } : { id, command: e.command, args: e.args, env: e.env }
+    );
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Builds command + arguments for each native headless streaming CLI agent.
  */
@@ -308,10 +347,19 @@ async function buildCliInvocation({
   sessionId,
   mcpConfigPath,
   model,
+  effort,
 }: CliInvocationOptions): Promise<CliInvocation> {
   // Never pass ~ as cwd (prevents CLI agents from indexing the entire home folder!)
   const cwd = await getLightweightCwd();
   const mergedRules = mergeCliRules(systemInstructions, prepNote);
+
+  if (engineId === 'cli-codex') {
+    await writeNimbusProfile((['strict', 'smart', 'auto'].includes(String(safetyMode)) ? safetyMode : 'smart') as CodexSafety, await codexServersFrom(mcpConfigPath));
+    // A routing mode (Auto / Fast / Max) or no model: route this message here
+    const routed = effort && model && !['auto', 'fast', 'max', 'default'].includes(model) ? { model, effort } : routeChatgpt({ prompt, setting: model });
+    const args = codexArgs({ prompt, instructions: mergedRules, model: routed.model, effort: routed.effort, sessionId, cwd });
+    return { cmd: binPath, args, cwd };
+  }
 
   if (engineId === 'cli-grok') {
     const perm = safetyMode === 'strict' ? 'default' : safetyMode === 'smart' ? 'acceptEdits' : 'bypassPermissions';
@@ -509,6 +557,12 @@ function parseNdjsonEvent(obj: any): ParsedCliEvent | null {
   return out;
 }
 
+function codexToParsed(e: ReturnType<typeof parseCodexEvent>): ParsedCliEvent | null {
+  if (!e) return null;
+  // Codex sends whole messages; the latest one is the reply so far
+  return { sessionId: e.sessionId, deltaText: '', replaceText: e.replaceText, toolStart: e.toolStart, toolEnd: e.toolEnd, isFinal: e.isFinal || Boolean(e.replaceText), ...(e.errorMessage ? { errorMessage: e.errorMessage } : {}) };
+}
+
 /**
  * Spawns the selected signed-in native agent CLI in headless streaming-JSON mode,
  * streaming live text & tool events directly into Nimbus without leaving the Nimbus UI.
@@ -522,6 +576,7 @@ export async function runNativeCliAgent({
   sessionId = null,
   mcpConfigPath = null,
   model = 'default',
+  effort,
   onPartialText,
   onToolStart,
   onToolEnd,
@@ -544,6 +599,7 @@ export async function runNativeCliAgent({
     sessionId,
     mcpConfigPath,
     model,
+    effort,
   });
 
   return new Promise<CliRunResult>((resolve, reject) => {
@@ -586,7 +642,7 @@ export async function runNativeCliAgent({
       }
       try {
         const obj = JSON.parse(trimmed);
-        const parsed = parseNdjsonEvent(obj);
+        const parsed = engineId === 'cli-codex' ? codexToParsed(parseCodexEvent(obj)) : parseNdjsonEvent(obj);
         if (!parsed) return;
         if (parsed.sessionId) discoveredSessionId = parsed.sessionId;
         if (parsed.errorMessage) {
@@ -637,7 +693,7 @@ export async function runNativeCliAgent({
         });
       }
       if (streamError && !accumulatedText) {
-        return reject(new Error(`${spec.name}: ${streamError}`));
+        return reject(new Error(engineId === "cli-codex" ? streamError : `${spec.name}: ${streamError}`));
       }
       if (code !== 0 && !finalText) {
         return reject(new Error(`${spec.binary} exited ${code}: ${stderrText.trim().slice(0, 320) || 'no output'}`));

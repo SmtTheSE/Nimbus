@@ -17,6 +17,7 @@ import type {
 import type { PlanUsage } from '../../../shared/plan-usage.ts';
 import { CloudMascotAvatar } from '../CloudMascotAvatar';
 import { PlanUsagePanel } from '../PlanUsageMeter';
+import { ChatgptConnect } from '../ChatgptConnect';
 import { DetailRow, PaneHeader, Segmented, SelectMenu, SettingRow, Switch, controlClass, groupClass, type SelectMenuOption } from './ui';
 
 export interface SetupChecklistItem {
@@ -57,6 +58,7 @@ export interface AccountPaneProps {
 const PROVIDER_OPTIONS: SelectMenuOption<ProviderId>[] = [
   { value: 'cli-agy', label: 'Antigravity (background)', hint: 'Runs quietly, no window needed', group: 'On this computer' },
   { value: 'cli-gemini', label: 'Gemini', hint: 'Runs through local Gemini tool', group: 'On this computer' },
+  { value: 'cli-codex', label: 'ChatGPT', hint: 'Your ChatGPT plan. The app does not need to be open', group: 'On this computer' },
   { value: 'cli-claude', label: 'Claude', hint: 'Runs through local Claude tool', group: 'On this computer' },
   { value: 'antigravity-pro', label: 'Antigravity', hint: 'Your Google AI plan. The app does not need to be open', group: 'On this computer' },
   { value: 'local', label: 'Nimbus quick mode', hint: 'Fast local actions without cloud', group: 'On this computer' },
@@ -88,7 +90,7 @@ function resolveModelPicker(provider: ProviderId, savedModel: string, models: Mo
   options: Array<{ value: string; label: string }>;
   selectedValue: string;
 } {
-  if (provider === 'antigravity-pro') {
+  if (provider === 'antigravity-pro' || provider === 'cli-codex') {
     const selectedValue = savedModel === 'fast' || savedModel === 'max' ? savedModel : 'auto';
     return { options: ANTIGRAVITY_TIER_OPTIONS, selectedValue };
   }
@@ -300,6 +302,17 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
       )}
 
       {!isConnected && (provider === 'antigravity-pro' || provider === 'cli-agy') && <AntigravitySetup status={antigravity} onRefresh={onRefreshAntigravity} />}
+
+      <div className={groupClass}>
+        <ChatgptConnect
+          active={provider === 'cli-codex'}
+          onUse={() => {
+            onProviderChange('cli-codex');
+            onModelChange('auto');
+            void saveImmediately({ provider: 'cli-codex', model: 'auto' });
+          }}
+        />
+      </div>
 
       {/* Group 2: Plan usage (slim PlanUsagePanel inside grouped card) */}
       <div className="empty:hidden">

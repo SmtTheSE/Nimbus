@@ -37,6 +37,8 @@ import { McpHub } from '../backend/mcp-hub.ts';
 import { accountUrl } from '../backend/mcp-auth.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
 import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
+import { chatgptSignIn, chatgptSignOut, chatgptStatus } from '../backend/chatgpt-engine.ts';
+import { findCodexBinary } from '../backend/cli-agent-runner.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
 import { setAntigravityMcpConnected, useSignInCheck } from '../backend/antigravity-mcp.ts';
 import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
@@ -2411,6 +2413,28 @@ function registerIpc(): void {
     const res = await mcpHub.setServerToken(String(serverId), typeof token === 'string' ? token : '');
     broadcast('nimbus:state:updated', store.getState());
     return { ...res, snapshot: mcpHub.getSnapshot() };
+  });
+
+  // ChatGPT: the user's own ChatGPT plan, signed in through ChatGPT's browser sign-in (Codex keeps the session)
+  ipcMain.handle('nimbus:chatgpt:status', async () => chatgptStatus(await findCodexBinary()));
+  ipcMain.handle('nimbus:chatgpt:signIn', async () => {
+    const bin = await findCodexBinary();
+    if (!bin) return { ok: false, error: 'Get the ChatGPT app first.', account: null };
+    const res = await chatgptSignIn(bin);
+    const account = await chatgptStatus(bin);
+    const ok = res.ok && account.signedIn;
+    if (ok) {
+      // Signing in is choosing ChatGPT: bots run on it right away, with Auto routing
+      store.updateSettings({ provider: 'cli-codex', model: 'auto' });
+      broadcast('nimbus:state:updated', store.getState());
+      bringAppToFront();
+    }
+    return { ok, ...(ok ? {} : { error: res.error || 'Sign-in did not finish.' }), account };
+  });
+  ipcMain.handle('nimbus:chatgpt:signOut', async () => {
+    const bin = await findCodexBinary();
+    if (bin) await chatgptSignOut(bin);
+    return chatgptStatus(bin);
   });
 
   ipcMain.handle('nimbus:mcp:signOut', async (_e: IpcMainInvokeEvent, serverId: string) => {
