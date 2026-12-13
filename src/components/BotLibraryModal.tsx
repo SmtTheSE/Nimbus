@@ -41,6 +41,8 @@ const BOT_DESCRIPTIONS: Record<string, string> = {
   'constraint-finder': "Finds what's slowing you down",
   'brand-builder': 'Grows your reputation',
   'social-manager': 'Posts to your social pages',
+  'bug-reproducer': 'Tries every bug report',
+  'feedback-scout': 'Turns feedback into briefs',
 };
 
 function botDescription(t: BotTemplate): string {

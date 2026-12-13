@@ -43,6 +43,15 @@ export const BOT_TEAMS: readonly BotTeam[] = Object.freeze([
     firstRun: 'Check my money and my customers: list unpaid invoices, draft replies to customer emails, and give me one short list of what needs my OK.',
   },
   {
+    id: 'product-loop',
+    name: 'Product feedback loop',
+    tagline: 'Feedback collects what customers say, Bug Repro tries every bug, Support answers them, led by your Chief of Staff.',
+    forWho: 'Teams shipping a product who want every complaint heard, every bug tried, and nothing lost in Slack.',
+    lead: 'chief-of-staff',
+    members: ['feedback-scout', 'bug-reproducer', 'customer-support'],
+    firstRun: 'Run my feedback loop: have Feedback collect this week\'s complaints and ideas, have Bug Repro try the bugs, and give me one short list of briefs and what needs my OK.',
+  },
+  {
     id: 'founder-office',
     name: "Founder's office",
     tagline: 'A Chief of Staff with Inbox, Meetings, Research and Docs, so your day runs itself.',

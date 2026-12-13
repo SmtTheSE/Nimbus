@@ -18,6 +18,7 @@ import type { PlanUsage } from '../../../shared/plan-usage.ts';
 import { CloudMascotAvatar } from '../CloudMascotAvatar';
 import { PlanUsagePanel } from '../PlanUsageMeter';
 import { ChatgptConnect } from '../ChatgptConnect';
+import { engineChoices, engineOf, switchEngine } from '../../lib/engines';
 import { DetailRow, PaneHeader, Segmented, SelectMenu, SettingRow, Switch, controlClass, groupClass, type SelectMenuOption } from './ui';
 
 export interface SetupChecklistItem {
@@ -187,6 +188,12 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
   // Away from Antigravity, what runs the bots is the point of the page
   const [more, setMore] = useState(provider !== 'antigravity-pro' && provider !== 'cli-agy');
   const isConnected = Boolean(antigravity?.ready);
+  const [chatgptReady, setChatgptReady] = useState(false);
+  useEffect(() => {
+    void window.nimbus?.chatgptStatus?.().then((s) => setChatgptReady(Boolean(s?.signedIn))).catch(() => {});
+  }, [provider]);
+  const engines = engineChoices({ antigravity: isConnected, chatgpt: chatgptReady });
+  const engine = engineOf(provider);
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState('');
   const switchAccount = async () => {
@@ -321,6 +328,21 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
 
       {/* Group 3: Model, Provider & collapsible Advanced */}
       <div className={groupClass}>
+        {engines.length > 1 && engine && (
+          <SettingRow label="Runs on" hint="Your bots use this plan. Switch any time.">
+            <Segmented
+              label="Runs on"
+              value={engine}
+              options={engines.map((e) => ({ value: e.id, label: e.label }))}
+              onChange={(next) => {
+                const s = switchEngine(next as ProviderId, model);
+                onProviderChange(s.provider);
+                onModelChange(s.model);
+                void saveImmediately(s);
+              }}
+            />
+          </SettingRow>
+        )}
         <SettingRow label="Model">
           <span
             aria-live="polite"

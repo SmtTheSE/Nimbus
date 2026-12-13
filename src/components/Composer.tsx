@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Folder, Gauge, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Cpu, Folder, Gauge, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton, type VoicePhase } from './DictateButton';
 import type { BotSkill, FileAttachment, TeachSessionStatus } from '../types';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
@@ -29,6 +29,10 @@ interface Props {
   /** Reply speed (Auto/Fast/Max), offered inside the + menu. */
   model?: string;
   models?: { id: string; label: string }[];
+  /** The engine bots run on, and the ones the user can switch to (Antigravity, ChatGPT). */
+  engine?: string;
+  engines?: { id: string; label: string }[];
+  onEngineChange?: (id: string) => void;
   onModelChange?: (id: string) => void;
   driveConnected?: boolean;
   onTakeScreenshot?: () => void;
@@ -60,6 +64,10 @@ interface AttachMenuProps {
   speed?: string;
   speedOptions?: { id: string; label: string }[];
   onSpeedChange?: (id: string) => void;
+  /** Antigravity / ChatGPT, offered only when the user has both. */
+  engine?: string;
+  engines?: { id: string; label: string }[];
+  onEngineChange?: (id: string) => void;
 }
 
 function AttachMenu({
@@ -74,10 +82,13 @@ function AttachMenu({
   speed,
   speedOptions = [],
   onSpeedChange,
+  engine,
+  engines = [],
+  onEngineChange,
 }: AttachMenuProps) {
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const [view, setView] = useState<'main' | 'speed'>('main');
+  const [view, setView] = useState<'main' | 'speed' | 'engine'>('main');
   const wrapRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -116,8 +127,19 @@ function AttachMenu({
       }
       list.push({ id: 'speed', label: `Reply speed: ${names[speed || 'auto'] || 'Auto'}`, icon: Gauge, chevron: true, keepOpen: true, action: () => { setView('speed'); setActiveIndex(1); } });
     }
+    // Antigravity or ChatGPT: only for someone who has both
+    if (onEngineChange && engines.length > 1) {
+      if (view === 'engine') {
+        return [
+          { id: 'engine-back', label: 'Back', icon: ChevronLeft, keepOpen: true, action: () => { setView('main'); setActiveIndex(0); } },
+          ...engines.map((e) => ({ id: `engine-${e.id}`, label: e.label, icon: e.id === engine ? Check : Cpu, action: () => { if (e.id !== engine) onEngineChange(e.id); } })),
+        ] as typeof list;
+      }
+      const current = engines.find((e) => e.id === engine)?.label || engines[0].label;
+      list.push({ id: 'engine', label: `Runs on: ${current}`, icon: Cpu, chevron: true, keepOpen: true, action: () => { setView('engine'); setActiveIndex(1); } });
+    }
     return list;
-  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill, onTeachTask, teachingActive, view, speed, speedOptions, onSpeedChange]);
+  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill, onTeachTask, teachingActive, view, speed, speedOptions, onSpeedChange, engine, engines, onEngineChange]);
 
   useEffect(() => {
     if (!open) return;
@@ -267,6 +289,9 @@ export function Composer({
   modelBusy,
   model,
   models = [],
+  engine,
+  engines = [],
+  onEngineChange,
   onModelChange,
   driveConnected = false,
   onTakeScreenshot,
@@ -519,6 +544,9 @@ export function Composer({
                 speed={model}
                 speedOptions={running || modelBusy ? [] : models}
                 onSpeedChange={onModelChange}
+                engine={engine}
+                engines={running || modelBusy ? [] : engines}
+                onEngineChange={onEngineChange}
                 onTeachTask={onTeachTask}
                 teachingActive={teachStatus?.state === 'recording' || teachStatus?.state === 'paused'}
                 onUseSkill={() => {

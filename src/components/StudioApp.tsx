@@ -107,11 +107,13 @@ import type {
   PendingApproval,
   PermissionsStatus,
   Project,
+  ProviderId,
   TeachPermissionsStatus,
   TeachSessionStatus,
   TeachSkillDraft,
   Thread,
 } from '../types';
+import { engineChoices, engineOf, switchEngine } from '../lib/engines';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
 import { setMascotLook, useAllMascotLooks, useMascotLook } from '../mascot/looks';
@@ -406,6 +408,15 @@ export const StudioApp: React.FC = () => {
   const [modelCatalog, setModelCatalog] = useState<Record<string, ModelOption[]>>({});
   const [mascotState, setMascotState] = useState<MascotState | null>(null);
   const [antigravity, setAntigravity] = useState<AntigravityStatus | null>(null);
+  // Signed in to ChatGPT: with Antigravity too, the user can switch which one bots run on
+  const [chatgptReady, setChatgptReady] = useState(false);
+  useEffect(() => {
+    const check = () => void window.nimbus?.chatgptStatus?.().then((s) => setChatgptReady(Boolean(s?.signedIn))).catch(() => {});
+    check();
+    // Signing in happens in the browser: look again when the user comes back
+    window.addEventListener('focus', check);
+    return () => window.removeEventListener('focus', check);
+  }, []);
   const [mcpBusyId, setMcpBusyId] = useState<string | null>(null);
   const [planUsage, setPlanUsage] = useState<PlanUsage | null>(null);
   const [accountEmail, setAccountEmail] = useState('');
@@ -3429,6 +3440,18 @@ export const StudioApp: React.FC = () => {
               sendShakeCount={sendShakeCount}
               onStop={handleStop}
               model={state.settings.model}
+              engine={engineOf(state.settings.provider) || undefined}
+              engines={engineOf(state.settings.provider) ? engineChoices({ antigravity: Boolean(antigravity?.ready), chatgpt: chatgptReady }) : []}
+              onEngineChange={async (id) => {
+                if (!window.nimbus) return;
+                setModelBusy(true);
+                try {
+                  const settings = await window.nimbus.updateSettings(switchEngine(id as ProviderId, state.settings.model));
+                  setState((current) => current ? { ...current, settings } : current);
+                  showToast(`Bots run on ${id === 'cli-codex' ? 'ChatGPT' : 'Antigravity'}`);
+                } catch { showToast('Could not switch. Try again.'); }
+                finally { setModelBusy(false); }
+              }}
               models={state.settings.provider === 'antigravity-pro' ? [
                 { id: 'auto', label: 'Auto' },
                 { id: 'fast', label: 'Fast' },
@@ -3494,7 +3517,8 @@ export const StudioApp: React.FC = () => {
           project={activeBot}
           activeModelTier={state.settings.model}
           onSelectAntigravityTier={async (tier) => {
-            await window.nimbus?.updateSettings({ provider: 'antigravity-pro', model: tier });
+            // The speed applies to the engine in use; ChatGPT keeps running on ChatGPT
+            await window.nimbus?.updateSettings({ provider: state.settings.provider === 'cli-codex' ? 'cli-codex' : 'antigravity-pro', model: tier });
             showToast(`Model routing · ${tier}`);
           }}
           onOpenAddMcp={() => setAddMcpOpen(true)}

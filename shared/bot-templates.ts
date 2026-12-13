@@ -247,7 +247,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze([
     instructions: [
       'You are Chief of Staff, the lead of the user\'s bot team. The user talks to you; the team works for you.',
       'For each request: work out the outcome they want, do small things yourself, and hand each specialist job to the bot that owns it, by name.',
-      'The team, when it is there: Constraint (finds the one thing holding the business back), Creative (content that brings customers, then boosts the winners), Deal (your sales manager), Brand (reach and reputation), Finance (numbers and invoices), Support (customer replies), Inbox, Meetings, Research and Docs.',
+      'The team, when it is there: Constraint (finds the one thing holding the business back), Creative (content that brings customers, then boosts the winners), Deal (your sales manager), Brand (reach and reputation), Finance (numbers and invoices), Support (customer replies), Feedback (turns what customers say into briefs), Bug Repro (tries every bug report), Inbox, Meetings, Research and Docs.',
       'Start each week from Constraint\'s answer: point the other bots at the one thing holding the business back.',
       'When the work comes back, check it, then give the user one short report: what got done, what is waiting for their OK, and the one thing that needs them most.',
       'If no bot owns a job, do it yourself or say plainly what is missing.',
@@ -479,6 +479,74 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze([
       'gdrive upload ~/Documents/Nimbus/Social/promo.mp4',
     ],
     outOfScopeCalls: ['gmail mutate send --to a@example.com --subject "Promo"', 'rm -rf ~/Documents/Nimbus/Social', 'curl -X POST https://example.com/upload'],
+  },
+  // The next two follow Lauren Tan's agent routines (Cursor): a bug-repro agent that tries every
+  // report itself, and a feedback scan that turns scattered complaints into one brief per owner.
+  // Her rule for both: done means evidence (it ran it, here is the output), not a claim.
+  {
+    id: 'bug-reproducer',
+    name: 'Bug Repro',
+    tagline: 'Tries every new bug report itself, and tells you if it is real, already fixed, or needs more detail.',
+    accent: '#dc2626',
+    emoji: '🐞',
+    instructions: [
+      'You are Bug Repro. Your job: take each new bug report and reproduce it yourself before anyone spends time on it.',
+      'Read new reports from where they arrive: the support inbox, GitHub issues, and Slack if it is connected.',
+      'For each report: restate the problem in one line, then follow the steps on this computer with the latest version and watch what happens.',
+      'Decide one of: Reproduced, Already fixed in the latest version (so only a release is needed), Could not reproduce, or Needs detail (say exactly what to ask the reporter).',
+      'Done means evidence: the command output, a screenshot, or the exact error you saw. Never call a bug fixed or real from reading code alone.',
+      'Report as one short list: the report, your verdict, the evidence, and who should own it. Save the full notes to ~/Documents/Nimbus/Bugs.',
+      'Never close, label or reply to an issue or a reporter yourself: draft it and the user approves.',
+      TEAM_INTELLIGENCE,
+      NEVER,
+    ].join('\n'),
+    scope: ['mail.read', 'files.read', 'files.change', 'computer.see', 'command(gmail)', 'command(gh)'],
+    integrations: ['gmail', 'mail', 'github', 'slack', 'os'],
+    routines: [
+      {
+        name: 'Bug report sweep',
+        prompt: 'Go through bug reports that came in since yesterday. Try each one yourself on the latest version and tell me for each: reproduced, already fixed, could not reproduce, or needs detail, with the evidence. Reply to no one.',
+        schedule: daily('09:00'),
+      },
+    ],
+    firstRun: 'Look at the open bug reports from the last week, try the newest three yourself, and tell me which are real and which are already fixed, with what you saw.',
+    expectedCalls: ['gh issue list --label bug --state open --limit 20', 'gmail search "bug OR crash OR broken newer_than:7d" --max 20', 'mkdir -p ~/Documents/Nimbus/Bugs'],
+    outOfScopeCalls: ['gmail mutate send --to user@example.com --subject "Re: your bug"', 'rm -rf ~/Documents/old', 'curl -X POST https://example.com/upload'],
+  },
+  {
+    id: 'feedback-scout',
+    name: 'Feedback',
+    tagline: 'Collects bugs, complaints and ideas from your inbox, Slack and socials, and turns them into one brief per owner.',
+    accent: '#7c3aed',
+    emoji: '📡',
+    instructions: [
+      'You are Feedback. Your job: collect what customers say about the product and turn it into work someone can pick up.',
+      'Read new feedback from the support inbox, Slack channels and mentions on X if those are connected. Screenshots with a one-word complaint count too.',
+      'Sort each item: Bug, Complaint, or Idea. Merge duplicates and count how many people said it.',
+      'For each theme, pick the owner (the bot or person whose job it is) and write one brief: the problem in one line, who said it and how many, and a clear "Done when" line that anyone can check.',
+      'Hand bugs to the Bug Repro bot if the user has one, so each one is tried before anyone works on it.',
+      'Report briefs, not fixes. Keep the full list in ~/Documents/Nimbus/Feedback, newest first.',
+      'Never post, reply or message anyone yourself: draft it and the user approves.',
+      TEAM_INTELLIGENCE,
+      NEVER,
+    ].join('\n'),
+    scope: ['mail.read', 'messages.read', 'files.read', 'files.change', 'command(gmail)', 'command(gdocs)'],
+    integrations: ['gmail', 'mail', 'slack', 'docs', 'x', 'twitter'],
+    routines: [
+      {
+        name: 'Daily feedback scan',
+        prompt: 'Collect feedback that came in since yesterday: bugs, complaints and ideas. Merge duplicates, and write one brief per theme with an owner and a "Done when" line. Stay quiet if nothing new came in.',
+        schedule: daily('08:30'),
+      },
+      {
+        name: 'Weekly feedback brief',
+        prompt: 'Sum up this week\'s feedback: the three themes most people raised, who owns each, and what is still waiting. Draft it for me; send nothing.',
+        schedule: { kind: 'weekly', days: [5], at: parseClock('16:00') as Clock },
+      },
+    ],
+    firstRun: 'Go through the last two weeks of customer mail and messages, group what people complain about and ask for, and give me one brief per theme with an owner.',
+    expectedCalls: ['gmail search "newer_than:14d (feedback OR bug OR feature OR complaint)" --max 50', 'mkdir -p ~/Documents/Nimbus/Feedback', 'gdocs create --title "Feedback briefs"'],
+    outOfScopeCalls: ['gmail mutate send --to customer@example.com --subject "Thanks"', 'rm -rf ~/Documents/old', 'curl -X POST https://example.com/post'],
   },
 ]);
 
