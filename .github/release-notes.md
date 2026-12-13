@@ -1,9 +1,8 @@
 ## What's new
 
-- **GitHub connects as soon as you sign in.** Signing in switches GitHub on and connects it right away, even if it had been turned off.
-- **See your GitHub account.** GitHub's settings show who is linked, with your avatar and @name, and how many tools your bots get. If GitHub stops accepting the sign-in, Nimbus says so and offers Sign in again.
-- **A clearer sign-in.** Click Sign in with GitHub. Nimbus shows the code in large type, already copied. Paste it on GitHub, click Authorize, and Nimbus finishes by itself.
-- **Your bots' names, everywhere.** When you rename a bot, your other bots use the new name too: when they hand work over, mention each other or talk about themselves.
+- **Run your bots on your ChatGPT plan.** In Settings, click Sign in with ChatGPT and sign in in your browser. Your bots then run on your own ChatGPT plan, and the ChatGPT app does not need to be open.
+- **Auto picks the ChatGPT model.** Quick questions go to a light model so your plan lasts longer. Bigger jobs get a stronger model that thinks harder, and a correction makes it think harder still. Fast and Max are there too.
+- **Plain messages from ChatGPT.** If your plan's limit is used up, Nimbus says when it resets.
 
 ## Download
 
