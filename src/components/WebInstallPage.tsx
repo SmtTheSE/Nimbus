@@ -278,8 +278,32 @@ const DIFFERENTIATORS = [
 
 const MILESTONES = [
   {
-    version: 'v1.19.5',
+    version: 'v1.19.11',
     tag: 'Latest',
+    title: 'Routines keep running after an update',
+    items: [
+      'Background runner stays loaded automatically after an app update or reload.',
+    ],
+  },
+  {
+    version: 'v1.19.8 – v1.19.10',
+    title: 'Run bots on your ChatGPT plan & switch engines',
+    items: [
+      'Bots can now run on your own ChatGPT plan with Auto model routing, alongside Antigravity.',
+      'Switch between Antigravity and ChatGPT in one click, with ChatGPT session and weekly limits shown in Nimbus.',
+      'Added built-in feedback and bug-repro bot routines.',
+    ],
+  },
+  {
+    version: 'v1.19.6 – v1.19.7',
+    title: 'One-click GitHub sign-in & custom bot names',
+    items: [
+      'One-click GitHub sign-in via Nimbus\'s GitHub app, showing the linked account right after sign-in.',
+      'Bots now call each other by the custom names you gave them.',
+    ],
+  },
+  {
+    version: 'v1.19.5',
     title: 'GitHub sign-in on any account',
     items: [
       'Sign in to GitHub on any account directly inside Nimbus — no GitHub CLI required.',
