@@ -1,9 +1,9 @@
 ## What's new
 
-- **Bots on ChatGPT work like Nimbus bots.** A bot running on ChatGPT (or Claude, Gemini or Grok) now gets the same setup as one on Antigravity: its job, memory, personality and Nimbus's way of replying. Replies are short and plain instead of raw model output.
-- **Hand-offs on every engine.** Bots on ChatGPT know their teammates and pass work to them, like on Antigravity.
-- **Live progress and next steps.** Checklists, next-step buttons and work notes in the bot's memory now show for ChatGPT bots too.
-- Landing page refresh: ChatGPT and Antigravity, simpler rows and better link previews.
+- **Cleaner replies on ChatGPT.** Progress lines like "[x] step" no longer show up in a bot's reply while it works. They tick off the checklist instead.
+- **Bots on every engine finish like Nimbus bots.** On ChatGPT, Claude, Gemini and Grok, sign-in cards now appear when a bot needs you to sign in. Files a bot says it saved are checked on disk, and sends are read back.
+- **Plain errors.** A usage limit, a sign-out or a busy service is said plainly and names the engine. A dropped connection gets one more try on its own.
+- A reply that comes back empty is asked for once more instead of showing raw text, and a stopped reply says "Stopped."
 
 ## Download
 
