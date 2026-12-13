@@ -172,12 +172,12 @@ const Panel: React.FC<{ children: React.ReactNode; className?: string }> = ({ ch
 
 const Tag: React.FC<{ children: React.ReactNode; tone?: 'plain' | 'amber' | 'green' }> = ({ children, tone = 'plain' }) => (
   <span
-    className={`whitespace-nowrap rounded-full border px-2 py-px text-[10.5px] font-medium ${
+    className={`whitespace-nowrap text-[12.5px] ${
       tone === 'amber'
-        ? 'border-amber-200 bg-amber-50 text-amber-700'
+        ? 'font-medium text-amber-700'
         : tone === 'green'
-          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-          : 'border-black/[0.08] text-zinc-500'
+          ? 'font-medium text-emerald-700'
+          : 'text-zinc-500'
     }`}
   >
     {children}
@@ -547,8 +547,8 @@ const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isM
   const tiltRef = useRef<HTMLDivElement>(null);
   const hasCustomPosRef = useRef(false);
   const posRef = useRef<{ x: number; y: number }>({
-    x: typeof window !== 'undefined' ? Math.max(16, window.innerWidth - 96) : 24,
-    y: typeof window !== 'undefined' ? Math.max(16, window.innerHeight - 96) : 24,
+    x: typeof window !== 'undefined' ? Math.max(16, window.innerWidth - 78) : 24,
+    y: typeof window !== 'undefined' ? Math.max(16, window.innerHeight - 78) : 24,
   });
 
   const dragRef = useRef({
@@ -586,12 +586,12 @@ const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isM
     const keepInViewport = () => {
       const next = hasCustomPosRef.current
         ? {
-            x: Math.max(12, Math.min(window.innerWidth - 96, posRef.current.x)),
-            y: Math.max(12, Math.min(window.innerHeight - 96, posRef.current.y)),
+            x: Math.max(12, Math.min(window.innerWidth - 78, posRef.current.x)),
+            y: Math.max(12, Math.min(window.innerHeight - 78, posRef.current.y)),
           }
         : {
-            x: Math.max(16, window.innerWidth - 96),
-            y: Math.max(16, window.innerHeight - 96),
+            x: Math.max(16, window.innerWidth - 78),
+            y: Math.max(16, window.innerHeight - 78),
           };
       posRef.current = next;
       applyPos(next.x, next.y, false);
@@ -810,18 +810,18 @@ const FloatingWebCompanion: React.FC<FloatingCompanionProps> = React.memo(({ isM
           }
         }}
         style={{ touchAction: 'none' }}
-        className={`group relative flex h-[80px] w-[80px] items-center justify-center rounded-full ${
+        className={`group relative flex h-[64px] w-[64px] items-center justify-center rounded-full ${
           dragging ? 'cursor-grabbing' : 'cursor-grab'
         }`}
       >
         {!open && !dragging && !triedDrag && (
-          <span className="pointer-events-none absolute -top-7 right-0 whitespace-nowrap rounded-full border border-black/[0.08] bg-white/95 px-2.5 py-1 text-[11px] font-medium text-zinc-600 shadow-sm">
+          <span className="pointer-events-none absolute -top-7 right-0 whitespace-nowrap rounded-md border border-black/[0.08] bg-white/95 px-2 py-0.5 text-[11px] font-medium text-zinc-600 opacity-0 shadow-sm transition group-hover:opacity-100">
             Drag me anywhere
           </span>
         )}
         <CloudMascotAvatar
           mood={dragging ? 'speaking' : triedDrag ? 'success' : 'idle'}
-          size={76}
+          size={60}
           interactive
           hovered={dragging}
         />
@@ -850,6 +850,7 @@ export const WebInstallPage: React.FC = () => {
   const [activeSection, setActiveSection] = useState<string>('product');
   const [showAllMilestones, setShowAllMilestones] = useState(false);
   const [milestones, setMilestones] = useState<Milestone[]>(INITIAL_MILESTONES);
+  const [mockupNote, setMockupNote] = useState<string | null>(null);
   const castStageRef = useRef<HTMLDivElement>(null);
   const bannerStageRef = useRef<HTMLDivElement>(null);
   const floatingCardRef = useRef<HTMLDivElement>(null);
@@ -1039,12 +1040,12 @@ export const WebInstallPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
             <span className="font-semibold uppercase tracking-[0.08em]">Nimbus Bot</span>
             <span className="text-zinc-300">/</span>
-            <span className="text-zinc-500">For Antigravity and Google AI plans</span>
+            <span className="text-zinc-500">For Antigravity, Google AI &amp; ChatGPT plans</span>
           </div>
           <div className="mt-6 grid grid-cols-1 gap-8 lg:grid-cols-[1.4fr_1fr] lg:gap-16">
             <div>
               <h1 className="text-[46px] font-medium leading-[1.02] tracking-[-0.035em] sm:text-[68px]">
-                Your Google AI plan,
+                Your AI plan,
                 <br className="hidden sm:block" /> now with a bot that acts.
               </h1>
               <div className="mt-8 flex flex-wrap items-center gap-2.5">
@@ -1078,7 +1079,7 @@ export const WebInstallPage: React.FC = () => {
               </div>
             </div>
             <p className="text-[19px] leading-[1.55] text-zinc-500 lg:pt-3">
-              <span className="text-[#0a0a0a]">Nimbus turns your Antigravity sign-in into desktop bots.</span> They answer
+              <span className="text-[#0a0a0a]">Nimbus turns your Antigravity or ChatGPT sign-in into desktop bots.</span> They answer
               mail, write documents, tidy files and drive your apps, and can ask you before anything important goes out. No API
               keys, no extra bill.
             </p>
@@ -1116,12 +1117,20 @@ export const WebInstallPage: React.FC = () => {
                   })}
                 </div>
                 <div className="mt-auto space-y-0.5 border-t border-black/[0.06] px-2 py-2 text-[13.5px] text-zinc-600">
-                  <div className="flex items-center gap-2 rounded-lg px-2 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMockupNote('Pick any ready-made bot from the library below, or create a custom bot with its own memory and routine.')}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-100 hover:text-[#0a0a0a]"
+                  >
                     <Plus className="h-4 w-4" /> New bot
-                  </div>
-                  <div className="flex items-center gap-2 rounded-lg px-2 py-1.5">
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMockupNote('Switch between Antigravity & ChatGPT, manage Vault logins, and set Always / Ask / Never rules per bot.')}
+                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-100 hover:text-[#0a0a0a]"
+                  >
                     <Settings className="h-4 w-4" /> Settings
-                  </div>
+                  </button>
                 </div>
               </aside>
 
@@ -1187,6 +1196,19 @@ export const WebInstallPage: React.FC = () => {
                     <CloudMascotAvatar mood={bot.mood === 'success' ? 'success' : 'orchestrating'} size={26} accent={bot.accent} />
                     {bot.working}
                   </div>
+                  {mockupNote && (
+                    <div className="flex items-center justify-between gap-3 rounded-xl border border-black/[0.07] bg-zinc-50 px-3.5 py-2 text-[12.5px] text-zinc-600">
+                      <span>{mockupNote}</span>
+                      <button
+                        type="button"
+                        onClick={() => setMockupNote(null)}
+                        aria-label="Dismiss tip"
+                        className="shrink-0 cursor-pointer text-zinc-400 hover:text-[#0a0a0a]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <div className="px-4 pb-4 sm:px-5">
                   <div className="mx-auto flex max-w-[640px] items-center gap-3 rounded-full border border-black/[0.08] bg-white px-4 py-2 shadow-[0_6px_20px_rgba(15,23,42,0.06)]">
@@ -1690,7 +1712,7 @@ export const WebInstallPage: React.FC = () => {
         <section className="mx-auto max-w-[1240px] px-5 pt-20 sm:px-6">
           <div className="relative flex flex-col items-start justify-between gap-4 border-y border-black/[0.07] py-6 sm:flex-row sm:items-center">
             <span className="absolute -top-px left-0 h-px w-3 bg-[#0a0a0a]" />
-            <p className="text-[15.5px]">Works with the Google AI plan behind your Antigravity sign-in. No API keys, no separate bill, free and open source.</p>
+            <p className="text-[15.5px]">Works with the Google AI plan behind your Antigravity sign-in — or your own ChatGPT plan. No API keys, no separate bill, free and open source.</p>
             <a href={`${REPO_URL}#readme`} target="_blank" rel="noreferrer" className="shrink-0 rounded-full border border-black/[0.12] bg-white px-4 py-2 text-[14px] font-medium transition hover:bg-zinc-50">
               See requirements
             </a>
@@ -1770,7 +1792,7 @@ export const WebInstallPage: React.FC = () => {
               <span className="text-[15px] font-semibold">Nimbus</span>
             </div>
             <p className="mt-3 text-[13.5px] leading-relaxed text-zinc-500">
-              Personal AI bots for macOS and Windows, running on your Antigravity Google AI plan. Free and open source under MIT.
+              Personal AI bots for macOS and Windows, running on your Antigravity or ChatGPT plan. Free and open source under MIT.
             </p>
             <div className="mt-5 flex gap-2">
               <a href={primaryHref} className="rounded-full bg-[#0a0a0a] px-4 py-1.5 text-[13px] font-medium text-white">
