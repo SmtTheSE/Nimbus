@@ -1,7 +1,9 @@
 ## What's new
 
-- **Connections work on Windows.** Apps and tools you connect in Nimbus now start properly on Windows PCs: ones run with npx, Google accounts (Gmail, Calendar, Drive, Docs, Sheets), and the ones that come from Antigravity. You don't need to set anything up first: Nimbus downloads what a Google app needs and checks it before using it.
-- **Updates on Windows finish by themselves.** After an update, Nimbus opens again on its own, sooner than before, and tells you it's doing so.
+- **A cleaner update notice.** The update button in the sidebar is now a quiet row with one icon: "Update available", then "Relaunch to update".
+- **Vault looks tidier.** The Vault page and its mascot dock have been polished.
+- **Smoother sidebar menus.** Menus in the sidebar highlight more cleanly on hover.
+- Includes everything from the last update: connections and updates work on Windows.
 
 ## Download
 
