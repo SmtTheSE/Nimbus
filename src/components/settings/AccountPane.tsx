@@ -189,11 +189,15 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
   const [more, setMore] = useState(provider !== 'antigravity-pro' && provider !== 'cli-agy');
   const isConnected = Boolean(antigravity?.ready);
   const [chatgptReady, setChatgptReady] = useState(false);
-  useEffect(() => {
-    void window.nimbus?.chatgptStatus?.().then((s) => setChatgptReady(Boolean(s?.signedIn))).catch(() => {});
-  }, [provider]);
-  const engines = engineChoices({ antigravity: isConnected, chatgpt: chatgptReady });
-  const engine = engineOf(provider);
+  // With both ready, the account rows are the switch: a check on the one in use, Use on the other
+  const both = engineChoices({ antigravity: isConnected, chatgpt: chatgptReady }).length > 1;
+  const onAntigravity = engineOf(provider) === 'antigravity-pro';
+  const useEngine = (next: ProviderId) => {
+    const s = switchEngine(next, model);
+    onProviderChange(s.provider);
+    onModelChange(s.model);
+    void saveImmediately(s);
+  };
   const [switching, setSwitching] = useState(false);
   const [switchError, setSwitchError] = useState('');
   const switchAccount = async () => {
@@ -235,9 +239,9 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
         </ol>
       )}
 
-      {/* Group 1: Connection */}
-      {checklist[0]?.done !== false && (
+      {/* Group 1: the AI accounts bots run on, one row each */}
       <div className={groupClass}>
+      {checklist[0]?.done !== false && (
         <div className="flex min-h-14 items-center justify-between gap-3 py-2.5">
           <div className="flex min-w-0 items-center gap-3">
             <span
@@ -255,7 +259,12 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
           </div>
 
           <div ref={menuRef} className="relative flex shrink-0 items-center gap-1">
-            {isConnected && (
+            {both && onAntigravity && <Check className="h-4 w-4 stroke-[2] text-fg" aria-label="In use" />}
+            {both && !onAntigravity ? (
+              <button type="button" onClick={() => useEngine('antigravity-pro')} className="rounded-full px-3 py-1.5 text-xs font-medium text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer">
+                Use
+              </button>
+            ) : isConnected && (
               <button type="button" disabled={switching} onClick={() => void switchAccount()} className="rounded-full px-3 py-1.5 text-xs font-medium text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 cursor-pointer disabled:cursor-default">
                 {switching ? 'Switching…' : 'Switch account'}
               </button>
@@ -305,44 +314,20 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
             )}
           </div>
         </div>
-      </div>
       )}
+        <ChatgptConnect active={provider === 'cli-codex'} onUse={() => useEngine('cli-codex')} onStatus={(a) => setChatgptReady(a.signedIn)} />
+      </div>
 
       {!isConnected && (provider === 'antigravity-pro' || provider === 'cli-agy') && <AntigravitySetup status={antigravity} onRefresh={onRefreshAntigravity} />}
 
-      <div className={groupClass}>
-        <ChatgptConnect
-          active={provider === 'cli-codex'}
-          onUse={() => {
-            onProviderChange('cli-codex');
-            onModelChange('auto');
-            void saveImmediately({ provider: 'cli-codex', model: 'auto' });
-          }}
-        />
-      </div>
-
       {/* Group 2: Plan usage (slim PlanUsagePanel inside grouped card) */}
       <div className="empty:hidden">
-        {(isConnected || planUsage) && <PlanUsagePanel usage={planUsage} connected={planConnected} />}
+        {/* Antigravity's quota: not what ChatGPT runs on */}
+        {provider !== 'cli-codex' && (isConnected || planUsage) && <PlanUsagePanel usage={planUsage} connected={planConnected} />}
       </div>
 
       {/* Group 3: Model, Provider & collapsible Advanced */}
       <div className={groupClass}>
-        {engines.length > 1 && engine && (
-          <SettingRow label="Runs on" hint="Your bots use this plan. Switch any time.">
-            <Segmented
-              label="Runs on"
-              value={engine}
-              options={engines.map((e) => ({ value: e.id, label: e.label }))}
-              onChange={(next) => {
-                const s = switchEngine(next as ProviderId, model);
-                onProviderChange(s.provider);
-                onModelChange(s.model);
-                void saveImmediately(s);
-              }}
-            />
-          </SettingRow>
-        )}
         <SettingRow label="Model">
           <span
             aria-live="polite"

@@ -1,29 +1,42 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Loader2, MessageCircle } from 'lucide-react';
-
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Check, MessageCircle } from 'lucide-react';
 import type { ChatgptAccount } from '../types';
-
-const pill = 'inline-flex items-center justify-center gap-2 rounded-full px-4 py-2 text-[13px] font-semibold transition cursor-pointer disabled:opacity-50 disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
-const quiet = 'rounded-md text-[13px] text-fg-muted transition-colors hover:text-fg cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
 const DOWNLOAD = 'https://chatgpt.com/download';
 
-const planName = (plan?: string): string => (plan ? plan.charAt(0).toUpperCase() + plan.slice(1) : '');
+const action =
+  'rounded-full px-3 py-1.5 text-xs font-medium text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50 cursor-pointer disabled:cursor-default';
 
 /**
- * The ChatGPT account, like a connected account in any app: sign in once with ChatGPT in the
- * browser, and bots can run on the user's own ChatGPT plan. The ChatGPT app never has to be open.
+ * ChatGPT, as one plain row under Antigravity: the name, one quiet line, one action. The row in use
+ * carries a check; the other offers Use, so the two rows are also the switch between them.
  */
-export function ChatgptConnect({ active, onUse }: { active: boolean; onUse: () => void }) {
+export function ChatgptConnect({
+  active,
+  onUse,
+  onStatus,
+}: {
+  active: boolean;
+  onUse: () => void;
+  /** Tells the pane whether ChatGPT is ready, so Antigravity's row can offer Use too. */
+  onStatus?: (account: ChatgptAccount) => void;
+}) {
   const api = window.nimbus;
   const [account, setAccount] = useState<ChatgptAccount | null>(null);
   const [busy, setBusy] = useState<'signin' | 'signout' | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // The latest callback, without re-checking ChatGPT each time the pane renders
+  const statusRef = useRef(onStatus);
+  statusRef.current = onStatus;
+  const show = useCallback((next: ChatgptAccount) => {
+    setAccount(next);
+    statusRef.current?.(next);
+  }, []);
 
   const refresh = useCallback(async () => {
-    const next = await api?.chatgptStatus?.().catch(() => null);
-    setAccount(next ?? { installed: false, signedIn: false });
-  }, [api]);
+    show((await api?.chatgptStatus?.().catch(() => null)) ?? { installed: false, signedIn: false });
+  }, [api, show]);
 
   useEffect(() => {
     void refresh();
@@ -32,12 +45,12 @@ export function ChatgptConnect({ active, onUse }: { active: boolean; onUse: () =
   const signIn = async () => {
     if (!api?.chatgptSignIn) return;
     setBusy('signin');
-    setMessage(null);
+    setError(null);
     const res = await api.chatgptSignIn().catch((err: Error) => ({ ok: false, error: err.message, account: null }));
     setBusy(null);
-    if (res.account) setAccount(res.account);
+    if (res.account) show(res.account);
     if (res.ok) onUse();
-    else setMessage(res.error || 'Sign-in did not finish.');
+    else setError(res.error || 'Sign-in did not finish.');
   };
 
   const signOut = async () => {
@@ -45,83 +58,59 @@ export function ChatgptConnect({ active, onUse }: { active: boolean; onUse: () =
     setBusy('signout');
     const next = await api.chatgptSignOut().catch(() => null);
     setBusy(null);
-    if (next) setAccount(next);
+    if (next) show(next);
   };
 
   if (!account) return null;
-  const who = account.email || (account.apiKey ? 'OpenAI key' : 'ChatGPT account');
-  const plan = planName(account.plan);
+  const line = error
+    ? error
+    : busy === 'signin'
+      ? 'Finish in your browser'
+      : account.signedIn
+        ? account.email || 'Signed in'
+        : account.installed
+          ? 'Use your ChatGPT plan'
+          : 'Get the ChatGPT app to use your plan';
 
   return (
-    <section aria-label="ChatGPT account" className="space-y-3 py-2">
-      <div className="flex items-center gap-3">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-hover text-fg">
-          {account.signedIn && account.email ? (
-            <span className="text-sm font-semibold uppercase">{account.email.charAt(0)}</span>
-          ) : (
-            <MessageCircle className="h-5 w-5 stroke-[1.75]" aria-hidden />
-          )}
+    <div className="flex min-h-14 items-center justify-between gap-3 py-2.5" aria-label="ChatGPT">
+      <div className="flex min-w-0 items-center gap-3">
+        <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-hairline bg-raised text-fg" aria-hidden>
+          <MessageCircle className="h-4 w-4 stroke-[1.75]" />
         </span>
-        <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-2 truncate text-sm font-medium text-fg">
-            <span className="truncate">{account.signedIn ? who : 'ChatGPT'}</span>
-            {account.signedIn && plan && <span className="shrink-0 rounded-full bg-hover px-2 py-0.5 text-[11px] font-medium text-fg-muted">{plan}</span>}
-          </p>
-          <p className="flex items-center gap-1.5 truncate text-xs text-fg-muted">
-            {account.signedIn ? (
-              active ? (
-                <>
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden />
-                  Your bots run on ChatGPT · Auto picks the model
-                </>
-              ) : (
-                'Signed in. Your bots can run on your ChatGPT plan.'
-              )
-            ) : busy === 'signin' ? (
-              'Finish signing in in your browser. This updates by itself.'
-            ) : account.installed ? (
-              'Use your ChatGPT plan for your bots. The app does not need to be open.'
-            ) : (
-              'Get the ChatGPT app to use your ChatGPT plan here.'
-            )}
-          </p>
+        <div className="min-w-0">
+          <div className="truncate text-sm font-medium text-fg">ChatGPT</div>
+          <div className="truncate text-xs text-fg-muted" role={error ? 'status' : undefined}>
+            {line}
+          </div>
         </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
+        {account.signedIn && active && (
+          <>
+            <Check className="h-4 w-4 stroke-[2] text-fg" aria-label="In use" />
+            <button type="button" className={`${action} text-fg-muted`} onClick={() => void signOut()} disabled={busy !== null}>
+              {busy === 'signout' ? 'Signing out…' : 'Sign out'}
+            </button>
+          </>
+        )}
         {account.signedIn && !active && (
-          <button type="button" onClick={onUse} className={`${pill} bg-fg text-surface hover:opacity-90`}>
-            Use ChatGPT
+          <button type="button" className={action} onClick={onUse}>
+            Use
           </button>
         )}
-        {account.signedIn && active && (
-          <button type="button" className={quiet} onClick={() => void signOut()} disabled={busy !== null}>
-            {busy === 'signout' ? 'Signing out…' : 'Sign out'}
+        {!account.signedIn && account.installed && (
+          <button type="button" className={action} onClick={() => void signIn()} disabled={busy !== null}>
+            {busy === 'signin' ? 'Signing in…' : 'Sign in'}
+          </button>
+        )}
+        {!account.installed && (
+          <button type="button" className={action} onClick={() => (void api?.openExternal?.(DOWNLOAD), void refresh())}>
+            Get app
           </button>
         )}
       </div>
-
-      {!account.signedIn && (
-        <div className="space-y-2">
-          {account.installed ? (
-            <button type="button" onClick={() => void signIn()} disabled={busy !== null} className={`${pill} w-full bg-fg text-surface hover:opacity-90`}>
-              {busy === 'signin' && <Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden />}
-              {busy === 'signin' ? 'Waiting for ChatGPT…' : 'Sign in with ChatGPT'}
-            </button>
-          ) : (
-            <div className="flex items-center gap-3">
-              <button type="button" onClick={() => void api?.openExternal?.(DOWNLOAD)} className={`${pill} flex-1 bg-fg text-surface hover:opacity-90`}>
-                Get the ChatGPT app
-              </button>
-              <button type="button" className={quiet} onClick={() => void refresh()}>
-                Check again
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-      {message && (
-        <p className="text-xs leading-relaxed text-fg-muted" role="status">
-          {message}
-        </p>
-      )}
-    </section>
+    </div>
   );
 }
