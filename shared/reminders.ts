@@ -366,3 +366,26 @@ export function asksForReminder(text: string): boolean {
 /** Sent with such a message, since a long-running conversation may not have the latest instructions. */
 export const REMINDER_TOOL_NOTE =
   '(Nimbus: if this asks for a reminder, alarm, timer or wake-up, call os_reminder_set once with when and text, then reply in one short line with its confirmation. Nimbus itself makes it go off at that moment, here, as a notification and on the linked phone. Do not wait, sleep, poll, schedule a command or use os_notify for it. If the time is unclear, ask in one short question.)';
+
+/** Said under a reminder in the chat, so you can answer it like you would a person. */
+export const REMINDER_OFFER = 'Done, or should I nudge you again? Say "in 10 minutes", "at 5pm" or "tomorrow at 9".';
+
+/** How long after a reminder goes off a short reply still answers it. */
+export const REMINDER_REPLY_MS = 3 * 60 * 60_000;
+
+/**
+ * A short reply to a reminder that just went off: "done", "later" (nudge again in 10 minutes) or a
+ * moment ("in 20 minutes", "at 5pm", "tomorrow at 9", "10 more minutes"). Null for anything else,
+ * which the bot answers as usual.
+ */
+export function parseReminderReply(text: string): { kind: 'done' } | { kind: 'again'; moment: string } | null {
+  const s = text.trim().toLowerCase().replace(/[.!]+$/, '').replace(/\s+/g, ' ');
+  if (!s || s.length > 60) return null;
+  if (/^(?:done|did it|i did it|all done|finished|ok(?:ay)?|got it|thanks?|thank you|on it|will do|yes|yep|yeah|👍|✅)$/.test(s)) return { kind: 'done' };
+  if (/^(?:snooze|later|not now|not yet|remind me later|(?:ask|nudge|ping) me later|again later)$/.test(s)) return { kind: 'again', moment: 'in 10 minutes' };
+  const lead = s.replace(/^(?:(?:ok(?:ay)?|sure|no|not yet),? )?(?:(?:remind|nudge|ping|ask) me )?(?:again )?/, '');
+  const more = /^(\d+) more (min(?:ute)?s?|hours?|hrs?)$/.exec(lead) ?? /^(?:give me |another )?(\d+) (min(?:ute)?s?|hours?|hrs?)(?: more)?$/.exec(lead);
+  if (more) return { kind: 'again', moment: `in ${more[1]} ${more[2]}` };
+  if (/^(?:in \d+ \w+|in an? (?:hour|minute|few minutes)|in half an hour|at \d{1,2}(?::\d{2})?\s*(?:am|pm)?|tonight|this (?:afternoon|evening)|tomorrow(?: (?:morning|afternoon|evening|at \d{1,2}(?::\d{2})?\s*(?:am|pm)?))?)$/.test(lead)) return { kind: 'again', moment: lead };
+  return null;
+}

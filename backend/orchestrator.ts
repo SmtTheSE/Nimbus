@@ -29,7 +29,7 @@ import path from 'node:path';
 import { RunLedger, interruptedNote } from './run-ledger.ts';
 import { quickAnswer } from '../shared/quick-answers.ts';
 import { tryFastLocalCommand } from './fast-router.ts';
-import { REMINDER_TOOL_NOTE, asksForReminder } from '../shared/reminders.ts';
+import { REMINDER_OFFER, REMINDER_TOOL_NOTE, asksForReminder } from '../shared/reminders.ts';
 import { SHOW_ME_TOOL_NOTE, asksToBeShown } from '../shared/show-me.ts';
 import type { FastToolResult } from './fast-router.ts';
 import {
@@ -789,7 +789,8 @@ export class NimbusOrchestrator extends EventEmitter {
     const state = this.store.getState();
     const thread = (threadId && state.threads.find((t) => t.id === threadId)) || state.threads.find((t) => t.projectId === projectId) || this.store.createThread(projectId, 'Reminders', { activate: false });
     if (!thread) return { ok: false, error: 'No chat to say the reminder in.' };
-    const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: text, proactive: true });
+    // In the chat the bot comes to you and asks, so "in 10 minutes" or "done" answers it
+    const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: `${text}\n\n${REMINDER_OFFER}`, proactive: true });
     this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg });
     const bot = state.projects.find((p) => p.id === projectId)?.name;
     this.emit('bot:notify', { threadId: thread.id, title: bot ? `${title} · ${bot}` : title, body: text.slice(0, 180), reminder: true, ...(alarm ? { alarm } : {}) });

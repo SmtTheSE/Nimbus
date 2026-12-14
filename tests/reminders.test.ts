@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseOnceTaskRequest, parseReminderRequest, readWhen, reminderText, whenWords } from '../shared/reminders.ts';
+import { parseOnceTaskRequest, parseReminderReply, parseReminderRequest, readWhen, reminderText, whenWords } from '../shared/reminders.ts';
 
 /**
  * Reminders and one-time tasks read a moment from plain words, in local time. Built with the local
@@ -167,4 +167,50 @@ test('ordinary words are not a reminder or a task', async () => {
     assert.equal(await sched.fromWords(text, 'p1', 'chat1'), null, text);
   }
   assert.equal(sched.list().length, 0);
+});
+
+test('a short answer to a reminder is read the way a person means it', () => {
+  assert.deepEqual(parseReminderReply('done'), { kind: 'done' });
+  assert.deepEqual(parseReminderReply('Thanks!'), { kind: 'done' });
+  assert.deepEqual(parseReminderReply('later'), { kind: 'again', moment: 'in 10 minutes' });
+  assert.deepEqual(parseReminderReply('snooze'), { kind: 'again', moment: 'in 10 minutes' });
+  assert.deepEqual(parseReminderReply('in 20 minutes'), { kind: 'again', moment: 'in 20 minutes' });
+  assert.deepEqual(parseReminderReply('10 more minutes'), { kind: 'again', moment: 'in 10 minutes' });
+  assert.deepEqual(parseReminderReply('remind me again at 5pm'), { kind: 'again', moment: 'at 5pm' });
+  assert.deepEqual(parseReminderReply('not yet, tomorrow at 9'), { kind: 'again', moment: 'tomorrow at 9' });
+  assert.equal(parseReminderReply('what is on my calendar today?'), null);
+  assert.equal(parseReminderReply('done with the report, now email it to Sam and cc the team please'), null);
+});
+
+test('the bot comes back to ask after a reminder: "in 20 minutes" moves it, "done" closes it, and only right after it went off', async () => {
+  const { sched, said, tickAt } = setup();
+  await sched.fromWords('remind me to call my mom at 5pm', 'p1', 'chat1');
+  await tickAt(L(9, 17, 0));
+  assert.equal(said.length, 1);
+  const moved = await sched.fromWords('in 20 minutes', 'p1', 'chat1');
+  assert.equal(moved, "OK, I'll remind you in 20 minutes (17:20): call your mom.\nIt goes off here, as a notification, and on your phone if it's linked. It's in Routines if you want to move or cancel it.");
+  await tickAt(L(9, 17, 20));
+  assert.equal(said.length, 2);
+  assert.equal(await sched.fromWords('done', 'p1', 'chat1'), 'Good. That one is done.');
+  assert.equal(await sched.fromWords('done', 'p1', 'other chat'), null, 'a reminder from another chat is not answered here');
+  await tickAt(L(9, 21, 0));
+  assert.equal(await sched.fromWords('in 20 minutes', 'p1', 'chat1'), null, 'hours later the words are for the bot');
+});
+
+test('a reminder goes off on its second, not up to a tick later', async () => {
+  const { sched } = setup();
+  await sched.fromWords('remind me to call my mom at 5pm', 'p1', 'chat1');
+  assert.equal(sched._nextDue(L(9, 16, 59) + 40_000), L(9, 17), 'due within the tick: woken exactly then');
+  assert.equal(sched._nextDue(L(9, 16, 0)), null, 'further away: the tick wakes it');
+});
+
+test('a "yes" to some other message from the bot is never taken as an answer to the reminder', async () => {
+  const { sched, tickAt, state } = setup();
+  await sched.fromWords('remind me to call my mom at 5pm', 'p1', 'chat1');
+  await tickAt(L(9, 17, 0));
+  const offer = { role: 'assistant', content: 'Reminder: Call your mom\n\nDone, or should I nudge you again? Say "in 10 minutes", "at 5pm" or "tomorrow at 9".' };
+  (state.threads as unknown as Array<{ id: string; messages: unknown[] }>)[0].messages = [offer, { role: 'user', content: 'done' }];
+  assert.equal(await sched.fromWords('done', 'p1', 'chat1'), 'Good. That one is done.');
+  (state.threads as unknown as Array<{ id: string; messages: unknown[] }>)[0].messages = [offer, { role: 'assistant', content: 'Want me to draft the weekly report?' }, { role: 'user', content: 'yes' }];
+  assert.equal(await sched.fromWords('yes', 'p1', 'chat1'), null);
 });

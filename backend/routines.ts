@@ -14,7 +14,7 @@ import { fetchPage } from './page-source.ts';
 import type { PageFetcher } from './page-source.ts';
 import { checkPage, describeCondition, PAGE_DEFAULT_MINUTES, pageContext, parsePageWatchRequest } from '../shared/page-watch.ts';
 import { SNOOZE_MINUTES, alarmKindOf, alarmTitle } from '../shared/alarm.ts';
-import { lateNote, parseOnceTaskRequest, parseReminderRequest, reminderText, whenWords } from '../shared/reminders.ts';
+import { REMINDER_OFFER, REMINDER_REPLY_MS, lateNote, parseOnceTaskRequest, parseReminderReply, parseReminderRequest, reminderText, whenWords } from '../shared/reminders.ts';
 import { listText, listed, parseRepeatReminderRequest, parseRepeatTaskRequest, parseRoutineCommand, pickRoutines, repeatWords } from '../shared/routine-words.ts';
 
 export type { Routine, RoutineRun, RoutineRunSource } from './store.ts';
@@ -270,6 +270,8 @@ export class RoutineScheduler extends EventEmitter {
   pages: PageFetcher;
   _checkingPage: Set<string>;
   _timer: ReturnType<typeof setInterval> | null;
+  /** Wakes the scheduler on the exact second the next clock routine is due, between ticks. */
+  _exact: ReturnType<typeof setTimeout> | null = null;
   _runningIds: Set<string>;
   private readonly webhookAdmissions = new Map<string, Promise<WebhookTriggerResult>>();
 
@@ -304,9 +306,47 @@ export class RoutineScheduler extends EventEmitter {
     this._recoverInterrupted();
     this._timer = setInterval(() => this._tick(), this.tickMs);
     this._timer.unref?.();
+    this._armExact();
+  }
+
+  /** The next moment a clock routine is due, if it comes before the next tick. */
+  _nextDue(now: number): number | null {
+    let next = Infinity;
+    for (const r of this.list()) {
+      if (!r.enabled || r.pausedReason) continue;
+      const s = r.schedule;
+      const last = Date.parse(r.lastRunAt ?? '') || 0;
+      let at = Infinity;
+      if (s.kind === 'once') at = last < Date.parse(s.at) ? Date.parse(s.at) : Infinity;
+      else if (s.kind === 'every') at = Math.max(last, s.remind || r.pinnedSkill ? Date.parse(r.enabledAt ?? r.createdAt) || 0 : 0) + s.minutes * 60_000;
+      else if (s.kind === 'weekly') {
+        const [h, m] = s.at.split(':').map(Number);
+        for (let ahead = 0; ahead <= 7 && at === Infinity; ahead++) {
+          const d = new Date(now);
+          d.setDate(d.getDate() + ahead);
+          d.setHours(h, m, 0, 0);
+          if (s.days.includes(d.getDay() as never) && d.getTime() > now) at = d.getTime();
+        }
+      }
+      if (at > now && at < next) next = at;
+    }
+    return next - now <= this.tickMs ? next : null;
+  }
+
+  /** A reminder set for 17:00 goes off at 17:00:00, not up to a tick later. */
+  _armExact(): void {
+    if (!this._timer) return;
+    if (this._exact) clearTimeout(this._exact);
+    this._exact = null;
+    const at = this._nextDue(this.now());
+    if (at === null) return;
+    this._exact = setTimeout(() => { this._exact = null; this._tick(); }, Math.max(0, at - this.now()) + 20);
+    this._exact.unref?.();
   }
 
   stop(): void {
+    if (this._exact) clearTimeout(this._exact);
+    this._exact = null;
     if (this._timer) {
       clearInterval(this._timer);
       this._timer = null;
@@ -584,6 +624,7 @@ export class RoutineScheduler extends EventEmitter {
       }
       this.runNow(r.id, 'schedule', trigger.context).catch((err) => console.warn('[routine] error:', err?.message || err));
     }
+    this._armExact();
   }
 
   /** Why `r` should run now, or null. Folder routines save what they saw as a side effect. */
@@ -695,7 +736,30 @@ export class RoutineScheduler extends EventEmitter {
    * to, and answers in words, with no model turn. Null when the words are not a page watch.
    */
   async fromWords(text: string, projectId: string, threadId?: string): Promise<string | null> {
-    return (await this.watchFromWords(text, projectId)) ?? this.repeatFromWords(text, projectId, threadId) ?? this.onceFromWords(text, projectId, threadId) ?? this.commandFromWords(text);
+    return this.reminderReply(text, projectId, threadId) ?? (await this.watchFromWords(text, projectId)) ?? this.repeatFromWords(text, projectId, threadId) ?? this.onceFromWords(text, projectId, threadId) ?? this.commandFromWords(text);
+  }
+
+  /**
+   * Your answer to a reminder that just went off in this chat, the way you'd answer a person:
+   * "done", "later", "in 20 minutes", "tomorrow at 9". Null when nothing went off here lately, the
+   * chat moved on since, or the words are not such an answer.
+   */
+  reminderReply(text: string, projectId: string, threadId?: string): string | null {
+    if (!threadId) return null;
+    const reply = parseReminderReply(text);
+    if (!reply) return null;
+    const now = this.now();
+    const fired = this.list()
+      .filter((r) => r.projectId === projectId && r.threadId === threadId && isReminder(r.schedule) && r.lastRunAt && now - Date.parse(r.lastRunAt) < REMINDER_REPLY_MS)
+      .sort((a, b) => Date.parse(b.lastRunAt!) - Date.parse(a.lastRunAt!))[0];
+    if (!fired) return null;
+    // Only right after the reminder: once the chat moved on, the words are for the bot
+    const messages = (this.store.getState().threads.find((t) => t.id === threadId) as { messages?: Array<{ role: string; content?: string }> } | undefined)?.messages;
+    const last = messages?.filter((m) => m.role !== 'system').at(-2);
+    if (messages && !(last?.role === 'assistant' && last.content?.endsWith(REMINDER_OFFER))) return null;
+    if (reply.kind === 'done') return 'Good. That one is done.';
+    const what = fired.prompt.charAt(0).toLowerCase() + fired.prompt.slice(1);
+    return this.onceFromWords(`remind me ${reply.moment} to ${what}`, projectId, threadId) ?? null;
   }
 
   /**
@@ -995,6 +1059,7 @@ export class RoutineScheduler extends EventEmitter {
   _changed(): void {
     this.store.scheduleSave();
     this.emit('updated', this.list());
+    this._armExact();
   }
 }
 
