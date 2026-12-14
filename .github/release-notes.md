@@ -1,9 +1,8 @@
 ## What's new
 
-- **Cleaner replies on ChatGPT.** Progress lines like "[x] step" no longer show up in a bot's reply while it works. They tick off the checklist instead.
-- **Bots on every engine finish like Nimbus bots.** On ChatGPT, Claude, Gemini and Grok, sign-in cards now appear when a bot needs you to sign in. Files a bot says it saved are checked on disk, and sends are read back.
-- **Plain errors.** A usage limit, a sign-out or a busy service is said plainly and names the engine. A dropped connection gets one more try on its own.
-- A reply that comes back empty is asked for once more instead of showing raw text, and a stopped reply says "Stopped."
+- **Google accounts stay signed in after updates.** On a Mac, each update locked your saved Google accounts behind the keychain, so Gmail, Calendar, Drive and the others showed no account. Nimbus now keeps its own key that every update can open. The first time, your Mac asks once for your password: choose **Always Allow**.
+- **Never silently empty.** If saved accounts ever can't be opened, Settings and your bots say so and offer **Start over**. The old file is set aside, not deleted.
+- Saved logins in the vault get the same protection.
 
 ## Download
 
