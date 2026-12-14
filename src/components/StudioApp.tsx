@@ -514,6 +514,10 @@ export const StudioApp: React.FC = () => {
   const botContextMenuRef = useRef<HTMLDivElement>(null);
   const [renamingBot, setRenamingBot] = useState<{ id: string; value: string } | null>(null);
   const [confirmDeleteBot, setConfirmDeleteBot] = useState<{ botId: string; x: number; y: number } | null>(null);
+  const [botSelectMode, setBotSelectMode] = useState(false);
+  const [selectedBotIds, setSelectedBotIds] = useState<Set<string>>(() => new Set());
+  const [confirmBulkDeleteBots, setConfirmBulkDeleteBots] = useState(false);
+  const [bulkDeletingBots, setBulkDeletingBots] = useState(false);
   const [botRunStartedAt, setBotRunStartedAt] = useState<Record<string, number>>({});
   const [runNowTick, setRunNowTick] = useState(() => Date.now());
   const [draggingPinnedId, setDraggingPinnedId] = useState<string | null>(null);
@@ -2175,9 +2179,30 @@ export const StudioApp: React.FC = () => {
                 <button
                   type="button"
                   data-bot-row-btn={bot.id}
-                  onClick={() => void switchBot(bot.id)
-                    .then(() => openHistory())
-                    .catch(() => showToast('Could not open this bot. Try again.'))}
+                  onClick={(e) => {
+                    if (botSelectMode || ((e.ctrlKey || e.metaKey || e.shiftKey) && state.projects.length > 1 && window.nimbus?.deleteProject)) {
+                      e.preventDefault();
+                      setBotContextMenu(null);
+                      if (!railExpanded) toggleRailExpanded();
+                      if (!botSelectMode) setBotSelectMode(true);
+                      setConfirmBulkDeleteBots(false);
+                      setSelectedBotIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(bot.id)) {
+                          next.delete(bot.id);
+                        } else if (next.size < state.projects.length - 1) {
+                          next.add(bot.id);
+                        } else {
+                          showToast('Keep at least one bot.');
+                        }
+                        return next;
+                      });
+                      return;
+                    }
+                    void switchBot(bot.id)
+                      .then(() => openHistory())
+                      .catch(() => showToast('Could not open this bot. Try again.'));
+                  }}
                   onKeyDown={isPinnedRow && !q ? (e) => {
                     if (e.altKey && e.key === 'ArrowUp') {
                       e.preventDefault();
@@ -2212,6 +2237,18 @@ export const StudioApp: React.FC = () => {
                     className={`nimbus-bot-rail-avatar nimbus-mascot-idle relative shrink-0 ${active ? 'nimbus-mascot-idle--lively' : ''}`}
                     style={{ '--mascot-delay': `${botIdx * 0.7}s` } as React.CSSProperties}
                   >
+                    {botSelectMode && railExpanded && (
+                      <span
+                        aria-hidden="true"
+                        className={`absolute -left-1 -top-1 z-20 flex h-4 w-4 items-center justify-center rounded-full border transition-colors ${
+                          selectedBotIds.has(bot.id)
+                            ? 'border-accent bg-accent text-on-accent'
+                            : 'border-fg-faint/70 bg-rail'
+                        }`}
+                      >
+                        {selectedBotIds.has(bot.id) && <Check className="h-2.5 w-2.5 stroke-[2.75]" />}
+                      </span>
+                    )}
                     <BotAvatar
                       botId={bot.id}
                       accent={bot.accent}
@@ -2256,13 +2293,14 @@ export const StudioApp: React.FC = () => {
                 </button>
                 )}
 
-                {railExpanded && renamingBot?.id !== bot.id && (
+                {railExpanded && renamingBot?.id !== bot.id && !botSelectMode && (
                   <div
                     style={{
-                      background:
-                        'linear-gradient(90deg, transparent 0%, var(--bg-hover, var(--bg-rail)) 42%, var(--bg-hover, var(--bg-rail)) 100%)',
+                      background: active
+                        ? 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--bg-rail) 92%, var(--fg) 8%) 48%, color-mix(in srgb, var(--bg-rail) 92%, var(--fg) 8%) 100%)'
+                        : 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--bg-rail) 90%, var(--fg) 10%) 48%, color-mix(in srgb, var(--bg-rail) 90%, var(--fg) 10%) 100%)',
                     }}
-                    className={`absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-7 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
+                    className={`absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-10 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
                       botContextMenu?.botId === bot.id
                         ? 'opacity-100 pointer-events-auto'
                         : 'opacity-0 pointer-events-none group-hover/bot:opacity-100 group-hover/bot:pointer-events-auto group-focus-within/bot:opacity-100 group-focus-within/bot:pointer-events-auto'
@@ -2452,6 +2490,95 @@ export const StudioApp: React.FC = () => {
             </div>
           </div>
         </div>
+        {botSelectMode && railExpanded && (
+          <div className="mt-2 -mb-2.5 shrink-0 border-t border-hairline bg-surface px-2.5 pb-2.5 pt-3 space-y-2">
+            {!confirmBulkDeleteBots ? (
+              <>
+                <div className="flex items-center justify-between text-[11.5px]">
+                  <span className="font-medium text-fg tabular-nums">
+                    {selectedBotIds.size} selected
+                  </span>
+                  {state.projects.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const maxSelectable = state.projects.length - 1;
+                        if (selectedBotIds.size >= maxSelectable) {
+                          setSelectedBotIds(new Set());
+                        } else {
+                          const keepId = activeBot?.id ?? state.projects[0]?.id;
+                          setSelectedBotIds(new Set(state.projects.filter((p) => p.id !== keepId).map((p) => p.id)));
+                        }
+                      }}
+                      className="text-fg-muted hover:text-fg hover:underline cursor-pointer rounded px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    >
+                      {selectedBotIds.size >= state.projects.length - 1 ? 'Deselect all' : 'Select all'}
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => { setBotSelectMode(false); setSelectedBotIds(new Set()); setConfirmBulkDeleteBots(false); }}
+                    className="rounded-lg bg-subtle py-1.5 text-[12px] font-medium text-fg hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedBotIds.size === 0}
+                    onClick={() => setConfirmBulkDeleteBots(true)}
+                    className="rounded-lg bg-danger-tint py-1.5 text-[12px] font-semibold text-danger-text hover:bg-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    {selectedBotIds.size > 0 ? `Delete (${selectedBotIds.size})` : 'Delete'}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-[11.5px] font-medium text-danger-text">
+                  Delete {selectedBotIds.size} {selectedBotIds.size === 1 ? 'bot' : 'bots'} &amp; chats?
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={bulkDeletingBots}
+                    onClick={() => setConfirmBulkDeleteBots(false)}
+                    className="rounded-lg bg-subtle py-1.5 text-[12px] font-medium text-fg hover:bg-hover cursor-pointer"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkDeletingBots}
+                    onClick={async () => {
+                      const ids = Array.from(selectedBotIds);
+                      setBulkDeletingBots(true);
+                      let deleted = 0;
+                      try {
+                        for (const id of ids) {
+                          await window.nimbus?.deleteProject(id);
+                          deleted += 1;
+                        }
+                        if (deleted > 0) showToast(`Deleted ${deleted} ${deleted === 1 ? 'bot' : 'bots'}`);
+                      } catch {
+                        showToast('Could not delete all selected bots. Try again.');
+                      } finally {
+                        setBulkDeletingBots(false);
+                        setConfirmBulkDeleteBots(false);
+                        setBotSelectMode(false);
+                        setSelectedBotIds(new Set());
+                      }
+                    }}
+                    className="rounded-lg bg-danger-tint py-1.5 text-[12px] font-semibold text-danger-text hover:bg-hover disabled:opacity-50 cursor-pointer"
+                  >
+                    {bulkDeletingBots ? 'Deleting…' : 'Delete'}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        )}
       </aside>
 
       {/* Bot actions menu (⋯ button or right-click), same look as the chat menu */}
@@ -2463,7 +2590,20 @@ export const StudioApp: React.FC = () => {
           { label: 'Rename', danger: false, action: () => { setBotContextMenu(null); setRenamingBot({ id: menuBot.id, value: displayNameOf(menuBot) }); } },
           { label: isPinned ? 'Unpin' : 'Pin', danger: false, action: () => { togglePin(menuBot.id); setBotContextMenu(null); } },
           ...(state.projects.length > 1 && window.nimbus?.deleteProject
-            ? [{ label: 'Delete', danger: true, action: () => { setConfirmDeleteBot(botContextMenu); setBotContextMenu(null); } }]
+            ? [
+                {
+                  label: 'Select bots',
+                  danger: false,
+                  action: () => {
+                    setBotContextMenu(null);
+                    if (!railExpanded) toggleRailExpanded();
+                    setBotSelectMode(true);
+                    setSelectedBotIds(new Set([menuBot.id]));
+                    setConfirmBulkDeleteBots(false);
+                  },
+                },
+                { label: 'Delete', danger: true, action: () => { setConfirmDeleteBot(botContextMenu); setBotContextMenu(null); } },
+              ]
             : []),
         ];
         return (

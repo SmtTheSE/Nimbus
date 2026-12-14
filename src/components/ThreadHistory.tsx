@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ChevronDown, GitBranch, MessageSquare, MoreHorizontal, PanelLeftClose, Pin, Search, SquarePen, X } from 'lucide-react';
+import { Archive, Check, ChevronDown, GitBranch, MessageSquare, MoreHorizontal, PanelLeftClose, Pin, Search, SquarePen, X } from 'lucide-react';
 import type { Thread } from '../types';
 import type { ThreadWithBranch } from '../lib/turnControls';
 import { findThreadMatchSnippet, searchThreads, threadGroup, threadPreview, threadTitle, updateThreadMeta, type ThreadMetadata } from '../threadMeta';
@@ -131,6 +131,9 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
   const [menuId, setMenuId] = useState<string | null>(null);
   const [menuFlipUp, setMenuFlipUp] = useState(false);
   const [menuActiveIdx, setMenuActiveIdx] = useState(0);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [lastClickedId, setLastClickedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [confirmId, setConfirmId] = useState<string | null>(null);
@@ -322,19 +325,66 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                     <button type="submit" className={`rounded-full px-2 py-1 text-xs text-accent-text hover:bg-hover ${focus}`}>Save</button>
                     <button type="button" aria-label="Cancel rename" className={iconButton} onClick={() => { setEditingId(null); searchRef.current?.focus(); }}><X aria-hidden className="h-3.5 w-3.5" /></button>
                   </form> : <div className="flex items-start">
-                    <button type="button" ref={(el) => { if (el) rowRefs.current.set(thread.id, el); else rowRefs.current.delete(thread.id); }} aria-current={thread.id === activeThreadId ? 'page' : undefined} disabled={disabled || selecting} onClick={async () => {
+                    <button type="button" ref={(el) => { if (el) rowRefs.current.set(thread.id, el); else rowRefs.current.delete(thread.id); }} aria-current={!selectMode && thread.id === activeThreadId ? 'page' : undefined} disabled={disabled || selecting} onClick={async (event) => {
+                      if (selectMode || event.ctrlKey || event.metaKey || event.shiftKey) {
+                        event.preventDefault();
+                        setMenuId(null);
+                        setConfirmId(null);
+                        if (!selectMode) setSelectMode(true);
+                        if (event.shiftKey && lastClickedId) {
+                          const a = shown.findIndex((t) => t.id === lastClickedId);
+                          const b = shown.findIndex((t) => t.id === thread.id);
+                          if (a !== -1 && b !== -1) {
+                            const [lo, hi] = a < b ? [a, b] : [b, a];
+                            setSelectedIds((prev) => {
+                              const next = new Set(prev);
+                              for (let i = lo; i <= hi; i++) next.add(shown[i].id);
+                              return next;
+                            });
+                            setLastClickedId(thread.id);
+                            return;
+                          }
+                        }
+                        setSelectedIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(thread.id)) next.delete(thread.id);
+                          else next.add(thread.id);
+                          return next;
+                        });
+                        setLastClickedId(thread.id);
+                        return;
+                      }
                       setSelecting(true);
                       try { await onSelect(thread); if (!pinned) onClose(); }
                       catch { onError('Could not open this chat. Try again.'); }
                       finally { setSelecting(false); }
                     }} onKeyDown={(event) => {
+                      if (event.key === 'Escape' && selectMode) {
+                        event.preventDefault();
+                        setSelectMode(false);
+                        setSelectedIds(new Set());
+                        return;
+                      }
                       const index = shown.findIndex((item) => item.id === thread.id);
                       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
                         event.preventDefault();
                         const next = event.key === 'Home' ? 0 : event.key === 'End' ? shown.length - 1 : (index + (event.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length;
                         rowRefs.current.get(shown[next]?.id)?.focus();
                       }
-                    }} className={`flex min-w-0 flex-1 min-h-[var(--d-row-h)] flex-col justify-center rounded-[var(--d-radius)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-left disabled:opacity-50 nimbus-density-transition ${focus}`}>
+                    }} className={`flex min-w-0 flex-1 min-h-[var(--d-row-h)] items-center gap-2 rounded-[var(--d-radius)] px-[var(--d-pad-x)] py-[var(--d-pad-y)] text-left disabled:opacity-50 nimbus-density-transition ${selectMode && selectedIds.has(thread.id) ? 'bg-accent-tint/50' : ''} ${focus}`}>
+                      {selectMode && (
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                            selectedIds.has(thread.id)
+                              ? 'border-accent bg-accent text-on-accent'
+                              : 'border-fg-faint/60 bg-transparent'
+                          }`}
+                        >
+                          {selectedIds.has(thread.id) && <Check className="h-2.5 w-2.5 stroke-[2.75]" />}
+                        </span>
+                      )}
+                      <span className="flex min-w-0 flex-1 flex-col justify-center">
                       <span className="flex items-center justify-between gap-2 min-w-0">
                         <span className="flex min-w-0 items-center gap-1.5">
                           {thread.unread && <>
@@ -377,10 +427,17 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                         }
                         return null;
                       })()}
+                      </span>
                     </button>
+                    {!selectMode && confirmId !== thread.id && (
                     <div
                       data-thread-actions={thread.id}
-                      className={`absolute right-1.5 top-[calc(var(--d-pad-y)-3px)] flex items-center transition-opacity duration-150 motion-reduce:transition-none ${
+                      style={{
+                        background: isActive
+                          ? 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--bg-rail) 92%, var(--fg) 8%) 48%, color-mix(in srgb, var(--bg-rail) 92%, var(--fg) 8%) 100%)'
+                          : 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--bg-rail) 90%, var(--fg) 10%) 48%, color-mix(in srgb, var(--bg-rail) 90%, var(--fg) 10%) 100%)',
+                      }}
+                      className={`absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-10 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
                         menuId === thread.id
                           ? 'opacity-100 pointer-events-auto'
                           : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'
@@ -414,14 +471,19 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                             void onSetUnread(thread).catch(() => onError('Could not update this chat. Try again.'));
                           } },
                           { label: meta.archived ? 'Unarchive' : 'Archive', action: () => { patch(thread.id, { archived: !meta.archived }); searchRef.current?.focus(); } },
+                          { label: 'Select chats', action: () => { setMenuId(null); setSelectMode(true); setSelectedIds(new Set([thread.id])); setLastClickedId(thread.id); } },
                           { label: 'Delete', action: () => { setMenuId(null); setConfirmId(thread.id); } },
                         ].map((item, i) => <button key={item.label} type="button" role="menuitem" tabIndex={i === menuActiveIdx ? 0 : -1} onFocus={() => setMenuActiveIdx(i)} onMouseMove={() => setMenuActiveIdx(i)} onClick={item.action} className={`w-full rounded-lg px-3 py-2 text-left text-sm ${i === menuActiveIdx ? 'bg-hover' : ''} ${item.label === 'Delete' ? 'text-danger-text' : 'text-fg'} ${focus}`}>{item.label}</button>)}
                       </div>}
                     </div>
+                    )}
                   </div>}
-                  {confirmId === thread.id && <div role="group" aria-label={`Confirm deletion of ${name}`} className="px-3 pb-3 text-xs" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setConfirmId(null); actionRefs.current.get(thread.id)?.focus(); } }}>
-                    <p className="mb-2 text-fg-muted">Delete this chat? You'll have 8 seconds to undo.</p>
-                    <div className="flex gap-2"><button type="button" autoFocus className={`whitespace-nowrap rounded-full border border-hairline px-3 py-1.5 hover:bg-hover ${focus}`} onClick={() => { setConfirmId(null); actionRefs.current.get(thread.id)?.focus(); }}>Cancel</button><button type="button" className={`whitespace-nowrap rounded-full bg-danger-tint px-3 py-1.5 text-danger-text hover:bg-hover ${focus}`} onClick={() => { onDelete(thread); setConfirmId(null); searchRef.current?.focus(); }}>Delete chat</button></div>
+                  {confirmId === thread.id && <div role="group" aria-label={`Confirm deletion of ${name}`} className="mx-2.5 mb-2 border-t border-hairline pt-2 flex items-center justify-between text-[11.5px]" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setConfirmId(null); actionRefs.current.get(thread.id)?.focus(); } }}>
+                    <span className="text-fg-muted">Delete?</span>
+                    <div className="flex items-center gap-1.5">
+                      <button type="button" autoFocus className={`rounded-md px-2 py-0.5 text-fg-muted hover:bg-hover hover:text-fg cursor-pointer ${focus}`} onClick={() => { setConfirmId(null); actionRefs.current.get(thread.id)?.focus(); }}>No</button>
+                      <button type="button" className={`rounded-md bg-danger-tint px-2.5 py-0.5 font-semibold text-danger-text hover:bg-hover cursor-pointer ${focus}`} onClick={() => { onDelete(thread); setConfirmId(null); searchRef.current?.focus(); }}>Delete</button>
+                    </div>
                   </div>}
                 </div>
                 {depth === 0 && branchTotal > 0 && (
@@ -441,6 +503,49 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
             </section>;
           })}
         </nav>
+        {selectMode && (
+          <div className="shrink-0 border-t border-hairline bg-surface px-2.5 pb-2.5 pt-3 space-y-2">
+            <div className="flex items-center justify-between text-[11.5px]">
+              <span className="font-medium text-fg tabular-nums">
+                {selectedIds.size} selected
+              </span>
+              {shown.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedIds.size === shown.length) setSelectedIds(new Set());
+                    else setSelectedIds(new Set(shown.map((t) => t.id)));
+                  }}
+                  className={`text-fg-muted hover:text-fg hover:underline cursor-pointer rounded px-0.5 ${focus}`}
+                >
+                  {selectedIds.size === shown.length ? 'Deselect all' : 'Select all'}
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => { setSelectMode(false); setSelectedIds(new Set()); }}
+                className={`rounded-lg bg-subtle py-1.5 text-[12px] font-medium text-fg hover:bg-hover cursor-pointer ${focus}`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={selectedIds.size === 0}
+                onClick={() => {
+                  const targets = shown.filter((t) => selectedIds.has(t.id));
+                  for (const t of targets) onDelete(t);
+                  setSelectMode(false);
+                  setSelectedIds(new Set());
+                }}
+                className={`rounded-lg bg-danger-tint py-1.5 text-[12px] font-semibold text-danger-text hover:bg-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer ${focus}`}
+              >
+                {selectedIds.size > 0 ? `Delete (${selectedIds.size})` : 'Delete'}
+              </button>
+            </div>
+          </div>
+        )}
       </aside>
     </div>
     </>
