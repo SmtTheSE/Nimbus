@@ -530,7 +530,7 @@ export const RightInspector: React.FC<Props> = ({
                     type="button"
                     aria-expanded={openBotRow === 'skills'}
                     onClick={() => toggleBotRow('skills')}
-                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Sparkles className="w-4 h-4 text-fg-muted shrink-0" />
@@ -564,7 +564,7 @@ export const RightInspector: React.FC<Props> = ({
                     type="button"
                     aria-expanded={openBotRow === 'teamwork'}
                     onClick={() => toggleBotRow('teamwork')}
-                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Users className="w-4 h-4 text-fg-muted shrink-0" />
@@ -586,14 +586,14 @@ export const RightInspector: React.FC<Props> = ({
                   )}
                 </div>
 
-                {(['memory', 'activity'] as const).map(row => <div key={row}><button type="button" aria-expanded={openBotRow === row} onClick={() => toggleBotRow(row)} className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"><span className="flex items-center gap-2.5 min-w-0 text-[13px] font-medium text-fg">{row === 'memory' ? <StickyNote className="w-3.5 h-3.5 text-fg-muted shrink-0" /> : <Activity className="w-3.5 h-3.5 text-fg-muted shrink-0" />}{row === 'memory' ? 'Memory' : 'Activity'}</span><ChevronRight className={`h-3.5 w-3.5 ${openBotRow === row ? 'rotate-90' : ''}`} /></button>{openBotRow === row && <div className="pb-3">{row === 'memory' ? <MemoryPanel projectId={project.id} botName={project.name} /> : <BotActivityPanel projectId={project.id} />}</div>}</div>)}
+                {(['memory', 'activity'] as const).map(row => <div key={row}><button type="button" aria-expanded={openBotRow === row} onClick={() => toggleBotRow(row)} className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"><span className="flex items-center gap-2.5 min-w-0 text-[13px] font-medium text-fg">{row === 'memory' ? <StickyNote className="w-4 h-4 text-fg-muted shrink-0" /> : <Activity className="w-4 h-4 text-fg-muted shrink-0" />}{row === 'memory' ? 'Memory' : 'Activity'}</span><ChevronRight className={`h-3.5 w-3.5 shrink-0 text-fg-faint transition-transform ${openBotRow === row ? 'rotate-90' : ''}`} /></button>{openBotRow === row && <div className="px-1.5 pb-3 pt-1">{row === 'memory' ? <MemoryPanel projectId={project.id} botName={project.name} /> : <BotActivityPanel projectId={project.id} />}</div>}</div>)}
                 {/* Routines */}
                 <div>
                   <button
                     type="button"
                     aria-expanded={openBotRow === 'routines'}
                     onClick={() => toggleBotRow('routines')}
-                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Clock className="w-4 h-4 text-fg-muted shrink-0" />
@@ -727,7 +727,7 @@ export const RightInspector: React.FC<Props> = ({
                     type="button"
                     aria-expanded={openBotRow === 'safety'}
                     onClick={() => toggleBotRow('safety')}
-                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Shield className="w-4 h-4 text-fg-muted shrink-0" />
@@ -757,7 +757,7 @@ export const RightInspector: React.FC<Props> = ({
                       type="button"
                       aria-expanded={openBotRow === 'gateway'}
                       onClick={() => toggleBotRow('gateway')}
-                      className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                      className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
                         <Radio className="w-4 h-4 text-fg-muted shrink-0" />
@@ -962,7 +962,7 @@ export const RightInspector: React.FC<Props> = ({
                     type="button"
                     aria-expanded={openFilesRow === 'notes'}
                     onClick={() => toggleFilesRow('notes')}
-                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <StickyNote className="w-4 h-4 text-fg-muted shrink-0" />
@@ -1039,7 +1039,7 @@ export const RightInspector: React.FC<Props> = ({
                     type="button"
                     aria-expanded={openFilesRow === 'pinned'}
                     onClick={() => toggleFilesRow('pinned')}
-                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Pin className="w-4 h-4 text-fg-muted shrink-0" />

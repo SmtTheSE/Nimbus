@@ -82,15 +82,15 @@ function MemoryEditor({
         aria-expanded={open}
         aria-controls={`${id}-panel`}
         onClick={() => setOpen(!open)}
-        className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+        className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
       >
-        <span className="min-w-0 truncate text-[13px] font-medium text-fg">{label}</span>
+        <span className="min-w-0 truncate text-[13px] text-fg">{label}</span>
         <span className="flex min-w-0 max-w-[50%] items-center gap-1.5">
           <span className={`truncate text-[11.5px] ${newer !== null ? 'text-warning-text' : 'text-fg-muted'}`}>{newer !== null ? 'Changed by a bot' : preview(saved, 'Empty')}</span>
           <ChevronRight aria-hidden className={`w-3.5 h-3.5 shrink-0 text-fg-faint transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
         </span>
       </button>
-      {open && <div id={`${id}-panel`} aria-labelledby={`${id}-toggle`} className="pb-3.5 pt-1">
+      {open && <div id={`${id}-panel`} aria-labelledby={`${id}-toggle`} className="px-2.5 pb-3.5 pt-1">
       <div className="space-y-1.5">
         <label
           htmlFor={id}
@@ -149,7 +149,7 @@ export function MemoryPanel({
 }) {
   if (!window.nimbus?.getMemory) return <p className="text-xs text-fg-muted">Memory is unavailable. Reopen Nimbus to try again.</p>;
   return (
-    <div className="pl-3 divide-y divide-hairline">
+    <div className="space-y-0.5 pl-5">
       <MemoryEditor
         label="About me"
         hint="Every bot reads this. Name, time zone, tone, people you work with."
