@@ -102,6 +102,12 @@ function AttachMenu({
       label: string;
       icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
       hint?: string;
+      /** A second line under the label (choices in a sub-menu). */
+      sub?: string;
+      /** The current choice: a check on the right instead of an icon. */
+      selected?: boolean;
+      /** The sub-menu's title row, which also goes back. */
+      header?: boolean;
       chevron?: boolean;
       keepOpen?: boolean;
       disabled?: boolean;
@@ -122,10 +128,15 @@ function AttachMenu({
     const tiers = speedOptions.filter((o) => ['auto', 'fast', 'max'].includes(o.id));
     if (onSpeedChange && tiers.length > 0) {
       const names: Record<string, string> = { auto: 'Auto', fast: 'Fast', max: 'Max' };
+      const subs: Record<string, string> = {
+        auto: 'Picks the speed for each message',
+        fast: 'Quick answers for everyday jobs',
+        max: 'Thinks longest, for hard work',
+      };
       if (view === 'speed') {
         return [
-          { id: 'speed-back', label: 'Back', icon: ChevronLeft, keepOpen: true, action: () => { setView('main'); setActiveIndex(0); } },
-          ...tiers.map((o) => ({ id: `speed-${o.id}`, label: names[o.id], icon: o.id === speed ? Check : Gauge, action: () => { if (o.id !== speed) onSpeedChange(o.id); } })),
+          { id: 'speed-back', label: 'Reply speed', icon: ChevronLeft, header: true, keepOpen: true, action: () => { setView('main'); setActiveIndex(0); } },
+          ...tiers.map((o) => ({ id: `speed-${o.id}`, label: names[o.id], sub: subs[o.id], selected: o.id === (speed || 'auto'), icon: Gauge, action: () => { if (o.id !== speed) onSpeedChange(o.id); } })),
         ] as typeof list;
       }
       list.push({
@@ -143,8 +154,8 @@ function AttachMenu({
     if (onEngineChange && engines.length > 1) {
       if (view === 'engine') {
         return [
-          { id: 'engine-back', label: 'Back', icon: ChevronLeft, keepOpen: true, action: () => { setView('main'); setActiveIndex(0); } },
-          ...engines.map((e) => ({ id: `engine-${e.id}`, label: e.label, icon: e.id === engine ? Check : Cpu, action: () => { if (e.id !== engine) onEngineChange(e.id); } })),
+          { id: 'engine-back', label: 'Runs on', icon: ChevronLeft, header: true, keepOpen: true, action: () => { setView('main'); setActiveIndex(0); } },
+          ...engines.map((e) => ({ id: `engine-${e.id}`, label: e.label, selected: e.id === (engine || engines[0].id), icon: Cpu, action: () => { if (e.id !== engine) onEngineChange(e.id); } })),
         ] as typeof list;
       }
       const current = engines.find((e) => e.id === engine)?.label || engines[0].label;
@@ -251,10 +262,55 @@ function AttachMenu({
               );
             }
           }}
-          className="nimbus-enter-pop-up [transform-origin:bottom_left] absolute bottom-full left-0 z-50 mb-2 w-60 max-w-[calc(100vw-3rem)] rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg"
+          className={`nimbus-enter-pop-up [transform-origin:bottom_left] absolute bottom-full left-0 z-50 mb-2 ${view === 'main' ? 'w-60' : 'w-72'} max-w-[calc(100vw-3rem)] rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg`}
         >
           {items.map((item, i) => {
             const Icon = item.icon;
+            if (item.header) {
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    itemRefs.current[i] = el;
+                  }}
+                  type="button"
+                  role="menuitem"
+                  aria-label={`Back from ${item.label}`}
+                  tabIndex={i === activeIndex ? 0 : -1}
+                  onFocus={() => setActiveIndex(i)}
+                  onMouseMove={() => setActiveIndex(i)}
+                  onClick={() => triggerItem(item)}
+                  className={`mb-1 flex w-full cursor-pointer items-center gap-1.5 rounded-xl px-2 py-1.5 text-left text-[12.5px] font-medium text-fg-muted outline-none transition hover:text-fg focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${i === activeIndex ? 'text-fg' : ''}`}
+                >
+                  <ChevronLeft aria-hidden className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            }
+            if (item.selected !== undefined) {
+              return (
+                <button
+                  key={item.id}
+                  ref={(el) => {
+                    itemRefs.current[i] = el;
+                  }}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={item.selected}
+                  tabIndex={i === activeIndex ? 0 : -1}
+                  onFocus={() => setActiveIndex(i)}
+                  onMouseMove={() => setActiveIndex(i)}
+                  onClick={() => triggerItem(item)}
+                  className={`flex w-full cursor-pointer items-center gap-3 rounded-xl px-3 py-2 text-left outline-none transition focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${i === activeIndex ? 'bg-hover' : 'hover:bg-hover'}`}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13.5px] font-medium text-fg">{item.label}</span>
+                    {item.sub && <span className="mt-0.5 block text-[12px] leading-snug text-fg-muted">{item.sub}</span>}
+                  </span>
+                  <Check aria-hidden className={`h-4 w-4 shrink-0 stroke-[2] text-fg ${item.selected ? 'opacity-100' : 'opacity-0'}`} />
+                </button>
+              );
+            }
             return (
               <button
                 key={item.id}
