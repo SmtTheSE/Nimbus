@@ -49,6 +49,7 @@ import { TeamworkPanel, BotActivityPanel } from './TeamworkPanel';
 import { MemoryPanel } from './MemoryPanel';
 import { WorkPanel } from './WorkPanel';
 import type { PrWatch } from '../../shared/pr-watch.ts';
+import { controlClass } from './settings/ui';
 
 export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain' | 'work';
 
@@ -209,6 +210,8 @@ export const RightInspector: React.FC<Props> = ({
   const [showNewRoutine, setShowNewRoutine] = useState(false);
   const [routineEditing, setRoutineEditing] = useState(false);
   const [openRoutineId, setOpenRoutineId] = useState<string | null>(null);
+  const [deletingRoutine, setDeletingRoutine] = useState<Routine | null>(null);
+  const [routineError, setRoutineError] = useState('');
   const [skillCount, setSkillCount] = useState<number | null>(null);
   const [handoffEnabled, setHandoffEnabled] = useState<boolean | null>(null);
   const [safetySummary, setSafetySummary] = useState<string>('Permissions');
@@ -608,10 +611,32 @@ export const RightInspector: React.FC<Props> = ({
                   {openBotRow === 'routines' && (
                     <div className="pb-3.5 pt-1.5 space-y-3">
                       <BackgroundRunnerToggle />
+                      {routineError && <p role="alert" className="text-xs text-danger-text">{routineError}</p>}
+                      {deletingRoutine && (
+                        <div role="alertdialog" aria-label="Delete routine" className="space-y-3 rounded-2xl bg-raised p-4" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setDeletingRoutine(null); } }}>
+                          <p className="text-sm text-fg">Delete “{deletingRoutine.name}”?</p>
+                          <p className="text-xs text-fg-muted">This removes the routine and its run history.</p>
+                          <div className="flex justify-end gap-2">
+                            <button type="button" autoFocus onClick={() => setDeletingRoutine(null)} className={controlClass}>Cancel</button>
+                            <button
+                              type="button"
+                              className={`${controlClass} bg-danger-tint text-danger-text`}
+                              onClick={() => {
+                                const target = deletingRoutine;
+                                setDeletingRoutine(null);
+                                setRoutineError('');
+                                onRemoveRoutine(target.id).catch(() => setRoutineError('Could not delete the routine. Try again.'));
+                              }}
+                            >
+                              Delete routine
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {routines.length > 0 ? (
                         <div className="-mx-1 space-y-0.5">
                           {routines.map((r) => (
-                            <RoutineRow key={r.id} routine={r} onOpen={id => { setRoutineEditing(false); setOpenRoutineId(id); }} onToggle={(id, enabled) => onToggleRoutine(id, enabled)} onRun={onRunRoutine} onTest={id => window.nimbus?.testRoutine(id)} onEdit={routine => { setRoutineEditing(true); setOpenRoutineId(routine.id); }} onRemove={async routine => { if (window.confirm(`Delete “${routine.name}” and its run history?`)) await onRemoveRoutine(routine.id); }} />
+                            <RoutineRow key={r.id} routine={r} onOpen={id => { setRoutineEditing(false); setOpenRoutineId(id); }} onToggle={(id, enabled) => onToggleRoutine(id, enabled)} onRun={onRunRoutine} onTest={id => window.nimbus?.testRoutine(id)} onEdit={routine => { setRoutineEditing(true); setOpenRoutineId(routine.id); }} onRemove={routine => { setRoutineError(''); setDeletingRoutine(routine); }} />
                           ))}
                         </div>
                       ) : (
