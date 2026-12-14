@@ -81,6 +81,8 @@ import { BOT_TEAMS } from '../shared/bot-teams.ts';
 import { isLeadTemplate, shouldStartLeadRun } from '../shared/tasks.ts';
 import { renamedBots, withOwnNames } from '../shared/bot-names.ts';
 import { routeChatgpt } from './chatgpt-engine.ts';
+import { CONNECT_APPS, connectNote, connectOffer, splitConnectCards, type ConnectApp } from '../shared/connect-offer.ts';
+import { pluginSummary } from '../shared/plugin-auth.ts';
 
 /** The app and account in a Google call's arguments (an object, or JSON text of one). */
 function googleArgs(raw: unknown): { app?: string; account?: string } {
@@ -178,6 +180,8 @@ export interface AntigravityTraceInfo {
   cancelled?: boolean;
   failed?: boolean;
   signIn?: Awaited<ReturnType<AntigravityBot['runTurn']>>['signIn'];
+  /** Apps to connect, shown as Connect cards under the reply (shared/connect-offer.ts). */
+  connect?: ConnectApp[];
 }
 
 export interface OrchestrationTrace {
@@ -1278,7 +1282,8 @@ export class NimbusOrchestrator extends EventEmitter {
         // starts a new session, then only what changed)
         const cliBotName = project.name || 'Nimbus';
         const cliPrior = (thread.messages || []).filter((message) => message.id !== userMsg?.id && message.id !== steered.message?.id && message.handoff?.relay !== 'pending');
-        const cliExtra = rewriteOnly ? '' : [this._accountsNote(project), this._vaultNote(project)].filter(Boolean).join('\n');
+        const cliConnected = this._connectedApps(project, []);
+        const cliExtra = rewriteOnly ? '' : [this._accountsNote(project), connectNote(CONNECT_APPS.filter((a) => !cliConnected.has(a))), this._vaultNote(project)].filter(Boolean).join('\n');
         const cliPrep = [prepNote, cliExtra].filter(Boolean).join('\n');
         let cliPrompt = effectivePrompt;
         if (!rewriteOnly) {
@@ -1329,7 +1334,7 @@ export class NimbusOrchestrator extends EventEmitter {
           const line = milestoneLine(trace.checklist);
           if (line) this.setMascotState({ mood: 'orchestrating', statusText: line, activeTool: null });
         };
-        const cliShown = (txt: string) => splitSignIn(splitNextSteps(stripChecklist(txt, trace.checklist || [])).text).text;
+        const cliShown = (txt: string) => splitSignIn(splitConnectCards(splitNextSteps(stripChecklist(txt, trace.checklist || [])).text).text).text;
         // ChatGPT: Auto picks the model and how hard it thinks for each message, like Antigravity's routing
         const chatgptRoute = settings.provider === 'cli-codex' ? routeChatgpt({ prompt: effectivePrompt, setting: settings.model, team: !rewriteOnly && this.handoffs.targetsFor(project.id).length > 0 }) : null;
         if (chatgptRoute) console.log('[nimbus] chatgpt route', chatgptRoute.route, chatgptRoute.model, chatgptRoute.effort, chatgptRoute.reason);
@@ -1442,9 +1447,12 @@ export class NimbusOrchestrator extends EventEmitter {
             const folded = foldChecklist([text], trace.checklist || []);
             cliChecklist(folded.length ? folded : looseChecklist(text));
             const { text: withoutNext, next } = splitNextSteps(stripChecklist(text, trace.checklist || []));
-            const { text: answer, signIn } = splitSignIn(withoutNext);
+            const { text: withoutConnect, apps } = splitConnectCards(withoutNext);
+            if (apps.length) offeredApps = apps;
+            const { text: answer, signIn } = splitSignIn(withoutConnect);
             return { answer, next, signIn };
           };
+          let offeredApps: ConnectApp[] = [];
           let { answer, next, signIn } = cleaned(cliRes.text);
           // Only a step list or nothing came back: ask once for the answer, as an Antigravity bot does
           if (!answer && !cliRes.cancelled && !steered.stopped) {
@@ -1473,6 +1481,8 @@ export class NimbusOrchestrator extends EventEmitter {
             ...(next.length && !silent ? { next } : {}),
             ...(signIn && !silent ? { signIn } : {}),
           } as AntigravityTraceInfo;
+          const cliOffer = silent || cliRes.cancelled ? [] : connectOffer({ prompt, offered: offeredApps, connected: cliConnected, steps: trace.steps.map((st) => ({ toolName: st.toolName, args: st.args, failed: st.status === 'error' || st.status === 'denied' })) });
+          if (cliOffer.length) trace.antigravity.connect = cliOffer;
           // "Sign in below": the same sign-in card and pause as an Antigravity bot
           if (signIn && !silent) this._startSignInPause(thread.id, signIn.site);
           if (!silent && !cliRes.cancelled && finalReply) void this.agBot._logWork(cliBotName, prompt, finalReply).catch(() => {});
@@ -1493,6 +1503,9 @@ export class NimbusOrchestrator extends EventEmitter {
         const historyContext = recentChat(priorMessages);
         const userWaiting = !rewriteOnly && !trace.routineRunId && (USER_SOURCES.has(source) || source === 'remote');
 
+        // Google apps this bot can use now: Nimbus's own Google accounts, and Antigravity's signed-in plugins
+        const agyReady = rewriteOnly ? [] : await this.agBot.pluginAuth().then((auth) => (auth ? pluginSummary(auth).ready : []), () => []);
+        const agyConnected = this._connectedApps(project, agyReady);
         const agyRes = await this.agBot.runTurn({
           threadKey: thread.id,
           routineRunId: trace.routineRunId,
@@ -1503,7 +1516,7 @@ export class NimbusOrchestrator extends EventEmitter {
           // Template text names bots by the template's names; the user's names are used instead
           instructions: withOwnNames(project.instructions || '', renamedBots(this.store.getState().projects)),
           integrations: activeIntegrations,
-          accountsNote: rewriteOnly ? '' : [this._accountsNote(project), this._vaultNote(project)].filter(Boolean).join('\n'),
+          accountsNote: rewriteOnly ? '' : [this._accountsNote(project), connectNote(CONNECT_APPS.filter((a) => !agyConnected.has(a))), this._vaultNote(project)].filter(Boolean).join('\n'),
           scope: project.scope?.length ? project.scope : null,
           handoffTargets: rewriteOnly ? [] : this.handoffs.targetsFor(project.id),
           handoffRoles: rewriteOnly ? {} : this.handoffs.rolesFor(project.id),
@@ -1595,7 +1608,9 @@ export class NimbusOrchestrator extends EventEmitter {
         }
         if (agyRes.checklist.length) trace.checklist = agyRes.checklist.map((item) => ({ ...item, content: plainProgressLabel(item.content, item.status !== 'completed') }));
         work = agyRes.work ?? null;
-        finalReply = agyRes.silent ? 'Checked: nothing needs your attention.' : agyRes.text;
+        const agyCards = splitConnectCards(agyRes.text);
+        finalReply = agyRes.silent ? 'Checked: nothing needs your attention.' : agyCards.text;
+        const agyOffer = agyRes.silent || agyRes.cancelled || rewriteOnly ? [] : connectOffer({ prompt, offered: agyCards.apps, connected: agyConnected, steps: trace.steps.map((st) => ({ toolName: st.toolName, args: st.args, failed: st.status === 'error' || st.status === 'denied' })) });
         trace.antigravity = {
           conversationId: agyRes.conversationId,
           reused: agyRes.reused,
@@ -1612,6 +1627,7 @@ export class NimbusOrchestrator extends EventEmitter {
           ...(agyRes.sources?.length && !agyRes.silent ? { sources: agyRes.sources } : {}),
           ...(agyRes.signIn && !agyRes.silent ? { signIn: agyRes.signIn } : {}),
           ...(agyRes.plugins?.length && !agyRes.silent ? { plugins: agyRes.plugins } : {}),
+          ...(agyOffer.length ? { connect: agyOffer } : {}),
         };
         if (agyRes.signIn && !agyRes.silent) this._startSignInPause(thread.id, agyRes.signIn.site);
       } else {
@@ -2219,6 +2235,13 @@ export class NimbusOrchestrator extends EventEmitter {
   _vaultNote(project: OrchestratorProject): string {
     const lines = this.vaultNote?.({ id: project.id, name: project.name });
     return lines ? `In my Vault, for you to use (you never see passwords or card numbers; notes are mine):\n${lines}` : '';
+  }
+
+  /** Google apps this bot can use now: through a Google account in Nimbus it may use, or an Antigravity plugin signed in. */
+  _connectedApps(project: OrchestratorProject, antigravityReady: readonly string[]): Set<string> {
+    const apps = new Set<string>(antigravityReady);
+    for (const a of this._googleFor(project)) for (const id of a.apps) if (!appIsOff(project.disabledIntegrationIds, id)) apps.add(id);
+    return apps;
   }
 
   _accountsNote(project: OrchestratorProject): string {

@@ -4,6 +4,7 @@ import { ApprovalCard } from './ApprovalCard';
 import { OfferChoices } from './OfferChoices';
 import { SignInCard } from './SignInCard';
 import { PluginCard } from './PluginCard';
+import { ConnectCard } from './ConnectCard';
 import { PLUGIN_ID_RE } from '../../shared/plugin-auth.ts';
 import { signInOf, signInOutcome } from '../../shared/sign-in.ts';
 import { ThemePicker } from './ThemePicker';
@@ -2995,6 +2996,15 @@ export const StudioApp: React.FC = () => {
                             />
                           ) : null;
                         })()}
+                        {(msg.orchestration?.antigravity?.connect || []).slice(0, 3).map((app) => (
+                          <ConnectCard
+                            key={`connect-${app}`}
+                            app={app}
+                            active={idx === messages.length - 1}
+                            disabled={isRunning}
+                            onAnswer={(text) => void sendPrompt(text)}
+                          />
+                        ))}
                         {(msg.orchestration?.antigravity?.plugins || [])
                           .filter((p) => PLUGIN_ID_RE.test(p))
                           .slice(0, 3)

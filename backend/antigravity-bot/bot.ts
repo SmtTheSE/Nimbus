@@ -19,6 +19,7 @@ import {
 } from './ls-client.ts';
 import { AcpEngine } from './acp-engine.ts';
 import { toolEnv } from '../command-path.ts';
+import { splitConnectCards } from '../../shared/connect-offer.ts';
 import { parsePluginAuth, pluginAuthState, pluginSummary, pluginAuthUrl, signInTarget, splitPluginCards, type PluginAuthProvider } from '../../shared/plugin-auth.ts';
 import { isSignInError } from './acp-protocol.ts';
 import type {
@@ -1598,7 +1599,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         lastChecklistKey = key;
         onChecklist?.(checklist);
       }
-      const spoken = plainReply(stripChecklist(t.reply, checklist));
+      const spoken = plainReply(splitConnectCards(stripChecklist(t.reply, checklist)).text);
       if (spoken && spoken !== lastText && !isSilentReply(t.reply)) {
         lastText = spoken;
         idleStreak = 0;

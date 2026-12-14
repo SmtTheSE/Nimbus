@@ -185,6 +185,8 @@ export interface AntigravityTurnInfo {
   signIn?: SignInRequest | null;
   /** Antigravity plugins the reply pointed at (shown as connector cards). */
   plugins?: string[];
+  /** Apps to connect right from the chat (Gmail, Google Calendar...), shown as Connect cards. */
+  connect?: string[];
   /** Why this model answered: the router's route and a short reason. */
   routing?: { route: string; reason: string; escalated: boolean; switched: boolean } | null;
 }

@@ -806,7 +806,7 @@ async function googleCall(path, body) {
     if (!body) {
       // Saved accounts the keychain will not open: say so, never "none yet"
       if (out.locked) return { content: [{ type: 'text', text: "The user's saved Google accounts are locked by this computer's keychain, so none can be used right now. Tell the user: quit and reopen Nimbus and allow it when the computer asks, or open Settings → Connected apps → a Google app → Start over and sign in again." }], isError: true };
-      const accts = out.accounts.map((a) => `- ${a.email}: ${a.apps.join(', ') || 'no apps'}`).join('\n') || 'none yet (the user adds them in Nimbus Settings → Connected apps → Google accounts)';
+      const accts = out.accounts.map((a) => `- ${a.email}: ${a.apps.join(', ') || 'no apps'}`).join('\n') || 'none yet. Do not send the user to Settings: say in one line what connecting lets you do, and end your reply with <nimbus-connect app="gmail"></nimbus-connect> (the app you need: gmail, gcalendar, gdrive, gdocs, gsheets or gslides) on its own line. Nimbus shows a Connect button right in the chat';
       const apps = out.apps.map((a) => `${a.id} (${a.label}${a.ready ? '' : ', tool not downloaded yet'})`).join(', ') || 'none installed';
       return { content: [{ type: 'text', text: `Google accounts in Nimbus:\n${accts}\nApps: ${apps}` }] };
     }
