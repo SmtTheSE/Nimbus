@@ -347,12 +347,7 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                           <span className={`truncate text-[var(--d-ui-text)] nimbus-density-transition ${isBranch ? (isActive ? 'text-fg' : 'text-fg-muted') : 'font-medium'}`} title={isBranch && parentName ? `${name}, branched from ${parentName}` : name}>{name}</span>
                         </span>
                         {relTime && (
-                          <span className="shrink-0 text-[11px] tabular-nums text-fg-faint nimbus-comfortable-only">
-                            {relTime}
-                          </span>
-                        )}
-                        {relTime && (
-                          <span className="shrink-0 text-[11px] tabular-nums text-fg-faint opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 nimbus-compact-only">
+                          <span className={`shrink-0 text-[11px] tabular-nums text-fg-faint transition-opacity duration-150 motion-reduce:transition-none group-hover:opacity-0 group-focus-within:opacity-0 nimbus-comfortable-only ${menuId === thread.id ? 'opacity-0' : ''}`}>
                             {relTime}
                           </span>
                         )}
@@ -385,12 +380,7 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                     </button>
                     <div
                       data-thread-actions={thread.id}
-                      style={{
-                        background: isActive
-                          ? 'linear-gradient(90deg, transparent 0%, var(--bg-subtle, var(--bg-surface)) 42%, var(--bg-subtle, var(--bg-surface)) 100%)'
-                          : 'linear-gradient(90deg, transparent 0%, var(--bg-hover, var(--bg-surface)) 42%, var(--bg-hover, var(--bg-surface)) 100%)',
-                      }}
-                      className={`absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-8 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
+                      className={`absolute right-1.5 top-[calc(var(--d-pad-y)-3px)] flex items-center transition-opacity duration-150 motion-reduce:transition-none ${
                         menuId === thread.id
                           ? 'opacity-100 pointer-events-auto'
                           : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'
@@ -431,7 +421,7 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                   </div>}
                   {confirmId === thread.id && <div role="group" aria-label={`Confirm deletion of ${name}`} className="px-3 pb-3 text-xs" onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); setConfirmId(null); actionRefs.current.get(thread.id)?.focus(); } }}>
                     <p className="mb-2 text-fg-muted">Delete this chat? You'll have 8 seconds to undo.</p>
-                    <div className="flex gap-2"><button type="button" autoFocus className={`rounded-full border border-hairline px-3 py-1.5 hover:bg-hover ${focus}`} onClick={() => { setConfirmId(null); actionRefs.current.get(thread.id)?.focus(); }}>Cancel</button><button type="button" className={`rounded-full bg-danger-tint px-3 py-1.5 text-danger-text hover:bg-hover ${focus}`} onClick={() => { onDelete(thread); setConfirmId(null); searchRef.current?.focus(); }}>Delete chat</button></div>
+                    <div className="flex gap-2"><button type="button" autoFocus className={`whitespace-nowrap rounded-full border border-hairline px-3 py-1.5 hover:bg-hover ${focus}`} onClick={() => { setConfirmId(null); actionRefs.current.get(thread.id)?.focus(); }}>Cancel</button><button type="button" className={`whitespace-nowrap rounded-full bg-danger-tint px-3 py-1.5 text-danger-text hover:bg-hover ${focus}`} onClick={() => { onDelete(thread); setConfirmId(null); searchRef.current?.focus(); }}>Delete chat</button></div>
                   </div>}
                 </div>
                 {depth === 0 && branchTotal > 0 && (

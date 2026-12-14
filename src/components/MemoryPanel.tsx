@@ -82,7 +82,7 @@ function MemoryEditor({
         aria-expanded={open}
         aria-controls={`${id}-panel`}
         onClick={() => setOpen(!open)}
-        className="w-full flex items-center justify-between gap-2 py-2.5 px-1 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+        className="my-1 w-full flex items-center justify-between gap-2 py-1.5 px-1.5 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
       >
         <span className="min-w-0 truncate text-[13px] font-medium text-fg">{label}</span>
         <span className="flex min-w-0 max-w-[50%] items-center gap-1.5">

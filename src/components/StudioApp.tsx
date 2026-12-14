@@ -954,6 +954,18 @@ export const StudioApp: React.FC = () => {
     };
   }, [mascotPopoverBotId]);
 
+  useEffect(() => {
+    // Closing the window during the undo time still finishes the deletes the user asked for.
+    const flush = () => {
+      for (const [id, { timer }] of deleteTimers.current) { window.clearTimeout(timer); void window.nimbus?.deleteThread(id); }
+      for (const [id, { timer }] of routineTimers.current) { window.clearTimeout(timer); void window.nimbus?.removeRoutine(id); }
+      deleteTimers.current.clear();
+      routineTimers.current.clear();
+    };
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, []);
+
   useEffect(() => () => {
     for (const { timer, toastId } of deleteTimers.current.values()) { window.clearTimeout(timer); dismissToast(toastId); }
     for (const { timer, toastId } of routineTimers.current.values()) { window.clearTimeout(timer); dismissToast(toastId); }
@@ -1167,7 +1179,8 @@ export const StudioApp: React.FC = () => {
       routineTimers.current.delete(id);
       dismissToast(toastId);
       try {
-        await window.nimbus?.removeRoutine(id);
+        const removed = await window.nimbus?.removeRoutine(id);
+        if (removed === false) throw new Error('Delete failed');
       } catch {
         restore();
         showActionError('Could not delete routine. Try again.');
@@ -1271,7 +1284,8 @@ export const StudioApp: React.FC = () => {
       showToast(`Deleted “${threadTitle(thread, metadata[thread.id])}”`);
       return;
     }
-    if (deleteTimers.current.has(thread.id) || isThreadRunning(thread.id)) return;
+    if (deleteTimers.current.has(thread.id)) return;
+    if (isThreadRunning(thread.id)) { showToast('This chat is still working. Stop it first, then delete.'); return; }
     setPendingThreadIds((ids) => new Set(ids).add(thread.id));
     const restore = () => setPendingThreadIds((ids) => { const next = new Set(ids); next.delete(thread.id); return next; });
     const toastId = pushToast({
