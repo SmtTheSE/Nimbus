@@ -24,3 +24,8 @@ export function winPointerScript(a: PointerAction): string;
 export const SENSITIVE_WINDOW: string;
 export function frontAppNameSync(platform?: NodeJS.Platform, run?: (file: string, args: string[], opts: object) => string | Buffer): string;
 export function clearDriving(dataDir: string): void;
+export const SHOT_MAX: number;
+export function shotRatio(width: number, height: number): number;
+export const MAC_AFTER_STATE: string;
+export const WIN_AFTER_STATE: string;
+export function parseAfterState(stdout: string): { app: string; window: string } | null;

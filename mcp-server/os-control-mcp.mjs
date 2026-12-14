@@ -22,7 +22,22 @@ import { readPdfText, PDF_MAX_PAGES_PER_READ } from './pdf-text.mjs';
 import { makeReviewCsv } from './csv-file.mjs';
 import { MEMORY_LIMITS, memoryKind, readMemoryFile, writeMemoryFile } from './memory-file.mjs';
 import { ROADMAP_LIMIT, readRoadmapFile, writeRoadmapFile, stringifyRoadmap } from './roadmap-file.mjs';
-import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW } from './computer-use.mjs';
+import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW, SHOT_MAX, shotRatio, MAC_AFTER_STATE, WIN_AFTER_STATE, parseAfterState } from './computer-use.mjs';
+
+const AFTER_NOTE = 'after is what is in front now. Check it shows the step worked before the next one; take os_screenshot only when it does not tell you enough.';
+
+/** Full-resolution pixels per pixel of the last screenshot the bot was given; its x, y are scaled back by this. */
+let lastShotRatio = 1;
+const fromShot = (v) => v === undefined ? v : v * lastShotRatio;
+
+/** What is on screen right after an action, read in the same breath: the bot checks it instead of a new screenshot. */
+async function afterState() {
+  try {
+    if (IS_MAC) return parseAfterState((await execFileAsync('osascript', ['-l', 'JavaScript', '-e', MAC_AFTER_STATE], { timeout: 5000 })).stdout);
+    if (IS_WIN) return parseAfterState((await runPowerShell(WIN_AFTER_STATE, { timeout: 8000 })).stdout);
+  } catch { /* the action itself still happened */ }
+  return null;
+}
 import { findAxElements, performAxAction } from './mac-ax.mjs';
 import { parseDf, parsePmsetBatt, parseIoregBattery, parsePs, parseMemoryPressure, parseSoftwareUpdate, deviceFindings, deviceSummary } from './device-health.mjs';
 
@@ -577,8 +592,21 @@ server.tool(
         ? expandPath(savePath)
         : path.join(dir, `nimbus-screen-${Date.now()}.png`);
 
+      // A screenshot for the bot to look at is fitted to SHOT_MAX: much faster to read, and the
+      // bot's x, y are scaled back to full resolution. One the user asked to keep stays full size.
+      const fit = !savePath;
+      let ratio = 1;
+      let size = null;
       if (IS_MAC) {
         await runExec('screencapture', ['-x', '-t', 'png', filePath]);
+        if (fit) {
+          const { stdout } = await runExec('sips', ['-g', 'pixelWidth', '-g', 'pixelHeight', filePath]);
+          const w = Number(/pixelWidth:\s*(\d+)/.exec(stdout)?.[1]);
+          const h = Number(/pixelHeight:\s*(\d+)/.exec(stdout)?.[1]);
+          ratio = shotRatio(w, h);
+          if (ratio > 1) await runExec('sips', ['-Z', String(SHOT_MAX), filePath]);
+          size = { width: Math.round(w / ratio), height: Math.round(h / ratio) };
+        }
       } else if (IS_WIN) {
         const ps = `
           Add-Type -AssemblyName System.Windows.Forms
@@ -587,16 +615,28 @@ server.tool(
           $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
           $gfx = [System.Drawing.Graphics]::FromImage($bmp)
           $gfx.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
-          $bmp.Save('${escapePS(filePath)}', [System.Drawing.Imaging.ImageFormat]::Png)
+          $r = 1.0
+          if (${fit ? '$true' : '$false'}) { $r = [Math]::Max(1.0, [Math]::Max($bounds.Width, $bounds.Height) / ${SHOT_MAX}) }
+          $ow = [int][Math]::Round($bounds.Width / $r); $oh = [int][Math]::Round($bounds.Height / $r)
+          $out = $bmp
+          if ($r -gt 1.0) { $out = New-Object System.Drawing.Bitmap $ow, $oh; $g2 = [System.Drawing.Graphics]::FromImage($out); $g2.InterpolationMode = 'HighQualityBicubic'; $g2.DrawImage($bmp, 0, 0, $ow, $oh); $g2.Dispose() }
+          $out.Save('${escapePS(filePath)}', [System.Drawing.Imaging.ImageFormat]::Png)
           $gfx.Dispose(); $bmp.Dispose()
+          Write-Output "$r $ow $oh"
         `;
-        await runPowerShell(ps);
+        const { stdout } = await runPowerShell(ps);
+        const [r, w, h] = stdout.trim().split(/\s+/).map(Number);
+        if (fit && r >= 1) {
+          ratio = r;
+          size = { width: w, height: h };
+        }
       } else {
         return errText(new Error(`Screenshot unsupported on ${process.platform}`));
       }
 
+      if (fit) lastShotRatio = ratio;
       const stat = await fs.stat(filePath);
-      const result = { status: 'captured', filePath, bytes: stat.size, note: 'To click something in this image, pass its x, y in these pixels to os_pointer.' };
+      const result = { status: 'captured', filePath, bytes: stat.size, ...(size ? size : {}), note: 'To click something in this image, pass its x, y in these pixels to os_pointer.' };
       return okText(result);
     } catch (e) {
       return errText(e);
@@ -738,7 +778,7 @@ server.tool(
       const res = await fetch(`${gw.baseUrl}/api/show-me`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${gw.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, steps, space }),
+        body: JSON.stringify({ title, steps: space === 'points' ? steps : steps.map((st) => ({ ...st, x: fromShot(st.x), y: fromShot(st.y) })), space }),
         signal: AbortSignal.timeout(10_000),
       });
       const out = await res.json().catch(() => ({}));
@@ -1469,7 +1509,7 @@ server.tool(
         }
         await runPowerShell(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('${escapePS(sendStr)}')`);
       }
-      return okText({ status: 'sent', text, key, modifiers });
+      return okText({ status: 'sent', text, key, modifiers, after: await afterState(), check: AFTER_NOTE });
     } catch (e) {
       return errText(e);
     }
@@ -1493,13 +1533,15 @@ server.tool(
   async (args) => {
     try {
       if (args.action === 'drag' && (args.toX === undefined || args.toY === undefined)) return errText(new Error('A drag needs toX and toY.'));
+      // x, y are in the (fitted) screenshot the bot saw: back to full-resolution pixels
+      const at = args.space === 'points' ? args : { ...args, x: fromShot(args.x), y: fromShot(args.y), toX: fromShot(args.toX), toY: fromShot(args.toY) };
       if (IS_MAC) {
-        const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', macPointerScript(args)], { timeout: 10000 });
-        return okText({ status: 'done', action: args.action, at: JSON.parse(stdout.trim() || '{}') });
+        const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', macPointerScript(at)], { timeout: 10000 });
+        return okText({ status: 'done', action: args.action, at: JSON.parse(stdout.trim() || '{}'), after: await afterState(), check: AFTER_NOTE });
       }
       if (IS_WIN) {
-        await runPowerShell(winPointerScript(args));
-        return okText({ status: 'done', action: args.action, at: { x: args.x, y: args.y } });
+        await runPowerShell(winPointerScript(at));
+        return okText({ status: 'done', action: args.action, at: { x: at.x, y: at.y }, after: await afterState(), check: AFTER_NOTE });
       }
       return errText(new Error(`Pointer control is not supported on ${process.platform}`));
     } catch (e) {
@@ -1572,9 +1614,9 @@ server.tool(
           ['-l', 'JavaScript', '-e', macPointerScript({ action: 'click', x: res.fallbackCenter.x, y: res.fallbackCenter.y, space: 'points' })],
           { timeout: 10000 },
         );
-        return okText({ ...res, method: 'ax_bounds_click' });
+        return okText({ ...res, method: 'ax_bounds_click', after: await afterState(), check: AFTER_NOTE });
       }
-      return okText(res);
+      return okText({ ...res, after: await afterState(), check: AFTER_NOTE });
     } catch (e) {
       const msg = String(e?.message || e);
       const sensitive = msg.indexOf(SENSITIVE_WINDOW);

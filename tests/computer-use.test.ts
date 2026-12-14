@@ -116,3 +116,39 @@ test('the OS server refuses to click while the user has taken over (live MCP ser
     await client.close();
   }
 });
+
+test('screenshots for the bot fit SHOT_MAX, and clicks are scaled back to full size', async () => {
+  const { SHOT_MAX, shotRatio } = await import('../mcp-server/computer-use.mjs');
+  assert.equal(SHOT_MAX, 1568);
+  assert.equal(shotRatio(3024, 1964), 3024 / 1568, 'a Retina capture is read at a size the model takes quickly');
+  assert.equal(shotRatio(1280, 800), 1, 'a small screen stays as it is');
+  assert.equal(shotRatio(1964, 3024), 3024 / 1568, 'a tall screen fits by its long side');
+});
+
+test('every action reports what is in front after it, on Mac and Windows', async () => {
+  const { MAC_AFTER_STATE, WIN_AFTER_STATE, parseAfterState } = await import('../mcp-server/computer-use.mjs');
+  assert.match(MAC_AFTER_STATE, /frontmostApplication/);
+  assert.match(WIN_AFTER_STATE, /GetForegroundWindow/);
+  assert.deepEqual(parseAfterState('noise\n{"app":"Safari","window":"Inbox"}'), { app: 'Safari', window: 'Inbox' });
+  assert.deepEqual(parseAfterState('{"app":"Notepad"}'), { app: 'Notepad', window: '' });
+  assert.equal(parseAfterState('not json'), null);
+  assert.equal(parseAfterState(''), null);
+});
+
+if (process.platform === 'darwin') {
+  test('the Mac after-state script runs and names the app in front', async () => {
+    const { MAC_AFTER_STATE, parseAfterState } = await import('../mcp-server/computer-use.mjs');
+    const { execFileSync } = await import('node:child_process');
+    const out = parseAfterState(execFileSync('osascript', ['-l', 'JavaScript', '-e', MAC_AFTER_STATE], { encoding: 'utf8', timeout: 10000 }));
+    assert.ok(out && typeof out.app === 'string');
+  });
+}
+
+if (process.platform === 'win32') {
+  test('the Windows after-state script runs and names the app in front', async () => {
+    const { WIN_AFTER_STATE, parseAfterState } = await import('../mcp-server/computer-use.mjs');
+    const { execFileSync } = await import('node:child_process');
+    const out = parseAfterState(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WIN_AFTER_STATE], { encoding: 'utf8', timeout: 20000 }));
+    assert.ok(out && typeof out.app === 'string');
+  });
+}

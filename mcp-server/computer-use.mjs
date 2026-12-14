@@ -230,3 +230,52 @@ export function winPointerScript({ action, x, y, toX, toY, dx = 0, dy = 0 }) {
   }
   return lines.join('\n');
 }
+
+/** The longest side of a screenshot the bot reads: a full Retina or 4K capture is slow for a model to look at. */
+export const SHOT_MAX = 1568;
+
+/** How many full-resolution pixels one pixel of a capture `width` x `height` stands for once it fits SHOT_MAX. */
+export function shotRatio(width, height) {
+  const long = Math.max(Number(width) || 0, Number(height) || 0);
+  return long > SHOT_MAX ? long / SHOT_MAX : 1;
+}
+
+/**
+ * JXA run after an action, in the same call: the app in front and its window's title, so the bot
+ * can tell the step worked without taking another screenshot.
+ */
+export const MAC_AFTER_STATE = `ObjC.import('AppKit'); ObjC.import('CoreGraphics');
+delay(0.15);
+const front = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+const app = front ? String(ObjC.unwrap(front.localizedName) || '') : '';
+const pid = front ? Number(front.processIdentifier) : -1;
+let title = '';
+const wins = ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0));
+for (let i = 0; i < wins.count; i++) {
+  const w = wins.objectAtIndex(i);
+  if (Number(ObjC.unwrap(w.objectForKey('kCGWindowLayer'))) !== 0) continue;
+  if (Number(ObjC.unwrap(w.objectForKey('kCGWindowOwnerPID'))) !== pid) continue;
+  title = String(ObjC.unwrap(w.objectForKey('kCGWindowName')) || '');
+  break;
+}
+JSON.stringify({ app, window: title });`;
+
+/** PowerShell for the same on Windows: the foreground window's app and title, as one line of JSON. */
+export const WIN_AFTER_STATE = [
+  `Add-Type -Namespace Nimbus -Name Front -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(System.IntPtr h, out int p);'`,
+  'Start-Sleep -Milliseconds 150',
+  '$fh = [Nimbus.Front]::GetForegroundWindow(); $sb = New-Object System.Text.StringBuilder 512; [Nimbus.Front]::GetWindowText($fh, $sb, 512) | Out-Null; $fp = 0; [Nimbus.Front]::GetWindowThreadProcessId($fh, [ref]$fp) | Out-Null',
+  '$fn = (Get-Process -Id $fp -ErrorAction SilentlyContinue).ProcessName',
+  '@{ app = "$fn"; window = $sb.ToString() } | ConvertTo-Json -Compress',
+].join('\n');
+
+/** The after-state line a tool printed last, or null when there is none. */
+export function parseAfterState(stdout) {
+  const line = String(stdout || '').trim().split(/\r?\n/).filter(Boolean).at(-1) || '';
+  try {
+    const v = JSON.parse(line);
+    return v && typeof v === 'object' && typeof v.app === 'string' ? { app: v.app, window: String(v.window ?? '') } : null;
+  } catch {
+    return null;
+  }
+}

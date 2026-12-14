@@ -107,6 +107,7 @@ export function buildPersonaPreamble({
     tools,
     cli ? '' : pluginAuthNote(plugins),
     "For anything on the user's own computer (files and folders anywhere, apps, windows, screenshots, clipboard, notifications, shell), use the nimbus-os-control MCP tools (os_fs_list, os_fs_read, os_fs_write, os_fs_search, os_list_apps, os_screenshot, os_shell_exec, ...). Your built-in terminal is sandboxed and cannot see most of the user's folders.",
+    'To work an app on the screen, take the surest, fastest way first: a connected app or an os_ tool that does the job, then on a Mac os_ax_find and os_ax_action to use a button or field by its name, and os_screenshot with os_pointer only when those cannot. Every click, key and action returns after (the app and window now in front): check it shows the step worked before the next step, and never say something is done before you have seen it done.',
     aboutMeFile
       ? [
           `Shared memory about the user, read by all of the user's bots: ${aboutMeFile}.`,
