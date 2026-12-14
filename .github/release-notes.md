@@ -1,8 +1,13 @@
 ## What's new
 
-- **Google accounts stay signed in after updates.** On a Mac, each update locked your saved Google accounts behind the keychain, so Gmail, Calendar, Drive and the others showed no account. Nimbus now keeps its own key that every update can open. The first time, your Mac asks once for your password: choose **Always Allow**.
-- **Never silently empty.** If saved accounts ever can't be opened, Settings and your bots say so and offer **Start over**. The old file is set aside, not deleted.
-- Saved logins in the vault get the same protection.
+- **Connect apps right from the chat.** Ask "check my inbox" or "send this email" before Gmail is connected, and your bot offers a Connect card in the chat. One click signs you in on Google's page, and the bot carries on by itself. Works with every engine.
+- **Cleaner cards.** Connect, sign-in, routine and approval cards share one simple look: the app, one line, one button.
+- **Faster computer use.** Your bot reads smaller screenshots and checks each click straight away, so jobs on your screen finish sooner.
+- **Reminders on the second.** Reminders go off right on time, and the bot asks if you're done or want a nudge later ("in 10 minutes", "tomorrow at 9").
+- **Auto, Fast and Max work on every engine.** Claude, Gemini and Grok now follow your reply speed like Antigravity and ChatGPT.
+- **Deleting works.** Deleting a chat or a routine (from the Inspector too) works every time, and if it can't, Nimbus tells you why.
+- **A calmer Inspector and chat list.** Rows no longer overlap, and the hover and buttons sit cleanly.
+- **Simpler + menu:** Attach files and Teach a task. The snow above the message box is gone, which made Nimbus lag on some Windows PCs.
 
 ## Download
 
