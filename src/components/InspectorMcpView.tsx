@@ -628,14 +628,13 @@ export const InspectorMcpView: React.FC<Props> = ({
   };
 
   return (
-    <div ref={rootRef} className="space-y-4">
+    <div ref={rootRef} className="space-y-6">
       {mcp.servers.some(server => server.status === 'connecting') && <Skeleton avatar lines={2} label="Connecting apps" />}
       {/* 1. Speed tier segmented control + actions menu */}
       <section className="space-y-1.5" aria-label="Speed tier">
         <div className="flex items-center justify-between gap-2">
           <Segmented
             label="Speed tier"
-            size="compact"
             value={currentTier}
             options={[
               { value: 'auto', label: TIER_INFO.auto.label, hint: TIER_INFO.auto.caption },
@@ -732,8 +731,6 @@ export const InspectorMcpView: React.FC<Props> = ({
         </p>
       </section>
 
-      <div className="border-t border-hairline/70" />
-
       {/* 2. Connected apps + Add an app + N more available */}
       <section className="space-y-2.5" aria-label="Connected apps">
         {showSearch && (
@@ -822,17 +819,15 @@ export const InspectorMcpView: React.FC<Props> = ({
         )}
       </section>
 
-      <div className="border-t border-hairline/70" />
-
       {/* 3. Collapsed Advanced section (Tool console) */}
       <section aria-label="Advanced">
         <button
           type="button"
           aria-expanded={advancedOpen}
           onClick={() => setAdvancedOpen((v) => !v)}
-          className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-2 -mx-2 text-left hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
+          className="flex min-h-[38px] w-[calc(100%+1rem)] items-center justify-between gap-2 rounded-xl px-2 py-2 -mx-2 text-left hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition-colors cursor-pointer"
         >
-          <span className="text-xs font-medium text-fg-muted">Advanced</span>
+          <span className="text-[13px] font-medium text-fg">Advanced</span>
           {advancedOpen ? (
             <ChevronDown className="h-3.5 w-3.5 text-fg-faint" />
           ) : (

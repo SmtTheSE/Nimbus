@@ -450,10 +450,10 @@ export const RightInspector: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Quiet pill tabs: Apps · Bot · Files */}
-        <div className="relative z-10 shrink-0 border-b border-hairline bg-surface px-3 pb-2.5">
-          <div className="min-w-0 overflow-x-auto nimbus-no-scrollbar nimbus-scroll-fade-x">
-            <div className="inline-flex items-center gap-1 py-0.5" role="tablist" aria-label="Inspector sections">
+        {/* One soft segmented bar: Apps · Bot · Work · Files */}
+        <div className="relative z-10 shrink-0 bg-surface px-3 pb-3">
+          <div className="min-w-0">
+            <div className="flex w-full items-center gap-0.5 rounded-full bg-subtle p-0.5" role="tablist" aria-label="Inspector sections">
               {VISIBLE_TABS.map((t, idx) => {
                 const isSelected = visibleTab === t.id;
                 return (
@@ -468,10 +468,10 @@ export const RightInspector: React.FC<Props> = ({
                     aria-selected={isSelected}
                     onClick={() => onTabChange(t.id)}
                     onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                    className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                    className={`min-w-0 flex-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[12.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                       isSelected
-                        ? 'bg-subtle text-fg'
-                        : 'text-fg-muted hover:text-fg hover:bg-hover'
+                        ? 'bg-surface text-fg shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                        : 'text-fg-muted hover:text-fg'
                     }`}
                   >
                     {t.label}
@@ -508,32 +508,32 @@ export const RightInspector: React.FC<Props> = ({
           {activeTab === 'agents' && (
             <div className="flex flex-col">
               {/* Quiet bot identity header */}
-              <div className="flex items-center gap-2.5 pb-3">
+              <div className="flex items-center gap-3 px-1 pb-4 pt-1">
                 <CloudMascotAvatar
                   mood={mascotState.mood}
-                  size={36}
+                  size={40}
                   look={projectLook}
                   accent={project?.accent}
                   className="shrink-0"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium text-fg truncate">{project?.name || 'Nimbus'}</div>
-                  <div className="text-[11px] text-fg-muted truncate">{mascotState.statusText}</div>
+                  <div className="text-[15px] font-semibold tracking-[-0.01em] text-fg truncate">{project?.name || 'Nimbus'}</div>
+                  <div className="text-xs text-fg-muted truncate">{mascotState.statusText}</div>
                 </div>
               </div>
 
               {/* Hairline-divided accordion rows */}
-              <div className="divide-y divide-hairline border-y border-hairline">
+              <div className="-mx-1.5 space-y-0.5">
                 {/* Skills */}
                 <div>
                   <button
                     type="button"
                     aria-expanded={openBotRow === 'skills'}
                     onClick={() => toggleBotRow('skills')}
-                    className="my-1 w-full flex items-center justify-between gap-2 py-1.5 px-1.5 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <Sparkles className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <Sparkles className="w-4 h-4 text-fg-muted shrink-0" />
                       <span className="text-[13px] font-medium text-fg truncate">Skills</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
@@ -546,7 +546,7 @@ export const RightInspector: React.FC<Props> = ({
                     </span>
                   </button>
                   {openBotRow === 'skills' && (
-                    <div className="pb-3.5 pt-1">
+                    <div className="px-1.5 pb-3.5 pt-1">
                       <SkillsPanel
                         activeThreadId={activeThreadId}
                         projectId={project?.id}
@@ -564,10 +564,10 @@ export const RightInspector: React.FC<Props> = ({
                     type="button"
                     aria-expanded={openBotRow === 'teamwork'}
                     onClick={() => toggleBotRow('teamwork')}
-                    className="my-1 w-full flex items-center justify-between gap-2 py-1.5 px-1.5 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <Users className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <Users className="w-4 h-4 text-fg-muted shrink-0" />
                       <span className="text-[13px] font-medium text-fg truncate">Teamwork</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
@@ -580,23 +580,23 @@ export const RightInspector: React.FC<Props> = ({
                     </span>
                   </button>
                   {openBotRow === 'teamwork' && (
-                    <div className="pb-3.5 pt-1">
+                    <div className="px-1.5 pb-3.5 pt-1">
                       <TeamworkPanel projectId={project?.id} botName={project?.name || 'This bot'} />
                     </div>
                   )}
                 </div>
 
-                {(['memory', 'activity'] as const).map(row => <div key={row}><button type="button" aria-expanded={openBotRow === row} onClick={() => toggleBotRow(row)} className="my-1 w-full flex items-center justify-between gap-2 py-1.5 px-1.5 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"><span className="flex items-center gap-2.5 min-w-0 text-[13px] font-medium text-fg">{row === 'memory' ? <StickyNote className="w-3.5 h-3.5 text-fg-muted shrink-0" /> : <Activity className="w-3.5 h-3.5 text-fg-muted shrink-0" />}{row === 'memory' ? 'Memory' : 'Activity'}</span><ChevronRight className={`h-3.5 w-3.5 ${openBotRow === row ? 'rotate-90' : ''}`} /></button>{openBotRow === row && <div className="pb-3">{row === 'memory' ? <MemoryPanel projectId={project.id} botName={project.name} /> : <BotActivityPanel projectId={project.id} />}</div>}</div>)}
+                {(['memory', 'activity'] as const).map(row => <div key={row}><button type="button" aria-expanded={openBotRow === row} onClick={() => toggleBotRow(row)} className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"><span className="flex items-center gap-2.5 min-w-0 text-[13px] font-medium text-fg">{row === 'memory' ? <StickyNote className="w-3.5 h-3.5 text-fg-muted shrink-0" /> : <Activity className="w-3.5 h-3.5 text-fg-muted shrink-0" />}{row === 'memory' ? 'Memory' : 'Activity'}</span><ChevronRight className={`h-3.5 w-3.5 ${openBotRow === row ? 'rotate-90' : ''}`} /></button>{openBotRow === row && <div className="pb-3">{row === 'memory' ? <MemoryPanel projectId={project.id} botName={project.name} /> : <BotActivityPanel projectId={project.id} />}</div>}</div>)}
                 {/* Routines */}
                 <div>
                   <button
                     type="button"
                     aria-expanded={openBotRow === 'routines'}
                     onClick={() => toggleBotRow('routines')}
-                    className="my-1 w-full flex items-center justify-between gap-2 py-1.5 px-1.5 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <Clock className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <Clock className="w-4 h-4 text-fg-muted shrink-0" />
                       <span className="text-[13px] font-medium text-fg truncate">Routines</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
@@ -609,7 +609,7 @@ export const RightInspector: React.FC<Props> = ({
                     </span>
                   </button>
                   {openBotRow === 'routines' && (
-                    <div className="pb-3.5 pt-1.5 space-y-3">
+                    <div className="px-1.5 pb-3.5 pt-1.5 space-y-3">
                       <BackgroundRunnerToggle />
                       {routineError && <p role="alert" className="text-xs text-danger-text">{routineError}</p>}
                       {deletingRoutine && (
@@ -727,10 +727,10 @@ export const RightInspector: React.FC<Props> = ({
                     type="button"
                     aria-expanded={openBotRow === 'safety'}
                     onClick={() => toggleBotRow('safety')}
-                    className="my-1 w-full flex items-center justify-between gap-2 py-1.5 px-1.5 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <Shield className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <Shield className="w-4 h-4 text-fg-muted shrink-0" />
                       <span className="text-[13px] font-medium text-fg truncate">Safety</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
@@ -743,7 +743,7 @@ export const RightInspector: React.FC<Props> = ({
                     </span>
                   </button>
                   {openBotRow === 'safety' && (
-                    <div className="pb-3.5 pt-1.5 space-y-2.5">
+                    <div className="px-1.5 pb-3.5 pt-1.5 space-y-2.5">
                       <PermissionsPanel />
                       <ApprovalGateToggle />
                     </div>
@@ -757,10 +757,10 @@ export const RightInspector: React.FC<Props> = ({
                       type="button"
                       aria-expanded={openBotRow === 'gateway'}
                       onClick={() => toggleBotRow('gateway')}
-                      className="my-1 w-full flex items-center justify-between gap-2 py-1.5 px-1.5 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                      className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                     >
                       <span className="flex items-center gap-2.5 min-w-0">
-                        <Radio className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                        <Radio className="w-4 h-4 text-fg-muted shrink-0" />
                         <span className="text-[13px] font-medium text-fg truncate">Gateway</span>
                       </span>
                       <span className="flex items-center gap-1.5 shrink-0">
@@ -773,7 +773,7 @@ export const RightInspector: React.FC<Props> = ({
                       </span>
                     </button>
                     {openBotRow === 'gateway' && (
-                      <div className="pb-3.5 pt-1.5 space-y-2.5">
+                      <div className="px-1.5 pb-3.5 pt-1.5 space-y-2.5">
                         {gateway.baseUrl ? (
                           <>
                             <div className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1 font-mono text-[10.5px] text-fg-muted">
@@ -955,17 +955,17 @@ export const RightInspector: React.FC<Props> = ({
               </div>
 
               {/* Hairline-divided folded rows: Notes & Pinned folders */}
-              <div className="divide-y divide-hairline border-y border-hairline">
+              <div className="-mx-1.5 space-y-0.5">
                 {/* Notes */}
                 <div ref={notesRowRef}>
                   <button
                     type="button"
                     aria-expanded={openFilesRow === 'notes'}
                     onClick={() => toggleFilesRow('notes')}
-                    className="my-1 w-full flex items-center justify-between gap-2 py-1.5 px-1.5 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <StickyNote className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <StickyNote className="w-4 h-4 text-fg-muted shrink-0" />
                       <span className="text-[13px] font-medium text-fg truncate">Notes</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
@@ -978,7 +978,7 @@ export const RightInspector: React.FC<Props> = ({
                     </span>
                   </button>
                   {openFilesRow === 'notes' && (
-                    <div className="pb-3.5 pt-1.5 space-y-2.5">
+                    <div className="px-1.5 pb-3.5 pt-1.5 space-y-2.5">
                       {(project.knowledgeNotes || []).map((n) => (
                         <div key={n.id} className="rounded-xl border border-hairline bg-raised p-2.5 text-xs space-y-1">
                           <div className="flex items-center justify-between gap-2">
@@ -1039,10 +1039,10 @@ export const RightInspector: React.FC<Props> = ({
                     type="button"
                     aria-expanded={openFilesRow === 'pinned'}
                     onClick={() => toggleFilesRow('pinned')}
-                    className="my-1 w-full flex items-center justify-between gap-2 py-1.5 px-1.5 text-left transition hover:bg-hover/60 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover aria-expanded:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <Pin className="w-3.5 h-3.5 text-fg-muted shrink-0" />
+                      <Pin className="w-4 h-4 text-fg-muted shrink-0" />
                       <span className="text-[13px] font-medium text-fg truncate">Pinned folders</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
@@ -1055,7 +1055,7 @@ export const RightInspector: React.FC<Props> = ({
                     </span>
                   </button>
                   {openFilesRow === 'pinned' && (
-                    <div className="pb-3.5 pt-1.5 space-y-2">
+                    <div className="px-1.5 pb-3.5 pt-1.5 space-y-2">
                       <div className="flex gap-1.5">
                         <input
                           value={pinPathDraft}
