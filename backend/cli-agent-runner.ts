@@ -11,6 +11,7 @@ import { NIMBUS_HUB_MCP_NAME } from './antigravity-mcp.ts';
 import { launcherFile } from './hook-command.ts';
 import { findCommand, mergePath, toolEnv } from './command-path.ts';
 import { CLOUD_VOICE_RULE } from '../shared/voice.ts';
+import { classify, type Route } from './antigravity-bot/model-router.ts';
 import { bundledCodexPaths, codexArgs, routeChatgpt, parseCodexEvent, writeNimbusProfile, type CodexMcpServer, type CodexSafety } from './chatgpt-engine.ts';
 
 const execFileAsync = promisify(execFile);
@@ -363,6 +364,29 @@ async function codexServersFrom(mcpConfigPath?: string | null): Promise<CodexMcp
 /**
  * Builds command + arguments for each native headless streaming CLI agent.
  */
+const ROUTING_MODES = ['auto', 'fast', 'max', 'default'];
+
+/**
+ * How much a CLI engine thinks and how far it may go on one message, routed the way Antigravity and
+ * ChatGPT are: Auto reads the message, Fast keeps it light, Max always goes deep. A model picked by
+ * hand is passed as is; a routing mode is never passed as a model name.
+ */
+export function routeCliTurn(prompt: string, setting: string | undefined): { model: string | null; route: Route; effort: 'low' | 'medium' | 'high' | 'xhigh'; maxTurns: number } {
+  const pinned = setting && !ROUTING_MODES.includes(setting) ? setting : null;
+  let route = classify(prompt).route;
+  if (setting === 'fast' && route !== 'fast') route = 'task';
+  if (setting === 'max' && (route === 'fast' || route === 'task')) route = 'deep';
+  const plan: Record<Route, { effort: 'low' | 'medium' | 'high'; maxTurns: number }> = {
+    fast: { effort: 'low', maxTurns: 8 },
+    task: { effort: 'low', maxTurns: 20 },
+    write: { effort: 'medium', maxTurns: 12 },
+    deep: { effort: 'high', maxTurns: 30 },
+    long: { effort: 'high', maxTurns: 60 },
+  };
+  const { effort, maxTurns } = plan[route];
+  return { model: pinned, route, effort: setting === 'max' && effort === 'high' ? 'xhigh' : effort, maxTurns };
+}
+
 async function buildCliInvocation({
   engineId,
   binPath,
@@ -390,7 +414,8 @@ async function buildCliInvocation({
 
   if (engineId === 'cli-grok') {
     const perm = safetyMode === 'strict' ? 'default' : safetyMode === 'smart' ? 'acceptEdits' : 'bypassPermissions';
-    const resolvedModel = !model || model === 'default' ? 'grok-4.7-build-fast' : model;
+    const turn = routeCliTurn(prompt, model);
+    const resolvedModel = turn.model ?? 'grok-4.7-build-fast';
     const args = [
       '-p',
       prompt,
@@ -401,11 +426,11 @@ async function buildCliInvocation({
       '--permission-mode',
       perm,
       '--reasoning-effort',
-      'low',
+      turn.effort,
       '--no-plan',
       '--no-memory',
       '--max-turns',
-      '8',
+      String(turn.maxTurns),
       '--cwd',
       cwd,
       '--rules',
@@ -432,7 +457,8 @@ async function buildCliInvocation({
     ];
     if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
     if (sessionId) args.push('--resume', sessionId);
-    if (model && model !== 'default') args.push('--model', model);
+    const claudeModel = routeCliTurn(prompt, model).model;
+    if (claudeModel) args.push('--model', claudeModel);
     return { cmd: binPath, args, cwd, stdin: prompt };
   }
 
@@ -441,14 +467,16 @@ async function buildCliInvocation({
     const fullPrompt = `[Instructions: ${mergedRules}]\n\n${prompt}`;
     const args = ['-p', fullPrompt, '-o', 'stream-json', '--approval-mode', approval];
     if (sessionId) args.push('--resume', sessionId);
-    if (model && model !== 'default') args.push('-m', model);
+    const geminiModel = routeCliTurn(prompt, model).model;
+    if (geminiModel) args.push('-m', geminiModel);
     return { cmd: binPath, args, cwd };
   }
 
   const fullPrompt = `[Instructions: ${mergedRules}]\n\n${prompt}`;
   const args = ['-p', fullPrompt, '--output-format', 'stream-json'];
   if (safetyMode !== 'strict') args.push('--dangerously-skip-permissions');
-  if (model && model !== 'default') args.push('--model', model);
+  const otherModel = routeCliTurn(prompt, model).model;
+  if (otherModel) args.push('--model', otherModel);
   return { cmd: binPath, args, cwd };
 }
 

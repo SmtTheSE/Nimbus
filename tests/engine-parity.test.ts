@@ -63,3 +63,20 @@ test('the bot rules name the checklist block, so no engine writes step lines int
   assert.ok(cli.includes('`<checklist>` and `</checklist>`'));
   assert.ok(cli.includes('Never write these lines outside the block.'));
 });
+
+test('every CLI engine follows Auto, Fast and Max, and never gets a routing mode as a model name', async () => {
+  const { routeCliTurn } = await import('../backend/cli-agent-runner.ts');
+  for (const mode of ['auto', 'fast', 'max', 'default', undefined]) {
+    assert.equal(routeCliTurn('hi', mode).model, null, `${mode} is not a model`);
+  }
+  assert.equal(routeCliTurn('hi', 'claude-opus-5-5').model, 'claude-opus-5-5', 'a model picked by hand is kept');
+  const deep = routeCliTurn('Compare these three vendors and recommend one, with the trade-offs', 'auto');
+  assert.equal(deep.route, 'deep');
+  assert.equal(deep.effort, 'high');
+  assert.ok(deep.maxTurns >= 30, 'deep work is not cut short');
+  const quick = routeCliTurn('thanks', 'auto');
+  assert.equal(quick.effort, 'low');
+  assert.equal(routeCliTurn('Compare these three vendors and recommend one', 'fast').effort, 'low', 'Fast stays light');
+  assert.equal(routeCliTurn('what time is it?', 'max').route, 'deep', 'Max always goes deep');
+  assert.equal(routeCliTurn('Go through all my emails every morning and sort them', 'auto').maxTurns, 60, 'a long job gets room to finish');
+});
