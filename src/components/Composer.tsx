@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Cpu, Folder, Gauge, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Cpu, Folder, Gauge, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton, type VoicePhase } from './DictateButton';
 import type { BotSkill, FileAttachment, TeachSessionStatus } from '../types';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
@@ -71,10 +71,18 @@ interface AttachMenuProps {
   runControlsLocked?: boolean;
 }
 
+/** A red record dot, for Teach a task. */
+function RecordIcon({ className }: { className?: string; 'aria-hidden'?: boolean }) {
+  return (
+    <span aria-hidden className={`${className ?? ''} grid place-items-center rounded-full border-[1.5px] border-danger`}>
+      <span className="h-[7px] w-[7px] rounded-full bg-danger" />
+    </span>
+  );
+}
+
 function AttachMenu({
   driveConnected = false,
   onPickFiles,
-  onTakeScreenshot,
   onAddFolder,
   onFromGoogleDrive,
   onUseSkill,
@@ -113,65 +121,13 @@ function AttachMenu({
       disabled?: boolean;
       action: () => void;
     }[] = [
-      { id: 'files', label: 'Files or photos', icon: Paperclip, hint: isMacPlatform ? '⌘U' : 'Ctrl+U', action: onPickFiles },
-      { id: 'screenshot', label: 'Take a screenshot', icon: Camera, action: onTakeScreenshot },
-      { id: 'folder', label: 'Add a folder', icon: Folder, action: onAddFolder },
+      { id: 'files', label: 'Attach files', icon: Paperclip, action: onPickFiles },
     ];
-    if (driveConnected) {
-      list.push({ id: 'drive', label: 'From Google Drive', icon: Cloud, action: onFromGoogleDrive });
-    }
     if (onTeachTask) {
-      list.push({ id: 'teach', label: teachingActive ? 'Stop teaching' : 'Teach a task', icon: teachingActive ? Square : MonitorPlay, action: onTeachTask });
-    }
-    list.push({ id: 'skill', label: 'Use a skill', icon: Sparkles, chevron: true, action: onUseSkill });
-    // Only the plain speed tiers are offered, never engine or model names.
-    const tiers = speedOptions.filter((o) => ['auto', 'fast', 'max'].includes(o.id));
-    if (onSpeedChange && tiers.length > 0) {
-      const names: Record<string, string> = { auto: 'Auto', fast: 'Fast', max: 'Max' };
-      const subs: Record<string, string> = {
-        auto: 'Picks the speed for each message',
-        fast: 'Quick answers for everyday jobs',
-        max: 'Thinks longest, for hard work',
-      };
-      if (view === 'speed') {
-        return [
-          { id: 'speed-back', label: 'Reply speed', icon: ChevronLeft, header: true, keepOpen: true, action: () => { setView('main'); setActiveIndex(0); } },
-          ...tiers.map((o) => ({ id: `speed-${o.id}`, label: names[o.id], sub: subs[o.id], selected: o.id === (speed || 'auto'), icon: Gauge, action: () => { if (o.id !== speed) onSpeedChange(o.id); } })),
-        ] as typeof list;
-      }
-      list.push({
-        id: 'speed',
-        label: `Reply speed: ${names[speed || 'auto'] || 'Auto'}`,
-        icon: Gauge,
-        hint: runControlsLocked ? 'Busy' : undefined,
-        chevron: !runControlsLocked,
-        keepOpen: true,
-        disabled: runControlsLocked,
-        action: () => { if (!runControlsLocked) { setView('speed'); setActiveIndex(1); } },
-      });
-    }
-    // Antigravity or ChatGPT: only for someone who has both
-    if (onEngineChange && engines.length > 1) {
-      if (view === 'engine') {
-        return [
-          { id: 'engine-back', label: 'Runs on', icon: ChevronLeft, header: true, keepOpen: true, action: () => { setView('main'); setActiveIndex(0); } },
-          ...engines.map((e) => ({ id: `engine-${e.id}`, label: e.label, selected: e.id === (engine || engines[0].id), icon: Cpu, action: () => { if (e.id !== engine) onEngineChange(e.id); } })),
-        ] as typeof list;
-      }
-      const current = engines.find((e) => e.id === engine)?.label || engines[0].label;
-      list.push({
-        id: 'engine',
-        label: `Runs on: ${current}`,
-        icon: Cpu,
-        hint: runControlsLocked ? 'Busy' : undefined,
-        chevron: !runControlsLocked,
-        keepOpen: true,
-        disabled: runControlsLocked,
-        action: () => { if (!runControlsLocked) { setView('engine'); setActiveIndex(1); } },
-      });
+      list.push({ id: 'teach', label: teachingActive ? 'Stop teaching' : 'Teach a task', icon: teachingActive ? Square : RecordIcon, action: onTeachTask });
     }
     return list;
-  }, [driveConnected, onPickFiles, onTakeScreenshot, onAddFolder, onFromGoogleDrive, onUseSkill, onTeachTask, teachingActive, view, speed, speedOptions, onSpeedChange, engine, engines, onEngineChange, runControlsLocked]);
+  }, [onPickFiles, onTeachTask, teachingActive]);
 
   useEffect(() => {
     if (!open) return;
