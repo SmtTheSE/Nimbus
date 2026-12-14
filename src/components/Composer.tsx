@@ -3,7 +3,6 @@ import { ArrowUp, Camera, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, 
 import { DictateButton, type VoicePhase } from './DictateButton';
 import type { BotSkill, FileAttachment, TeachSessionStatus } from '../types';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
-import { ComposerSnowCap } from './SeasonalEffects';
 
 interface Props {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
@@ -324,7 +323,6 @@ export function Composer({
   driveConnected = false,
   onTakeScreenshot,
   onAttachFolder,
-  seasonalEffects = false,
   sendShakeCount = 0,
   onTeachTask,
   teachStatus,
@@ -484,7 +482,6 @@ export function Composer({
               : 'border-hairline'
         }`}
       >
-        <ComposerSnowCap enabled={seasonalEffects} shakeKey={sendShakeCount} paused={running} />
         {!isVoiceActive && slashSuggestions.length > 0 && (
           <div role="listbox" aria-label="Slash skills and commands" className="nimbus-enter-pop-up absolute bottom-full left-0 right-0 z-50 mb-2 max-h-60 overflow-y-auto rounded-2xl border border-hairline bg-surface p-1.5 text-fg shadow-lg">
             {slashSuggestions.map((item, idx) => (
