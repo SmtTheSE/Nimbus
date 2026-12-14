@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { ArrowUpRight, Check, Plug } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Plug } from 'lucide-react';
 import type { GoogleAccountsStatus } from '../types';
 import { CONNECT_LABEL, CONNECT_WHY, isConnectApp } from '../../shared/connect-offer';
+import { OfferButton, OfferCard } from './OfferCard';
 
 interface Props {
   /** The app the bot needs (shared/connect-offer.ts). */
@@ -15,75 +16,82 @@ interface Props {
 
 /**
  * A job needs an app that is not connected yet ("check my inbox" before Gmail is): one click connects it
- * right here, then the bot carries on. Sign-in happens on Google's own page; Nimbus never sees a password.
+ * right here and the bot carries on by itself, as GrokBot does. Sign-in happens on Google's own page;
+ * Nimbus never sees a password.
  */
 export function ConnectCard({ app, active, disabled, onAnswer }: Props) {
   const api = window.nimbus;
   const [status, setStatus] = useState<GoogleAccountsStatus | null>(null);
+  const [logo, setLogo] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const carried = useRef(false);
 
   useEffect(() => {
     let live = true;
     void api?.googleAccounts?.().then((s) => live && setStatus(s)).catch(() => {});
+    void api?.getConnectorCatalog?.()
+      .then((list) => live && setLogo(list?.find((e) => e.id === `agy:${app}`)?.logo))
+      .catch(() => {});
     return () => {
       live = false;
     };
-  }, [api]);
+  }, [api, app]);
 
   if (!isConnectApp(app) || !api?.googleSignIn) return null;
   const name = CONNECT_LABEL[app];
   const using = status?.accounts.filter((a) => a.apps.includes(app)) ?? [];
   const ready = using.length > 0;
+  const carryOn = () => {
+    if (carried.current) return;
+    carried.current = true;
+    onAnswer(`${name} is connected. Carry on from where you stopped.`);
+  };
 
   const connect = async () => {
     setBusy(true);
-    setNote(`Finish signing in to ${name} in your browser.`);
+    setError('');
     const res = await api.googleSignIn({ apps: [app] }).catch((err: Error) => ({ ok: false as const, error: err.message, status: status! }));
     setBusy(false);
     if (res.status) setStatus(res.status);
-    setNote(res.ok ? '' : res.error || 'That did not work. Try again.');
+    if (!res.ok) {
+      setError(res.error || 'That did not work. Try again.');
+      return;
+    }
+    // One click: the bot picks the job back up on its own
+    if (active && !disabled) carryOn();
   };
 
   const line = ready
-    ? `${name} is connected as ${using[0].email}.`
-    : status?.locked
-      ? 'Your saved Google accounts are locked by this computer’s keychain. Quit and reopen Nimbus, then try again.'
-      : `Connect ${name} so your bot can ${CONNECT_WHY[app]}.`;
+    ? `Connected as ${using[0].email}`
+    : busy
+      ? 'Finish signing in in your browser'
+      : status?.locked
+        ? 'Locked by this computer’s keychain. Quit and reopen Nimbus.'
+        : error || `${CONNECT_WHY[app][0].toUpperCase()}${CONNECT_WHY[app].slice(1)}`;
 
-  const pill =
-    'shrink-0 inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12.5px] font-medium transition disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default';
-  const primary = `${pill} border border-hairline bg-raised text-fg hover:bg-hover`;
+  const action = ready ? (
+    active && !carried.current ? (
+      <OfferButton disabled={disabled} onClick={carryOn}>Carry on</OfferButton>
+    ) : (
+      <span className="inline-flex shrink-0 items-center gap-1 text-[13px] text-success-text">
+        <Check aria-hidden className="h-3.5 w-3.5 stroke-[2]" /> Connected
+      </span>
+    )
+  ) : status?.locked ? null : (
+    <OfferButton busy={busy} onClick={() => void connect()}>
+      {error ? 'Try again' : 'Connect'}
+    </OfferButton>
+  );
 
   return (
-    <div
+    <OfferCard
       data-connect-card={app}
-      className="mt-3 max-w-[460px] rounded-2xl border border-hairline bg-surface px-4 py-3 text-fg space-y-2 animate-nimbus-msg-in"
-    >
-      <div className="flex items-center gap-2 min-w-0">
-        <Plug className="h-3.5 w-3.5 shrink-0 stroke-[1.75] text-fg-muted" aria-hidden />
-        <span className="text-[13.5px] font-medium text-fg truncate">{name}</span>
-        {ready && <Check className="h-3.5 w-3.5 shrink-0 stroke-[2] text-success-text" aria-label="Connected" />}
-      </div>
-      <p className="text-[12.5px] leading-snug text-fg-muted" role="status">{note || line}</p>
-      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-        {!ready && !status?.locked && (
-          <button type="button" disabled={busy} onClick={() => void connect()} className={primary}>
-            <span>{busy ? 'Waiting for your browser…' : `Connect ${name}`}</span>
-            {!busy && <ArrowUpRight className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />}
-          </button>
-        )}
-        {active && ready && (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => onAnswer(`${name} is connected. Carry on from where you stopped.`)}
-            className={primary}
-          >
-            Carry on
-          </button>
-        )}
-      </div>
-    </div>
+      label={`Connect ${name}`}
+      tile={logo ? <img src={logo} alt="" className="h-5 w-5" /> : <Plug className="h-4 w-4 stroke-[1.75]" />}
+      title={name}
+      line={line}
+      action={action}
+    />
   );
 }

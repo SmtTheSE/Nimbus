@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { OfferButton, OfferCard } from './OfferCard';
 import { ArrowUpRight, Check, Plug } from 'lucide-react';
 import type { ConnectorCatalogEntry } from '../types';
 
@@ -22,6 +23,13 @@ export function PluginCard({ plugin, active, disabled, onAnswer }: Props) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
   const id = `agy:${plugin}`;
+  const started = useRef(false);
+  const carried = useRef(false);
+  const carryOn = () => {
+    if (carried.current || !entry) return;
+    carried.current = true;
+    onAnswer(`${entry.name} is connected and signed in. Carry on from where you stopped.`);
+  };
 
   const load = useCallback(async () => {
     const list = await window.nimbus?.getConnectorCatalog?.().catch(() => null);
@@ -33,81 +41,64 @@ export function PluginCard({ plugin, active, disabled, onAnswer }: Props) {
     return window.nimbus?.onConnectorsUpdated?.(() => void load());
   }, [load]);
 
+  // Started here and now signed in: the bot picks the job back up on its own, as GrokBot does
+  useEffect(() => {
+    if (started.current && entry?.status === 'connected' && active && !disabled) carryOn();
+  });
+
   if (entry === undefined || entry === null) return null;
 
-  const run = async (step: () => Promise<{ ok: boolean; error?: string } | undefined>, done: string) => {
+  const run = async (step: () => Promise<{ ok: boolean; error?: string } | undefined>) => {
     setBusy(true);
     setNote('');
+    started.current = true;
     try {
       const res = await step();
-      setNote(res?.ok ? done : res?.error || 'That did not work. Try again from Connectors.');
+      if (!res?.ok) setNote(res?.error || 'That did not work. Try again.');
       await load();
     } finally {
       setBusy(false);
     }
   };
 
-  const pill =
-    'shrink-0 inline-flex items-center gap-1 rounded-full px-3 py-1 text-[12.5px] font-medium transition disabled:opacity-45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default';
-  const primary = `${pill} border border-hairline bg-raised text-fg hover:bg-hover`;
-  const ghost = `${pill} text-fg-muted hover:bg-hover hover:text-fg`;
   const ready = entry.status === 'connected';
-  const line = ready
-    ? `${entry.name} is connected and signed in.`
-    : entry.status === 'needs-sign-in'
-      ? `Sign in to ${entry.name} in your browser. Nimbus never sees your password.`
-      : entry.status === 'error'
-        ? `${entry.name} has a problem. Open Connectors to see it.`
-        : `Connect ${entry.name} so bots can use it.`;
+  const line = note
+    ? note
+    : ready
+      ? 'Connected and signed in'
+      : entry.status === 'needs-sign-in'
+        ? busy || started.current
+          ? 'Finish signing in in your browser'
+          : 'Sign in to let your bot use it'
+        : entry.status === 'error'
+          ? 'Has a problem. Open Connectors to see it.'
+          : entry.description || 'Connect it so your bot can use it';
+
+  const action = ready ? (
+    active && !carried.current ? (
+      <OfferButton disabled={disabled} onClick={carryOn}>Carry on</OfferButton>
+    ) : (
+      <span className="inline-flex shrink-0 items-center gap-1 text-[13px] text-success-text">
+        <Check aria-hidden className="h-3.5 w-3.5 stroke-[2]" /> Connected
+      </span>
+    )
+  ) : entry.status === 'needs-sign-in' ? (
+    <OfferButton busy={busy} onClick={() => void run(() => window.nimbus!.signInConnector!(id))}>
+      <span>Sign in</span>
+      {!busy && <ArrowUpRight className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />}
+    </OfferButton>
+  ) : (entry.status === 'available' || entry.status === 'off') && entry.connectable ? (
+    <OfferButton busy={busy} onClick={() => void run(() => window.nimbus!.connectConnector!(id))}>Connect</OfferButton>
+  ) : null;
 
   return (
-    <div
+    <OfferCard
       data-plugin-card={plugin}
-      className="mt-3 max-w-[460px] rounded-2xl border border-hairline bg-surface px-4 py-3 text-fg space-y-2 animate-nimbus-msg-in"
-    >
-      <div className="flex items-center gap-2 min-w-0">
-        {entry.logo ? (
-          <img src={entry.logo} alt="" className="h-4 w-4 shrink-0 rounded" />
-        ) : (
-          <Plug className="h-3.5 w-3.5 shrink-0 stroke-[1.75] text-fg-muted" aria-hidden />
-        )}
-        <span className="text-[13.5px] font-medium text-fg truncate">{entry.name}</span>
-        {ready && <Check className="h-3.5 w-3.5 shrink-0 stroke-[2] text-success-text" aria-label="Ready" />}
-      </div>
-      <p className="text-[12.5px] leading-snug text-fg-muted">{note || line}</p>
-      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-        {(entry.status === 'available' || entry.status === 'off') && entry.connectable && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void run(() => window.nimbus!.connectConnector!(id), `${entry.name} is connected.`)}
-            className={primary}
-          >
-            Connect
-          </button>
-        )}
-        {entry.status === 'needs-sign-in' && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void run(() => window.nimbus!.signInConnector!(id), 'Finish signing in in your browser.')}
-            className={primary}
-          >
-            <span>Sign in</span>
-            <ArrowUpRight className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
-          </button>
-        )}
-        {active && ready && (
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => onAnswer(`${entry.name} is connected and signed in. Carry on from where you stopped.`)}
-            className={primary}
-          >
-            Carry on
-          </button>
-        )}
-      </div>
-    </div>
+      label={`Connect ${entry.name}`}
+      tile={entry.logo ? <img src={entry.logo} alt="" className="h-5 w-5" /> : <Plug className="h-4 w-4 stroke-[1.75]" />}
+      title={entry.name}
+      line={line}
+      action={action}
+    />
   );
 }

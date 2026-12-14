@@ -4,6 +4,7 @@ import { Check, X } from 'lucide-react';
 import { secureFormTitle, signInAnswer, signInOutcome, type SignInRequest } from '../../shared/sign-in.ts';
 import { useModalRef } from './Modals';
 import { SiteMark } from './SourceList';
+import { OfferButton, OfferCard, offerLink } from './OfferCard';
 
 interface FormInput {
   username?: string;
@@ -44,34 +45,35 @@ export function SignInCard({ request, active, disabled, reply, onAnswer, onOpen,
     setOpen(false);
     onAnswer(signInAnswer(request.site, how, request.form));
   };
-  const pill = `shrink-0 rounded-full bg-hover px-3.5 py-1.5 text-[13.5px] font-medium text-fg transition hover:opacity-80 disabled:opacity-45 cursor-pointer disabled:cursor-default ${focus}`;
 
   return (
-    <div data-signin-card="true" className="mt-3 max-w-[440px]">
-      <div className="flex items-center gap-3.5 rounded-3xl border border-hairline bg-surface px-5 py-4 animate-nimbus-msg-in">
-        <SiteMark site={request.host} size={30} />
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-medium text-fg">{secureFormTitle(request)}</div>
-          <div className="truncate text-[12.5px] text-fg-muted">{active ? 'Opens a secure form' : 'Secure form'}</div>
-        </div>
-        {outcome === 'done' ? (
-          <span className="inline-flex items-center gap-1.5 text-[13px] text-success-text">
-            <Check aria-hidden className="h-3.5 w-3.5 stroke-[2]" /> Submitted
-          </span>
-        ) : !active ? (
-          <span className="text-[13px] text-fg-faint">{outcome === 'skip' ? 'Skipped' : 'Closed'}</span>
-        ) : onPage ? (
-          <button type="button" disabled={disabled} onClick={() => answer('done')} className={pill}>I’m done</button>
-        ) : (
-          <button type="button" disabled={disabled} onClick={() => setOpen(true)} className={pill}>Open</button>
+    <div data-signin-card="true">
+      <OfferCard
+        label={secureFormTitle(request)}
+        tile={<SiteMark site={request.host} size={22} />}
+        title={secureFormTitle(request)}
+        line={outcome === 'done' ? 'Sent to the site. Your bot never saw it.' : active ? 'Your bot never sees what you type' : 'Secure form'}
+        action={
+          outcome === 'done' ? (
+            <span className="inline-flex shrink-0 items-center gap-1 text-[13px] text-success-text">
+              <Check aria-hidden className="h-3.5 w-3.5 stroke-[2]" /> Submitted
+            </span>
+          ) : !active ? (
+            <span className="shrink-0 text-[13px] text-fg-faint">{outcome === 'skip' ? 'Skipped' : 'Closed'}</span>
+          ) : onPage ? (
+            <OfferButton disabled={disabled} onClick={() => answer('done')}>I’m done</OfferButton>
+          ) : (
+            <OfferButton disabled={disabled} onClick={() => setOpen(true)}>Open</OfferButton>
+          )
+        }
+      >
+        {active && (
+          <div className="flex gap-4 pl-[50px]">
+            {onPage && <button type="button" disabled={disabled} onClick={() => setOpen(true)} className={offerLink}>Use the form</button>}
+            <button type="button" disabled={disabled} onClick={() => answer('skip')} className={offerLink}>Skip</button>
+          </div>
         )}
-      </div>
-      {active && (
-        <div className="flex gap-4 px-5 pt-2">
-          {onPage && <button type="button" disabled={disabled} onClick={() => setOpen(true)} className={link}>Use the form</button>}
-          <button type="button" disabled={disabled} onClick={() => answer('skip')} className={link}>Skip</button>
-        </div>
-      )}
+      </OfferCard>
       {active && (
         <FormDialog
           open={open}
