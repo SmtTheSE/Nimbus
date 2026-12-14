@@ -154,6 +154,30 @@ export function GoogleAppAccounts({ appId, label, bots }: { appId: string; label
     setMessage(`${email} was removed.`);
   };
 
+  const startOver = async () => {
+    setBusy('start-over');
+    const next = await api.googleStartOver?.().catch(() => status);
+    setBusy(null);
+    setConfirm(null);
+    if (next) setStatus(next);
+    setMessage(next?.locked ? 'That did not work. Quit and reopen Nimbus, then try again.' : 'Sign in again to use your Google accounts.');
+  };
+
+  // Saved accounts the keychain will not open are never shown as "no accounts"
+  if (status.locked) {
+    return (
+      <Frame message={message}>
+        <p className="px-3 pb-2 text-sm leading-relaxed text-fg">Your saved Google accounts are locked by this computer’s keychain.</p>
+        <p className="px-3 pb-3 text-xs leading-relaxed text-fg-muted">Quit and reopen Nimbus, and choose Always Allow if your computer asks. Or start over and sign in again; nothing is deleted.</p>
+        <div className="flex items-center gap-5 px-3 pb-1">
+          <button type="button" className={`${link} text-fg`} onClick={() => void startOver()} disabled={busy !== null}>
+            {busy === 'start-over' ? 'Starting over…' : 'Start over'}
+          </button>
+        </div>
+      </Frame>
+    );
+  }
+
   return (
     <Frame message={failed ? 'Could not save that. Try again.' : message || (app.ready ? null : `Open ${label} once in Antigravity first.`)}>
       {using.map((a) => (

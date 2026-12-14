@@ -86,13 +86,25 @@ export class Vault {
     // A file that cannot be opened is never taken for an empty one, so it is never written over
     const sealer = this.opts.sealer;
     if (!sealer) throw new Error(LOCKED);
+    let items: VaultItem[];
+    let sealed: Buffer;
     try {
-      const data = JSON.parse(sealer.decrypt(Buffer.from(JSON.parse(raw).sealed, 'base64')));
+      sealed = Buffer.from(JSON.parse(raw).sealed, 'base64');
+      const data = JSON.parse(sealer.decrypt(sealed));
       if (!Array.isArray(data.items)) throw new Error('no items');
-      return data.items;
+      items = data.items;
     } catch {
       throw new Error(LOCKED);
     }
+    // Opened with the old key: sealed again with the one every Nimbus update can open (data-key.ts)
+    if (sealer.stale?.(sealed)) {
+      try {
+        this.save(items);
+      } catch {
+        /* still readable the old way; tried again next time */
+      }
+    }
+    return items;
   }
 
   private save(items: VaultItem[]): void {

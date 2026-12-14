@@ -139,6 +139,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   addMcpAccount: (serverId: string, account: string) => ipcRenderer.invoke('nimbus:mcp:addAccount', { serverId, account }),
   googleSignIn: (payload: { apps?: string[]; email?: string }) => ipcRenderer.invoke('nimbus:google:signIn', payload),
   googleRemove: (email: string) => ipcRenderer.invoke('nimbus:google:remove', email),
+  googleStartOver: () => ipcRenderer.invoke('nimbus:google:startOver'),
   addMcpServer: (config: Payload) => ipcRenderer.invoke('nimbus:mcp:add', config),
   removeMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:remove', serverId),
   toggleMcpServer: (serverId: string, enabled: boolean) => ipcRenderer.invoke('nimbus:mcp:toggle', { serverId, enabled }),

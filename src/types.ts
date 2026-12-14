@@ -801,6 +801,8 @@ export interface NimbusBridge {
   addMcpAccount: (serverId: string, account: string) => Promise<{ ok: boolean; error?: string; serverId?: string; snapshot?: McpSnapshot }>;
   googleSignIn: (payload: { apps?: string[]; email?: string }) => Promise<({ ok: true; email: string } | { ok: false; error: string }) & { status: GoogleAccountsStatus }>;
   googleRemove: (email: string) => Promise<GoogleAccountsStatus>;
+  /** Sets aside saved Google accounts the keychain will not open, so signing in again works. */
+  googleStartOver?: () => Promise<GoogleAccountsStatus>;
   addMcpServer: (config: Record<string, unknown>) => Promise<McpSnapshot>;
   removeMcpServer: (serverId: string) => Promise<McpSnapshot>;
   toggleMcpServer: (serverId: string, enabled: boolean) => Promise<McpSnapshot>;
@@ -949,4 +951,6 @@ export type { StandingKind };
 export interface GoogleAccountsStatus {
   accounts: { email: string; addedAt: string; apps: string[] }[];
   apps: { id: string; label: string; ready: boolean }[];
+  /** Saved accounts exist but the keychain will not open them. */
+  locked?: boolean;
 }

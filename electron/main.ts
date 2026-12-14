@@ -93,6 +93,7 @@ import type { SettingsPatch } from '../backend/store.ts';
 import { startDrivingOverlay } from './driving-overlay.ts';
 import { createShowMe } from './show-me-overlay.ts';
 import { DEFAULT_SHOW_ME_SHORTCUT, plainCloudSvg } from '../shared/show-me.ts';
+import { dataKey, keySealer, layeredSealer, macKeyStore } from '../backend/data-key.ts';
 import { GoogleAccounts } from '../backend/google-accounts.ts';
 import { Vault, VAULT_FILE, type SecureFormInput } from '../backend/vault.ts';
 import { ChromeFill } from '../backend/browser-fill.ts';
@@ -659,13 +660,40 @@ const showMe = createShowMe({
   },
 });
 
-/** What is kept on disk is sealed with the system keychain; checked lazily because safeStorage needs the app ready. */
+/**
+ * What is kept on disk is sealed with the system keychain; checked lazily because safeStorage needs the app ready.
+ * On a Mac, safeStorage's key opens only for the build that made it, and every Nimbus update is a new build,
+ * so Nimbus keeps its own key (backend/data-key.ts) and safeStorage only opens what it sealed before, once.
+ */
+const safeStorageSealer = {
+  encrypt: (t: string) => {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('The system keychain is not available.');
+    return safeStorage.encryptString(t);
+  },
+  decrypt: (b: Buffer) => {
+    if (!safeStorage.isEncryptionAvailable()) throw new Error('The system keychain is not available.');
+    return safeStorage.decryptString(b);
+  },
+};
+let nimbusKey: ReturnType<typeof keySealer> | null | undefined;
 const keychain = () => {
-  try {
-    return safeStorage.isEncryptionAvailable() ? { encrypt: (t: string) => safeStorage.encryptString(t), decrypt: (b: Buffer) => safeStorage.decryptString(b) } : null;
-  } catch {
-    return null;
+  if (process.platform !== 'darwin') {
+    try {
+      return safeStorage.isEncryptionAvailable() ? safeStorageSealer : null;
+    } catch {
+      return null;
+    }
   }
+  if (nimbusKey === undefined) {
+    try {
+      const key = dataKey(macKeyStore());
+      nimbusKey = key ? keySealer(key) : null;
+    } catch {
+      nimbusKey = null;
+    }
+    if (!nimbusKey) console.warn('[keychain] Nimbus could not keep its own key; using the system keychain as before');
+  }
+  return layeredSealer(nimbusKey, safeStorageSealer);
 };
 
 /** Saved logins, cards and contacts (backend/vault.ts), filled into Chrome without any bot seeing them. */
@@ -683,6 +711,7 @@ const googleAccounts = new GoogleAccounts({
   get sealer() {
     return keychain();
   },
+  log: (note) => console.warn('[google accounts]', note),
 });
 orchestrator.googleStatus = () => googleAccounts.status();
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists, showMe: (body, ctx) => showMe.start(body, ctx), google: googleAccounts, vault });
@@ -2361,6 +2390,11 @@ function registerIpc(): void {
     const res = await googleAccounts.signIn(Array.isArray(apps) ? apps.map(String) : [], typeof email === 'string' ? email : undefined);
     bringAppToFront();
     return { ...res, status: googleAccounts.status() };
+  });
+  // Saved accounts that cannot be opened are set aside (kept, not deleted) so signing in again works
+  ipcMain.handle('nimbus:google:startOver', () => {
+    googleAccounts.startOver();
+    return googleAccounts.status();
   });
   ipcMain.handle('nimbus:google:remove', async (_e: IpcMainInvokeEvent, email: unknown) => {
     await googleAccounts.remove(String(email || ''));
