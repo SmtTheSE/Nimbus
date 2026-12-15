@@ -520,6 +520,12 @@ export class NimbusStore {
           },
         },
       };
+      // A saved file with no bots (or a broken list) opens with the default bots, never an app that cannot open
+      if (!Array.isArray(this.state.projects) || !this.state.projects.length) {
+        this.state.projects = defaults.projects;
+        this.scheduleSave();
+      }
+      if (!Array.isArray(this.state.threads)) this.state.threads = defaults.threads;
       // Bots run only on Antigravity's official headless agent: the old desktop-app connection settings go
       for (const key of ['antigravityLsAddress', 'antigravityCsrfToken', 'antigravityEngine', 'antigravityAutoLaunch']) {
         delete (this.state.settings as unknown as Record<string, unknown>)[key];

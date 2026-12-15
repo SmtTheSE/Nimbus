@@ -538,7 +538,7 @@ export class GoogleAccounts {
       } catch (err) {
         return { ok: false, error: `${app.label}'s tool could not be downloaded: ${(err as Error).message}. Check the internet connection and try again.` };
       }
-      if (!app.exe) return { ok: false, error: `${app.label}'s tool is not on this computer yet. Open Antigravity once with the ${app.label} plugin on, or reinstall the plugin.` };
+      if (!app.exe) return { ok: false, error: `${app.label}'s tool could not be set up on this computer. Check the internet connection and try again.` };
     }
     const argv = (Array.isArray(args) ? args : []).map(String).filter((a) => a.length > 0 && a.length < 20_000);
     if (!argv.length) return { ok: false, error: `Give the command, e.g. ["readonly","search","is:unread","--max","5","--json"]. Run ["help"] for ${app.cli}'s commands.` };

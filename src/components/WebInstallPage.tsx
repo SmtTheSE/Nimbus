@@ -1666,7 +1666,7 @@ export const WebInstallPage: React.FC = () => {
         <section id="security" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
           <SectionHead eyebrow="Privacy and control" title="Your computer, your rules." body="Nimbus runs on your machine. You decide what each bot may touch; the rest stays out of reach." />
           <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-3">
-            <Card title="Local by design" body="Bots work locally through your signed-in Antigravity app. Your files never pass through a Nimbus server. Only report sharing and the phone remote, if you turn them on, go through one.">
+            <Card title="Local by design" body="Bots work locally on your computer. You don’t need the Antigravity app. Your files never pass through a Nimbus server. Only report sharing and the phone remote, if you turn them on, go through one.">
               <Panel>
                 <RowList label="This computer" rows={[['Inbox Bot', 'working'], ['Files Bot', 'idle'], ['Docs Bot', 'working']]} />
               </Panel>

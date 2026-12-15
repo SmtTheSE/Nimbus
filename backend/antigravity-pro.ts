@@ -240,7 +240,9 @@ export async function detectAntigravityProStatus(builtinMcpPath: string, overrid
     ? null
     : signedOut
       ? 'Sign in to Antigravity once (Sign in with Google). It does not need to stay open.'
-      : !agyPath
+      : engine?.error === 'still starting'
+        ? 'Antigravity is starting. Your bots can answer in a moment.'
+        : !agyPath
         ? "Antigravity's engine is not installed."
         : `Nimbus could not start Antigravity${engine?.error ? ` (${engine.error.slice(0, 160)})` : ''}.`;
 

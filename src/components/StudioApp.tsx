@@ -982,12 +982,18 @@ export const StudioApp: React.FC = () => {
     if (!api) { setBootstrapError('Open the Nimbus desktop app to continue.'); return; }
 
     let live = true;
+    let retry: number | undefined;
     setBootstrapError('');
     const timeout = window.setTimeout(() => { if (live) setBootstrapError('Nimbus is taking longer to open. Try again.'); }, 12000);
     api.getBootstrap().then((data: NimbusBootstrap) => {
       if (!live) return;
       window.clearTimeout(timeout);
-      if (!data.state?.projects?.length || !data.mcp || !data.mascotState) { setBootstrapError('Nimbus could not open your bots. Try again, or reopen the app.'); return; }
+      if (!data.state?.projects?.length || !data.mcp || !data.mascotState) {
+        // Once more on its own first: right after an update or a slow start the answer can come up short
+        if (bootstrapAttempt < 2) { retry = window.setTimeout(() => setBootstrapAttempt((n) => n + 1), 1500); return; }
+        setBootstrapError('Nimbus could not open your bots. Try again, or reopen the app.');
+        return;
+      }
       setBootstrapError('');
       setState(data.state);
       setMcp(data.mcp);
@@ -1004,9 +1010,15 @@ export const StudioApp: React.FC = () => {
       if (!data.state.settings.onboardingCompleted) {
         setInstallOpen(true);
       }
-    }).catch(() => { if (live) { window.clearTimeout(timeout); setBootstrapError('Nimbus could not open. Try again, or reopen the app.'); } });
+    }).catch(() => {
+      if (!live) return;
+      window.clearTimeout(timeout);
+      if (bootstrapAttempt < 2) { retry = window.setTimeout(() => setBootstrapAttempt((n) => n + 1), 1500); return; }
+      setBootstrapError('Nimbus could not open. Try again, or reopen the app.');
+    });
 
     const unsubs = [
+      api.onAntigravityStatus?.((s) => { if (s) setAntigravity(s); }) ?? (() => {}),
       api.onStateUpdate((s) => setState({ ...s })),
       api.onMcpStatus((snap) => setMcp({ ...snap })),
       api.onMascotState((ms) => setMascotState({ ...ms })),
@@ -1035,7 +1047,7 @@ export const StudioApp: React.FC = () => {
         setRunsByThread((cur) => applyOrchestratorEventToRuns(cur, ev));
       }),
     ];
-    return () => { live = false; window.clearTimeout(timeout); unsubs.forEach((u) => u()); };
+    return () => { live = false; window.clearTimeout(timeout); window.clearTimeout(retry); unsubs.forEach((u) => u()); };
   }, [bootstrapAttempt]);
 
   const activeBot = state?.projects.find((p) => p.id === state.activeProjectId) || state?.projects[0];

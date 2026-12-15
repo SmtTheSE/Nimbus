@@ -36,7 +36,7 @@ import { writeDurable } from '../backend/durable-file.ts';
 import { McpHub } from '../backend/mcp-hub.ts';
 import { accountUrl } from '../backend/mcp-auth.ts';
 import { NimbusOrchestrator, AGENT_ROSTER } from '../backend/orchestrator.ts';
-import { getDynamicModelCatalog } from '../backend/llm-providers.ts';
+import { getDynamicModelCatalog, MODEL_CATALOG } from '../backend/llm-providers.ts';
 import { chatgptSignIn, chatgptSignOut, chatgptStatus, chatgptUsage } from '../backend/chatgpt-engine.ts';
 import { findCodexBinary } from '../backend/cli-agent-runner.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
@@ -1304,6 +1304,17 @@ function watchPluginSignIn(plugin: string): void {
   timer.unref?.();
 }
 
+/** A check that may be slow: its answer, or the fallback once ms have passed (or when it fails). */
+function withTimeout<T, F>(work: Promise<T>, ms: number, fallback: F): Promise<T | F> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(fallback), ms);
+    work.then(
+      (v) => { clearTimeout(timer); resolve(v); },
+      () => { clearTimeout(timer); resolve(fallback); },
+    );
+  });
+}
+
 function registerIpc(): void {
   const connectorCatalog = import('../backend/connector-catalog.ts').then(({ ConnectorCatalog }) =>
     new ConnectorCatalog(store, mcpHub, () => broadcast('nimbus:connectors:updated', undefined)));
@@ -1340,13 +1351,28 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:bootstrap', async () => {
     const settings = store.getState().settings;
+    // The bots open at once: the engine (which can take long to start, more so on Windows) and the
+    // other checks get a few seconds each, and an answer that comes later is sent to the window then.
+    // A failing check never stops Nimbus from opening, or setup from showing.
+    const engineCheck = orchestrator.agBot.engineCheck().catch((err: Error) => ({ installed: true, ready: false, signedOut: false, error: err.message, version: null }));
+    const starting = { installed: true, ready: false, signedOut: false, error: 'still starting', version: null };
+    const engineSoon = withTimeout(engineCheck, 6000, starting);
     const [{ catalog: modelCatalog, cliAgents }, antigravity, install] = await Promise.all([
-      getDynamicModelCatalog(settings.ollamaBaseUrl),
-      detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
-        engine: () => orchestrator.agBot.engineCheck(),
-      }),
-      getInstallStatus(),
+      withTimeout(getDynamicModelCatalog(settings.ollamaBaseUrl), 5000, { catalog: { 'antigravity-pro': MODEL_CATALOG['antigravity-pro'] }, cliAgents: [] }),
+      withTimeout(
+        detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), { engine: () => engineSoon }),
+        9000,
+        null,
+      ),
+      withTimeout(getInstallStatus(), 3000, { appInstalled: app.isPackaged, cliInstalled: false } as Awaited<ReturnType<typeof getInstallStatus>>),
     ]);
+    // Still starting: the real status follows as soon as the engine answers
+    void engineSoon.then(async (first) => {
+      if (first !== starting && antigravity) return;
+      await engineCheck;
+      const fresh = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), { engine: () => engineCheck }).catch(() => null);
+      if (fresh) broadcast('nimbus:antigravity:status', fresh);
+    });
 
     // Not connected yet is for setup to fix (the same agy runs both), never a reason to change the user's engine
     if (settings.provider === 'cli-grok') {

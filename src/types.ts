@@ -832,6 +832,8 @@ export interface NimbusBridge {
   onEngineInstallProgress?: (cb: (p: { phase: 'downloading' | 'checking'; percent: number | null }) => void) => () => void;
   switchAntigravityAccount?: () => Promise<{ ok: boolean; error?: string }>;
   onAntigravityAccount?: (cb: () => void) => () => void;
+  /** The engine's real status, when it answered after Nimbus opened. */
+  onAntigravityStatus?: (cb: (status: AntigravityStatus) => void) => () => void;
   launchAntigravity: () => Promise<{ ok: boolean; error?: string }>;
   getApprovalRules: () => Promise<AntigravityApprovalRules>;
   setApprovalRules: (rules: Partial<Pick<AntigravityApprovalRules, 'allow' | 'ask' | 'deny'>>) => Promise<AntigravityApprovalRules>;

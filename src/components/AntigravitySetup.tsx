@@ -93,14 +93,12 @@ export const AntigravitySetup: React.FC<{
 
   const notice = {
     engine: {
-      title: status?.appInstalled ? 'You have the Antigravity app, but one part is missing' : 'Your bots need Antigravity to work',
-      text: status?.appInstalled
-        ? 'Nimbus runs on Antigravity’s engine, a separate download from Google. Your bots can’t answer until it’s installed.'
-        : 'Nimbus runs on Antigravity’s engine from Google. Your bots can’t answer until it’s installed.',
+      title: 'Your bots need Antigravity’s engine',
+      text: 'A free download from Google, done right here. You don’t need the Antigravity app.',
     },
     'sign-in': {
       title: 'Sign in with Google to continue',
-      text: 'Being signed in to the Antigravity app may not be enough: its engine needs its own sign-in, once.',
+      text: 'Sign in once with your Google account. You don’t need the Antigravity app.',
     },
     start: {
       title: 'Antigravity didn’t start',
