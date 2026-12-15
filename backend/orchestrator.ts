@@ -463,7 +463,15 @@ export class NimbusOrchestrator extends EventEmitter {
     this.handoffs = new Handoffs({
       store,
       run: async ({ prompt, projectId, threadId, note, cancelled }) => {
-        while (this._runsMap().has(threadId)) await new Promise<void>((free) => this.freeWaiters.set(threadId, [...(this.freeWaiters.get(threadId) ?? []), free]));
+        // Wait for the chat's own turn to end, but never for ever: look again every few seconds for a stop
+        const waitUntil = Date.now() + 15 * 60 * 1000;
+        while (this._runsMap().has(threadId) && !cancelled()) {
+          if (Date.now() > waitUntil) return { kind: 'failed', error: 'That bot was busy on something else for too long. Ask again in a moment.' };
+          await new Promise<void>((free) => {
+            const timer = setTimeout(free, 5000);
+            this.freeWaiters.set(threadId, [...(this.freeWaiters.get(threadId) ?? []), () => { clearTimeout(timer); free(); }]);
+          });
+        }
         if (cancelled()) return { kind: 'failed', error: 'Stopped.' };
         if (this._held(threadId)) return { kind: 'waiting', on: 'approval', text: '' };
         return this._outcome(threadId, handoffOutcome(await this.runPrompt({ prompt, projectId, threadId, source: 'handoff', handoff: note })));
@@ -1839,7 +1847,7 @@ export class NimbusOrchestrator extends EventEmitter {
         ok: false, error: errorMessage, outcomeUnknown: err instanceof BotError && err.kind === 'dispatch_unknown',
         threadId: thread.id, userMsg, assistantMsg, trace,
       };
-      await this._saveRoutineOutcome(result);
+      await this._saveRoutineOutcome(result).catch((saveErr) => console.error('[orchestrator] routine outcome not saved:', saveErr));
       this._finishRun(thread.id, trace);
       this.setMascotState({
         mood: 'error',
@@ -1981,7 +1989,13 @@ export class NimbusOrchestrator extends EventEmitter {
     const rawContent = (rewriteOnly ? shown : this._publishReports(shown, thread.projectId, thread.id)) || 'Passing this on.';
     const content = approval ? rawContent : plainReply(rawContent);
     const last = thread.messages[thread.messages.length - 1];
-    if (last?.role === 'assistant' && last.content === content) return;
+    if (last?.role === 'assistant' && last.content === content) {
+      // Already shown: only settle it, so the chat stops showing "working" and a waiting lead hears back
+      const ag = (last.orchestration as OrchestrationTrace | null | undefined)?.antigravity;
+      if (ag?.pending && !waiting) { ag.pending = false; this.store.scheduleSave(); this.emit('work:updated'); }
+      if (!rewriteOnly && shown && !waiting) this.handoffs.landed(thread.id, this._outcome(thread.id, failed ? { kind: 'failed', error: shown } : { kind: 'reply', text: shown }));
+      return;
+    }
     const files = rewriteOnly ? [] : this._landedFiles({ text, conversationId, approval, work }, origin, request?.content);
     const assistantMsg = this.store.appendMessage(thread.id, {
       role: 'assistant',

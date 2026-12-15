@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { botStatus, threadStatus, moodFor } from '../src/lib/botStatus.ts';
 import type { Thread, ThreadMessage } from '../src/types.ts';
 
-const at = '2026-12-03T10:00:00.000Z';
+const at = new Date().toISOString();
 const user = (content: string): ThreadMessage => ({ id: `u-${content}`, role: 'user', content, createdAt: at });
 const reply = (content: string, antigravity: Record<string, unknown> = {}): ThreadMessage => ({
   id: `a-${content}`,
@@ -51,4 +51,13 @@ test('waiting beats working, and several waiting threads are counted', () => {
   assert.equal(s.label, 'Waiting for you (2)');
   assert.equal(moodFor(s.status), 'approval');
   assert.equal(moodFor('working'), 'thinking');
+});
+
+test('background work that never came back stops showing as working after hours', () => {
+  const old = new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString();
+  const stale = thread('t-old', 'files', [user('tidy downloads'), { ...reply('Started; I will report back.', { pending: true }), createdAt: old }]);
+  assert.equal(threadStatus(stale, false), 'idle');
+  assert.equal(threadStatus(stale, true), 'working', 'a turn running now still shows');
+  const recent = thread('t-new', 'files', [user('tidy downloads'), reply('Started; I will report back.', { pending: true })]);
+  assert.equal(threadStatus(recent, false), 'working');
 });

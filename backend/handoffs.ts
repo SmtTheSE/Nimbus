@@ -31,6 +31,8 @@ const KEEP = 200;
 const KEEP_JOBS = 100;
 /** Hand-offs one chat may start by itself before the user speaks again: bots never chat for ever. */
 export const MAX_UNASKED = 12;
+/** Background work still not back after this long is closed at the next start. */
+export const STALE_BACKGROUND_MS = 6 * 60 * 60 * 1000;
 
 export class HandoffSettingsError extends Error {}
 
@@ -486,6 +488,14 @@ export class Handoffs {
       if (h.status !== 'running') continue;
       this._finish(h, { kind: 'failed', error: 'Nimbus closed before it finished. Open its thread to try again.' }, false);
     }
+    // Background work that never came back (its engine was stopped or restarted) is closed after a while,
+    // so a lead never shows "working" for good on something that will not land
+    const stale = this.now() - STALE_BACKGROUND_MS;
+    for (const h of this.list()) {
+      if (h.status !== 'waiting' || h.waitingOn !== 'background' || Date.parse(h.createdAt) > stale) continue;
+      this._finish(h, { kind: 'failed', error: 'This never came back from the background. Open its thread and say "continue" to try again.' }, false);
+    }
+    for (const job of this.listJobs()) this._advanceJob(job);
   }
 
   private _openJob({ projectId, threadId, goal, started }: { projectId: string; threadId: string; goal: string; started: Handoff[] }): LeadJob | null {

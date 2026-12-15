@@ -1539,9 +1539,15 @@ function registerIpc(): void {
     updateReadyVersion = ready;
     rebuildTrayMenu?.();
   });
+  let restartAnywayUntil = 0;
   restartToUpdate = async () => {
     const busy = orchestrator.runLedger?.activeCount() ?? 0;
-    if (busy > 0) return { ok: false, error: `Nimbus is finishing ${busy === 1 ? 'a job' : `${busy} jobs`}. Restart when ${busy === 1 ? 'it is' : 'they are'} done.` };
+    // A job still running asks once; a second press restarts anyway (a stuck job must never block an
+    // update). Its chat says what was stopped when Nimbus opens again, and "continue" picks it up.
+    if (busy > 0 && Date.now() > restartAnywayUntil) {
+      restartAnywayUntil = Date.now() + 60_000;
+      return { ok: false, error: `${busy === 1 ? 'A bot is still working' : `${busy} bots are still working`}. Press again to update now: ${busy === 1 ? 'its chat says' : 'their chats say'} what was stopped, and "continue" picks it up.` };
+    }
     if (updater.status?.state !== 'ready') return { ok: false, error: 'No update is ready yet.' };
     // Everything is saved and stopped first: the Windows installer closes whatever is still running
     await saveAndStop();

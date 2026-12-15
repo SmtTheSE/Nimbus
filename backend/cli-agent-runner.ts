@@ -683,6 +683,21 @@ export async function runNativeCliAgent({
       });
     }
 
+    // An engine that says nothing for this long is stuck (a hidden login or permission prompt, a dead
+    // connection): stop it and say so, so the chat and any lead waiting on it never show "working" for ever.
+    let idleOut = false;
+    let idle: NodeJS.Timeout | undefined;
+    const quiet = (): void => {
+      if (idle) clearTimeout(idle);
+      idle = setTimeout(() => {
+        idleOut = true;
+        try { child.kill('SIGTERM'); } catch { /* gone */ }
+        setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* gone */ } }, 5000).unref();
+      }, CLI_IDLE_LIMIT_MS);
+      idle.unref?.();
+    };
+    quiet();
+
     let stdoutBuf = '';
     let stderrText = '';
     let streamError = '';
@@ -731,6 +746,7 @@ export async function runNativeCliAgent({
     };
 
     child.stdout.on('data', (chunk: Buffer) => {
+      quiet();
       stdoutBuf += chunk.toString('utf8');
       const lines = stdoutBuf.split('\n');
       stdoutBuf = lines.pop() || '';
@@ -741,11 +757,15 @@ export async function runNativeCliAgent({
       stderrText += chunk.toString('utf8');
     });
 
-    child.on('error', (err) => reject(err));
+    child.on('error', (err) => { if (idle) clearTimeout(idle); reject(err); });
 
     child.on('close', (code) => {
+      if (idle) clearTimeout(idle);
       if (stdoutBuf.trim()) handleLine(stdoutBuf);
       const finalText = (accumulatedText || plainFallback).trim();
+      if (idleOut && !cancelled) {
+        return reject(new Error(`${spec.name} stopped answering for ${Math.round(CLI_IDLE_LIMIT_MS / 60000)} minutes, so Nimbus stopped this turn. Say "continue" to try again.`));
+      }
       if (cancelled) {
         return resolve({
           text: finalText || 'Stopped.',
@@ -767,6 +787,9 @@ export async function runNativeCliAgent({
     });
   });
 }
+
+/** How long an engine may say nothing before its turn is stopped. */
+export const CLI_IDLE_LIMIT_MS = 10 * 60 * 1000;
 
 const ENGINE_NAMES: Record<string, string> = {
   'cli-agy': 'Antigravity',

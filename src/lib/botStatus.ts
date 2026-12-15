@@ -13,13 +13,18 @@ export interface BotStatusSummary {
   waiting: number;
 }
 
+/** How long a reply still marked as working in the background counts as working. */
+export const STALE_PENDING_MS = 6 * 60 * 60 * 1000;
+
 /** A thread's state from its own messages, plus whether a turn is running in it now. */
 export function threadStatus(thread: Thread, running: boolean): BotStatus {
   const last = thread.messages.at(-1);
   const ag = last?.role === 'assistant' ? last.orchestration?.antigravity : undefined;
   // An approval or question is only open while it is the thread's last word.
   if (!running && ag && (ag.approval || ag.question)) return 'waiting';
-  if (running || ag?.pending) return 'working';
+  // Background work that has not come back in hours is not shown as working for good
+  const fresh = !last?.createdAt || Date.now() - Date.parse(last.createdAt) < STALE_PENDING_MS;
+  if (running || (ag?.pending && fresh)) return 'working';
   return 'idle';
 }
 
