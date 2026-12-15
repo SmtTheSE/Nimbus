@@ -1,13 +1,10 @@
 ## What's new
 
-- **Connect apps right from the chat.** Ask "check my inbox" or "send this email" before Gmail is connected, and your bot offers a Connect card in the chat. One click signs you in on Google's page, and the bot carries on by itself. Works with every engine.
-- **Cleaner cards.** Connect, sign-in, routine and approval cards share one simple look: the app, one line, one button.
-- **Faster computer use.** Your bot reads smaller screenshots and checks each click straight away, so jobs on your screen finish sooner.
-- **Reminders on the second.** Reminders go off right on time, and the bot asks if you're done or want a nudge later ("in 10 minutes", "tomorrow at 9").
-- **Auto, Fast and Max work on every engine.** Claude, Gemini and Grok now follow your reply speed like Antigravity and ChatGPT.
-- **Deleting works.** Deleting a chat or a routine (from the Inspector too) works every time, and if it can't, Nimbus tells you why.
-- **A calmer Inspector and chat list.** Rows no longer overlap, and the hover and buttons sit cleanly.
-- **Simpler + menu:** Attach files and Teach a task. The snow above the message box is gone, which made Nimbus lag on some Windows PCs.
+- **Nimbus always opens.** Your bots load right away, even on a new or slow PC, and the engine is checked in the background. No more "Nimbus could not open your bots".
+- **Setup shows up on Windows.** The first time you open Nimbus, the setup panel appears by itself. You never need the Antigravity app: only its free engine and your Google account.
+- **Updates reopen Nimbus.** After an update, Nimbus opens again by itself. If a bot is still working, Nimbus asks once; press again to update anyway, and the chat says what was stopped.
+- **The Chief of Staff never gets stuck on "working".** A bot that stops answering is stopped after a while and says so, and answers from other bots always reach it.
+- **Delete several chats or bots at once,** and confirm a chat delete right in the list.
 
 ## Download
 
