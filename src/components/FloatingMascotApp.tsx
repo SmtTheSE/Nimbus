@@ -81,7 +81,7 @@ const TOP_CLIP = 32;
 const CLOUD_SIZE = 92;
 /** Gap between the cloud and a pop-up. */
 const POP_GAP = 10;
-const DEFAULT_POP_W = 440;
+const DEFAULT_POP_W = 480;
 const DEFAULT_POP_H = 180;
 
 interface QuickSlashItem extends SlashSuggestion {
@@ -890,9 +890,15 @@ export const FloatingMascotApp: React.FC = () => {
   }, [hudOpen]);
 
   // Auto-grow spotlight textarea up to ~4 lines (96px).
+  // Keep empty input locked to one line so long placeholders never wrap and stretch the bar.
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
+    if (!command) {
+      el.style.height = '32px';
+      el.style.overflowY = 'hidden';
+      return;
+    }
     el.style.height = 'auto';
     const maxH = 96;
     el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
@@ -1211,9 +1217,9 @@ export const FloatingMascotApp: React.FC = () => {
             top: placement.top,
             transformOrigin: hudOrigin,
           }}
-          className={`${hudPresence.closing ? 'animate-nimbus-hud-out pointer-events-none' : 'animate-nimbus-hud-in pointer-events-auto'} z-30 w-[440px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[24px] border border-hairline bg-canvas shadow-2xl text-fg`}
+          className={`${hudPresence.closing ? 'animate-nimbus-hud-out pointer-events-none' : 'animate-nimbus-hud-in pointer-events-auto'} z-30 w-[480px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[24px] border border-hairline bg-canvas shadow-2xl text-fg`}
         >
-          {/* Single clean spotlight row: [avatar + bot name ▾]  Ask <bot> anything…  [mic]  [send ↑] */}
+          {/* Single clean spotlight row: [avatar + bot name ▾]  Ask anything…  [mic]  [send ↑] */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1237,7 +1243,7 @@ export const FloatingMascotApp: React.FC = () => {
                     openBotMenu();
                   }
                 }}
-                className="inline-flex h-8 max-w-[144px] items-center gap-1.5 rounded-full border border-hairline bg-raised hover:bg-subtle px-2 text-xs font-medium text-fg transition motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                className="inline-flex h-8 max-w-[176px] items-center gap-1.5 rounded-full border border-hairline bg-raised hover:bg-subtle px-2 text-xs font-medium text-fg transition motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
               >
                 <CloudMascotAvatar
                   mood={effectiveMood}
@@ -1349,9 +1355,9 @@ export const FloatingMascotApp: React.FC = () => {
               readOnly={voicePhase !== 'idle'}
               onChange={(e) => setCommand(e.target.value)}
               onKeyDown={onInputKeyDown}
-              placeholder={voicePhase !== 'idle' ? 'Listening…' : showMeMode ? 'What should I show you? e.g. how to turn on Night Shift' : deskCtx?.selectedText && ctxParts.selection ? 'Ask about the selected text…' : `Ask ${botName} anything…`}
+              placeholder={voicePhase !== 'idle' ? 'Listening…' : showMeMode ? 'What should I show you? e.g. Night Shift' : deskCtx?.selectedText && ctxParts.selection ? 'Ask about the selected text…' : 'Ask anything…'}
               aria-label={`Ask ${botName} anything`}
-              className="min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-fg placeholder:text-fg-muted focus:outline-none max-h-[96px] overflow-y-auto"
+              className={`min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-fg placeholder:text-fg-muted focus:outline-none max-h-[96px] overflow-y-auto ${command ? '' : 'whitespace-nowrap'}`}
             />
 
             {/* Mic + Send / Stop */}
