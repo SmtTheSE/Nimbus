@@ -27,17 +27,18 @@ export function tint(hex: string | undefined, alpha: number): string {
 const DOT: Record<BotStatus, string> = { waiting: 'bg-warning', working: 'bg-accent', idle: '' };
 
 /** A bot's own mascot, on nothing: how bots are shown in lists. */
-export function BotMascot({ botId, accent, size = 36 }: { botId: string; accent?: string; size?: number }) {
+export const BotMascot = React.memo(function BotMascot({ botId, accent, size = 36 }: { botId: string; accent?: string; size?: number }) {
   return (
     <span aria-hidden className="inline-flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
-      <CloudMascotAvatar bare size={size} accent={accent} look={useMascotLook(botId)} seed={botId} noBlink />
+      <CloudMascotAvatar bare staticBody size={size} accent={accent} look={useMascotLook(botId)} seed={botId} noBlink />
     </span>
   );
-}
+});
 
 /** A bot's face: the mascot on its own colour, wearing its status. */
-export function BotAvatar({ botId, accent, status, size = 40, active = false, ring = true, header = false, idleLoop = false }: Props) {
+export const BotAvatar = React.memo(function BotAvatar({ botId, accent, status, size = 40, active = false, ring = true, header = false, idleLoop = false }: Props) {
   const look = useMascotLook(botId);
+  const compactIdle = size <= 48 && status === 'idle' && !active;
 
   return (
     <span
@@ -55,7 +56,9 @@ export function BotAvatar({ botId, accent, status, size = 40, active = false, ri
         accent={accent}
         look={look}
         bare={size <= 48}
-        idleLoop={idleLoop && status === 'idle'}
+        staticBody={compactIdle}
+        noBlink={compactIdle}
+        idleLoop={idleLoop && status === 'idle' && active}
         lively={active}
         seed={botId}
       />
@@ -67,4 +70,4 @@ export function BotAvatar({ botId, accent, status, size = 40, active = false, ri
       )}
     </span>
   );
-}
+});

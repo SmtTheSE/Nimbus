@@ -228,6 +228,7 @@ export interface HandoffStore {
   scheduleSave(): void;
   saveNow?(): Promise<void>;
   createThread(projectId: string, title: string, options?: { activate?: boolean }): Pick<Thread, 'id'>;
+  getOrCreatePrimaryThread?(projectId: string, options?: { activate?: boolean }): Pick<Thread, 'id'>;
   appendMessage(threadId: string, message: MessageInput): unknown;
 }
 
@@ -593,6 +594,7 @@ export class Handoffs {
     }
 
     const target = plan.to;
+    // Helper handoffs keep an isolated execution thread so concurrent bot-to-bot jobs never collide or cross-cancel
     const threadId = before?.toThreadId ?? this.store.createThread(target.id, `From ${from} · ${oneLine(input.task, 40)}`, { activate: false }).id;
     h.toThreadId = threadId;
     this._post(h.fromThreadId, `Handed to ${to}: ${input.task.trim()}`, { id: h.id, event: 'sent', from, to, otherThreadId: threadId });

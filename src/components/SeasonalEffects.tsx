@@ -168,9 +168,11 @@ export const SeasonalBackdrop: React.FC<{
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent);
+    const maxDpr = isWindows ? 1 : 2;
     let width = 0;
     let height = 0;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
     let particles: Particle[] = [];
 
     const resize = () => {
@@ -178,7 +180,7 @@ export const SeasonalBackdrop: React.FC<{
       if (!parent) return;
       const nextW = parent.clientWidth;
       const nextH = parent.clientHeight;
-      const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
+      const nextDpr = Math.min(window.devicePixelRatio || 1, maxDpr);
       if (nextW === width && nextH === height && nextDpr === dpr) return;
       width = Math.max(1, nextW);
       height = Math.max(1, nextH);
@@ -206,9 +208,11 @@ export const SeasonalBackdrop: React.FC<{
     let elapsed = 0;
     const FRAME_MS = 1000 / 30;
 
+    let windowBlurred = !document.hasFocus();
+
     const drawFrame = (now: number) => {
       rafId = null;
-      if (document.hidden || paused) return;
+      if (document.hidden || paused || windowBlurred) return;
       const deltaMs = lastDraw ? Math.min(now - lastDraw, 100) : FRAME_MS;
       if (lastDraw && now - lastDraw < FRAME_MS - 1) {
         rafId = requestAnimationFrame(drawFrame);
@@ -269,30 +273,43 @@ export const SeasonalBackdrop: React.FC<{
     };
 
     const start = () => {
-      if (rafId !== null || document.hidden || paused) return;
+      if (rafId !== null || document.hidden || paused || windowBlurred) return;
       lastDraw = 0;
       rafId = requestAnimationFrame(drawFrame);
     };
 
-    const onVisibility = () => {
-      if (document.hidden) {
-        if (rafId !== null) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-      } else {
-        start();
+    const stop = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
       }
     };
 
+    const onVisibility = () => {
+      if (document.hidden || windowBlurred) stop();
+      else start();
+    };
+    const onBlur = () => {
+      windowBlurred = true;
+      stop();
+    };
+    const onFocus = () => {
+      windowBlurred = false;
+      start();
+    };
+
     document.addEventListener('visibilitychange', onVisibility);
-    if (!paused && !document.hidden) start();
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    if (!paused && !document.hidden && !windowBlurred) start();
 
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
+      stop();
       ro?.disconnect();
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
     };
   }, [shouldRender, season, isDark, paused]);
 

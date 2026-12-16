@@ -698,14 +698,22 @@ body.mode-studio {
   display: inline-flex;
   animation: nimbus-mascot-idle-bob 5.4s ease-in-out infinite;
   animation-delay: var(--mascot-delay, 0s);
-  will-change: transform;
 }
 
 .nimbus-mascot-idle--lively {
   animation-duration: 3.8s;
 }
 
-.nimbus-window-hidden .nimbus-mascot-idle {
+.nimbus-window-hidden .nimbus-mascot-idle,
+.nimbus-window-hidden .animate-nimbus-float,
+.nimbus-window-hidden .animate-nimbus-shadow,
+.nimbus-window-hidden .animate-nimbus-blink,
+.nimbus-window-hidden .animate-nimbus-blink-fast,
+.nimbus-window-hidden .animate-nimbus-aura,
+.nimbus-window-hidden .animate-nimbus-ping,
+.nimbus-window-hidden .nimbus-thinking-bob,
+.nimbus-window-hidden .nimbus-working-bob,
+.nimbus-window-hidden .nimbus-brand-ring {
   animation-play-state: paused !important;
 }
 

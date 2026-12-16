@@ -25,12 +25,13 @@ export interface RoutineStore {
   scheduleSave(): void;
   saveNow?(): Promise<void>;
   createThread?(projectId: string, title: string, options?: { activate?: boolean }): Pick<Thread, 'id'> | null | undefined;
+  getOrCreatePrimaryThread?(projectId: string, options?: { activate?: boolean }): Pick<Thread, 'id'> | null | undefined;
 }
 
 export type RoutineStoreState = Pick<AppState, 'activeProjectId' | 'lastUserActivityAt'> & {
   routines?: Routine[];
   threads: Array<Pick<Thread, 'id'>>;
-  settings?: { routinePauseAfterDays?: number };
+  settings?: { routinePauseAfterDays?: number; singleStreamMode?: boolean };
 };
 
 export interface RoutineRunPromptInput {
@@ -1002,6 +1003,14 @@ export class RoutineScheduler extends EventEmitter {
 
   _threadFor(routine: Routine): string | undefined {
     const state = this.store.getState();
+    const singleStream = state.settings?.singleStreamMode !== false;
+    if (singleStream && typeof this.store.getOrCreatePrimaryThread === 'function') {
+      const primary = this.store.getOrCreatePrimaryThread(routine.projectId, { activate: false });
+      if (primary?.id) {
+        routine.threadId = primary.id;
+        return primary.id;
+      }
+    }
     if (routine.threadId && state.threads.some((t) => t.id === routine.threadId)) return routine.threadId;
     if (typeof this.store.createThread !== 'function') return undefined;
     const thread = this.store.createThread(routine.projectId, `Routine · ${routine.name}`, { activate: false });

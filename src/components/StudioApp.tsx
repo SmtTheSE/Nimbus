@@ -1002,8 +1002,8 @@ export const StudioApp: React.FC = () => {
       setGateway(data.gateway || null);
       setModelCatalog(data.modelCatalog);
       setMascotState(data.mascotState);
-      setAntigravity(data.antigravity);
-      setInstallStatus(data.install);
+      if (data.antigravity) setAntigravity(data.antigravity);
+      if (data.install) setInstallStatus(data.install);
       setPermissions(data.permissions);
       setHotkeyStatus(data.hotkeyStatus);
       setPlatform(data.platform);
@@ -1019,6 +1019,17 @@ export const StudioApp: React.FC = () => {
 
     const unsubs = [
       api.onAntigravityStatus?.((s) => { if (s) setAntigravity(s); }) ?? (() => {}),
+      ...(api.onBootstrapExtras
+        ? [
+            api.onBootstrapExtras((extras) => {
+              if (!live) return;
+              if (extras.modelCatalog) setModelCatalog(extras.modelCatalog);
+              if (extras.cliAgents) setCliAgents(extras.cliAgents);
+              if (extras.antigravity) setAntigravity(extras.antigravity);
+              if (extras.install) setInstallStatus(extras.install);
+            }),
+          ]
+        : []),
       api.onStateUpdate((s) => setState({ ...s })),
       api.onMcpStatus((snap) => setMcp({ ...snap })),
       api.onMascotState((ms) => setMascotState({ ...ms })),
@@ -1074,9 +1085,14 @@ export const StudioApp: React.FC = () => {
     return [...real, ...stubThreads.filter((t) => !realIds.has(t.id))];
   }, [state?.threads, stubThreads]);
   const botThreads = allThreads.filter((t) => t.projectId === activeBot?.id);
+  const singleStreamMode = state?.settings.singleStreamMode !== false;
+  const primaryBotThread = activeBot?.primaryThreadId
+    ? botThreads.find((t) => t.id === activeBot.primaryThreadId)
+    : undefined;
   const activeThread: ThreadWithBranch | undefined =
     (activeStubThreadId ? botThreads.find((t) => t.id === activeStubThreadId) : undefined) ||
     botThreads.find((t) => t.id === state?.activeThreadId) ||
+    primaryBotThread ||
     botThreads[0];
   const activeThreadId = activeThread?.id;
   const unreadReplyId = activeThread?.unread?.kind === 'reply' ? activeThread.unread.messageId : undefined;
@@ -1253,6 +1269,11 @@ export const StudioApp: React.FC = () => {
   const switchBot = async (id: string) => {
     if (creatingThread || !window.nimbus) throw new Error('Bot switching is unavailable');
     setActiveStubThreadId(null);
+    if (singleStreamMode) {
+      const targetBot = state?.projects.find((p) => p.id === id);
+      setState(await window.nimbus.setActive(id, targetBot?.primaryThreadId));
+      return;
+    }
     const status = botStatus(id, state?.threads ?? [], runningThreads);
     const waitingThreadId = status.status === 'waiting' ? status.threadId : null;
     const nextThreadId = waitingThreadId ?? unreadByBot.get(id)?.id ?? loadLastThreadsByBot()[id];
@@ -1260,6 +1281,24 @@ export const StudioApp: React.FC = () => {
   };
   const createChat = async () => {
     if (creatingThread || !window.nimbus || !activeBot) return;
+    if (singleStreamMode && window.nimbus.startNewTopic) {
+      setCreatingThread(true);
+      try {
+        const res = await window.nimbus.startNewTopic(activeBot.id);
+        if (res?.compacted) {
+          showToast(`Saved “${res.card?.topic || 'earlier topic'}” to memory · fresh topic ready.`);
+        } else {
+          showToast('Already on a fresh topic.');
+        }
+        if (!historyPinned) setHistoryOpen(false);
+        composerRef.current?.focus();
+      } catch {
+        showToast('Could not start a new topic. Try again.');
+      } finally {
+        setCreatingThread(false);
+      }
+      return;
+    }
     setCreatingThread(true);
     try {
       setActiveStubThreadId(null);
@@ -1354,6 +1393,7 @@ export const StudioApp: React.FC = () => {
         return;
       }
       if (key === 'j' && !event.shiftKey) {
+        if (singleStreamMode) return;
         event.preventDefault();
         if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
         setHistoryOpen((prev) => {
@@ -1371,14 +1411,17 @@ export const StudioApp: React.FC = () => {
       if ((key === 'k' && !event.shiftKey) || (key === 'o' && event.shiftKey) || (key === 'p' && !event.shiftKey)) {
         event.preventDefault();
         if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
-        if (key === 'k') openHistory(true);
+        if (key === 'k') {
+          if (singleStreamMode) setPaletteOpen(true);
+          else openHistory(true);
+        }
         else if (key === 'p') setPaletteOpen(true);
         else void createChat();
       }
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [activeBot?.id, creatingThread, historyPinned, historyOpen, botContextMenu, toggleRailExpanded]);
+  }, [activeBot?.id, creatingThread, historyPinned, historyOpen, botContextMenu, toggleRailExpanded, singleStreamMode]);
 
   useEffect(() => {
     const narrow = window.matchMedia('(max-width: 1279px)');
@@ -1833,12 +1876,17 @@ export const StudioApp: React.FC = () => {
 
   useEffect(() => {
     const syncVisibility = () => {
-      document.documentElement.classList.toggle('nimbus-window-hidden', document.hidden);
+      const inactive = document.hidden || !document.hasFocus();
+      document.documentElement.classList.toggle('nimbus-window-hidden', inactive);
     };
     syncVisibility();
     document.addEventListener('visibilitychange', syncVisibility);
+    window.addEventListener('blur', syncVisibility);
+    window.addEventListener('focus', syncVisibility);
     return () => {
       document.removeEventListener('visibilitychange', syncVisibility);
+      window.removeEventListener('blur', syncVisibility);
+      window.removeEventListener('focus', syncVisibility);
       document.documentElement.classList.remove('nimbus-window-hidden');
     };
   }, []);
@@ -1956,7 +2004,22 @@ export const StudioApp: React.FC = () => {
   };
   const isEmptyChat = messages.length === 0 && !optimisticUserText && !isRunning;
   const commands: PaletteCommand[] = [
-    { id: 'new', label: 'New chat', detail: 'Ctrl+Shift+O', disabled: creatingThread, run: createChat },
+    { id: 'new', label: singleStreamMode ? 'New topic' : 'New chat', detail: 'Ctrl+Shift+O', disabled: creatingThread, run: createChat },
+    ...(singleStreamMode && activeThread && window.nimbus?.compactThread
+      ? [
+          {
+            id: 'compact',
+            label: 'Compact chat context',
+            detail: 'Distill & trim window',
+            disabled: creatingThread || isRunning,
+            run: async () => {
+              if (!activeThread || !window.nimbus?.compactThread) return;
+              const res = await window.nimbus.compactThread(activeThread.id);
+              showToast(res?.compacted ? `Compacted ${res.compactedMessages || 0} messages into memory.` : 'Nothing to compact yet.');
+            },
+          },
+        ]
+      : []),
     ...state.projects.map((bot) => ({ id: `bot:${bot.id}`, label: `Switch bot: ${displayNameOf(bot)}`, detail: 'Bot', disabled: creatingThread, run: () => switchBot(bot.id) })),
     { id: 'theme', label: 'Change theme', detail: 'System / Light / Dark', run: () => { themePickerRef.current?.querySelector<HTMLButtonElement>('[data-theme-trigger]')?.click(); } },
     { id: 'mascot', label: 'Customize mascot', detail: botDisplayName, run: () => { setMascotPopoverBotId(activeBot.id); } },
@@ -2000,7 +2063,13 @@ export const StudioApp: React.FC = () => {
           botId={activeBot.id}
           botName={botDisplayName}
           botAccent={accent}
-          chatTitle={activeThread && activeThread.messages.length > 0 ? threadTitle(activeThread, metadata[activeThread.id]) : undefined}
+          chatTitle={
+            singleStreamMode
+              ? activeThread?.activeTopic || undefined
+              : activeThread && activeThread.messages.length > 0
+                ? threadTitle(activeThread, metadata[activeThread.id])
+                : undefined
+          }
           platform={platform}
           onOpenMascot={() => setMascotPopoverBotId((cur) => (cur === activeBot.id ? null : activeBot.id))}
           onOpenBots={() => {
@@ -2681,30 +2750,32 @@ export const StudioApp: React.FC = () => {
         );
       })()}
 
-      <ThreadHistory
-        key={activeBot.id}
-        open={historyOpen}
-        pinned={historyPinned}
-        onPinnedChange={(pinned) => {
-          setHistoryPinned(pinned);
-          try { localStorage.setItem('nimbus.historyPinned', String(pinned)); } catch { showToast('Sidebar preference could not be saved.'); }
-        }}
-        onClose={closeHistory}
-        searchRef={historySearchRef}
-        threads={botThreads.filter((thread) => !pendingThreadIds.has(thread.id))}
-        metadata={metadata}
-        activeThreadId={activeThread?.id}
-        botName={botDisplayName}
-        disabled={creatingThread}
-        onSelect={selectChat}
-        onSetUnread={async (thread) => {
-          if (!window.nimbus) throw new Error('Nimbus is unavailable');
-          await window.nimbus.setThreadUnread(thread.id, !thread.unread);
-        }}
-        onNewChat={() => void createChat()}
-        onDelete={scheduleDelete}
-        onError={showToast}
-      />
+      {!singleStreamMode && (
+        <ThreadHistory
+          key={activeBot.id}
+          open={historyOpen}
+          pinned={historyPinned}
+          onPinnedChange={(pinned) => {
+            setHistoryPinned(pinned);
+            try { localStorage.setItem('nimbus.historyPinned', String(pinned)); } catch { showToast('Sidebar preference could not be saved.'); }
+          }}
+          onClose={closeHistory}
+          searchRef={historySearchRef}
+          threads={botThreads.filter((thread) => !pendingThreadIds.has(thread.id))}
+          metadata={metadata}
+          activeThreadId={activeThread?.id}
+          botName={botDisplayName}
+          disabled={creatingThread}
+          onSelect={selectChat}
+          onSetUnread={async (thread) => {
+            if (!window.nimbus) throw new Error('Nimbus is unavailable');
+            await window.nimbus.setThreadUnread(thread.id, !thread.unread);
+          }}
+          onNewChat={() => void createChat()}
+          onDelete={scheduleDelete}
+          onError={showToast}
+        />
+      )}
 
       {/* CHAT CANVAS */}
       <main className="flex-1 flex flex-col min-w-0 relative bg-canvas overflow-hidden">
@@ -2740,20 +2811,22 @@ export const StudioApp: React.FC = () => {
               >
                 <PanelLeft aria-hidden className="h-4 w-4 stroke-[1.75]" />
               </button>
-              <button
-                ref={historyToggleRef}
-                type="button"
-                aria-label="Toggle chats panel"
-                aria-pressed={historyOpen}
-                aria-controls="chat-history"
-                title={isMac ? 'Chats (⌘J)' : 'Chats (Ctrl+J)'}
-                onClick={() => (historyOpen ? closeHistory() : openHistory())}
-                className={`h-8 w-8 rounded-lg inline-flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-                  historyOpen ? 'bg-subtle text-fg' : 'text-fg-muted hover:bg-hover hover:text-fg'
-                }`}
-              >
-                <MessageSquare aria-hidden className="h-4 w-4 stroke-[1.75]" />
-              </button>
+              {!singleStreamMode && (
+                <button
+                  ref={historyToggleRef}
+                  type="button"
+                  aria-label="Toggle chats panel"
+                  aria-pressed={historyOpen}
+                  aria-controls="chat-history"
+                  title={isMac ? 'Chats (⌘J)' : 'Chats (Ctrl+J)'}
+                  onClick={() => (historyOpen ? closeHistory() : openHistory())}
+                  className={`h-8 w-8 rounded-lg inline-flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                    historyOpen ? 'bg-subtle text-fg' : 'text-fg-muted hover:bg-hover hover:text-fg'
+                  }`}
+                >
+                  <MessageSquare aria-hidden className="h-4 w-4 stroke-[1.75]" />
+                </button>
+              )}
             </div>
             <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-hairline" />
             <div
@@ -2773,6 +2846,29 @@ export const StudioApp: React.FC = () => {
           </div>
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5 app-no-drag">
+            {singleStreamMode && primaryBotThread && activeThread && activeThread.id !== primaryBotThread.id && (
+              <button
+                type="button"
+                onClick={() => void selectChat(primaryBotThread)}
+                title="Return to this bot's live single-stream chat"
+                className="h-8 inline-flex items-center justify-center gap-1.5 rounded-full border border-accent bg-accent-tint px-3 text-[12.5px] font-medium text-accent-text hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+              >
+                <span>Back to live chat</span>
+              </button>
+            )}
+            {singleStreamMode && (!primaryBotThread || activeThread?.id === primaryBotThread.id) && messages.some((m) => m.role === 'user' || m.role === 'assistant') && !isRunning && (
+              <button
+                type="button"
+                disabled={creatingThread}
+                onClick={() => void createChat()}
+                title="Archive current topic to memory and start a clean context window in this chat"
+                aria-label="New topic"
+                className="h-8 inline-flex items-center justify-center gap-1.5 rounded-full border border-hairline bg-surface px-3 text-[12.5px] font-medium text-fg-muted nimbus-density-transition hover:bg-hover hover:border-fg-faint hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-[0.97] disabled:opacity-50 cursor-pointer"
+              >
+                <Sparkles aria-hidden className="h-3.5 w-3.5 stroke-[1.75]" />
+                <span className="nimbus-comfortable-only">New topic</span>
+              </button>
+            )}
             <PlanUsageChip usage={shownUsage} connected={shownUsageConnected} />
             {!state.settings.onboardingCompleted && (
               <button
@@ -2959,7 +3055,28 @@ export const StudioApp: React.FC = () => {
                     </div>
                   )}
 
-                  {msg.role === 'user' ? (
+                  {msg.role === 'system' && (msg.kind === 'compaction' || msg.kind === 'topic-break') ? (
+                    <div className="my-5 flex flex-col items-center">
+                      <div className="flex w-full items-center gap-3">
+                        <span aria-hidden className="h-px flex-1 bg-hairline" />
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-3 py-1 text-[11.5px] font-medium text-fg-muted">
+                          <Sparkles aria-hidden className="h-3 w-3 text-accent" />
+                          <span>{msg.content}</span>
+                        </span>
+                        <span aria-hidden className="h-px flex-1 bg-hairline" />
+                      </div>
+                      {msg.topicMeta?.summary && (
+                        <details className="mt-1.5 max-w-lg text-center">
+                          <summary className="cursor-pointer list-none text-[11px] text-fg-faint hover:text-fg-muted">
+                            View archived summary
+                          </summary>
+                          <p className="mt-1.5 rounded-xl border border-hairline bg-surface px-3 py-2 text-left text-[12px] leading-relaxed text-fg-muted">
+                            {msg.topicMeta.summary}
+                          </p>
+                        </details>
+                      )}
+                    </div>
+                  ) : msg.role === 'user' ? (
                     <div className={`group/msg flex flex-col items-end gap-2 ${entranceFor(msg)}`}>
                       {attachedCards.map((f, i) => (
                         <AttachmentCard key={i} file={f} />

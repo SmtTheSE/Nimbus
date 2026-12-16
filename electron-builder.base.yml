@@ -22,6 +22,12 @@ files:
   - native/*.swift
   # The offline voice engine ships per platform/arch below, not every build's copy in every app.
   - "!vendor/whisper/**"
+  # Unfinished local features kept out of packaged installers until explicitly shipped.
+  - "!dist-node/backend/activity.*"
+  - "!dist-node/backend/whisper/**"
+  - "!dist-node/shared/activity.*"
+  - "!dist-node/mcp-server/activity-log.*"
+  - "!mcp-server/activity-log.*"
 # No asar: Antigravity's hook, the Antigravity MCP entry and the background runner run Nimbus's
 # scripts by file path from outside the app, so they must be plain files on disk.
 asar: false

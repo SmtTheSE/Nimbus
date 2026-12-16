@@ -18,5 +18,6 @@
     "rootDir": ".",
     "outDir": "dist-node"
   },
-  "include": ["backend/**/*.ts", "electron/**/*.ts", "electron/**/*.mts", "scripts/**/*.ts", "tests/**/*.ts", "shared/**/*.ts"]
+  "include": ["backend/**/*.ts", "electron/**/*.ts", "electron/**/*.mts", "scripts/**/*.ts", "tests/**/*.ts", "shared/**/*.ts"],
+  "exclude": ["backend/activity.ts", "backend/whisper/**", "shared/activity.ts", "tests/activity.test.ts", "tests/whisper.test.ts"]
 }

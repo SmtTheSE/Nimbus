@@ -12,7 +12,7 @@ test('Windows: an update installs over the same per-user install and never delet
   // old files first, and would also wipe %APPDATA% if this were turned on.
   assert.doesNotMatch(base, /deleteAppDataOnUninstall:\s*true/);
   assert.match(base, /perMachine:\s*false/, 'per-user: no admin prompt, the same folder every update');
-  assert.deepEqual([...WINDOWS_SILENT_ARGS], ['/S', '--force-run'], 'silent, then Nimbus starts again');
+  assert.deepEqual([...WINDOWS_SILENT_ARGS], ['/S', '--force-run', '--updated'], 'silent, then Nimbus starts again');
 });
 
 test('settings live outside the app on every platform, so replacing the app keeps them', () => {

@@ -46,7 +46,7 @@ test('the restart-to-update file is the app zip on macOS and the setup exe on Wi
   assert.equal(selfUpdateFileName('darwin', 'x64'), 'Nimbus-mac-x64.zip');
   assert.equal(selfUpdateFileName('win32', 'x64'), 'Nimbus-win-x64.exe');
   assert.equal(selfUpdateFileName('linux', 'x64'), null);
-  assert.deepEqual([...WINDOWS_SILENT_ARGS], ['/S', '--force-run']);
+  assert.deepEqual([...WINDOWS_SILENT_ARGS], ['/S', '--force-run', '--updated']);
 });
 
 test('the app folder is found from the running executable, never for a dev run', () => {
@@ -114,7 +114,7 @@ test('Windows: the checked setup exe is downloaded in the background, then run s
     assert.deepEqual(u.apply(), { ok: true, how: 'installer' });
     assert.equal(launched.length, 2, 'the installer, then the watcher that opens Nimbus again');
     assert.deepEqual(fs.readFileSync(launched[0][0]), exe, 'the file run is the checked download');
-    assert.deepEqual(launched[0][1], ['/S', '--force-run']);
+    assert.deepEqual(launched[0][1], ['/S', '--force-run', '--updated']);
     assert.match(launched[1][0], /powershell\.exe$/i);
     assert.deepEqual(launched[1][1], windowsRelaunchArgs({ installerPid: 4242, exe: 'C:\\Nimbus\\Nimbus.exe' }));
     assert.equal((await u.check()).state, 'ready', 'a second check keeps the download');

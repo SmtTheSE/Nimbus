@@ -392,7 +392,7 @@ const Foldable: React.FC<{ fold: boolean; children: React.ReactNode }> = ({ fold
 };
 
 /** `whole` shows a long reply without See more, e.g. one that asks for an OK. */
-export const MarkdownLite: React.FC<{ content: string; streaming?: boolean; whole?: boolean }> = ({ content, streaming = false, whole = false }) => {
+export const MarkdownLite: React.FC<{ content: string; streaming?: boolean; whole?: boolean }> = React.memo(({ content, streaming = false, whole = false }) => {
   const links = useMemo(() => extractPreviewLinks(content), [content]);
   const imageLinks = links.filter((l) => l.isImage);
   const webLinks = links.filter((l) => !l.isImage);
@@ -449,4 +449,4 @@ export const MarkdownLite: React.FC<{ content: string; streaming?: boolean; whol
       )}
     </div>
   );
-};
+});

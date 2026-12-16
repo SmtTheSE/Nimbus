@@ -271,6 +271,10 @@ export interface TurnOptions {
   handoffTargets?: string[];
   /** What each of those bots does, by name. */
   handoffRoles?: Record<string, string>;
+  /** Relevant past Topic Cards recalled for this turn (Intelligence Layer 2). */
+  recalledContext?: string;
+  /** Optional hook invoked right before context-full rollover to distill a Topic Card & checkpoint summary. */
+  onBeforeRollover?: (info: { threadKey: string; handoverFile: string | null }) => Promise<string | null | void>;
 }
 
 /** What a finished turn returns. */
@@ -976,6 +980,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     scope = null,
     handoffTargets = [],
     handoffRoles = {},
+    recalledContext = '',
+    onBeforeRollover,
   }: TurnOptions): Promise<TurnResult> {
     await this._load();
     await this._reloading; // a turn that starts while the engine restarts waits for it
@@ -1029,7 +1035,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
               prompt,
             }),
             { continuing },
-          ) + standingPrep(this.dataDir, botName) + modePrep(this.dataDir, continuing) + speedPrep(continuing, held) + (accountsNote ? `\n${accountsNote}` : ''),
+          ) + standingPrep(this.dataDir, botName) + modePrep(this.dataDir, continuing) + speedPrep(continuing, held) + (accountsNote ? `\n${accountsNote}` : '') + (recalledContext ? `\n${recalledContext}` : ''),
         };
       };
 
@@ -1144,7 +1150,17 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         if (rollover) {
           // The old conversation, written out whole, so exact paths, commands and errors can be read back
           const file = previous?.conversationId ? await writeHandover(this.dataDir, threadKey, previous.conversationId, title || botName).catch(() => null) : null;
-          handover = [ROLLOVER_NOTE, historyContext, file ? handoverPointer(file) : ''].filter(Boolean).join('\n');
+          const distilledCheckpoint = onBeforeRollover
+            ? await onBeforeRollover({ threadKey, handoverFile: file }).catch(() => null)
+            : null;
+          handover = [
+            ROLLOVER_NOTE,
+            distilledCheckpoint ? `[Compacted checkpoint]: ${distilledCheckpoint}` : '',
+            historyContext,
+            file ? handoverPointer(file) : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
         }
         try {
           await client.sendFollowUp(conversationId, buildOpeningMessage({ preamble, historyContext: handover, prompt, prep: loaded.prep }), { model: modelTier });

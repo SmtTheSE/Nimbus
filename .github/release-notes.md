@@ -1,5 +1,8 @@
 ## What's new
 
+- **One continuous chat per bot.** Each bot now keeps a single ongoing chat instead of scattering separate threads, with automatic context compaction, topic-shift isolation, and a **New topic** button.
+- **Tiered, self-updating memory.** Bots automatically learn durable preferences and project facts live, separate **Essential** (always-on, capped) from **Searchable** (on-demand BM25) memory, update changed facts, and recall past projects when you mention them.
+- **Custom-named bots skip the naming prompt.** Creating a bot from scratch with your own name greets you directly without asking for a name again.
 - **Nimbus always opens.** Your bots load right away, even on a new or slow PC, and the engine is checked in the background. No more "Nimbus could not open your bots".
 - **Setup shows up on Windows.** The first time you open Nimbus, the setup panel appears by itself. You never need the Antigravity app: only its free engine and your Google account.
 - **Updates reopen Nimbus.** After an update, Nimbus opens again by itself. If a bot is still working, Nimbus asks once; press again to update anyway, and the chat says what was stopped.

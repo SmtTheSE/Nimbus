@@ -41,8 +41,9 @@ export interface RemoteDeps {
   lists?: { fromWords(text: string): string | null };
   store: {
     dataDir: string;
-    getState(): { projects: RemoteBot[]; threads: RemoteThread[]; activeProjectId?: string | null };
+    getState(): { projects: RemoteBot[]; threads: RemoteThread[]; activeProjectId?: string | null; settings?: { singleStreamMode?: boolean } };
     createThread(projectId: string, title?: string, options?: { activate?: boolean }): { id: string };
+    getOrCreatePrimaryThread?(projectId: string, options?: { activate?: boolean }): { id: string };
   };
   orchestrator: EventEmitter & {
     runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string }): Promise<{
@@ -53,6 +54,7 @@ export interface RemoteDeps {
       pending?: boolean;
     }>;
     cancelActiveRun(threadId?: string): { stopped: boolean; message?: string };
+    startNewTopic?(projectId: string, topicTitle?: string): Promise<unknown>;
     activeRuns?: Map<string, unknown>;
     agBot?: { getSession(threadKey: string): { pendingApproval?: { description?: string; target?: string } | null } | null };
     reports?: { htmlPath(id: string): string | null; get(id: string): { title?: string; share?: { url?: string } | null } | null };
@@ -316,6 +318,13 @@ export class RemoteCore extends EventEmitter {
         return { text: `Now talking to ${bot.name}.` };
       }
       case 'new': {
+        const singleStream = this.deps.store.getState().settings?.singleStreamMode !== false;
+        const bot = this.currentBot(session);
+        if (singleStream && bot && typeof this.deps.orchestrator.startNewTopic === 'function') {
+          await this.deps.orchestrator.startNewTopic(bot.id).catch(() => {});
+          session.fresh = false;
+          return { text: 'Archived earlier topic. Your next message starts a fresh topic in this chat.' };
+        }
         session.threadId = undefined;
         session.fresh = true;
         return { text: 'New chat. Your next message starts it.' };
@@ -598,7 +607,13 @@ export class RemoteCore extends EventEmitter {
     if (!bot) return { text: 'No bots yet. Add one in Nimbus.' };
     session.botId = bot.id;
     // Fix the chat before the run starts, so the phone shows the message and "working" right away
-    session.threadId = (this.thread(session) || this.deps.store.createThread(bot.id, 'From phone', { activate: false })).id;
+    const singleStream = this.deps.store.getState().settings?.singleStreamMode !== false;
+    session.threadId = (
+      this.thread(session) ||
+      (singleStream && typeof this.deps.store.getOrCreatePrimaryThread === 'function'
+        ? this.deps.store.getOrCreatePrimaryThread(bot.id, { activate: false })
+        : this.deps.store.createThread(bot.id, 'From phone', { activate: false }))
+    ).id;
     session.fresh = false;
     const threadId = session.threadId;
     this.jobStarted(threadId);

@@ -103,6 +103,8 @@ export interface Project {
   templateId?: string;
   /** What this bot's job covers (device actions and programs); anything else is asked first. */
   scope?: string[];
+  /** Canonical single-stream chat thread for this bot (Grok Bot mode). */
+  primaryThreadId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -262,11 +264,65 @@ export interface AntigravityBotStatus {
   usageToday: { input: number; output: number; cacheRead: number; turns: number };
 }
 
+export interface TopicDividerMeta {
+  topicSlug?: string;
+  topicTitle?: string;
+  handoverFile?: string;
+  summary?: string;
+  compactedMessages?: number;
+  reason?: 'context-full' | 'topic-shift' | 'manual';
+}
+
+export type MemoryInclusion = 'essential' | 'searchable';
+export interface MemoryBankEntry {
+  id: string;
+  botId: string;
+  text: string;
+  inclusion: MemoryInclusion;
+  origin: 'manual' | 'automatic';
+  userControlled: boolean;
+  revision: number;
+  site?: string;
+  sourceTurnId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface MemorySelectionState {
+  usedBytes: number;
+  budgetBytes: number;
+  essentialCount: number;
+  searchableCount: number;
+  totalCount: number;
+  limit: number;
+}
+export interface MemoryReviewRunResult {
+  reviewed: boolean;
+  usedLlm: boolean;
+  excerptCount: number;
+  changes: Array<{ action: 'added' | 'updated' | 'forgotten'; memoryId: string; text: string; previousText?: string; inclusion: MemoryInclusion }>;
+}
+
+export interface TopicCard {
+  id: string;
+  botId: string;
+  topic: string;
+  slug: string;
+  status: 'active' | 'completed';
+  keywords: string[];
+  files: string[];
+  handover?: string;
+  messageCount: number;
+  updatedAt: string;
+  summary: string;
+  decisions: string[];
+  filePath?: string;
+}
+
 export interface ThreadMessage {
   prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
   routineSuggestion?: RoutineSuggestion;
   id: string;
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'system';
   content: string;
   createdAt: string;
   attachments?: FileAttachment[];
@@ -277,6 +333,9 @@ export interface ThreadMessage {
   handoff?: HandoffNote;
   /** Sent or answered while a job was running. */
   aside?: boolean;
+  /** Inline divider for compaction checkpoints or topic/project boundaries. */
+  kind?: 'compaction' | 'topic-break';
+  topicMeta?: TopicDividerMeta;
   /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
   previousContent?: string;
   rewriteMode?: 'shorter' | 'detail';
@@ -395,6 +454,10 @@ export interface Thread {
   unread?: import('../shared/thread-unread.ts').ThreadUnread;
   parentThreadId?: string;
   forkedFromMessageId?: string;
+  activeTopic?: string;
+  activeTopicStartedAt?: string;
+  lastCompactedAt?: string;
+  lastCompactedMessageId?: string;
 }
 
 export interface McpToolInfo {
@@ -547,6 +610,9 @@ export interface NimbusSettings {
   hudContext?: boolean;
   /** Show a "while you were away" card when you come back after a while (default true). */
   awayRecap?: boolean;
+  /** Grok Bot style: one continuous chat per bot with automatic compaction & topic recall (default true). */
+  singleStreamMode?: boolean;
+  antigravityMaxContextTokens?: number;
 }
 
 export interface InstallStatus {
@@ -685,8 +751,8 @@ export interface NimbusBootstrap {
   modelCatalog: Record<string, ModelOption[]>;
   cliAgents: CliAgentInfo[];
   mascotState: MascotState;
-  antigravity: AntigravityStatus;
-  install: InstallStatus;
+  antigravity: AntigravityStatus | null;
+  install: InstallStatus | null;
   permissions: PermissionsStatus;
   hotkeyStatus: HotkeyStatus;
   gateway: GatewayInfo;
@@ -731,9 +797,23 @@ export interface NimbusBridge {
   setAppsForBots?: (request: { botIds: string[]; apps: { integrationIds: string[]; serverIds: string[] }[]; on: boolean }) => Promise<{ ok: boolean; changed: number; error?: string }>;
   deleteProject: (projectId: string) => Promise<boolean>;
   createThread: (projectId?: string, title?: string) => Promise<Thread>;
+  getPrimaryThread?: (projectId: string) => Promise<Thread>;
+  startNewTopic?: (projectId: string, topicTitle?: string) => Promise<{ compacted: boolean; card?: TopicCard | null; compactedMessages?: number }>;
+  compactThread?: (threadId: string) => Promise<{ compacted: boolean; card?: TopicCard | null; compactedMessages?: number }>;
+  listBotTopics?: (projectId: string) => Promise<TopicCard[]>;
+  listBotMemories?: (projectId: string) => Promise<{ entries: MemoryBankEntry[]; selection: MemorySelectionState }>;
+  addBotMemory?: (projectId: string, text: string, opts?: { inclusion?: MemoryInclusion; site?: string | null }) => Promise<MemoryBankEntry>;
+  updateBotMemory?: (projectId: string, memoryId: string, patch: { text?: string; inclusion?: MemoryInclusion; site?: string | null; expectedRevision?: number }) => Promise<MemoryBankEntry>;
+  setBotMemoryInclusion?: (projectId: string, memoryId: string, inclusion: MemoryInclusion, expectedRevision?: number) => Promise<MemoryBankEntry>;
+  deleteBotMemory?: (projectId: string, memoryId: string) => Promise<boolean>;
+  clearBotMemories?: (projectId: string) => Promise<number>;
+  searchBotMemories?: (projectId: string, query: string) => Promise<Array<{ entry: MemoryBankEntry; score: number; matchedTerms: string[] }>>;
+  runMemoryReview?: (projectId: string) => Promise<MemoryReviewRunResult>;
   deleteThread: (threadId: string) => Promise<boolean>;
   setThreadUnread: (threadId: string, unread: boolean, seenReplyId?: string) => Promise<boolean>;
   forkThread: (threadId: string, messageId: string) => Promise<string>;
+  listActivity?: (opts?: { limit?: number }) => Promise<{ ok: boolean; items: any[]; error?: string }>;
+  undoActivity?: (id: string, force?: boolean) => Promise<{ ok: boolean; entry?: any; conflict?: boolean; error?: string }>;
   runPrompt: (payload: {
     prompt: string;
     threadId?: string;
@@ -911,6 +991,7 @@ export interface NimbusBridge {
   listOffers: () => Promise<Offer[]>;
   acceptOffer: (id: string) => Promise<unknown>;
   dismissOffer: (id: string) => Promise<Offer | null>;
+  onBootstrapExtras?: (cb: (extras: { modelCatalog: Record<string, ModelOption[]>; cliAgents: CliAgentInfo[]; antigravity: AntigravityStatus; install: InstallStatus }) => void) => () => void;
   onStateUpdate: (cb: (state: NimbusState) => void) => () => void;
   onMcpStatus: (cb: (snap: McpSnapshot) => void) => () => void;
   /** GitHub's one-click sign-in: the code to enter on github.com/login/device (already on the clipboard). */

@@ -205,6 +205,7 @@ export interface InitiativeStore {
   };
   scheduleSave(): void;
   createThread(projectId: string, title: string, opts?: { activate?: boolean }): Pick<Thread, 'id'> | null | undefined;
+  getOrCreatePrimaryThread?(projectId: string, opts?: { activate?: boolean }): Pick<Thread, 'id'> | null | undefined;
   /** Posts a message in a chat. Without it, offers are only listed in the bot's panel. */
   appendMessage?(threadId: string, message: { role: 'assistant'; content: string; proactive?: boolean; orchestration?: unknown }): unknown;
 }
@@ -377,8 +378,14 @@ export class Initiative extends EventEmitter {
   private _post(projectId: string, made: Offer[]): void {
     if (!this.store.appendMessage) return;
     try {
-      const threads = (this.store.getState() as { threads?: Pick<Thread, 'id' | 'projectId' | 'title'>[] }).threads ?? [];
-      const thread = threads.find((t) => t.projectId === projectId && t.title === UPDATES_TITLE) ?? this.store.createThread(projectId, UPDATES_TITLE, { activate: false });
+      const threads = (this.store.getState() as { threads?: Pick<Thread, 'id' | 'projectId' | 'title'>[]; settings?: { singleStreamMode?: boolean } }).threads ?? [];
+      const singleStream = (this.store.getState() as { settings?: { singleStreamMode?: boolean } }).settings?.singleStreamMode !== false;
+      const thread =
+        (singleStream && typeof this.store.getOrCreatePrimaryThread === 'function'
+          ? this.store.getOrCreatePrimaryThread(projectId, { activate: false })
+          : undefined) ??
+        threads.find((t) => t.projectId === projectId && t.title === UPDATES_TITLE) ??
+        this.store.createThread(projectId, UPDATES_TITLE, { activate: false });
       if (!thread) return;
       this.store.appendMessage(thread.id, { role: 'assistant', content: briefText(made), proactive: true, orchestration: { offers: made.map((o) => o.id) } });
       for (const o of made) o.threadId = thread.id;
@@ -393,9 +400,15 @@ export class Initiative extends EventEmitter {
     o.status = 'accepted';
     o.decidedAt = new Date(this.now()).toISOString();
     this._changed();
-    const threads = (this.store.getState() as { threads?: Pick<Thread, 'id'>[] }).threads ?? [];
+    const threads = (this.store.getState() as { threads?: Pick<Thread, 'id'>[]; settings?: { singleStreamMode?: boolean } }).threads ?? [];
+    const singleStream = (this.store.getState() as { settings?: { singleStreamMode?: boolean } }).settings?.singleStreamMode !== false;
     const posted = o.threadId && threads.some((t) => t.id === o.threadId) ? o.threadId : null;
-    const threadId = posted ?? this.store.createThread(o.projectId, `Offer · ${o.title}`)?.id;
+    const threadId =
+      posted ??
+      (singleStream && typeof this.store.getOrCreatePrimaryThread === 'function'
+        ? this.store.getOrCreatePrimaryThread(o.projectId, { activate: false })?.id
+        : undefined) ??
+      this.store.createThread(o.projectId, `Offer · ${o.title}`)?.id;
     return this.startRun({ prompt: o.action, projectId: o.projectId, threadId });
   }
 

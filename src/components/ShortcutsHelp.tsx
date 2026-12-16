@@ -35,8 +35,8 @@ export function ShortcutsHelp({
       [
         ["Send message", "Enter"],
         ["New line", "Shift + Enter"],
-        ["New chat", `${mod} + Shift + O`],
-        ["Search chats", `${mod} + K`],
+        ["New topic", `${mod} + Shift + O`],
+        ["Command palette", `${mod} + K`],
         ["Browse commands or skills", "↑ / ↓ · Enter"],
       ],
     ],
@@ -52,7 +52,6 @@ export function ShortcutsHelp({
     [
       "Panels",
       [
-        ["Show chats", `${mod} + J`],
         ["Show inspector", `${mod} + .`],
         ["Open floating popup", globalKeys.popup],
         ["Open Studio", globalKeys.studio],

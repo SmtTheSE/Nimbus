@@ -45,6 +45,22 @@ contextBridge.exposeInMainWorld('nimbus', {
   updateProject: (projectId: string, patch: Payload) => ipcRenderer.invoke('nimbus:project:update', { projectId, patch }),
   deleteProject: (projectId: string) => ipcRenderer.invoke('nimbus:project:delete', projectId),
   createThread: (projectId: string, title?: string) => ipcRenderer.invoke('nimbus:thread:create', { projectId, title }),
+  getPrimaryThread: (projectId: string) => ipcRenderer.invoke('nimbus:thread:primary', projectId),
+  startNewTopic: (projectId: string, topicTitle?: string) => ipcRenderer.invoke('nimbus:thread:newTopic', { projectId, topicTitle }),
+  compactThread: (threadId: string) => ipcRenderer.invoke('nimbus:thread:compact', threadId),
+  listBotTopics: (projectId: string) => ipcRenderer.invoke('nimbus:topics:list', projectId),
+  listBotMemories: (projectId: string) => ipcRenderer.invoke('nimbus:memoryBank:list', projectId),
+  addBotMemory: (projectId: string, text: string, opts?: { inclusion?: 'essential' | 'searchable'; site?: string | null }) =>
+    ipcRenderer.invoke('nimbus:memoryBank:add', { projectId, text, ...(opts ?? {}) }),
+  updateBotMemory: (projectId: string, memoryId: string, patch: Payload) =>
+    ipcRenderer.invoke('nimbus:memoryBank:update', { projectId, memoryId, patch }),
+  setBotMemoryInclusion: (projectId: string, memoryId: string, inclusion: 'essential' | 'searchable', expectedRevision?: number) =>
+    ipcRenderer.invoke('nimbus:memoryBank:setInclusion', { projectId, memoryId, inclusion, expectedRevision }),
+  deleteBotMemory: (projectId: string, memoryId: string) =>
+    ipcRenderer.invoke('nimbus:memoryBank:delete', { projectId, memoryId }),
+  clearBotMemories: (projectId: string) => ipcRenderer.invoke('nimbus:memoryBank:clear', projectId),
+  searchBotMemories: (projectId: string, query: string) => ipcRenderer.invoke('nimbus:memoryBank:search', { projectId, query }),
+  runMemoryReview: (projectId: string) => ipcRenderer.invoke('nimbus:memoryBank:review', projectId),
   deleteThread: (threadId: string) => ipcRenderer.invoke('nimbus:thread:delete', threadId),
   setThreadUnread: (threadId: string, unread: boolean, seenReplyId?: string) =>
     ipcRenderer.invoke('nimbus:thread:unread', threadId, unread, seenReplyId),
@@ -220,6 +236,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   setAppIcon: (icons: { dock: string; tray: string } | null) => ipcRenderer.send('nimbus:appIcon:set', icons),
 
   // Live Event Streams
+  onBootstrapExtras: (cb: (payload: Payload) => void) => subscribe('nimbus:bootstrap:extras', cb),
   onStateUpdate: (cb: (payload: Payload) => void) => subscribe('nimbus:state:updated', cb),
   onMcpStatus: (cb: (payload: Payload) => void) => subscribe('nimbus:mcp:status', cb),
   onMcpDeviceCode: (cb: (payload: Payload) => void) => subscribe('nimbus:mcp:deviceCode', cb),

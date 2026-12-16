@@ -1211,7 +1211,7 @@ export const FloatingMascotApp: React.FC = () => {
             top: placement.top,
             transformOrigin: hudOrigin,
           }}
-          className={`${hudPresence.closing ? 'animate-nimbus-hud-out pointer-events-none' : 'animate-nimbus-hud-in pointer-events-auto'} z-30 w-[440px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[24px] border border-hairline bg-canvas/95 backdrop-blur-2xl shadow-2xl text-fg`}
+          className={`${hudPresence.closing ? 'animate-nimbus-hud-out pointer-events-none' : 'animate-nimbus-hud-in pointer-events-auto'} z-30 w-[440px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[24px] border border-hairline bg-canvas shadow-2xl text-fg`}
         >
           {/* Single clean spotlight row: [avatar + bot name ▾]  Ask <bot> anything…  [mic]  [send ↑] */}
           <form
@@ -1265,7 +1265,7 @@ export const FloatingMascotApp: React.FC = () => {
                   role="menu"
                   aria-label="Switch bot"
                   onKeyDown={onBotMenuKeyDown}
-                  className="fixed pointer-events-auto overflow-y-auto z-40 w-[236px] rounded-2xl border border-hairline bg-surface/98 backdrop-blur-2xl shadow-2xl p-1.5 text-fg"
+                  className="fixed pointer-events-auto overflow-y-auto z-40 w-[236px] rounded-2xl border border-hairline bg-surface shadow-2xl p-1.5 text-fg"
                 >
                   {showBotSearch && (
                     <div className="relative mb-1.5 px-0.5">
@@ -1594,7 +1594,7 @@ export const FloatingMascotApp: React.FC = () => {
             window.setTimeout(() => inputRef.current?.focus(), 60);
           }}
           style={whisperStyle}
-          className={`animate-nimbus-hud-in pointer-events-auto w-max max-w-[260px] rounded-2xl border border-hairline bg-surface backdrop-blur-xl px-3.5 py-2 text-left shadow-lg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer ${
+          className={`animate-nimbus-hud-in pointer-events-auto w-max max-w-[260px] rounded-2xl border border-hairline bg-surface px-3.5 py-2 text-left shadow-lg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer ${
             anchor.h === 'left' ? 'rounded-tl-md' : 'rounded-br-md'
           }`}
         >

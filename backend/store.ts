@@ -63,8 +63,10 @@ export interface Settings {
   routinePauseAfterDays?: number;
   antigravityBotModel?: string;
   antigravityTurnTimeoutMs?: number;
-  /** Past this many tokens a bot's Antigravity conversation hands over to a fresh one (default 160k). */
+  /** Past this many tokens a bot's Antigravity conversation hands over to a fresh one (default 90k in single-stream mode). */
   antigravityMaxContextTokens?: number;
+  /** Grok Bot style: one continuous chat stream per bot with automatic compaction & topic recall (default true). */
+  singleStreamMode?: boolean;
   /** Daily "Want me to…?" scan (backend/initiative.ts). Missing means the defaults. */
   initiative?: InitiativeSettings;
   /** Bots passing work to each other (backend/handoffs.ts). Missing means the defaults. */
@@ -123,6 +125,8 @@ export interface Project {
   scope?: string[];
   /** Leaves this bot out of the daily Initiative scan. */
   initiativeMuted?: boolean;
+  /** Canonical single-stream chat thread for this bot (Grok Bot mode). */
+  primaryThreadId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -145,6 +149,15 @@ export interface SteerNote {
   offset?: number;
 }
 
+export interface TopicDividerMeta {
+  topicSlug?: string;
+  topicTitle?: string;
+  handoverFile?: string;
+  summary?: string;
+  compactedMessages?: number;
+  reason?: 'context-full' | 'topic-shift' | 'manual';
+}
+
 export interface Message {
   id: string;
   role: MessageRole;
@@ -156,6 +169,9 @@ export interface Message {
   proactive?: true;
   /** Sent or answered while a job was running; the job's own reply comes after. */
   aside?: true;
+  /** Inline system divider for compaction checkpoints or topic/project boundaries. */
+  kind?: 'compaction' | 'topic-break';
+  topicMeta?: TopicDividerMeta;
   /** This message sends, receives or reports a handoff between bots. */
   handoff?: HandoffNote;
   prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
@@ -175,6 +191,8 @@ export interface MessageInput {
   attachments?: unknown[];
   proactive?: boolean;
   aside?: boolean;
+  kind?: 'compaction' | 'topic-break';
+  topicMeta?: TopicDividerMeta;
   handoff?: HandoffNote;
   prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
 }
@@ -191,6 +209,13 @@ export interface Thread {
   handoffId?: string;
   parentThreadId?: string;
   forkedFromMessageId?: string;
+  /** Per-provider CLI resume session IDs (cli-grok, cli-codex, etc.). */
+  cliSessions?: Record<string, string>;
+  /** Single-stream compaction and active topic tracking. */
+  activeTopic?: string;
+  activeTopicStartedAt?: string;
+  lastCompactedAt?: string;
+  lastCompactedMessageId?: string;
 }
 
 export type { RoutineRunStatus } from '../shared/routine-run.ts';
@@ -331,6 +356,7 @@ export function createDefaultState(): AppState {
 
   const threadWelcomeId = 'thr_welcome';
   const threadDevId = 'thr_dev_zero_path';
+  const threadOpsId = 'thr_ops_stream';
 
   return {
     version: 1,
@@ -354,6 +380,8 @@ export function createDefaultState(): AppState {
       onboardingCompleted: false,
       silentAntigravity: true,
       desktopNotifications: false,
+      antigravityMaxContextTokens: 90_000,
+      singleStreamMode: true,
     },
     mcpServers: [
       {
@@ -380,6 +408,7 @@ export function createDefaultState(): AppState {
         knowledgeNotes: [],
         pinnedPaths: [],
         enabledServerIds: ['nimbus-os-control'],
+        primaryThreadId: threadWelcomeId,
         createdAt: now,
         updatedAt: now,
       },
@@ -394,6 +423,7 @@ export function createDefaultState(): AppState {
         knowledgeNotes: [],
         pinnedPaths: [],
         enabledServerIds: ['nimbus-os-control'],
+        primaryThreadId: threadDevId,
         createdAt: now,
         updatedAt: now,
       },
@@ -408,6 +438,7 @@ export function createDefaultState(): AppState {
         knowledgeNotes: [],
         pinnedPaths: [],
         enabledServerIds: ['nimbus-os-control'],
+        primaryThreadId: threadOpsId,
         createdAt: now,
         updatedAt: now,
       },
@@ -416,7 +447,7 @@ export function createDefaultState(): AppState {
       {
         id: threadWelcomeId,
         projectId: projMacId,
-        title: 'New Thread',
+        title: 'nimbus',
         createdAt: now,
         updatedAt: now,
         messages: [],
@@ -424,7 +455,15 @@ export function createDefaultState(): AppState {
       {
         id: threadDevId,
         projectId: projCodeId,
-        title: 'Code Anywhere on Disk',
+        title: 'code',
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+      },
+      {
+        id: threadOpsId,
+        projectId: projResearchId,
+        title: 'ops',
         createdAt: now,
         updatedAt: now,
         messages: [],
@@ -598,6 +637,10 @@ export class NimbusStore {
       if (!this.state.mcpServers.some((s) => s.id === 'nimbus-os-control')) {
         this.state.mcpServers.unshift(defaults.mcpServers[0]);
       }
+      // Ensure every bot has a canonical single-stream primary thread (non-destructive migration)
+      if (this._ensurePrimaryThreads()) {
+        this.scheduleSave();
+      }
     } catch {
       this.state = createDefaultState();
       // A first start saves the defaults. After a damaged file (set aside as .damaged-*), nothing is
@@ -658,11 +701,108 @@ export class NimbusStore {
       updatedAt: now,
     };
     this.state.projects.push(project);
-    const thread = this.createThread(project.id, `${project.name} — Thread 1`);
+    const thread = this.createThread(project.id, project.name || 'New Thread');
+    project.primaryThreadId = thread.id;
     this.state.activeProjectId = project.id;
     this.state.activeThreadId = thread.id;
     this.scheduleSave();
     return { project, thread };
+  }
+
+  /**
+   * Ensures every bot has a valid primaryThreadId without deleting any legacy threads.
+   * Picks the most recently updated non-empty thread (or first thread, or creates one).
+   */
+  private _ensurePrimaryThreads(): boolean {
+    let changed = false;
+    for (const project of this.state.projects) {
+      const existing = project.primaryThreadId
+        ? this.state.threads.find((t) => t.id === project.primaryThreadId && t.projectId === project.id)
+        : undefined;
+      if (existing) continue;
+      const owned = this.state.threads.filter((t) => t.projectId === project.id);
+      const nonEmpty = owned
+        .filter((t) => (t.messages?.length || 0) > 0)
+        .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      const chosen = nonEmpty[0] || owned[0] || this.createThread(project.id, project.name || 'Chat', { activate: false });
+      project.primaryThreadId = chosen.id;
+      changed = true;
+    }
+    return changed;
+  }
+
+  /**
+   * Returns the bot's single canonical chat thread (Grok Bot mode), creating one if missing.
+   */
+  getOrCreatePrimaryThread(projectId?: string | null, { activate = false }: { activate?: boolean } = {}): Thread {
+    const pid = projectId || this.state.activeProjectId || this.state.projects[0]?.id;
+    const project = this.state.projects.find((p) => p.id === pid);
+    let thread = project?.primaryThreadId
+      ? this.state.threads.find((t) => t.id === project.primaryThreadId && t.projectId === pid)
+      : undefined;
+    if (!thread) {
+      const owned = this.state.threads.filter((t) => t.projectId === pid);
+      const nonEmpty = owned
+        .filter((t) => (t.messages?.length || 0) > 0)
+        .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+      thread = nonEmpty[0] || owned[0] || this.createThread(pid, project?.name || 'Chat', { activate: false });
+      if (project) {
+        project.primaryThreadId = thread.id;
+        this.scheduleSave();
+      }
+    }
+    if (activate) {
+      this.state.activeProjectId = thread.projectId;
+      this.state.activeThreadId = thread.id;
+      this.scheduleSave();
+    }
+    return thread;
+  }
+
+  /** Legacy non-primary threads for a bot, newest first (read-only archive in single-stream mode). */
+  getArchivedThreads(projectId: string): Thread[] {
+    const project = this.state.projects.find((p) => p.id === projectId);
+    const primaryId = project?.primaryThreadId;
+    return this.state.threads
+      .filter((t) => t.projectId === projectId && t.id !== primaryId && (t.messages?.length || 0) > 0)
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  }
+
+  /** Appends (or inserts before a pending user message) an inline compaction or topic-break divider. */
+  appendSystemDivider(
+    threadId: string,
+    content: string,
+    kind: 'compaction' | 'topic-break',
+    topicMeta?: TopicDividerMeta,
+    beforeMessageId?: string,
+  ): Message | null {
+    const thread = this.state.threads.find((t) => t.id === threadId);
+    if (!thread) return null;
+    const msg: Message = {
+      id: uid('msg'),
+      role: 'system',
+      content,
+      createdAt: new Date().toISOString(),
+      orchestration: null,
+      kind,
+      ...(topicMeta ? { topicMeta } : {}),
+    };
+    const idx = beforeMessageId ? thread.messages.findIndex((m) => m.id === beforeMessageId) : -1;
+    if (idx >= 0) {
+      thread.messages.splice(idx, 0, msg);
+    } else {
+      thread.messages.push(msg);
+    }
+    thread.updatedAt = msg.createdAt;
+    if (kind === 'compaction') {
+      thread.lastCompactedAt = msg.createdAt;
+      thread.lastCompactedMessageId = msg.id;
+    } else if (kind === 'topic-break') {
+      thread.activeTopic = topicMeta?.topicTitle || undefined;
+      thread.activeTopicStartedAt = msg.createdAt;
+    }
+    this.scheduleSave();
+    return msg;
   }
 
   updateProject(projectId: string, patch: Partial<Project>): Project | null {
@@ -703,7 +843,7 @@ export class NimbusStore {
     if (this.state.activeProjectId === projectId) {
       const nextProj = this.state.projects[0];
       this.state.activeProjectId = nextProj.id;
-      const nextThread = this.state.threads.find((t) => t.projectId === nextProj.id) || this.createThread(nextProj.id);
+      const nextThread = this.getOrCreatePrimaryThread(nextProj.id, { activate: false });
       this.state.activeThreadId = nextThread.id;
     }
     this.scheduleSave();
@@ -735,10 +875,17 @@ export class NimbusStore {
     if (!target) return false;
     this.state.threads = this.state.threads.filter((t) => t.id !== threadId);
     const sameProject = this.state.threads.filter((t) => t.projectId === target.projectId);
+    const owner = this.state.projects.find((p) => p.id === target.projectId);
     if (sameProject.length === 0) {
-      this.createThread(target.projectId, 'New Thread', { activate: this.state.activeThreadId === threadId });
-    } else if (this.state.activeThreadId === threadId) {
-      this.state.activeThreadId = sameProject[0].id;
+      const fresh = this.createThread(target.projectId, owner?.name || 'New Thread', { activate: this.state.activeThreadId === threadId });
+      if (owner) owner.primaryThreadId = fresh.id;
+    } else {
+      if (owner && owner.primaryThreadId === threadId) {
+        owner.primaryThreadId = sameProject[0].id;
+      }
+      if (this.state.activeThreadId === threadId) {
+        this.state.activeThreadId = owner?.primaryThreadId || sameProject[0].id;
+      }
     }
     this.scheduleSave();
     return true;
@@ -784,9 +931,8 @@ export class NimbusStore {
       this.state.activeThreadId = requestedThread.id;
       if (!projectId) this.state.activeProjectId = requestedThread.projectId;
     } else if (projectId) {
-      const first = this.state.threads.find((t) => t.projectId === projectId);
-      if (first) this.state.activeThreadId = first.id;
-      else this.createThread(projectId);
+      const primary = this.getOrCreatePrimaryThread(projectId, { activate: false });
+      this.state.activeThreadId = primary.id;
     }
     this.scheduleSave();
   }
@@ -815,6 +961,8 @@ export class NimbusStore {
       ...(message.attachments ? { attachments: message.attachments } : {}),
       ...(message.proactive ? { proactive: true } : {}),
       ...(message.aside ? { aside: true } : {}),
+      ...(message.kind ? { kind: message.kind } : {}),
+      ...(message.topicMeta ? { topicMeta: message.topicMeta } : {}),
       ...(message.handoff ? { handoff: message.handoff } : {}),
       ...(message.prWatch ? { prWatch: message.prWatch } : {}),
     };

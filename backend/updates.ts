@@ -126,7 +126,7 @@ export function macSwapScript(input: { pid: number; app: string; staged: string;
 }
 
 /** Windows: the setup exe installs silently over the current install, then starts Nimbus. */
-export const WINDOWS_SILENT_ARGS = ['/S', '--force-run'] as const;
+export const WINDOWS_SILENT_ARGS = ['/S', '--force-run', '--updated'] as const;
 
 /**
  * Windows: a hidden PowerShell that opens Nimbus again once the installer is done, in case the
@@ -140,7 +140,7 @@ export function windowsRelaunchArgs(input: { installerPid: number; exe: string }
     `$p = ${Math.floor(input.installerPid)}`,
     `$exe = ${exe}`,
     'Wait-Process -Id $p -Timeout 600 -ErrorAction SilentlyContinue',
-    'Start-Sleep -Seconds 2',
+    'Start-Sleep -Milliseconds 500',
     `$running = @(Get-Process -Name ${name} -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })`,
     'if ($running.Count -eq 0 -and (Test-Path -LiteralPath $exe)) { Start-Process -FilePath $exe }',
   ].join('; ');

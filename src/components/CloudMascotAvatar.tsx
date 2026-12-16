@@ -84,7 +84,7 @@ const MOOD_PALETTES: Record<CloudMascotMood, MoodPalette> = {
  *   orchestrating with twinkling star eyes, approval, speaking, success, gentle error)
  * - Tiny reactive cloud paws + playful squish & heart-blush when petted/clicked
  */
-export const CloudMascotAvatar: React.FC<Props> = ({
+export const CloudMascotAvatar: React.FC<Props> = React.memo(({
   mood = 'idle',
   size = 82,
   className = '',
@@ -340,7 +340,6 @@ export const CloudMascotAvatar: React.FC<Props> = ({
                   : 'animate-nimbus-float'
           }
           style={delay && !staticBody ? { animationDelay: delay } : undefined}
-          filter={compact ? undefined : `url(#shadow-${uid})`}
         >
           {hasImage ? (
             <g>
@@ -701,4 +700,4 @@ export const CloudMascotAvatar: React.FC<Props> = ({
       </g>
     </svg>
   );
-};
+});

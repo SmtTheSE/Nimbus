@@ -63,6 +63,30 @@ import { asksForProgress, missedChat, NO_ANSWER_NUDGE, pendingConversation, rece
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
 import { openingLine } from '../shared/progress-line.ts';
 import { buildPrep, checklistFrom, formatPrepReminder } from './antigravity-bot/prep.ts';
+import { maxContextTokens } from './antigravity-bot/model-switch.ts';
+import {
+  activeUncompactedSpan,
+  compactThreadContext,
+  estimateMessagesTokens,
+  listTopicCards,
+  type CompactionResult,
+  type DistilledTopic,
+  type TopicCard,
+} from './context-compactor.ts';
+import { detectTopicShift, formatRecalledTopicsBlock, recallRelevantTopics } from './topic-recall.ts';
+import {
+  buildMemoryContext,
+  buildMemoryContextUpdate,
+  formatRecalledMemoriesBlock,
+  MemoryBank,
+  type MemoryChange,
+  type MemoryContextSnapshot,
+  type MemoryEntry,
+  type MemoryInclusion,
+  type MemorySearchHit,
+  type MemorySelectionState,
+} from './memory-bank.ts';
+import { MemoryReviewer, type ReviewReason, type ReviewRunResult } from './memory-reviewer.ts';
 import { isReplyRewritePrompt } from '../shared/reply-rewrite.ts';
 import { classifySteer, buildSteerPrompt, type SteerKind } from '../shared/classify-steer.ts';
 import { accountOpenTo, appIsOff, googleKey, googlePrograms, serverKey } from '../shared/account-access.ts';
@@ -225,7 +249,8 @@ export type OrchestratorEvent =
   | { type: 'run_complete'; threadId: string; trace: OrchestrationTrace; assistantMsg: Message | null }
   | { type: 'run_error'; threadId: string; trace: OrchestrationTrace; assistantMsg: Message | null; error: string }
   | { type: 'handoff_told'; threadId: string }
-  | { type: 'proactive_message'; threadId: string; assistantMsg: Message | null; watchUpdate?: boolean };
+  | { type: 'proactive_message'; threadId: string; assistantMsg: Message | null; watchUpdate?: boolean }
+  | { type: 'memory_updated'; botId: string; threadId: string; changes: MemoryChange[]; reason: ReviewReason };
 
 export interface BotNotification {
   threadId: string;
@@ -799,7 +824,13 @@ export class NimbusOrchestrator extends EventEmitter {
    */
   remind({ text, projectId, threadId, title, alarm }: { text: string; projectId: string; threadId: string | undefined; title: string; alarm?: { routineId: string } }): { ok: boolean; threadId?: string; error?: string; assistantMsg?: Message | null } {
     const state = this.store.getState();
-    const thread = (threadId && state.threads.find((t) => t.id === threadId)) || state.threads.find((t) => t.projectId === projectId) || this.store.createThread(projectId, 'Reminders', { activate: false });
+    const thread =
+      (threadId && state.threads.find((t) => t.id === threadId)) ||
+      (projectId && typeof this.store.getOrCreatePrimaryThread === 'function'
+        ? this.store.getOrCreatePrimaryThread(projectId, { activate: false })
+        : undefined) ||
+      state.threads.find((t) => t.projectId === projectId) ||
+      this.store.createThread(projectId, 'Reminders', { activate: false });
     if (!thread) return { ok: false, error: 'No chat to say the reminder in.' };
     // In the chat the bot comes to you and asks, so "in 10 minutes" or "done" answers it
     const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: `${text}\n\n${REMINDER_OFFER}`, proactive: true });
@@ -814,6 +845,9 @@ export class NimbusOrchestrator extends EventEmitter {
     const state = this.store.getState();
     const resolvedThread =
       (threadId ? state.threads.find((t) => t.id === threadId) : undefined) ||
+      (projectId && typeof this.store.getOrCreatePrimaryThread === 'function'
+        ? this.store.getOrCreatePrimaryThread(projectId, { activate: false })
+        : undefined) ||
       (projectId
         ? state.threads.find((t) => t.projectId === projectId) ||
           this.store.createThread(projectId, 'New Thread', { activate: false })
@@ -1148,6 +1182,70 @@ export class NimbusOrchestrator extends EventEmitter {
         ? await this._connectedNames(project).then((names) => findMissingConnector(effectivePrompt, names)).catch(() => null)
         : null;
 
+      // Intelligence Layers 1 & 2 (Grok Bot single-stream compaction, topic-shift isolation & contextual recall)
+      let recalledContext = '';
+      if (!resumingHeldTurn && !rewriteOnly && instantReply === null && !bareFanout && !fanoutCmd && !trace.routineRunId) {
+        const priorForCheck = (thread.messages || []).filter(
+          (m) => m.id !== userMsg?.id && m.id !== steered.message?.id && m.handoff?.relay !== 'pending',
+        );
+        const agSession = typeof this.agBot?.getSession === 'function' ? this.agBot.getSession(thread.id) : null;
+        const isHolding = Boolean(requiredConversationId || agSession?.pendingApproval || agSession?.pendingQuestion);
+        const singleStream = settings.singleStreamMode !== false;
+
+        const excludeCardIds: string[] = [];
+        if (!isHolding && singleStream && USER_SOURCES.has(source)) {
+          const shift = detectTopicShift(prompt, priorForCheck);
+          if (shift.shifted) {
+            const shifted = await this.compactThread(thread.id, 'topic-shift', {
+              topicTitle: shift.suggestedTopic,
+              beforeMessageId: userMsg?.id,
+              resetBackingSession: true,
+            }).catch(() => null);
+            if (shifted?.card?.id) excludeCardIds.push(shifted.card.id);
+          }
+        }
+
+        // Provider-agnostic token-cap auto-compaction for CLI & direct LLM loops (Antigravity also hooks rollover)
+        if (!isHolding && settings.provider !== 'antigravity-pro') {
+          const cap = maxContextTokens(settings.antigravityMaxContextTokens ?? 90_000);
+          const uncompacted = activeUncompactedSpan(
+            (thread.messages || []).filter((m) => m.id !== userMsg?.id && m.id !== steered.message?.id),
+          );
+          if (uncompacted.length >= 6 && estimateMessagesTokens(uncompacted) >= cap) {
+            const compacted = await this.compactThread(thread.id, 'context-full', {
+              beforeMessageId: userMsg?.id,
+              resetBackingSession: true,
+            }).catch(() => null);
+            if (compacted?.card?.id) excludeCardIds.push(compacted.card.id);
+          }
+        }
+
+        // Intelligence Layer 2: fast (<10ms, $0) local topic recall + tiered MemoryBank recall & delta injection
+        const recalled = await recallRelevantTopics(this.store.dataDir, project.id, effectivePrompt, { excludeIds: excludeCardIds }).catch(() => []);
+        const topicsBlock = formatRecalledTopicsBlock(recalled);
+
+        let essentialBlock = '';
+        let searchableMemBlock = '';
+        const bank = this._memoryBank();
+        if (bank) {
+          try {
+            const allEntries = await bank.list(project.id);
+            const currentCtx = buildMemoryContext(allEntries, bank.limit);
+            const deliveredMap = this._deliveredMemoriesMap();
+            const delta = buildMemoryContextUpdate(deliveredMap.get(thread.id) ?? null, currentCtx);
+            if (delta) {
+              essentialBlock = delta;
+              deliveredMap.set(thread.id, currentCtx);
+            }
+            const memHits = await bank.search(project.id, effectivePrompt, { searchableOnly: true, limit: 4 });
+            searchableMemBlock = formatRecalledMemoriesBlock(memHits);
+          } catch {
+            // Memory bank read failure never blocks a live turn
+          }
+        }
+        recalledContext = [essentialBlock, searchableMemBlock, topicsBlock].filter(Boolean).join('\n');
+      }
+
       const continueWithSteers = (): boolean => {
         const hold = trace.antigravity;
         if (!steered.pending.length || steered.stopped || hold?.pending || hold?.approval || hold?.question || hold?.signIn) return false;
@@ -1292,7 +1390,7 @@ export class NimbusOrchestrator extends EventEmitter {
         const cliPrior = (thread.messages || []).filter((message) => message.id !== userMsg?.id && message.id !== steered.message?.id && message.handoff?.relay !== 'pending');
         const cliConnected = this._connectedApps(project, []);
         const cliExtra = rewriteOnly ? '' : [this._accountsNote(project), connectNote(CONNECT_APPS.filter((a) => !cliConnected.has(a))), this._vaultNote(project)].filter(Boolean).join('\n');
-        const cliPrep = [prepNote, cliExtra].filter(Boolean).join('\n');
+        const cliPrep = [prepNote, cliExtra, recalledContext].filter(Boolean).join('\n');
         let cliPrompt = effectivePrompt;
         if (!rewriteOnly) {
           if (!existingSessionId) {
@@ -1528,6 +1626,17 @@ export class NimbusOrchestrator extends EventEmitter {
           scope: project.scope?.length ? project.scope : null,
           handoffTargets: rewriteOnly ? [] : this.handoffs.targetsFor(project.id),
           handoffRoles: rewriteOnly ? {} : this.handoffs.rolesFor(project.id),
+          recalledContext: rewriteOnly ? '' : recalledContext,
+          onBeforeRollover: rewriteOnly
+            ? undefined
+            : async ({ handoverFile }) => {
+                const res = await this.compactThread(thread.id, 'context-full', {
+                  beforeMessageId: userMsg?.id,
+                  existingHandoverPath: handoverFile,
+                  resetBackingSession: false,
+                }).catch(() => null);
+                return res?.checkpointSummary || null;
+              },
           historyContext,
           missedIn: rewriteOnly || continuing ? undefined : (id) => missedChat(priorMessages, id),
           userWaiting,
@@ -1644,7 +1753,7 @@ export class NimbusOrchestrator extends EventEmitter {
           (settings.provider !== 'local' && Boolean((settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider]));
 
         if (hasLlmKey) {
-          const prepNote = await this._prepNote(project, thread, availableTools);
+          const prepNote = [await this._prepNote(project, thread, availableTools), recalledContext].filter(Boolean).join('\n');
           finalReply = await this._runAutonomousLlmLoop({
             prompt: effectivePrompt,
             thread,
@@ -1731,6 +1840,10 @@ export class NimbusOrchestrator extends EventEmitter {
           orchestration: trace,
           ...(files.length ? { attachments: files } : {}),
         });
+      // Notify OpenBot-style async Background Memory Reviewer (20-turn interval & 15-min idle timer)
+      if (!rewriteOnly && !trace.routineRunId && !trace.cancelled && !ag?.pending && !ag?.approval && !ag?.question && USER_SOURCES.has(source)) {
+        this._memoryReviewer()?.onTurnEnded(project.id, thread.id);
+      }
       if (activeSkillName && trace.skillReplay) {
         const hadStepError = trace.steps.some((s) => s.status === 'error');
         const replyFailed = /\b(could not find|state mismatch|did not match|mismatch|stopped here|unable to find)\b/i.test(finalReply);
@@ -2181,7 +2294,284 @@ export class NimbusOrchestrator extends EventEmitter {
   }
 
   async resetAntigravityThread(threadId: string): Promise<void> {
+    this._deliveredMemoriesMap().delete(threadId);
     await this.agBot.resetThread(threadId);
+  }
+
+  private _bank?: MemoryBank;
+  private _reviewer?: MemoryReviewer;
+  private _deliveredMemories?: Map<string, MemoryContextSnapshot>;
+  private _compactionFailures?: Map<string, number>;
+
+  private _deliveredMemoriesMap(): Map<string, MemoryContextSnapshot> {
+    return (this._deliveredMemories ||= new Map());
+  }
+
+  private _compactionFailuresMap(): Map<string, number> {
+    return (this._compactionFailures ||= new Map());
+  }
+
+  private _memoryBank(): MemoryBank | null {
+    const dir = this.store?.dataDir;
+    if (!dir) return null;
+    if (!this._bank) this._bank = new MemoryBank(dir);
+    return this._bank;
+  }
+
+  private _memoryReviewer(): MemoryReviewer | null {
+    const bank = this._memoryBank();
+    if (!bank) return null;
+    if (!this._reviewer) {
+      this._reviewer = new MemoryReviewer({
+        dataDir: this.store.dataDir,
+        bank,
+        liveDeterministic: true,
+        getMessages: (_botId, threadId) => this.store.getState().threads.find((t) => t.id === threadId)?.messages ?? [],
+        getBotProfile: (botId) => {
+          const p = this.store.getState().projects.find((x) => x.id === botId);
+          return p ? { name: p.name, description: p.description } : null;
+        },
+        isTurnActive: (_botId, threadId) => this._runsMap().has(threadId),
+        runLlmReview: async (botId, prompt) => {
+          const state = this.store.getState();
+          const settings = state.settings;
+          // Only use fast direct API/Ollama models for background LLM review; CLI & Antigravity use <3ms deterministic extractor
+          if (
+            settings.provider === 'local' ||
+            settings.provider === 'antigravity-pro' ||
+            String(settings.provider || '').startsWith('cli-')
+          ) {
+            return null;
+          }
+          const project = state.projects.find((p) => p.id === botId);
+          if (!project) return null;
+          return this._quickText({
+            key: `memrev:${botId}`,
+            prompt,
+            project,
+            settings,
+            title: `Memory review · ${project.name}`,
+            timeoutMs: 8000,
+          });
+        },
+        onChanges: ({ botId, threadId, changes, reason }) => {
+          this.emit('orchestrator:event', { type: 'memory_updated', botId, threadId, changes, reason });
+        },
+      });
+    }
+    return this._reviewer;
+  }
+
+  /** Lists all tiered memory entries and byte-budget status for a bot. */
+  async listBotMemories(projectId: string): Promise<{ entries: MemoryEntry[]; selection: MemorySelectionState }> {
+    const bank = this._memoryBank();
+    if (!bank) {
+      return {
+        entries: [],
+        selection: { usedBytes: 0, budgetBytes: 8_192, essentialCount: 0, searchableCount: 0, totalCount: 0, limit: 200 },
+      };
+    }
+    const [entries, selection] = await Promise.all([bank.list(projectId), bank.selectionState(projectId)]);
+    return { entries, selection };
+  }
+
+  async addBotMemory(projectId: string, text: string, opts?: { inclusion?: MemoryInclusion; site?: string | null }): Promise<MemoryEntry> {
+    const bank = this._memoryBank();
+    if (!bank) throw new Error('Memory bank is unavailable.');
+    return bank.createManual(projectId, text, opts);
+  }
+
+  async updateBotMemory(
+    projectId: string,
+    memoryId: string,
+    patch: { text?: string; inclusion?: MemoryInclusion; site?: string | null; expectedRevision?: number },
+  ): Promise<MemoryEntry> {
+    const bank = this._memoryBank();
+    if (!bank) throw new Error('Memory bank is unavailable.');
+    return bank.updateManual(projectId, memoryId, patch);
+  }
+
+  async setBotMemoryInclusion(
+    projectId: string,
+    memoryId: string,
+    inclusion: MemoryInclusion,
+    expectedRevision?: number,
+  ): Promise<MemoryEntry> {
+    const bank = this._memoryBank();
+    if (!bank) throw new Error('Memory bank is unavailable.');
+    return bank.setInclusion(projectId, memoryId, inclusion, 'user', expectedRevision);
+  }
+
+  async deleteBotMemory(projectId: string, memoryId: string): Promise<boolean> {
+    const bank = this._memoryBank();
+    if (!bank) return false;
+    return bank.delete(projectId, memoryId);
+  }
+
+  async clearBotMemories(projectId: string): Promise<number> {
+    const bank = this._memoryBank();
+    if (!bank) return 0;
+    return bank.clear(projectId);
+  }
+
+  async searchBotMemories(projectId: string, query: string): Promise<MemorySearchHit[]> {
+    const bank = this._memoryBank();
+    if (!bank) return [];
+    return bank.search(projectId, query);
+  }
+
+  async runMemoryReview(projectId: string): Promise<ReviewRunResult> {
+    const reviewer = this._memoryReviewer();
+    if (!reviewer) return { reviewed: false, usedLlm: false, excerptCount: 0, changes: [] };
+    const thread =
+      typeof this.store.getOrCreatePrimaryThread === 'function'
+        ? this.store.getOrCreatePrimaryThread(projectId, { activate: false })
+        : this.store.getState().threads.find((t) => t.projectId === projectId);
+    if (!thread) return { reviewed: false, usedLlm: false, excerptCount: 0, changes: [] };
+    return reviewer.reviewNow(projectId, thread.id);
+  }
+
+  async forgetBotMemoryState(projectId: string): Promise<void> {
+    await this._reviewer?.forgetBot(projectId).catch(() => {});
+    for (const t of this.store.getState().threads) {
+      if (t.projectId === projectId) this._deliveredMemoriesMap().delete(t.id);
+    }
+  }
+
+  /** Lists distilled Topic Cards stored on disk for a bot (newest first). */
+  async listBotTopics(projectId: string): Promise<TopicCard[]> {
+    return listTopicCards(this.store.dataDir, projectId);
+  }
+
+  /**
+   * Seals the current topic/project in a bot's single stream into a Topic Card on disk,
+   * appends an inline topic-break divider, and rotates the backing LLM session so the new
+   * topic starts with a clean, unbloated context window.
+   */
+  async startNewTopic(projectId: string, topicTitle?: string): Promise<CompactionResult> {
+    const thread =
+      typeof this.store.getOrCreatePrimaryThread === 'function'
+        ? this.store.getOrCreatePrimaryThread(projectId, { activate: false })
+        : this.store.getState().threads.find((t) => t.projectId === projectId);
+    if (!thread) {
+      return { compacted: false, card: null, cardPath: null, handoverPath: null, divider: null, checkpointSummary: '', compactedMessages: 0 };
+    }
+    return this.compactThread(thread.id, 'manual', { topicTitle, resetBackingSession: true });
+  }
+
+  private _compacting = new Set<string>();
+
+  /**
+   * Runs Intelligence Layer 1 compaction/distillation for a thread (context-full, topic-shift, or manual).
+   * Writes a durable Topic Card + handover file, appends an inline divider, and optionally resets the backing session.
+   */
+  async compactThread(
+    threadId: string,
+    reason: 'context-full' | 'topic-shift' | 'manual' = 'manual',
+    opts: { topicTitle?: string; beforeMessageId?: string; existingHandoverPath?: string | null; resetBackingSession?: boolean; useLlmDistill?: boolean } = {},
+  ): Promise<CompactionResult> {
+    const empty: CompactionResult = { compacted: false, card: null, cardPath: null, handoverPath: null, divider: null, checkpointSummary: '', compactedMessages: 0 };
+    const failures = this._compactionFailuresMap();
+    if (reason === 'manual') failures.delete(threadId);
+    // OpenBot 2-strike compaction circuit breaker: prevents infinite auto-compaction retry loops
+    if (reason === 'context-full' && (failures.get(threadId) || 0) >= 2) return empty;
+    const compacting = (this._compacting ||= new Set<string>());
+    if (compacting.has(threadId)) return empty;
+    compacting.add(threadId);
+    try {
+      const state = this.store.getState();
+      const thread = state.threads.find((t) => t.id === threadId);
+      if (!thread) return empty;
+      // Flush unreviewed durable facts from the retiring span into the Memory Bank BEFORE rotating context
+      await this._memoryReviewer()?.onContextReset(thread.projectId, thread.id, opts.beforeMessageId).catch(() => {});
+      const project = state.projects.find((p) => p.id === thread.projectId);
+      const settings = state.settings;
+      const resetBacking = opts.resetBackingSession ?? true;
+
+      const allowLlmDistill =
+        opts.useLlmDistill ??
+        (reason === 'manual' &&
+          settings.provider !== 'local' &&
+          settings.provider !== 'antigravity-pro' &&
+          !String(settings.provider || '').startsWith('cli-'));
+
+      const result = await compactThreadContext({
+        dataDir: this.store.dataDir,
+        botId: thread.projectId,
+        botName: project?.name,
+        thread,
+        reason,
+        topicTitle: opts.topicTitle,
+        beforeMessageId: opts.beforeMessageId,
+        existingHandoverPath: opts.existingHandoverPath,
+        summarizeWithLlm:
+          allowLlmDistill && project
+            ? (transcript, fallback) => this._distillWithFastLlm(transcript, fallback, project, settings)
+            : undefined,
+        appendDivider:
+          typeof this.store.appendSystemDivider === 'function'
+            ? (tid, content, kind, meta, beforeId) => this.store.appendSystemDivider(tid, content, kind, meta, beforeId)
+            : undefined,
+      });
+
+      if (result.compacted) {
+        failures.delete(threadId);
+        if (resetBacking) {
+          this._deliveredMemoriesMap().delete(thread.id);
+          if (thread.cliSessions) {
+            thread.cliSessions = {};
+            this.store.scheduleSave();
+          }
+          if (typeof this.agBot?.resetThread === 'function') {
+            await this.agBot.resetThread(thread.id).catch(() => {});
+          }
+        }
+      }
+
+      return result;
+    } catch (err) {
+      failures.set(threadId, (failures.get(threadId) || 0) + 1);
+      throw err;
+    } finally {
+      compacting.delete(threadId);
+    }
+  }
+
+  private async _distillWithFastLlm(
+    transcript: string,
+    fallback: DistilledTopic,
+    project: OrchestratorProject,
+    settings: Settings,
+  ): Promise<Partial<DistilledTopic> | null> {
+    // Skip slow external calls when running under local/no-key mode
+    if (settings.provider === 'local') return null;
+    const distillPrompt = [
+      'Distill this earlier conversation into compact JSON for future recall. Return ONLY valid JSON with keys: topic (string, <=60 chars), summary (string, 2-3 concise sentences), decisions (array of <=4 short strings), keywords (array of <=10 lowercase keywords).',
+      '',
+      transcript.slice(0, 14_000),
+    ].join('\n');
+    const raw = await this._quickText({
+      key: `distill:${project.id}`,
+      prompt: distillPrompt,
+      project,
+      settings,
+      title: `Distill · ${project.name || 'Nimbus'}`,
+      timeoutMs: 8000,
+    });
+    if (!raw) return null;
+    try {
+      const jsonMatch = raw.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) return null;
+      const parsed = JSON.parse(jsonMatch[0]) as Partial<DistilledTopic>;
+      return {
+        topic: typeof parsed.topic === 'string' && parsed.topic.trim() ? parsed.topic.trim().slice(0, 72) : fallback.topic,
+        summary: typeof parsed.summary === 'string' && parsed.summary.trim() ? parsed.summary.trim().slice(0, 900) : fallback.summary,
+        decisions: Array.isArray(parsed.decisions) ? parsed.decisions.map(String).filter(Boolean).slice(0, 6) : fallback.decisions,
+        keywords: Array.isArray(parsed.keywords) ? parsed.keywords.map((k) => String(k).toLowerCase()).filter(Boolean).slice(0, 12) : fallback.keywords,
+      };
+    } catch {
+      return null;
+    }
   }
 
   getAntigravityApprovalRules() {
@@ -2394,13 +2784,29 @@ export class NimbusOrchestrator extends EventEmitter {
 
   async _runAutonomousLlmLoop({ prompt, thread, project, settings, availableTools, trace, onPartialText, prepNote = '' }: LlmLoopOptions): Promise<string> {
     const systemPrompt = buildSystemPrompt(project, settings, availableTools, prepNote);
-    // Use recent conversation history (last 14 messages)
-    // Stored messages are user/assistant turns; tool turns only exist inside this loop.
+    // Respect single-stream topic-break and compaction checkpoints (never leak prior projects into direct LLM loops)
     const steered = this._steersMap().get(thread.id);
-    const convMessages: LlmMessage[] = thread.messages.filter((message) => message !== steered?.message).slice(-14).map((m) => ({
-      role: m.role as 'user' | 'assistant',
-      content: m.content,
-    }));
+    const allMsgs = thread.messages.filter((message) => message !== steered?.message);
+    let sliceStart = 0;
+    let compactSummary = '';
+    for (let i = allMsgs.length - 1; i >= 0; i--) {
+      if (allMsgs[i]?.kind === 'topic-break') {
+        sliceStart = i + 1;
+        break;
+      }
+      if (!compactSummary && allMsgs[i]?.kind === 'compaction') {
+        compactSummary = String(allMsgs[i].topicMeta?.summary || allMsgs[i].content || '').trim();
+        sliceStart = i + 1;
+        break;
+      }
+    }
+    const convMessages: LlmMessage[] = [];
+    if (compactSummary) {
+      convMessages.push({ role: 'user', content: `[Earlier compacted checkpoint for this topic]: ${compactSummary}` });
+    }
+    for (const m of allMsgs.slice(sliceStart).filter((x) => x.role === 'user' || x.role === 'assistant').slice(-14)) {
+      convMessages.push({ role: m.role as 'user' | 'assistant', content: m.content });
+    }
     const lastMsg = convMessages[convMessages.length - 1];
     if (!lastMsg || lastMsg.role !== 'user' || lastMsg.content !== prompt) {
       convMessages.push({ role: 'user', content: prompt });

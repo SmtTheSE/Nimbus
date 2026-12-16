@@ -8,6 +8,13 @@ interface ChatMessage {
   content: string;
   attachments?: readonly unknown[];
   orchestration?: unknown;
+  kind?: 'compaction' | 'topic-break';
+  topicMeta?: {
+    topicSlug?: string;
+    topicTitle?: string;
+    summary?: string;
+    handoverFile?: string;
+  };
 }
 
 /** How bots read a follow-up. It goes with every message, so conversations started before it know it too. */
@@ -34,9 +41,48 @@ function line(m: ChatMessage, max: number): string {
 }
 
 const RECENT = 12;
-/** The last messages of a chat for a bot starting fresh in it: the newest nearly whole, older ones shorter. */
+const POST_COMPACT_RECENT = 8;
+
+/**
+ * The last messages of a chat for a bot starting fresh in it: the newest nearly whole, older ones shorter.
+ * Respects single-stream topic-break boundaries (never leaks prior projects) and compaction checkpoints
+ * (starts from the latest checkpoint summary + post-compaction turns).
+ */
 export function recentChat(messages: readonly ChatMessage[]): string {
-  const last = messages.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-RECENT);
+  // 1. Hard boundary: never carry raw turns across a topic/project break
+  let startIdx = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.kind === 'topic-break') {
+      startIdx = i + 1;
+      break;
+    }
+  }
+  const activeSpan = messages.slice(startIdx);
+
+  // 2. Compaction checkpoint within the active topic: keep summary + turns after it
+  let compactIdx = -1;
+  for (let i = activeSpan.length - 1; i >= 0; i--) {
+    if (activeSpan[i]?.kind === 'compaction') {
+      compactIdx = i;
+      break;
+    }
+  }
+  if (compactIdx >= 0) {
+    const marker = activeSpan[compactIdx];
+    const summary = String(marker.topicMeta?.summary || marker.content || '').trim();
+    const after = activeSpan
+      .slice(compactIdx + 1)
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .slice(-POST_COMPACT_RECENT);
+    const parts: string[] = [];
+    if (summary) parts.push(`[Earlier compacted checkpoint]: ${summary}`);
+    for (let i = 0; i < after.length; i++) {
+      parts.push(line(after[i], i >= after.length - 4 ? 2000 : 500));
+    }
+    return parts.join('\n');
+  }
+
+  const last = activeSpan.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-RECENT);
   return last.map((m, i) => line(m, i >= last.length - 4 ? 2000 : 500)).join('\n');
 }
 
@@ -48,9 +94,18 @@ const antigravityOf = (m: ChatMessage) =>
  * something Nimbus answered itself. The bot never saw those, but the user may be replying to one.
  */
 export function missedChat(messages: readonly ChatMessage[], conversationId: string): string {
-  const at = messages.findLastIndex((m) => m.role === 'assistant' && antigravityOf(m)?.conversationId === conversationId);
+  // Never scan across a topic-break boundary
+  let boundary = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.kind === 'topic-break') {
+      boundary = i + 1;
+      break;
+    }
+  }
+  const active = messages.slice(boundary);
+  const at = active.findLastIndex((m) => m.role === 'assistant' && antigravityOf(m)?.conversationId === conversationId);
   if (at < 0) return '';
-  const since = messages.slice(at + 1);
+  const since = active.slice(at + 1).filter((m) => m.role === 'user' || m.role === 'assistant');
   if (!since.some((m) => m.role === 'assistant')) return '';
   return since.slice(-6).map((m) => (m.role === 'user' ? line(m, 1000) : line(m, 1000).replace(/^You:/, 'Nimbus or another bot:'))).join('\n');
 }

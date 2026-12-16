@@ -210,6 +210,16 @@ let studioWindow: BrowserWindow | null = null;
 let mascotWindow: BrowserWindow | null = null;
 /** True while the cloud page lets clicks through (the cursor is not over the cloud itself). */
 let mascotPageIgnores = true;
+/** Last click-through state sent to Win32/AppKit, so polling never churns setIgnoreMouseEvents. */
+let lastMascotIgnore: boolean | null = null;
+
+function setMascotIgnoreMouse(ignore: boolean, force = false): void {
+  if (!mascotWindow || mascotWindow.isDestroyed()) return;
+  if (!force && lastMascotIgnore === ignore) return;
+  lastMascotIgnore = ignore;
+  if (ignore) mascotWindow.setIgnoreMouseEvents(true, { forward: true });
+  else mascotWindow.setIgnoreMouseEvents(false);
+}
 let tray: Tray | null = null;
 let isQuitting = false;
 /** Set once a newer version is downloaded and checked: the tray offers the restart. */
@@ -522,8 +532,8 @@ function startDesktopWatch(): void {
       });
   }, 15_000).unref();
 
-  // The Windows helper takes a second or two to start: have it ready before the first hotkey press.
-  setTimeout(() => desktopContext.warm(), 8000).unref();
+  // Windows helper starts lazily on first hotkey/watch use; eager PowerShell Add-Type (csc.exe)
+  // at +8s spiked CPU/Defender right as the user started interacting after launch.
 }
 
 function summonNimbusAll(context: DesktopContext | null = null): void {
@@ -547,7 +557,7 @@ function summonNimbusAll(context: DesktopContext | null = null): void {
     createMascotWindow();
   }
   whenMascotPainted(() => {
-    mascotWindow!.setIgnoreMouseEvents(false);
+    setMascotIgnoreMouse(false);
     mascotWindow!.show();
     mascotWindow!.webContents.send('nimbus:mascot:toggleHud', { open: true, context });
   });
@@ -1060,7 +1070,8 @@ function createMascotWindow(): BrowserWindow {
   }
 
   // Transparent background clicks pass through to underlying macOS/Windows apps
-  mascotWindow.setIgnoreMouseEvents(true, { forward: true });
+  lastMascotIgnore = null;
+  setMascotIgnoreMouse(true, true);
 
   // Keep the page's <title> from becoming the window title (and that tooltip).
   mascotWindow.on('page-title-updated', (event) => event.preventDefault());
@@ -1235,7 +1246,7 @@ function summonMascotHud(toggle = false, context: DesktopContext | null = null, 
     createMascotWindow();
   }
   whenMascotPainted(() => {
-    mascotWindow!.setIgnoreMouseEvents(false);
+    setMascotIgnoreMouse(false);
     mascotWindow!.show();
     mascotWindow!.focus();
     mascotWindow!.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true, ...(context ? { context } : {}), ...(mode ? { mode } : {}) });
@@ -1349,45 +1360,72 @@ function registerIpc(): void {
   });
   mcpHub.on('status', () => broadcast('nimbus:connectors:updated', undefined));
 
+  // Deduplicated background probe for slow startup checks (Ollama localhost refusal, PATH/CLI scan,
+  // Antigravity engine check, install status) so Studio renders immediately instead of blocking.
+  type BootstrapExtras = {
+    modelCatalog: Awaited<ReturnType<typeof getDynamicModelCatalog>>['catalog'];
+    cliAgents: Awaited<ReturnType<typeof getDynamicModelCatalog>>['cliAgents'];
+    antigravity: Awaited<ReturnType<typeof detectAntigravityProStatus>>;
+    install: Awaited<ReturnType<typeof getInstallStatus>>;
+  };
+  let bootstrapExtrasCache: BootstrapExtras | null = null;
+  let bootstrapExtrasInFlight: Promise<BootstrapExtras> | null = null;
+
+  const loadBootstrapExtras = (): Promise<BootstrapExtras> => {
+    bootstrapExtrasInFlight ??= (async () => {
+      const settings = store.getState().settings;
+      const [{ catalog: modelCatalog, cliAgents }, antigravity, install] = await Promise.all([
+        getDynamicModelCatalog(settings.ollamaBaseUrl),
+        detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
+          engine: () => orchestrator.agBot.engineCheck(),
+        }),
+        getInstallStatus(),
+      ]);
+      const extras: BootstrapExtras = { modelCatalog, cliAgents, antigravity, install };
+      bootstrapExtrasCache = extras;
+      broadcast('nimbus:bootstrap:extras', extras);
+      return extras;
+    })().finally(() => {
+      bootstrapExtrasInFlight = null;
+    });
+    return bootstrapExtrasInFlight;
+  };
+
   ipcMain.handle('nimbus:bootstrap', async () => {
     const settings = store.getState().settings;
-    // The bots open at once: the engine (which can take long to start, more so on Windows) and the
-    // other checks get a few seconds each, and an answer that comes later is sent to the window then.
-    // A failing check never stops Nimbus from opening, or setup from showing.
-    const engineCheck = orchestrator.agBot.engineCheck().catch((err: Error) => ({ installed: true, ready: false, signedOut: false, error: err.message, version: null }));
-    const starting = { installed: true, ready: false, signedOut: false, error: 'still starting', version: null };
-    const engineSoon = withTimeout(engineCheck, 6000, starting);
-    const [{ catalog: modelCatalog, cliAgents }, antigravity, install] = await Promise.all([
-      withTimeout(getDynamicModelCatalog(settings.ollamaBaseUrl), 5000, { catalog: { 'antigravity-pro': MODEL_CATALOG['antigravity-pro'] }, cliAgents: [] }),
-      withTimeout(
-        detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), { engine: () => engineSoon }),
-        9000,
-        null,
-      ),
-      withTimeout(getInstallStatus(), 3000, { appInstalled: app.isPackaged, cliInstalled: false } as Awaited<ReturnType<typeof getInstallStatus>>),
-    ]);
-    // Still starting: the real status follows as soon as the engine answers
-    void engineSoon.then(async (first) => {
-      if (first !== starting && antigravity) return;
-      await engineCheck;
-      const fresh = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), { engine: () => engineCheck }).catch(() => null);
-      if (fresh) broadcast('nimbus:antigravity:status', fresh);
-    });
 
     // Not connected yet is for setup to fix (the same agy runs both), never a reason to change the user's engine
     if (settings.provider === 'cli-grok') {
       store.updateSettings({ provider: 'antigravity-pro', model: 'flash_lite' });
     }
 
+    // Kick off slow probes in the background (deduplicated across Studio + Mascot windows)
+    if (!bootstrapExtrasCache) {
+      void loadBootstrapExtras()
+        .then((extras) => {
+          if (extras?.antigravity) broadcast('nimbus:antigravity:status', extras.antigravity);
+        })
+        .catch((err) => console.warn('[bootstrap] background probe failed:', (err as Error).message));
+    }
+
+    const defaultCatalog = {
+      'antigravity-pro': MODEL_CATALOG['antigravity-pro'],
+      xai: MODEL_CATALOG.xai,
+      anthropic: MODEL_CATALOG.anthropic,
+      openai: MODEL_CATALOG.openai,
+      ollama: [],
+      local: MODEL_CATALOG.local,
+    };
+
     return {
       state: store.getState(),
       mcp: mcpHub.getSnapshot(),
       agents: AGENT_ROSTER,
-      modelCatalog,
-      cliAgents,
+      modelCatalog: bootstrapExtrasCache?.modelCatalog ?? defaultCatalog,
+      cliAgents: bootstrapExtrasCache?.cliAgents ?? [],
       mascotState: orchestrator.getMascotState(),
-      antigravity,
-      install,
+      antigravity: bootstrapExtrasCache?.antigravity ?? null,
+      install: bootstrapExtrasCache?.install ?? null,
       permissions: getPermissionsStatus(),
       hotkeyStatus,
       gateway: gateway.getInfo(),
@@ -2209,19 +2247,23 @@ function registerIpc(): void {
     return changed;
   });
 
-  // A new bot says hello in its first chat and asks for a name (shared/intro.ts); the answer is read in the orchestrator
-  const postIntro = async (projectId: string, threadId: string | undefined) => {
+  // A new bot says hello in its first chat and asks for a name only when the user hasn't already named it
+  const postIntro = async (projectId: string, threadId: string | undefined, { askName = true }: { askName?: boolean } = {}) => {
     const project = store.getState().projects.find((p) => p.id === projectId);
     if (!project || !threadId) return;
     const userName = firstNameOf(await orchestrator.agBot.readAboutMe().catch(() => ''));
     const [hello, ask] = introMessages({ userName, botName: project.name, job: project.description });
     store.appendMessage(threadId, { role: 'assistant', content: hello });
-    store.appendMessage(threadId, { role: 'assistant', content: ask, orchestration: { intro: 'name' } });
+    if (askName) {
+      store.appendMessage(threadId, { role: 'assistant', content: ask, orchestration: { intro: 'name' } });
+    }
   };
 
   ipcMain.handle('nimbus:project:create', async (_e: IpcMainInvokeEvent, payload: any) => {
     const res = store.createProject(payload);
-    await postIntro(res.project.id, res.thread.id).catch(() => {});
+    const given = String(payload?.name || '').trim();
+    const hasCustomName = Boolean(given && !/^(?:new project|new bot)$/i.test(given));
+    await postIntro(res.project.id, res.thread.id, { askName: !hasCustomName }).catch(() => {});
     broadcast('nimbus:state:updated', store.getState());
     return res;
   });
@@ -2323,8 +2365,13 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:library:addTeam', async (_e: IpcMainInvokeEvent, { teamId }: { teamId: string }) => {
     const integrations = await discoverAntigravityCustomizations().catch(() => []);
     const team = addTeamFromTemplate(String(teamId), { store, routines, integrations });
-    // A lead that was already there gets a fresh thread for the team's first request
-    const thread = team.lead.thread || store.createThread(team.lead.project.id, 'Team kickoff');
+    // In single-stream mode, reuse the lead bot's canonical primary thread; otherwise start a fresh thread
+    const singleStream = store.getState().settings.singleStreamMode !== false;
+    const thread =
+      team.lead.thread ||
+      (singleStream
+        ? store.getOrCreatePrimaryThread(team.lead.project.id, { activate: true })
+        : store.createThread(team.lead.project.id, 'Team kickoff'));
     broadcast('nimbus:state:updated', store.getState());
     return { projectId: team.lead.project.id, threadId: thread?.id || null, added: team.added, reused: team.reused, firstRun: team.firstRun };
   });
@@ -2345,12 +2392,94 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:project:delete', (_e: IpcMainInvokeEvent, projectId: string) => {
     const ok = store.deleteProject(projectId);
+    if (ok) void orchestrator.forgetBotMemoryState(projectId).catch(() => {});
     broadcast('nimbus:state:updated', store.getState());
     return ok;
   });
 
   ipcMain.handle('nimbus:thread:create', (_e: IpcMainInvokeEvent, { projectId, title }: { projectId: string; title?: string }) => {
     const res = store.createThread(projectId, title);
+    broadcast('nimbus:state:updated', store.getState());
+    return res;
+  });
+
+  ipcMain.handle('nimbus:thread:primary', (_e: IpcMainInvokeEvent, projectId: string) => {
+    const res = store.getOrCreatePrimaryThread(projectId, { activate: true });
+    broadcast('nimbus:state:updated', store.getState());
+    return res;
+  });
+
+  ipcMain.handle('nimbus:thread:newTopic', async (_e: IpcMainInvokeEvent, { projectId, topicTitle }: { projectId: string; topicTitle?: string }) => {
+    const res = await orchestrator.startNewTopic(projectId, topicTitle);
+    broadcast('nimbus:state:updated', store.getState());
+    return res;
+  });
+
+  ipcMain.handle('nimbus:thread:compact', async (_e: IpcMainInvokeEvent, threadId: string) => {
+    const res = await orchestrator.compactThread(threadId, 'manual');
+    broadcast('nimbus:state:updated', store.getState());
+    return res;
+  });
+
+  ipcMain.handle('nimbus:topics:list', async (_e: IpcMainInvokeEvent, projectId: string) => {
+    return orchestrator.listBotTopics(projectId);
+  });
+
+  ipcMain.handle('nimbus:memoryBank:list', async (_e: IpcMainInvokeEvent, projectId: string) => {
+    return orchestrator.listBotMemories(projectId);
+  });
+
+  ipcMain.handle(
+    'nimbus:memoryBank:add',
+    async (_e: IpcMainInvokeEvent, { projectId, text, inclusion, site }: { projectId: string; text: string; inclusion?: 'essential' | 'searchable'; site?: string | null }) => {
+      const entry = await orchestrator.addBotMemory(projectId, text, { inclusion, site });
+      broadcast('nimbus:state:updated', store.getState());
+      return entry;
+    },
+  );
+
+  ipcMain.handle(
+    'nimbus:memoryBank:update',
+    async (
+      _e: IpcMainInvokeEvent,
+      { projectId, memoryId, patch }: { projectId: string; memoryId: string; patch: { text?: string; inclusion?: 'essential' | 'searchable'; site?: string | null; expectedRevision?: number } },
+    ) => {
+      const entry = await orchestrator.updateBotMemory(projectId, memoryId, patch);
+      broadcast('nimbus:state:updated', store.getState());
+      return entry;
+    },
+  );
+
+  ipcMain.handle(
+    'nimbus:memoryBank:setInclusion',
+    async (
+      _e: IpcMainInvokeEvent,
+      { projectId, memoryId, inclusion, expectedRevision }: { projectId: string; memoryId: string; inclusion: 'essential' | 'searchable'; expectedRevision?: number },
+    ) => {
+      const entry = await orchestrator.setBotMemoryInclusion(projectId, memoryId, inclusion, expectedRevision);
+      broadcast('nimbus:state:updated', store.getState());
+      return entry;
+    },
+  );
+
+  ipcMain.handle('nimbus:memoryBank:delete', async (_e: IpcMainInvokeEvent, { projectId, memoryId }: { projectId: string; memoryId: string }) => {
+    const ok = await orchestrator.deleteBotMemory(projectId, memoryId);
+    broadcast('nimbus:state:updated', store.getState());
+    return ok;
+  });
+
+  ipcMain.handle('nimbus:memoryBank:clear', async (_e: IpcMainInvokeEvent, projectId: string) => {
+    const count = await orchestrator.clearBotMemories(projectId);
+    broadcast('nimbus:state:updated', store.getState());
+    return count;
+  });
+
+  ipcMain.handle('nimbus:memoryBank:search', async (_e: IpcMainInvokeEvent, { projectId, query }: { projectId: string; query: string }) => {
+    return orchestrator.searchBotMemories(projectId, query);
+  });
+
+  ipcMain.handle('nimbus:memoryBank:review', async (_e: IpcMainInvokeEvent, projectId: string) => {
+    const res = await orchestrator.runMemoryReview(projectId);
     broadcast('nimbus:state:updated', store.getState());
     return res;
   });
@@ -2576,11 +2705,12 @@ function registerIpc(): void {
   const applyMascotIgnore = () => {
     if (!mascotWindow || mascotWindow.isDestroyed()) return;
     if (mascotDrag) {
-      mascotWindow.setIgnoreMouseEvents(false);
+      setMascotIgnoreMouse(false);
       return;
     }
+    if (!mascotWindow.isVisible()) return;
     const over = cursorOverCloud(mascotWindow.getBounds(), mascotCloudRect, screen.getCursorScreenPoint());
-    mascotWindow.setIgnoreMouseEvents(effectiveIgnore(mascotPageIgnores, over), { forward: true });
+    setMascotIgnoreMouse(effectiveIgnore(mascotPageIgnores, over));
   };
   setInterval(() => {
     if (mascotPageIgnores && !mascotDrag) applyMascotIgnore();
@@ -2605,7 +2735,7 @@ function registerIpc(): void {
     stopMascotDrag();
     if (!mascotWindow || mascotWindow.isDestroyed() || e.sender !== mascotWindow.webContents) return;
     mascotPressedAt = Date.now();
-    mascotWindow.setIgnoreMouseEvents(false);
+    setMascotIgnoreMouse(false);
     const [wx, wy] = mascotWindow.getPosition() as [number, number];
     const drag: MascotDragState = {
       startCursor: screen.getCursorScreenPoint(),
@@ -2913,40 +3043,77 @@ app.whenReady().then(async () => {
   registerIpc();
   // A chat run cut off when Nimbus last stopped (crash, force quit, restart): say so in its thread
   orchestrator.reportInterruptedRuns();
-  // agy-fast in Antigravity's plugins, run by this Nimbus (a dev run leaves the installed app's copy alone)
-  if (app.isPackaged || process.env.NIMBUS_AGY_FAST_DIR) {
-    void ensureAgyFast({ enabled: store.getState().settings.agyFast !== false, runtime: { execPath: process.execPath, electron: Boolean(process.versions.electron) } })
-      .then((st) => console.log(`[agy-fast] ${st}`))
-      .catch((err: Error) => console.warn('[agy-fast] not set up:', err.message));
-  }
-  createStudioWindow();
-  if (store.getState().settings.mascotVisible !== false) {
-    createMascotWindow();
-  }
+  const studio = createStudioWindow();
   createSystemTray();
-
   registerGlobalShortcuts();
 
-  // A gate installed by an older Nimbus only watched shell commands: upgrade it so permissions cover every tool.
-  // Never overwrite the user's global ~/.gemini/config/hooks.json when running against a temporary test data dir.
-  if (process.env.NIMBUS_ANTIGRAVITY_HOOKS_FILE || !isTempDataDir(getDataDir())) {
-    approvalHookStatus()
-      .then((st) => (st.installed && st.outdated ? setApprovalHook(true, approvalHookOptions()) : null))
-      .catch((err) => console.warn('[nimbus] approval hook upgrade skipped:', (err as Error).message));
-  }
+  // Defer second Chromium renderer (mascot) and heavy child-process spawns until Studio has painted
+  // its first frame, preventing startup CPU/disk contention on Windows laptops.
+  let deferredBootStarted = false;
+  const startDeferredBoot = () => {
+    if (deferredBootStarted || isQuitting) return;
+    deferredBootStarted = true;
 
-  if (!isTempDataDir(getDataDir())) {
-    repairBackgroundRunner().catch((err) => console.warn('[nimbus] background runner repair skipped:', (err as Error).message));
-  }
+    if (store.getState().settings.mascotVisible !== false) {
+      createMascotWindow();
+    }
 
-  // Boot local HTTP+SSE Gateway & 24/7 Routine Scheduler
-  gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
-  phoneRemote.start().catch((err) => console.warn('[remote] start warning:', (err as Error).message));
-  orchestrator.handoffs.reconcile(); // hand-offs cut off when the last host stopped
-  routines.start();
-  initiative.start();
-  startDesktopWatch();
-  if (runnerLock.ok) orchestrator.prFollowThrough.start();
+    // agy-fast in Antigravity's plugins, run by this Nimbus (a dev run leaves the installed app's copy alone)
+    if (app.isPackaged || process.env.NIMBUS_AGY_FAST_DIR) {
+      void ensureAgyFast({ enabled: store.getState().settings.agyFast !== false, runtime: { execPath: process.execPath, electron: Boolean(process.versions.electron) } })
+        .then((st) => console.log(`[agy-fast] ${st}`))
+        .catch((err: Error) => console.warn('[agy-fast] not set up:', err.message));
+    }
+
+    // A gate installed by an older Nimbus only watched shell commands: upgrade it so permissions cover every tool.
+    // Never overwrite the user's global ~/.gemini/config/hooks.json when running against a temporary test data dir.
+    if (process.env.NIMBUS_ANTIGRAVITY_HOOKS_FILE || !isTempDataDir(getDataDir())) {
+      approvalHookStatus()
+        .then((st) => (st.installed && st.outdated ? setApprovalHook(true, approvalHookOptions()) : null))
+        .catch((err) => console.warn('[nimbus] approval hook upgrade skipped:', (err as Error).message));
+    }
+
+    if (!isTempDataDir(getDataDir())) {
+      repairBackgroundRunner().catch((err) => console.warn('[nimbus] background runner repair skipped:', (err as Error).message));
+    }
+
+    // Boot local HTTP+SSE Gateway & 24/7 Routine Scheduler
+    gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
+    phoneRemote.start().catch((err) => console.warn('[remote] start warning:', (err as Error).message));
+    orchestrator.handoffs.reconcile(); // hand-offs cut off when the last host stopped
+    routines.start();
+    initiative.start();
+    startDesktopWatch();
+    if (runnerLock?.ok) orchestrator.prFollowThrough.start();
+
+    // Bots run by Antigravity reach the servers added in Nimbus through the Nimbus Hub bridge.
+    ensureNimbusHubInAntigravity(mcpHub.getBuiltinMcpPath())
+      .then((r) => { if (r.changed) console.log('[mcpHub] Nimbus Hub registered in', r.configPath); })
+      .catch((err) => console.warn('[mcpHub] could not register Nimbus Hub:', (err as Error).message));
+
+    // Keep Antigravity's CLI notification flag synced with Nimbus's Silent Antigravity Mode (default ON).
+    if (store.getState().settings.silentAntigravity !== false) {
+      syncSilentAntigravityConfig(true).catch(() => {});
+    }
+
+    // Boot built-in OS MCP, saved servers, then every Antigravity MCP that is enabled on this machine.
+    mcpHub.connectAllEnabled()
+      .catch((err) => console.error('[mcpHub] connect error:', err))
+      .then(() => mcpHub.syncAntigravityMcps())
+      .catch((err) => console.error('[mcpHub] antigravity sync error:', (err as Error).message));
+
+    // Always-on inbox: deliver Antigravity Bot results that land after a turn (subagents, schedules, slow jobs)
+    orchestrator.agBot.startInbox();
+    // Antigravity's agent, started now and kept running: the first message is answered at once, no app needed
+    void orchestrator.agBot.warm();
+  };
+
+  if (process.platform === 'win32') {
+    studio.once('ready-to-show', () => setTimeout(startDeferredBoot, 300));
+    setTimeout(startDeferredBoot, 1500).unref();
+  } else {
+    startDeferredBoot();
+  }
 
   // After sleep: catch up on due routines, the daily scan and results that landed meanwhile
   powerMonitor.on('resume', () => {
@@ -2957,27 +3124,6 @@ app.whenReady().then(async () => {
       orchestrator.agBot.checkInbox().catch(() => {});
     }, 5000);
   });
-
-  // Bots run by Antigravity reach the servers added in Nimbus through the Nimbus Hub bridge.
-  ensureNimbusHubInAntigravity(mcpHub.getBuiltinMcpPath())
-    .then((r) => { if (r.changed) console.log('[mcpHub] Nimbus Hub registered in', r.configPath); })
-    .catch((err) => console.warn('[mcpHub] could not register Nimbus Hub:', (err as Error).message));
-
-  // Keep Antigravity's CLI notification flag synced with Nimbus's Silent Antigravity Mode (default ON).
-  if (store.getState().settings.silentAntigravity !== false) {
-    syncSilentAntigravityConfig(true).catch(() => {});
-  }
-
-  // Boot built-in OS MCP, saved servers, then every Antigravity MCP that is enabled on this machine.
-  mcpHub.connectAllEnabled()
-    .catch((err) => console.error('[mcpHub] connect error:', err))
-    .then(() => mcpHub.syncAntigravityMcps())
-    .catch((err) => console.error('[mcpHub] antigravity sync error:', (err as Error).message));
-
-  // Always-on inbox: deliver Antigravity Bot results that land after a turn (subagents, schedules, slow jobs)
-  orchestrator.agBot.startInbox();
-  // Antigravity's agent, started now and kept running: the first message is answered at once, no app needed
-  void orchestrator.agBot.warm();
 
   // "Nimbus is driving" frame and the take-over key while the bot clicks or types
   stopDrivingOverlay = startDrivingOverlay({
@@ -3116,6 +3262,8 @@ function saveAndStop(): Promise<void> {
     const { failed } = await runShutdown([
       { name: 'teach', run: () => { teachOverlay?.destroy(); return teachRecorder.cancel(); } },
       { name: 'overlay', run: () => stopDrivingOverlay?.() },
+      { name: 'desktop', run: () => desktopContext.stop() },
+      { name: 'showMe', run: () => showMe.stop() },
       { name: 'shortcuts', run: () => globalShortcut.unregisterAll() },
       { name: 'routines', run: () => routines.stop() },
       { name: 'initiative', run: () => initiative.stop() },
