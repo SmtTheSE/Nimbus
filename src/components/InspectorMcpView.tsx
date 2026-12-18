@@ -540,16 +540,21 @@ export const InspectorMcpView: React.FC<Props> = ({
       <div key={row.key} className="relative">
         <div
           title={row.subtitle}
-          className="group flex items-center justify-between gap-2.5 rounded-xl px-2 py-1.5 hover:bg-hover/60 transition"
+          className="group flex items-center justify-between gap-2 rounded-xl hover:bg-hover/60 transition"
         >
-          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+          <button
+            type="button"
+            disabled={row.busy || !row.onPrimaryAction}
+            onClick={() => row.onPrimaryAction?.()}
+            className="flex min-h-[38px] items-center gap-2.5 min-w-0 flex-1 rounded-xl px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default"
+          >
             <span className={row.state === 'available' || row.state === 'paused' ? 'opacity-80 transition-opacity group-hover:opacity-100' : ''}>
               <ConnectorLogo name={row.name} logo={row.logo} builtin={row.builtin} size={22} />
             </span>
             <span className="text-sm text-fg truncate">{row.name}</span>
-          </div>
+          </button>
 
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1 pr-2 shrink-0">
             {hasExtraMenu && (
               <div className="relative">
                 <button

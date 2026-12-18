@@ -99,3 +99,97 @@ export function splitMentions(text: string, bots: readonly string[], about: Read
   if (at < text.length) out.push({ text: text.slice(at) });
   return out;
 }
+
+export interface UnifiedBotStream {
+  messages: ThreadMessage[];
+  /** Maps each rendered message id to the actual thread id that owns it. */
+  messageThreadIds: Map<string, string>;
+  /** Thread id that should receive a typed reply from the bottom composer. */
+  replyTargetThreadId: string | undefined;
+  liveThreadId: string | undefined;
+  isHandoffLive: boolean;
+}
+
+function isAwaitingUserAction(msg?: ThreadMessage): boolean {
+  const ag = msg?.orchestration?.antigravity;
+  if (!ag) return false;
+  return Boolean(ag.approval || ag.question || ag.signIn || ag.connect?.length || ag.plugins?.length);
+}
+
+/**
+ * In single-stream mode, a bot's primary chat unifies its own conversation with any background
+ * hand-off threads so clicking a helper bot shows the live work and replies it received.
+ */
+export function resolveUnifiedBotStream(input: {
+  singleStreamMode: boolean;
+  activeThread?: { id: string; messages?: ThreadMessage[]; handoffId?: string; updatedAt?: string };
+  primaryThreadId?: string;
+  botThreads: Array<{ id: string; messages?: ThreadMessage[]; handoffId?: string; updatedAt?: string }>;
+  isThreadRunning: (threadId?: string | null) => boolean;
+}): UnifiedBotStream {
+  const { singleStreamMode, activeThread, primaryThreadId, botThreads, isThreadRunning } = input;
+  const messageThreadIds = new Map<string, string>();
+  if (!singleStreamMode || !activeThread || !primaryThreadId || activeThread.id !== primaryThreadId) {
+    const msgs = activeThread?.messages || [];
+    if (activeThread) for (const m of msgs) messageThreadIds.set(m.id, activeThread.id);
+    return {
+      messages: msgs,
+      messageThreadIds,
+      replyTargetThreadId: activeThread?.id,
+      liveThreadId: activeThread?.id,
+      isHandoffLive: false,
+    };
+  }
+  const handoffThreads = botThreads.filter(
+    (t) => t.id !== activeThread.id && (Boolean(t.handoffId) || (t.messages || []).some((m) => m.handoff?.event === 'received')),
+  );
+  if (handoffThreads.length === 0) {
+    const msgs = activeThread.messages || [];
+    for (const m of msgs) messageThreadIds.set(m.id, activeThread.id);
+    return {
+      messages: msgs,
+      messageThreadIds,
+      replyTargetThreadId: activeThread.id,
+      liveThreadId: activeThread.id,
+      isHandoffLive: false,
+    };
+  }
+  const seen = new Set<string>();
+  const combined: Array<{ msg: ThreadMessage; threadId: string; ts: number; seq: number }> = [];
+  let seq = 0;
+  for (const thread of [activeThread, ...handoffThreads]) {
+    for (const msg of thread.messages || []) {
+      if (seen.has(msg.id)) continue;
+      seen.add(msg.id);
+      messageThreadIds.set(msg.id, thread.id);
+      const parsed = Date.parse(msg.createdAt || '');
+      combined.push({ msg, threadId: thread.id, ts: Number.isFinite(parsed) ? parsed : 0, seq: seq++ });
+    }
+  }
+  combined.sort((a, b) => (a.ts !== b.ts ? a.ts - b.ts : a.seq - b.seq));
+
+  let liveThreadId: string | undefined = activeThread.id;
+  let isHandoffLive = false;
+  if (!isThreadRunning(activeThread.id)) {
+    const runningHandoff = [...handoffThreads]
+      .filter((t) => isThreadRunning(t.id))
+      .sort((a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || ''))[0];
+    if (runningHandoff) {
+      liveThreadId = runningHandoff.id;
+      isHandoffLive = true;
+    }
+  }
+  const lastEntry = combined[combined.length - 1];
+  const replyTargetThreadId =
+    lastEntry && lastEntry.threadId !== activeThread.id && isAwaitingUserAction(lastEntry.msg)
+      ? lastEntry.threadId
+      : activeThread.id;
+
+  return {
+    messages: combined.map((c) => c.msg),
+    messageThreadIds,
+    replyTargetThreadId,
+    liveThreadId,
+    isHandoffLive,
+  };
+}

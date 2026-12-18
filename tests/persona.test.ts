@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage } from '../backend/antigravity-bot/persona.ts';
+import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage, buildHandoffGuidance, handoffRosterFingerprint } from '../backend/antigravity-bot/persona.ts';
 import { buildPrep, formatPrepReminder } from '../backend/antigravity-bot/prep.ts';
 import { mergeCliRules } from '../backend/cli-agent-runner.ts';
 import { FRIENDLY, BotError } from '../backend/antigravity-bot/bot.ts';
@@ -98,4 +98,27 @@ test('Autonomous: the profile tells the bot to finish without asking back; guard
   assert.match(guarded, /prepare a draft and ask/);
   assert.doesNotMatch(guarded, /without stopping to ask/);
   assert.ok(auto.length < guarded.length, 'and it is shorter');
+});
+
+test('follow-up messages sync updated hand-off bot rosters and disable notice on change', () => {
+  assert.equal(handoffRosterFingerprint([]), '');
+  const fpA = handoffRosterFingerprint(['Orpheus', 'Docs'], { Orpheus: 'General assistant' });
+  const fpB = handoffRosterFingerprint(['Docs', 'Orpheus'], { Orpheus: 'General assistant' });
+  assert.equal(fpA, fpB, 'order-independent fingerprint');
+  const fpRenamed = handoffRosterFingerprint(['Orpheus', 'Writer'], { Orpheus: 'General assistant' });
+  assert.notEqual(fpA, fpRenamed, 'detects renamed bot');
+
+  const unchanged = buildFollowUpMessage({ prompt: 'Hi' });
+  assert.doesNotMatch(unchanged, /<handoff|team of other bots|Hand-offs to other bots are now off/);
+
+  const added = buildFollowUpMessage({
+    prompt: 'hand off to Orpheus',
+    handoffUpdate: buildHandoffGuidance(['Orpheus'], { Orpheus: 'General assistant' }),
+  });
+  assert.match(added, /team of other bots changed/);
+  assert.match(added, /Other bots you can hand work to: Orpheus/);
+  assert.match(added, /<handoff to="Bot Name">/);
+
+  const disabled = buildFollowUpMessage({ prompt: 'Hi', handoffUpdate: '' });
+  assert.match(disabled, /Hand-offs to other bots are now off/);
 });

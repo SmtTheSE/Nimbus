@@ -1,5 +1,7 @@
 ## What's new
 
+- **Seamless bot-to-bot hand-offs in single-stream chats.** Existing bots automatically learn about newly added or renamed teammates mid-conversation, helper bots display incoming hand-off work and live tool steps directly inside their chat, and approving MCP tools or replying to questions on a hand-off preserves full task context.
+- **Cleaner floating mascot bar, sidebar, and MCP controls.** Long bot names no longer wrap the floating spotlight bar, the full width of sidebar bot rows and MCP cards is clickable, `Skills` aligns flush right in the Inspector, and MCP detail popups show full descriptions with all control actions.
 - **One continuous chat per bot.** Each bot now keeps a single ongoing chat instead of scattering separate threads, with automatic context compaction, topic-shift isolation, and a **New topic** button.
 - **Tiered, self-updating memory.** Bots automatically learn durable preferences and project facts live, separate **Essential** (always-on, capped) from **Searchable** (on-demand BM25) memory, update changed facts, and recall past projects when you mention them.
 - **Custom-named bots skip the naming prompt.** Creating a bot from scratch with your own name greets you directly without asking for a name again.

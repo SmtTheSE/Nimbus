@@ -33,7 +33,7 @@ import type {
   TranscriptToolCall,
   TranscriptToolResult,
 } from './ls-client.ts';
-import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage, SPEED_RULES } from './persona.ts';
+import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage, buildHandoffGuidance, handoffRosterFingerprint, SPEED_RULES } from './persona.ts';
 import { buildPrep, formatPrepReminder } from './prep.ts';
 import { BotLogger } from './logger.ts';
 import { SkillStore, buildSkillCaptureMessage, extractSkillFromReply } from './skills.ts';
@@ -169,6 +169,8 @@ export interface BotSession {
   checklist?: ChecklistItem[];
   /** Hash of the shared "about me" memory this conversation last saw. */
   aboutMeHash?: string;
+  /** Hash of the hand-off bot roster + roles this conversation last saw. */
+  handoffHash?: string;
 }
 
 /** The bot's state file. The approval hook (scripts/approval-hook) reads it too. */
@@ -1075,11 +1077,16 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
             await client.sendFollowUp(session.conversationId, buildAnswerMessage({ questions: session.pendingQuestion.questions, answer: prompt }), { model: modelTier });
             session.pendingQuestion = null;
           } else {
-            // Another bot may have changed the shared memory since this conversation last saw it
+            // Another bot may have changed the shared memory or bot roster since this conversation last saw it
             const { aboutMe, prep } = await prepFor(true, session);
             const changed = (session.aboutMeHash ?? hashOf('')) !== hashOf(aboutMe);
-            await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt, aboutMe: changed ? aboutMe : undefined, prep, missed: missedIn?.(session.conversationId) }), { model: modelTier });
+            const handoffFp = handoffRosterFingerprint(handoffTargets, handoffRoles);
+            const nextHandoffHash = handoffFp ? hashOf(handoffFp) : '';
+            const handoffChanged = (session.handoffHash ?? '') !== nextHandoffHash;
+            const handoffUpdate = handoffChanged ? buildHandoffGuidance(handoffTargets, handoffRoles) : undefined;
+            await client.sendFollowUp(session.conversationId, buildFollowUpMessage({ prompt, aboutMe: changed ? aboutMe : undefined, handoffUpdate, prep, missed: missedIn?.(session.conversationId) }), { model: modelTier });
             session.aboutMeHash = hashOf(aboutMe);
+            session.handoffHash = nextHandoffHash;
           }
           // Keep backing Nimbus conversations archived in Antigravity so they stay silent behind Nimbus
           void client.updateConversation(session.conversationId, { archived: true }).catch(() => {});
@@ -1139,6 +1146,10 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           escalations: decision?.escalated ? (previous?.escalations || 0) + 1 : 0,
           scope,
           aboutMeHash: hashOf(aboutMe),
+          handoffHash: (() => {
+            const fp = handoffRosterFingerprint(handoffTargets, handoffRoles);
+            return fp ? hashOf(fp) : '';
+          })(),
           speedRules: SPEED_RULES_VERSION,
           ...(rollover && previous?.checklist?.length ? { checklist: previous.checklist } : {}),
         };

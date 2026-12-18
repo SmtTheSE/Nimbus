@@ -563,14 +563,14 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
         )}
 
         <div className="flex flex-col gap-0.5">
-          {!isAvailable && !inSheet && (
+          {!isAvailable && (
             <button
               type="button"
               onClick={() => {
                 onToggleIntegration(botIntegrationId, offForBot);
                 setOpenPopover(null);
               }}
-              className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
+              className="flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
             >
               <span>{offForBot ? 'Turn on for this bot' : 'Turn off for this bot'}</span>
             </button>
@@ -584,7 +584,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                 setOpenPopover(null);
                 void handleConnect(entry);
               }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-semibold text-accent-text hover:bg-hover transition cursor-pointer disabled:opacity-50"
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-accent-text hover:bg-hover transition cursor-pointer disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5 stroke-[1.75]" />
               <span>Add</span>
@@ -598,24 +598,38 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                 setOpenPopover(null);
                 handleOpenExternal(entry);
               }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
             >
               <ExternalLink className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
               <span>{entry.homepage ? 'Open in Antigravity' : 'Install in Antigravity'}</span>
             </button>
           )}
 
-          {srv && (!inSheet || isNeedsAttention) && (
+          {srv && (
             <button
               type="button"
               onClick={() => {
                 setOpenPopover(null);
                 void onReconnectServer(srv.id);
               }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
               <span>Reconnect</span>
+            </button>
+          )}
+
+          {inSheet && entry.homepage && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpenPopover(null);
+                handleOpenExternal(entry);
+              }}
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer"
+            >
+              <ExternalLink className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
+              <span>Open website</span>
             </button>
           )}
 
@@ -624,7 +638,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
               type="button"
               disabled={isBusy}
               onClick={() => void handleDisconnect(entry)}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer disabled:opacity-50"
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-fg hover:bg-hover transition cursor-pointer disabled:opacity-50"
             >
               <Unplug className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" />
               <span>Disconnect</span>
@@ -639,7 +653,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                 setOpenPopover(null);
                 onRemoveServer(srv.id);
               }}
-              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs font-medium text-danger-text hover:bg-danger-tint transition cursor-pointer"
+              className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-danger-text hover:bg-danger-tint transition cursor-pointer"
             >
               <Trash2 className="h-3.5 w-3.5 stroke-[1.75]" />
               <span>Remove</span>
@@ -652,11 +666,11 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
     return (
       <div
         key={entry.id}
-        className="group/row relative flex min-h-[52px] items-center gap-3 rounded-xl p-2 -mx-2 transition hover:bg-hover"
+        className="group/row relative flex min-h-[52px] items-center rounded-xl -mx-2 transition hover:bg-hover"
         data-connector-id={entry.id}
         data-connector-status={entry.status}
       >
-        {/* Row click opens details popover */}
+        {/* Full-row touch box opens details popover */}
         <button
           type="button"
           onClick={() => {
@@ -664,7 +678,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
               cur?.id === entry.id && cur.mode === 'details' ? null : { id: entry.id, mode: 'details' },
             );
           }}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
+          className="flex min-h-[52px] min-w-0 flex-1 items-center gap-3 rounded-xl py-2 pl-2 pr-12 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
         >
           <span className={`shrink-0 transition-opacity ${offForBot ? 'opacity-50' : ''}`}>
             <ConnectorLogo
@@ -684,7 +698,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
         </button>
 
         {/* Right action */}
-        <div className="shrink-0">
+        <div className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 shrink-0 [&>button]:pointer-events-auto">
           {isAvailable && entry.connectable ? (
             <button
               type="button"
@@ -777,12 +791,14 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                 if (e.target === e.currentTarget) setOpenPopover(null);
               }}
             >
-              <div data-connector-sheet className="nimbus-sheet flex max-h-[min(80vh,640px)] w-[min(420px,100%)] flex-col overflow-hidden rounded-[22px] border border-hairline bg-surface text-fg shadow-2xl">
-                <div className="flex items-center gap-3 px-6 pb-2 pt-6">
+              <div data-connector-sheet className="nimbus-sheet flex max-h-[min(80vh,640px)] w-[min(460px,100%)] flex-col overflow-hidden rounded-[22px] border border-hairline bg-surface text-fg shadow-2xl">
+                <div className="flex items-start gap-3 px-6 pb-2 pt-6">
                   <ConnectorLogo name={entry.name} logo={entry.logo} builtin={entry.source === 'builtin'} size={36} />
                   <div className="min-w-0 flex-1">
                     <h2 className="truncate text-[15px] font-semibold text-fg">{entry.name}</h2>
-                    <p className="truncate text-xs text-fg-muted">{entry.description.replace(/\bMCP\b/gi, 'apps')}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-fg-muted whitespace-pre-line">
+                      {(entry.details || entry.description).replace(/\bMCP\b/gi, 'apps')}
+                    </p>
                   </div>
                   <button
                     type="button"
@@ -831,7 +847,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                       <Plus className="h-3.5 w-3.5 stroke-[2]" /> Add {entry.name}
                     </button>
                   ) : !isAvailable ? (
-                    <div className="-mx-2.5 [&_button]:text-[13px] [&_button]:font-normal [&_svg]:hidden">{renderPopoverActions(true)}</div>
+                    <div className="-mx-2.5 border-t border-hairline pt-2 [&_button]:text-[13px]">{renderPopoverActions(true)}</div>
                   ) : null}
                 </div>
               </div>

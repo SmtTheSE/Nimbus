@@ -437,10 +437,10 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                           ? 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--bg-rail) 92%, var(--fg) 8%) 48%, color-mix(in srgb, var(--bg-rail) 92%, var(--fg) 8%) 100%)'
                           : 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--bg-rail) 90%, var(--fg) 10%) 48%, color-mix(in srgb, var(--bg-rail) 90%, var(--fg) 10%) 100%)',
                       }}
-                      className={`absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-10 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
+                      className={`pointer-events-none absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-10 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
                         menuId === thread.id
-                          ? 'opacity-100 pointer-events-auto'
-                          : 'opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto'
+                          ? 'opacity-100'
+                          : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
                       }`}
                     >
                       <button type="button" ref={(el) => { if (el) actionRefs.current.set(thread.id, el); else actionRefs.current.delete(thread.id); }} disabled={disabled} aria-label={`Actions for ${name}`} aria-haspopup="menu" aria-expanded={menuId === thread.id} onClick={(event) => {
@@ -453,8 +453,8 @@ export function ThreadHistory({ open, pinned, onPinnedChange, onClose, searchRef
                           setMenuFlipUp(rect.bottom + 210 > window.innerHeight);
                           setMenuId(thread.id);
                         }
-                      }} className={`flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50 cursor-pointer ${focus} ${menuId === thread.id ? 'bg-hover text-fg' : ''}`}><MoreHorizontal aria-hidden className="h-4 w-4" /></button>
-                      {menuId === thread.id && <div ref={menuRef} role="menu" aria-label={`Actions for ${name}`} className={`${menuFlipUp ? '[--menu-origin:bottom_right] bottom-full mb-1' : '[--menu-origin:top_right] top-full mt-1'} absolute right-1.5 z-20 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg`} onKeyDown={(event) => {
+                      }} className={`flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg disabled:opacity-50 cursor-pointer ${focus} ${menuId === thread.id ? 'pointer-events-auto bg-hover text-fg' : 'pointer-events-none group-hover:pointer-events-auto group-focus-within:pointer-events-auto'}`}><MoreHorizontal aria-hidden className="h-4 w-4" /></button>
+                      {menuId === thread.id && <div ref={menuRef} role="menu" aria-label={`Actions for ${name}`} className={`${menuFlipUp ? '[--menu-origin:bottom_right] bottom-full mb-1' : '[--menu-origin:top_right] top-full mt-1'} pointer-events-auto absolute right-1.5 z-20 w-40 rounded-xl border border-hairline bg-surface p-1 shadow-lg`} onKeyDown={(event) => {
                         if (event.nativeEvent.isComposing) return;
                         const count = event.currentTarget.querySelectorAll('[role="menuitem"]').length;
                         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeMenu(thread.id); }

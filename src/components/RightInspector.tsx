@@ -537,7 +537,13 @@ export const RightInspector: React.FC<Props> = ({
                       <span className="text-[13px] font-medium text-fg truncate">Skills</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
-                      <div className="min-w-20 text-[11.5px] text-fg-muted">{skillCount === null ? <Skeleton lines={1} label="Loading bot skills" /> : skillsSummary}</div>
+                      {skillCount === null ? (
+                        <div className="min-w-20 text-[11.5px] text-fg-muted">
+                          <Skeleton lines={1} label="Loading bot skills" />
+                        </div>
+                      ) : (
+                        <span className="text-[11.5px] text-fg-muted">{skillsSummary}</span>
+                      )}
                       <ChevronRight
                         className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
                           openBotRow === 'skills' ? 'rotate-90' : ''

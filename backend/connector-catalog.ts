@@ -142,6 +142,7 @@ export class ConnectorCatalog {
       if (represented.has(server.id) || server.id === 'nimbus-os-control') continue;
       const status = liveStatus(server);
       result.push({ id: `mcp:${server.id}`, name: server.name, description: summary(server.description || 'Custom MCP server'),
+        details: server.description || 'Custom MCP server',
         keywords: ['mcp'], source: 'mcp', status, connectable: !server.builtin, section: status === 'connected' ? 'Connected' : 'Developer tools' });
     }
     const builtin = live.get('nimbus-os-control');

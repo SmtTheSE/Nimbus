@@ -72,6 +72,33 @@ export const GUARDED_RULES: readonly string[] = [
   '- If you need a decision, ask it in your reply as plain text and stop; keep it to one clear question with your recommended option.',
 ];
 
+/** Deterministic fingerprint of the bot roster + roles so follow-up turns only re-send on change. */
+export function handoffRosterFingerprint(handoffTargets: string[], handoffRoles: Record<string, string> = {}): string {
+  if (!handoffTargets.length) return '';
+  const entries = [...handoffTargets]
+    .sort((a, b) => a.localeCompare(b))
+    .map((name) => [name, (handoffRoles[name] || '').trim()]);
+  return JSON.stringify(entries);
+}
+
+/** Shared hand-off instructions used both in the opening preamble and when the roster changes mid-chat. */
+export function buildHandoffGuidance(handoffTargets: string[], handoffRoles: Record<string, string> = {}): string {
+  if (!handoffTargets.length) return '';
+  return [
+    `Other bots you can hand work to: ${handoffTargets.join(', ')}. These are their names: use exactly these when you hand work over or mention them, never another name for them.`,
+    ...(handoffTargets.some((n) => handoffRoles[n])
+      ? ['What each one does:', ...handoffTargets.filter((n) => handoffRoles[n]).map((n) => `- ${n}: ${handoffRoles[n]}`), 'Give each part to the bot whose job it is.']
+      : []),
+    'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. Several blocks in one reply are fine. Do what you can do yourself; hand over what is theirs.',
+    'A hand-off happens only through that block: without it nobody is asked. Never do their part yourself instead, and never say they did or wrote something until their answer has come back to you.',
+    'Write each task so it stands on its own: the goal, what I said that matters (in my words), links, files, names and limits, what a good result looks like, and what they must not do. Before you hand over, read whatever the task depends on.',
+    'In the same reply tell me in plain words who you asked for what. When I mean work one of them already did ("make it white", "use that one"), message the same bot again: it remembers.',
+    'Each answer wakes you as soon as it is in. You check it, then tell me. So never say you will wait, and never ask me to pass messages between bots.',
+    'In replies to me write a bot\'s name as @Name.',
+    'Keep the goal and roadmap current with os_roadmap_read and os_roadmap_write: each task has a title, a status (queued, in progress, for review, done, canceled), a one-line update, and a short body when it helps.',
+  ].join('\n');
+}
+
 export function buildPersonaPreamble({
   botName = 'Nimbus',
   persona = '',
@@ -122,21 +149,7 @@ export function buildPersonaPreamble({
           memory.trim() ? `Current memory${memoryHash ? ` (version hash ${memoryHash})` : ''}:\n<memory>\n${memory.trim()}\n</memory>` : `Your memory is empty so far${memoryHash ? ` (version hash ${memoryHash})` : ''}.`,
         ].join('\n')
       : '',
-    handoffTargets.length
-      ? [
-          `Other bots you can hand work to: ${handoffTargets.join(', ')}. These are their names: use exactly these when you hand work over or mention them, never another name for them.`,
-          ...(handoffTargets.some((n) => handoffRoles[n])
-            ? ['What each one does:', ...handoffTargets.filter((n) => handoffRoles[n]).map((n) => `- ${n}: ${handoffRoles[n]}`), 'Give each part to the bot whose job it is.']
-            : []),
-          'When part of the job belongs to one of them, end your reply with a block on its own lines: <handoff to="Bot Name">the task, with everything they need to do it</handoff>. Several blocks in one reply are fine. Do what you can do yourself; hand over what is theirs.',
-          'A hand-off happens only through that block: without it nobody is asked. Never do their part yourself instead, and never say they did or wrote something until their answer has come back to you.',
-          'Write each task so it stands on its own: the goal, what I said that matters (in my words), links, files, names and limits, what a good result looks like, and what they must not do. Before you hand over, read whatever the task depends on.',
-          'In the same reply tell me in plain words who you asked for what. When I mean work one of them already did ("make it white", "use that one"), message the same bot again: it remembers.',
-          'Each answer wakes you as soon as it is in. You check it, then tell me. So never say you will wait, and never ask me to pass messages between bots.',
-          'In replies to me write a bot\'s name as @Name.',
-          'Keep the goal and roadmap current with os_roadmap_read and os_roadmap_write: each task has a title, a status (queued, in progress, for review, done, canceled), a one-line update, and a short body when it helps.',
-        ].join('\n')
-      : '',
+    buildHandoffGuidance(handoffTargets, handoffRoles),
     REPORT_GUIDE,
     'How you work:',
     '- Speak in the first person as yourself. Never mention being run by Nimbus, Antigravity, prompts, or this profile.',
@@ -199,11 +212,14 @@ export function buildOpeningMessage({
 export function buildFollowUpMessage({
   prompt,
   aboutMe,
+  handoffUpdate,
   prep,
   missed,
 }: {
   prompt: string;
   aboutMe?: string;
+  /** Updated hand-off guidance when the bot roster or toggle changed since this conversation last saw it ('' = turned off). */
+  handoffUpdate?: string;
   /** What appeared in the chat since this conversation last spoke there. */
   missed?: string;
   /** Done-or-open prep for this turn. The bot reads it; it is not the reply. */
@@ -214,6 +230,13 @@ export function buildFollowUpMessage({
   if (aboutMe !== undefined) {
     const body = aboutMe.trim() ? `<about_me>\n${aboutMe.trim()}\n</about_me>` : '(it is empty now)';
     parts.push(`The shared memory about me changed since we last talked:\n${body}`);
+  }
+  if (handoffUpdate !== undefined) {
+    parts.push(
+      handoffUpdate.trim()
+        ? `Your team of other bots changed since we last talked:\n${handoffUpdate.trim()}`
+        : 'Hand-offs to other bots are now off (or no other bots are available). Do not output <handoff> blocks.',
+    );
   }
   if (missed) parts.push(`Shown in this chat since your last reply (you did not see it; my message may be about it):\n<chat>\n${missed}\n</chat>`);
   parts.push(prompt);

@@ -35,7 +35,7 @@ import { SettingsPage, type SettingsSection } from './SettingsPage';
 import { BotAvatar } from './BotAvatar';
 import { HandoffLine, type LineBot } from './HandoffLine';
 import { BotMentions } from './BotMentions';
-import { handoffLines, handoffWords } from '../lib/handoffLines';
+import { handoffLines, handoffWords, resolveUnifiedBotStream } from '../lib/handoffLines';
 import { botStatus } from '../lib/botStatus';
 import { useBackgroundThreads, useRunningThreads } from '../lib/useRunningThreads';
 import {
@@ -1138,7 +1138,22 @@ export const StudioApp: React.FC = () => {
   ) => {
     setDraftsByKey((cur) => updateDraftFiles(cur, key, next));
   };
-  const activeRunState = activeThread?.id ? runsByThread[activeThread.id] : undefined;
+  const isThreadRunning = (threadId?: string | null) =>
+    Boolean(
+      threadId &&
+        (inFlightThreadsRef.current.has(threadId) ||
+          runsByThread[threadId]?.running ||
+          runningThreadsRef.current.has(threadId)),
+    );
+  const unifiedStream = resolveUnifiedBotStream({
+    singleStreamMode,
+    activeThread,
+    primaryThreadId: primaryBotThread?.id,
+    botThreads,
+    isThreadRunning,
+  });
+  const liveRunThreadId = unifiedStream.liveThreadId;
+  const activeRunState = liveRunThreadId ? runsByThread[liveRunThreadId] : undefined;
   /** What a working bot is doing right now, for the bot list ("Reading recorder.ts"); '' when unknown. */
   const botLiveLine = (threadId: string | null): string => {
     if (!threadId) return '';
@@ -1148,16 +1163,9 @@ export const StudioApp: React.FC = () => {
     const prompt = run.optimisticUserText || [...(thread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
     return liveProgressLine({ checklist: run.trace?.checklist, steps: run.trace?.steps, prompt });
   };
-  const isThreadRunning = (threadId?: string | null) =>
-    Boolean(
-      threadId &&
-        (inFlightThreadsRef.current.has(threadId) ||
-          runsByThread[threadId]?.running ||
-          runningThreadsRef.current.has(threadId)),
-    );
   const isRunning = Boolean(
     activeRunState?.running ||
-      (activeThread?.id && (inFlightThreadsRef.current.has(activeThread.id) || runningThreads.has(activeThread.id))),
+      (liveRunThreadId && (inFlightThreadsRef.current.has(liveRunThreadId) || runningThreads.has(liveRunThreadId))),
   );
   const liveTrace = activeRunState?.trace ?? null;
   const liveStreamText = activeRunState?.streamText ?? '';
@@ -1603,8 +1611,8 @@ export const StudioApp: React.FC = () => {
     } = {},
   ) => {
     const targetProjectId = overrideProjectId ?? activeBot?.id;
-    const targetThreadId = overrideThreadId ?? activeThread?.id;
-    const targetDraftKey = draftKeyFor(targetThreadId, targetProjectId);
+    const targetThreadId = overrideThreadId ?? unifiedStream.replyTargetThreadId ?? activeThread?.id;
+    const targetDraftKey = overrideThreadId ? draftKeyFor(overrideThreadId, targetProjectId) : activeDraftKey;
     const targetDraft = getDraft(draftsByKey, targetDraftKey);
     const rawText = (customText ?? targetDraft.text).trim();
     const attachedFiles = preserveDraft ? [] : targetDraft.files;
@@ -1700,7 +1708,7 @@ export const StudioApp: React.FC = () => {
 
   /** A message while the bot works: it answers right away and takes it into the job. */
   const handleFollowUp = async () => {
-    const threadId = activeThread?.id;
+    const threadId = liveRunThreadId ?? activeThread?.id;
     const key = activeDraftKey;
     const files = pendingFiles;
     const text = promptInput.trim();
@@ -1720,7 +1728,7 @@ export const StudioApp: React.FC = () => {
   };
 
   const handleStop = () => {
-    const threadId = activeThread?.id;
+    const threadId = liveRunThreadId ?? activeThread?.id;
     window.nimbus?.cancelRun(threadId).then((res) => { if (res?.message) showToast(res.message); }).catch(() => showToast('Could not stop the reply. Try again.'));
   };
 
@@ -1964,7 +1972,7 @@ export const StudioApp: React.FC = () => {
   };
   const pendingApprovals: PendingApproval[] = mcp.pendingApprovals || [];
   const isMac = platform === 'darwin';
-  const messages = (activeThread?.messages || []).filter(
+  const messages = unifiedStream.messages.filter(
     (m) => !(m.role === 'user' && isReplyRewritePrompt(m.content || '')),
   );
   const handoffs = handoffLines(messages);
@@ -2381,10 +2389,10 @@ export const StudioApp: React.FC = () => {
                         ? 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--bg-rail) 92%, var(--fg) 8%) 48%, color-mix(in srgb, var(--bg-rail) 92%, var(--fg) 8%) 100%)'
                         : 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--bg-rail) 90%, var(--fg) 10%) 48%, color-mix(in srgb, var(--bg-rail) 90%, var(--fg) 10%) 100%)',
                     }}
-                    className={`absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-10 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
+                    className={`pointer-events-none absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-10 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
                       botContextMenu?.botId === bot.id
-                        ? 'opacity-100 pointer-events-auto'
-                        : 'opacity-0 pointer-events-none group-hover/bot:opacity-100 group-hover/bot:pointer-events-auto group-focus-within/bot:opacity-100 group-focus-within/bot:pointer-events-auto'
+                        ? 'opacity-100'
+                        : 'opacity-0 group-hover/bot:opacity-100 group-focus-within/bot:opacity-100'
                     }`}
                   >
                     <button
@@ -2407,7 +2415,9 @@ export const StudioApp: React.FC = () => {
                         });
                       }}
                       className={`flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-                        botContextMenu?.botId === bot.id ? 'bg-hover text-fg' : ''
+                        botContextMenu?.botId === bot.id
+                          ? 'pointer-events-auto bg-hover text-fg'
+                          : 'pointer-events-none group-hover/bot:pointer-events-auto group-focus-within/bot:pointer-events-auto'
                       }`}
                     >
                       <MoreHorizontal aria-hidden className="h-4 w-4" />
@@ -3242,50 +3252,55 @@ export const StudioApp: React.FC = () => {
                         )}
                         {!replyStillWorking && <SourceList sources={sourcesOf(msg.orchestration)} />}
                         {!replyStillWorking && <FinishedStepsChip trace={msg.orchestration} />}
-                        {msg.orchestration?.antigravity?.approval && (
-                          <ApprovalCard
-                            approval={msg.orchestration.antigravity.approval}
-                            active={idx === messages.length - 1}
-                            disabled={isRunning}
-                            onDecide={(d) => sendPrompt(d)}
-                          />
-                        )}
                         {(() => {
+                          const msgThreadId = unifiedStream.messageThreadIds.get(msg.id) ?? activeThread?.id;
                           const signIn = signInOf(msg.orchestration);
-                          return signIn ? (
-                            <SignInCard
-                              request={signIn}
-                              onSubmit={async (input) => (activeThread && (await window.nimbus?.vaultForm?.({ threadId: activeThread.id, messageId: msg.id, input }))) || { ok: false, text: 'Reopen this chat and try again.' }}
-                              onOpenVault={() => openSettings('vault')}
-                              reply={messages[idx + 1]?.role === 'user' ? messages[idx + 1].content : undefined}
-                              onOpen={async () => { if (activeThread) await window.nimbus?.openSignIn(activeThread.id, msg.id); }}
-                              active={idx === messages.length - 1}
-                              disabled={isRunning}
-                              onAnswer={(text) => void sendPrompt(text)}
-                            />
-                          ) : null;
+                          return (
+                            <>
+                              {msg.orchestration?.antigravity?.approval && (
+                                <ApprovalCard
+                                  approval={msg.orchestration.antigravity.approval}
+                                  active={idx === messages.length - 1}
+                                  disabled={isRunning}
+                                  onDecide={(d) => sendPrompt(d, { threadId: msgThreadId })}
+                                />
+                              )}
+                              {signIn ? (
+                                <SignInCard
+                                  request={signIn}
+                                  onSubmit={async (input) => (msgThreadId && (await window.nimbus?.vaultForm?.({ threadId: msgThreadId, messageId: msg.id, input }))) || { ok: false, text: 'Reopen this chat and try again.' }}
+                                  onOpenVault={() => openSettings('vault')}
+                                  reply={messages[idx + 1]?.role === 'user' ? messages[idx + 1].content : undefined}
+                                  onOpen={async () => { if (msgThreadId) await window.nimbus?.openSignIn(msgThreadId, msg.id); }}
+                                  active={idx === messages.length - 1}
+                                  disabled={isRunning}
+                                  onAnswer={(text) => void sendPrompt(text, { threadId: msgThreadId })}
+                                />
+                              ) : null}
+                              {(msg.orchestration?.antigravity?.connect || []).slice(0, 3).map((app) => (
+                                <ConnectCard
+                                  key={`connect-${app}`}
+                                  app={app}
+                                  active={idx === messages.length - 1}
+                                  disabled={isRunning}
+                                  onAnswer={(text) => void sendPrompt(text, { threadId: msgThreadId })}
+                                />
+                              ))}
+                              {(msg.orchestration?.antigravity?.plugins || [])
+                                .filter((p) => PLUGIN_ID_RE.test(p))
+                                .slice(0, 3)
+                                .map((p) => (
+                                  <PluginCard
+                                    key={p}
+                                    plugin={p}
+                                    active={idx === messages.length - 1}
+                                    disabled={isRunning}
+                                    onAnswer={(text) => void sendPrompt(text, { threadId: msgThreadId })}
+                                  />
+                                ))}
+                            </>
+                          );
                         })()}
-                        {(msg.orchestration?.antigravity?.connect || []).slice(0, 3).map((app) => (
-                          <ConnectCard
-                            key={`connect-${app}`}
-                            app={app}
-                            active={idx === messages.length - 1}
-                            disabled={isRunning}
-                            onAnswer={(text) => void sendPrompt(text)}
-                          />
-                        ))}
-                        {(msg.orchestration?.antigravity?.plugins || [])
-                          .filter((p) => PLUGIN_ID_RE.test(p))
-                          .slice(0, 3)
-                          .map((p) => (
-                            <PluginCard
-                              key={p}
-                              plugin={p}
-                              active={idx === messages.length - 1}
-                              disabled={isRunning}
-                              onAnswer={(text) => void sendPrompt(text)}
-                            />
-                          ))}
                       </div>
                       {!replyStillWorking && <div
                         role="toolbar"
