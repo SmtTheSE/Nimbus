@@ -331,13 +331,20 @@ test('UX fixes: compound "and" splitting, manual deduplication, and instant live
       runTurn: async (opts: TurnOptions): Promise<TurnResult> => makeTurnResult(`OK: ${opts.prompt.slice(0, 30)}`),
     };
 
+    const waitFor = async (cond: () => boolean, timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (!cond() && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+    };
+
     // 1. Compound sentence splits into 2 atomic entries LIVE without clicking Review chat or New topic!
     await orchestrator.runPrompt({
       projectId: project.id,
       prompt: 'My timezone is Bangkok ICT and our backend database uses Postgres 16.',
       source: 'studio',
     });
-    await new Promise((r) => setTimeout(r, 60)); // allow async live deterministic pass to flush
+    await waitFor(() => liveUpdates.length >= 1);
 
     const after1 = (await orchestrator.listBotMemories(project.id)).entries;
     assert.equal(after1.length, 2, 'compound sentence must split into 2 atomic facts');
@@ -346,12 +353,13 @@ test('UX fixes: compound "and" splitting, manual deduplication, and instant live
     assert.ok(liveUpdates.length >= 1, 'live per-turn update must emit memory_updated immediately');
 
     // 2. Switch Postgres -> SQLite LIVE: updates ONLY the database fact, leaving Bangkok ICT untouched!
+    const updatesBefore2 = liveUpdates.length;
     await orchestrator.runPrompt({
       projectId: project.id,
       prompt: 'We switched from Postgres to SQLite for local builds.',
       source: 'studio',
     });
-    await new Promise((r) => setTimeout(r, 60));
+    await waitFor(() => liveUpdates.length > updatesBefore2);
 
     const after2 = (await orchestrator.listBotMemories(project.id)).entries;
     assert.equal(after2.length, 2);
