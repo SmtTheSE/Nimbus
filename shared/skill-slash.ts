@@ -98,19 +98,20 @@ export function matchSlashSuggestions(input: string, skills: readonly SlashSkill
   items.push({
     command: '/fanout',
     label: 'fanout',
-    description: 'Run parallel read-only sub-tasks and synthesize findings',
+    description: 'Look into several things at once',
     kind: 'command',
   });
 
   items.push(...[
-    { label: 'follow-ups', description: 'See blocked and running work in this chat' },
-    { label: 'watch-pr', description: 'Watch CI for a GitHub pull request' },
-    { label: 'unwatch-pr', description: 'Stop following a GitHub pull request' },
-    { label: 'pr-watches', description: 'List active PR watches in this chat' },
-    { label: 'pr-brief', description: 'Get a copyable CI investigation brief' },
-    { label: 'watch-pr-ready', description: 'Wait for CI, approval, and a clean merge state' },
+    { label: 'follow-ups', description: 'See what is still going on in this chat' },
+    { label: 'watch-pr', description: 'Tell me when a pull request passes its checks' },
+    { label: 'unwatch-pr', description: 'Stop watching a pull request' },
+    { label: 'pr-watches', description: 'The pull requests I am watching' },
+    { label: 'pr-brief', description: 'Why a pull request fails its checks' },
+    { label: 'watch-pr-ready', description: 'Tell me when a pull request can be merged' },
   ].map(({ label, description }): SlashSuggestion => ({ label, description, kind: 'command', command: `/${label}` })));
-  if (!q) return items.slice(0, 8);
+  // A bare / offers what anyone can use; the pull request commands come up once you type for them
+  if (!q) return items.filter((it) => !/(^|-)pr(s|-|$)/.test(it.label) || it.kind === 'skill').slice(0, 8);
   return items
     .filter((it) => it.label.includes(q) || it.description.toLowerCase().includes(q))
     .sort((a, b) => Number(b.label.startsWith(q)) - Number(a.label.startsWith(q)) || a.label.localeCompare(b.label))

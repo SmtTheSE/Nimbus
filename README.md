@@ -406,7 +406,7 @@ The state lives in `autonomous.json` in the data folder (owner-only), not in `ni
   - Transparent, draggable, click-through always-on-top floating Cloud Mascot
   - **`⌘I`** (macOS) / **`Ctrl+I`** (Windows) summons or toggles the Floating Cloud Mascot & Command HUD from any app
   - **`⌘⇧I`** (macOS) / **`Ctrl+Shift+I`** (Windows) toggles the full Studio IDE window
-  - Built-in **Install & Setup Wizard** (native `~/Applications/Nimbus.app` on macOS, Start Menu & Desktop shortcuts on Windows, Launch-at-Login, macOS Privacy checks, and live hotkey switcher)
+  - A short **welcome** on first launch: sign in, name your bot and pick its look, allow screen access (macOS), try the shortcut, add your apps, then give it a first task. Everything can wait, and it continues where you left off. Opening at sign-in is in Settings
 - **Workspace-Free Projects & Threads IDE**
   - Works like Claude Projects + Threads — **no forced project folder path**
   - Shared per-project system instructions, knowledge notes, optional pinned paths, and live OS file browser/editor
@@ -513,7 +513,7 @@ Studio's inspector has a **What the bot may do on this computer** panel. Each pe
 
 - A turn still working in the background, or waiting for your OK or your answer, shows that on the cloud and the phone ("Still working", "Needs your OK"), never "Done". From the phone you get what is ready so far and the rest when it lands.
 - While a phone job works on in the background or waits for your OK, the computer is kept awake (at most 2 hours), so it is not cut off when the screen sleeps.
-- If Nimbus closes in the middle of a chat or phone job (a crash, a force quit, a restart), the next start puts a note in that chat, and on the phone for a phone job, saying what was stopped. It is not redone on its own, since part of it may already have happened; say "continue" and the bot picks up in the same conversation. Replies to Telegram are written to disk before sending and go out after a restart.
+- If Nimbus closes in the middle of a chat or phone job (a crash, a force quit, a restart), the job goes on by itself at the next start, in the same conversation: the bot first looks at what is already done, so nothing is sent or made twice. The chat says so (and the phone, for a phone job). A job cut off twice, or more than 12 hours ago, is only reported; say "continue" to pick it up. If the connection or the engine drops out in the middle of a job, the bot waits and carries on by itself. Replies to Telegram are written to disk before sending and go out after a restart.
 - **Fail-closed:** if `permissions.json` can't be read, everything is Never and every refusal says why. Settings change only in Studio, never over the local HTTP gateway.
 - **Audit log:** decisions go to `logs/permissions.jsonl` in Nimbus's data folder (owner-only). It records what was decided and why, never file contents or message text. Studio shows the latest ones, including actions allowed because Autonomous mode was on.
 - **macOS:** it also has to allow Antigravity itself (System Settings > Privacy & Security: Full Disk Access for Mail and Messages, Accessibility and Screen Recording for computer use). Nimbus settings can only narrow what macOS allows.

@@ -10,19 +10,16 @@ import {
   X,
 } from 'lucide-react';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
-import type { BotSkill, FileAttachment, MascotMood, MascotState, McpSnapshot, NimbusState, PendingApproval, Project } from '../types';
-import { botStatus } from '../lib/botStatus';
-import { useRunningThreads } from '../lib/useRunningThreads';
+import type { BotSkill, FileAttachment, MascotMood, McpSnapshot, NimbusState, PendingApproval, Project } from '../types';
+import { botStatus, threadStatus } from '../lib/botStatus';
+import { clearSent, showSent, useLiveRuns, useWorkingThreads } from '../lib/useLiveRuns';
+import { lastExchange } from '../lib/exchange';
 import {
-  applyOrchestratorEventToRuns,
   draftKeyFor,
-  finishThreadRun,
   getDraft,
-  startThreadRun,
   updateDraftFiles,
   updateDraftText,
   type ThreadDraft,
-  type ThreadRunState,
 } from '../lib/threadSessions';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DictateButton, type VoicePhase } from './DictateButton';
@@ -30,7 +27,7 @@ import { matchSlashSuggestions, type SlashSuggestion } from '../../shared/skill-
 import { humanizeToolAction } from './OrchestrationCard';
 import { Elapsed, LiveLine } from './WorkingRow';
 import { MarkdownLite } from './MarkdownLite';
-import { describeToolStep, isBareCloudAck } from '../../shared/humanize-tool';
+import { describeToolStep } from '../../shared/humanize-tool';
 import { liveProgressLine } from '../../shared/progress-line';
 import { useFollowSavedTheme } from '../theme';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
@@ -213,26 +210,17 @@ export const FloatingMascotApp: React.FC = () => {
   const [hudOpen, setHudOpen] = useState(false);
   const [draftsByKey, setDraftsByKey] = useState<Record<string, ThreadDraft>>({});
   const [dropping, setDropping] = useState(false);
-  const [runsByThread, setRunsByThread] = useState<Record<string, ThreadRunState>>({});
+  const live = useLiveRuns();
   const inFlightThreadsRef = useRef<Set<string>>(new Set());
-  // Threads whose lead bot acknowledged and is now working in the background (not "busy" in the HUD).
-  const backgroundLeadThreadsRef = useRef<Set<string>>(new Set());
-  const [mascotState, setMascotState] = useState<MascotState>({
-    mood: 'idle',
-    statusText: 'Ready',
-    activeAgent: { id: 'nimbus-core', name: 'Nimbus', role: 'Lead', emoji: '', color: 'var(--accent)', description: '' },
-    activeTool: null,
-    lastReplyPreview: '',
-  });
   const [approvals, setApprovals] = useState<PendingApproval[]>([]);
   // The ⌘I bar fades out instead of vanishing; while it leaves it no longer takes clicks
   const hudPresence = usePresence(hudOpen || approvals.length > 0);
   const [nimbusState, setNimbusState] = useState<NimbusState | null>(null);
-  const runningThreads = useRunningThreads();
+  const { busy: runningThreads } = useWorkingThreads();
   const runningThreadsRef = useRef(runningThreads);
   runningThreadsRef.current = runningThreads;
-  const [lastPromptByThread, setLastPromptByThread] = useState<Record<string, string>>({});
-  const [replyTextByThread, setReplyTextByThread] = useState<Record<string, string>>({});
+  /** How the last message sent from here reads (the chat also holds what was on screen). */
+  const [sentByThread, setSentByThread] = useState<Record<string, { label: string; at: number }>>({});
   const [whisperText, setWhisperText] = useState('');
   const [botMenuOpen, setBotMenuOpen] = useState(false);
   const [botQuery, setBotQuery] = useState('');
@@ -259,15 +247,16 @@ export const FloatingMascotApp: React.FC = () => {
   const setFiles = (next: FileAttachment[] | ((cur: FileAttachment[]) => FileAttachment[]), key = activeDraftKey) => {
     setDraftsByKey((cur) => updateDraftFiles(cur, key, next));
   };
-  const activeRun = activeThreadId ? runsByThread[activeThreadId] : undefined;
-  const busy = Boolean(
-    activeRun?.running ||
-      (activeThreadId && (inFlightThreadsRef.current.has(activeThreadId) || runningThreads.has(activeThreadId))),
-  );
-  const runStartedAt = activeRun?.startedAt ?? Date.now();
-  const liveTrace = activeRun?.trace ?? null;
-  const lastPrompt = (activeThreadId && (activeRun?.optimisticUserText || lastPromptByThread[activeThreadId])) || '';
-  const replyText = (activeThreadId && (activeRun?.streamText || replyTextByThread[activeThreadId])) || '';
+  const activeRun = activeThreadId ? live.runs[activeThreadId] ?? live.background[activeThreadId] : undefined;
+  /** The bot at work in this chat, whoever started it and wherever: the chat window says the same. */
+  const activeState = activeThread ? threadStatus(activeThread, Boolean(activeRun)) : activeRun ? 'working' : 'idle';
+  const busy = activeState === 'working' || Boolean(activeThreadId && inFlightThreadsRef.current.has(activeThreadId));
+  const waitingForYou = activeState === 'waiting';
+  // Work that went on after its reply keeps that reply's steps
+  const restTrace = !activeRun && busy ? activeThread?.messages.at(-1)?.orchestration ?? null : null;
+  const liveTrace = activeRun?.trace ?? restTrace;
+  const runStartedAt = activeRun?.startedAt ?? (Date.parse(liveTrace?.startedAt ?? '') || Date.now());
+  const { asked: lastPrompt, answer: replyText } = lastExchange(activeThread, activeRun, { sent: activeThreadId ? sentByThread[activeThreadId] : undefined });
   const steadyReply = useSmoothText(replyText);
   const shownReply = activeRun?.streamText ? steadyReply : replyText;
   /** What was in front when ⌘I or the selection hotkey opened the bar (one prompt's worth). */
@@ -470,6 +459,17 @@ export const FloatingMascotApp: React.FC = () => {
     }
   };
 
+  /** The start of a finished reply beside the cloud, with the bot's name when it is not the one shown. */
+  const tellRef = useRef<(threadId: string, content: string) => void>(() => {});
+  tellRef.current = (threadId, content) => {
+    const thread = nimbusState?.threads.find((t) => t.id === threadId);
+    if (!thread || thread.team) return;
+    const line = content.replace(/```[\s\S]*?```/g, ' ').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/[*_`#>|]/g, '').split('\n').map((l) => l.trim()).find(Boolean);
+    if (!line) return;
+    const bot = thread.projectId === activeBot?.id ? '' : allMascotLooks[thread.projectId]?.name || bots.find((b) => b.id === thread.projectId)?.name || '';
+    flashWhisper((bot ? `${bot}: ` : '') + line.slice(0, 96), 6000);
+  };
+
   /** A short word on what just happened ("Copied."), in the open bar or beside the cloud. */
   const [notice, setNotice] = useState('');
   useEffect(() => {
@@ -487,42 +487,19 @@ export const FloatingMascotApp: React.FC = () => {
     if (!api) return;
 
     api.getBootstrap().then((data) => {
-      setMascotState(data.mascotState);
       setNimbusState(data.state);
       setApprovals(data.mcp.pendingApprovals || []);
     });
 
     const unsubs = [
       api.onStateUpdate((s) => setNimbusState({ ...s })),
-      api.onMascotState((ms) => {
-        setMascotState({ ...ms });
-        if (ms.lastReplyPreview) {
-          if (ms.mood === 'success' || ms.mood === 'speaking') {
-            flashWhisper(ms.lastReplyPreview.slice(0, 96), 6000);
-          }
-        }
-      }),
+      // A bot is done: its first words, beside the cloud
       api.onOrchestratorEvent((ev) => {
-        if (ev.type === 'lead_ack') {
-          if (ev.threadId) {
-            backgroundLeadThreadsRef.current.add(ev.threadId);
-            setRunsByThread((cur) => finishThreadRun(cur, ev.threadId));
-          }
-          return;
-        }
-        if (ev.type === 'lead_done') {
-          if (ev.threadId) backgroundLeadThreadsRef.current.delete(ev.threadId);
-          return;
-        }
-        // Background lead work keeps the floating cloud free instead of looking busy.
-        if (ev.threadId && backgroundLeadThreadsRef.current.has(ev.threadId) && ev.type !== 'run_complete' && ev.type !== 'run_error') return;
-        setRunsByThread((cur) => applyOrchestratorEventToRuns(cur, ev));
-        if (ev.threadId && (ev.type === 'run_complete' || ev.type === 'run_error')) {
-          const content = ev.assistantMsg?.content;
-          if (typeof content === 'string' && content.trim()) {
-            setReplyTextByThread((cur) => ({ ...cur, [ev.threadId]: content }));
-          }
-        }
+        if (ev.type !== 'run_complete' && ev.type !== 'proactive_message') return;
+        const msg = ev.assistantMsg;
+        const from = ev.trace?.source ?? msg?.orchestration?.source;
+        if (!msg?.content || msg.aside || msg.handoff?.relay || msg.orchestration?.antigravity?.silent || from === 'handoff' || from === 'team') return;
+        tellRef.current(ev.threadId, msg.content);
       }),
       api.onMcpStatus((snap: McpSnapshot) => {
         setApprovals(snap.pendingApprovals || []);
@@ -648,13 +625,9 @@ export const FloatingMascotApp: React.FC = () => {
     const targetDraft = getDraft(draftsByKey, targetDraftKey);
     const trimmed = text.trim();
     const attached = targetDraft.files;
-    const targetBusy = Boolean(
-      targetThreadId &&
-        (inFlightThreadsRef.current.has(targetThreadId) ||
-          runsByThread[targetThreadId]?.running ||
-          runningThreadsRef.current.has(targetThreadId)),
-    );
-    if ((!trimmed && attached.length === 0 && !action) || targetBusy || !window.nimbus) return;
+    if ((!trimmed && attached.length === 0 && !action) || !window.nimbus) return;
+    // While the bot works, what you add goes into the job; the chat is not cleared for a new one
+    const adding = Boolean(targetThreadId && (inFlightThreadsRef.current.has(targetThreadId) || runningThreadsRef.current.has(targetThreadId)));
     const ctx = deskCtx && hasContext(deskCtx, ctxParts) ? deskCtx : null;
     const wanted = showMeMode && !action ? showMePrompt(trimmed) : trimmed;
     const asked = ctx ? buildContextPrompt(wanted, ctx, ctxParts, action) : wanted;
@@ -668,10 +641,11 @@ export const FloatingMascotApp: React.FC = () => {
     setCommand('', targetDraftKey);
     setFiles([], targetDraftKey);
     if (targetThreadId) {
-      inFlightThreadsRef.current.add(targetThreadId);
-      setLastPromptByThread((cur) => ({ ...cur, [targetThreadId]: label }));
-      setReplyTextByThread((cur) => ({ ...cur, [targetThreadId]: '' }));
-      setRunsByThread((cur) => startThreadRun(cur, targetThreadId, label));
+      setSentByThread((cur) => ({ ...cur, [targetThreadId]: { label, at: Date.now() } }));
+      if (!adding) {
+        inFlightThreadsRef.current.add(targetThreadId);
+        showSent(targetThreadId, label);
+      }
     }
     try {
       const res = await window.nimbus.runPrompt({
@@ -681,8 +655,7 @@ export const FloatingMascotApp: React.FC = () => {
         source: 'mascot',
       });
       if (!res.ok && res.error) {
-        const errThreadId = res.threadId || targetThreadId;
-        if (errThreadId) setReplyTextByThread((cur) => ({ ...cur, [errThreadId]: res.error! }));
+        if (!res.assistantMsg) say(res.error); // otherwise the chat says what went wrong
         if (attached.length > 0) setFiles((cur) => [...attached, ...cur], targetDraftKey);
       }
     } catch {
@@ -691,9 +664,9 @@ export const FloatingMascotApp: React.FC = () => {
       if (attached.length > 0) setFiles((cur) => [...attached, ...cur], targetDraftKey);
       say('That did not go through. Try again.');
     } finally {
-      if (targetThreadId) {
+      if (targetThreadId && !adding) {
         inFlightThreadsRef.current.delete(targetThreadId);
-        setRunsByThread((cur) => finishThreadRun(cur, targetThreadId));
+        clearSent(targetThreadId);
       }
     }
   };
@@ -826,7 +799,7 @@ export const FloatingMascotApp: React.FC = () => {
           liveTrace?.checklist?.some((i) => i.status === 'in_progress')
         ? 'orchestrating'
         : 'thinking'
-    : approvals.length > 0
+    : approvals.length > 0 || waitingForYou
       ? 'approval'
       : command.trim().length > 0
         ? 'listening'
@@ -1154,17 +1127,17 @@ export const FloatingMascotApp: React.FC = () => {
   useEffect(() => {
     reportMeasuredCloudRect();
   }, [anchor.h, anchor.v, showWhisper]);
-  const statusWord = approvals.length > 0 ? 'waiting' : isWorkingMood ? 'working' : 'idle';
+  const statusWord = approvals.length > 0 || waitingForYou ? 'waiting for you' : isWorkingMood ? 'working' : 'idle';
   const checklistItems = liveTrace?.checklist || [];
-  const activeChecklistItem = checklistItems.find((i) => i.status === 'in_progress');
-  const runningStep = [...(liveTrace?.steps || [])].reverse().find((s) => s.status === 'running');
-  const currentStepLabel = activeChecklistItem || runningStep
-    ? liveProgressLine({ checklist: checklistItems, steps: liveTrace?.steps, prompt: lastPrompt })
-    : mascotState.statusText && !isBareCloudAck(mascotState.statusText) && !/^(thinking|working( on (it|the next step))?)[.…]*$/i.test(mascotState.statusText)
-      ? mascotState.statusText
-      : isWorkingMood
-        ? liveProgressLine({ checklist: checklistItems, steps: liveTrace?.steps, prompt: lastPrompt })
-        : '';
+  const currentStepLabel = busy ? liveProgressLine({ checklist: checklistItems, steps: liveTrace?.steps, prompt: lastPrompt }) : '';
+  /** The other bots, in one line: who needs you first, then who is at work. */
+  const othersLine = (() => {
+    const named = (want: 'waiting' | 'working') => bots.filter((b) => b.id !== activeBot?.id && botStatus(b.id, (nimbusState?.threads || []).filter((t) => !t.team), runningThreads).status === want).map((b) => allMascotLooks[b.id]?.name || b.name);
+    const waiting = named('waiting');
+    if (waiting.length) return waiting.length === 1 ? `${waiting[0]} needs you` : `${waiting.length} other bots need you`;
+    const working = named('working');
+    return !working.length ? '' : working.length === 1 ? `${working[0]} is working too` : `${working.length} other bots are working`;
+  })();
   const determinateRatio =
     checklistItems.length > 0
       ? checklistItems.filter((i) => i.status === 'completed').length / checklistItems.length
@@ -1408,9 +1381,9 @@ export const FloatingMascotApp: React.FC = () => {
                   className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg"
                 />
               )}
-              {/* Send pops in once there is something to send; while the bot works it is the stop button */}
+              {/* Send pops in once there is something to send; while the bot works an empty box offers Stop */}
               <span className="nimbus-ask-send" data-on={busy || hasInputContent ? '' : undefined}>
-                {busy ? (
+                {busy && !hasInputContent ? (
                   <button
                     type="button"
                     onClick={stopRun}
@@ -1655,9 +1628,10 @@ export const FloatingMascotApp: React.FC = () => {
               <div className="max-w-[220px] truncate text-[11px] leading-snug text-fg-muted">
                 {currentStepLabel.slice(0, 40)}
               </div>
-            ) : !isWorkingMood && hoverCount <= 5 ? (
+            ) : !isWorkingMood && !othersLine && hoverCount <= 5 ? (
               <div className="text-[11px] leading-snug text-fg-muted">Click to chat · Drag to move</div>
             ) : null}
+            {othersLine && <div className="max-w-[220px] truncate text-[11px] leading-snug text-fg-muted">{othersLine}</div>}
           </div>
         )}
 

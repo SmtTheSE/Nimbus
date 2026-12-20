@@ -150,6 +150,14 @@ function cliCall(line: string, tool: string): { words: string[]; via: CliOrigin 
   return null;
 }
 
+/** A change names its event: that id is as good as one in the answer (long answers come back cut off). */
+function changedEventId(c: CallWithStep, line: string): string | null {
+  const w = line ? cliCall(line, 'gcalendar')?.words : null;
+  if (w) return w[2] === 'update' && /^[A-Za-z0-9_@.-]{6,}$/.test(w[3] || '') && !w[3].startsWith('-') ? w[3] : null;
+  const inner = (c.args.Arguments ?? c.args.arguments ?? c.args) as Record<string, unknown>;
+  return inner && typeof inner === 'object' ? str(inner.eventId) ?? str(inner.event_id) : null;
+}
+
 /**
  * What to read back for each outward call that reported success. Failed calls are left to
  * findUnconfirmedSends (it quotes the tool's error); calls still running are delivered later by the
@@ -167,7 +175,7 @@ export function planReadBacks(calls: CallWithStep[], results: WriteResult[]): Re
     const blocked = (reason: string) => plans.push({ type: 'blocked', what: s.what, reason });
 
     if (s.kind === 'event') {
-      const id = idFromOutput(r.output);
+      const id = idFromOutput(r.output) ?? changedEventId(c, line);
       if (!id) {
         blocked("the tool's answer has no event id to look it up by");
         continue;

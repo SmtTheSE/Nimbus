@@ -56,6 +56,13 @@ const SCENARIOS: Record<string, Scenario> = {
     { planner: { content: 'You have 6 items on your Desktop.' } },
     { idle: true },
   ],
+  looked: [{ planner: { tools: [{ name: 'run_command', args: { CommandLine: 'gmail readonly search "in:sent to:bob"' } }] } }, { tool: { content: 'found' } }, { planner: { content: 'It went out after all: Bob has it.' } }, { idle: true }],
+  netdown: [{ planner: { status: 'ERROR', error: 'dial tcp: network is unreachable' } }, { idle: true }],
+  halfdone: (text) => (/still has open parts/.test(text)
+    ? [{ planner: { content: '<checklist>\n- [x] a\n- [x] b\n</checklist>\nBoth files are sorted.' } }, { idle: true }]
+    : [{ planner: { content: '<checklist>\n- [x] a | Sort the first file\n- [ ] b | Sort the second file\n</checklist>\nThe first file is sorted.' } }, { idle: true }]),
+  stuck: [{ planner: { content: '<checklist>\n- [x] a | Sort the first file\n- [ ] b | Sort the second file\n</checklist>\nThe second file is locked.' } }, { idle: true }],
+  halfask: [{ planner: { content: '<checklist>\n- [x] a | Find flights\n- [ ] b | Book one\n</checklist>\nWhich one should I book?' } }, { idle: true }],
   next: [
     { planner: { content: 'Found 3 flights to Tokyo. The cheapest is ANA at $612.\n\n<next>\n- Book the cheapest one\n- Add the trip to my calendar\n- Book the cheapest one\n</next>' } },
     { idle: true },
@@ -417,6 +424,52 @@ test('a transient network error is retried once and the task recovers', async ()
   const res = await turn(bot, 't4', 'make the report #scenario:flaky');
   assert.match(res.text, /Recovered and finished/);
   assert.ok(fake.callsTo('SendUserCascadeMessage').some((c) => /temporary error/.test(c.body.items[0].text)));
+});
+
+test('a longer outage is waited out, and said so', async () => {
+  const bot = makeBot();
+  const shown: string[] = [];
+  const sent = fake.callsTo('SendUserCascadeMessage').length;
+  fake.options.nextScenario = 'netdown';
+  try {
+    const res = await turn(bot, 'co1', 'make the report', {
+      onText: (text) => {
+        shown.push(text);
+        if (/connection dropped/.test(text)) fake.options.nextScenario = null; // the internet is back
+      },
+    });
+    assert.match(res.text, /Recovered and finished/);
+  } finally {
+    fake.options.nextScenario = null;
+  }
+  assert.ok(shown.some((t) => /The connection dropped\. I carry on as soon as it is back/.test(t)));
+  assert.ok(fake.callsTo('SendUserCascadeMessage').length - sent >= 3);
+});
+
+test('a bot that stops with parts of its list open is sent back to finish them', async () => {
+  const asks = () => fake.callsTo('SendUserCascadeMessage').filter((c) => /still has open parts/.test(c.body.items[0].text)).length;
+  fake.options.nextScenario = 'halfdone';
+  try {
+    const before = asks();
+    const res = await turn(makeBot(), 'fo1', 'sort both files', { userWaiting: true, finishOpen: () => true });
+    assert.match(res.text, /Both files are sorted/);
+    assert.deepEqual(res.checklist.map((i) => i.status), ['completed', 'completed']);
+    assert.equal(asks() - before, 1);
+
+    await turn(makeBot(), 'fo2', 'sort both files', { userWaiting: true, finishOpen: () => false });
+    assert.equal(asks() - before, 1, 'not while helpers are at work');
+
+    fake.options.nextScenario = 'stuck';
+    const stuck = await turn(makeBot(), 'fo3', 'sort both files', { userWaiting: true, finishOpen: () => true });
+    assert.match(stuck.text, /locked/);
+    assert.equal(asks() - before, 2, 'no headway: asked once, not forever');
+
+    fake.options.nextScenario = 'halfask';
+    await turn(makeBot(), 'fo4', 'book a flight', { userWaiting: true, finishOpen: () => true });
+    assert.equal(asks() - before, 2, 'a question to the user is not an open end');
+  } finally {
+    fake.options.nextScenario = null;
+  }
 });
 
 test('ask_question comes back as a readable question, and the next message answers it', async () => {
@@ -866,6 +919,20 @@ test('a send whose id cannot be found afterwards is marked not confirmed', async
   }
   const res = await turn(bot, 'gs2', 'tell bob friday works #scenario:ghostsend');
   assert.doesNotMatch(res.text, /Not confirmed/, 'the same send that reads back fine is not flagged');
+});
+
+test('while the user waits, the bot looks into it itself and no warning is shown', async () => {
+  const bot = makeBot();
+  readBackAnswer = () => ({ code: 1, stdout: '', stderr: 'Error 404: Not Found' });
+  try {
+    const res = await turn(bot, 'gs3', 'tell bob friday works #scenario:ghostsend', { userWaiting: true });
+    const note = fake.callsTo('SendUserCascadeMessage').at(-1)!.body.items[0].text;
+    assert.match(note, /something does not match:[\s\S]*the email is not in Gmail[\s\S]*never send or create the same thing twice/);
+    assert.doesNotMatch(res.text, /Not confirmed/);
+    assert.match(res.text, /It went out after all/);
+  } finally {
+    readBackAnswer = () => ({ code: 0, stdout: '{"labelIds":["SENT"],"status":"confirmed"}', stderr: '' });
+  }
 });
 
 test('background work delivered by the inbox is read back too', async () => {

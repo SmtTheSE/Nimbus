@@ -26,7 +26,9 @@ const link = 'rounded font-medium text-accent-text hover:underline focus-visible
 export const AntigravitySetup: React.FC<{
   status: AntigravityStatus | null;
   onRefresh: () => Promise<void>;
-}> = ({ status, onRefresh }) => {
+  /** Only the step that is next, big and centred (the welcome). Settings shows the whole list. */
+  single?: boolean;
+}> = ({ status, onRefresh, single = false }) => {
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState('');
   const [help, setHelp] = useState(false);
@@ -128,6 +130,31 @@ export const AntigravitySetup: React.FC<{
       button: <button type="button" disabled={busy !== null} onClick={() => void start()} className={primary}><RefreshCw className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />Try again</button>,
     },
   ];
+
+  if (single) {
+    const go = {
+      engine: { label: 'Get the engine', run: install, note: 'A free download from Google, up to 350 MB.' },
+      'sign-in': { label: 'Sign in with Google', run: signIn, note: busy === 'sign-in' ? 'Finish in your browser. I’ll notice when you’re done.' : 'Your browser opens. The sign-in stays on this computer.' },
+      start: { label: 'Try again', run: start, note: 'It’s installed, but I can’t reach it. Check your internet connection.' },
+    };
+    // Once connected the welcome says so itself
+    if (stage === 'ready') return <span hidden data-antigravity-setup={stage} />;
+    const now = go[stage];
+    return (
+      <div className="flex flex-col items-center gap-4" data-antigravity-setup={stage}>
+        <button type="button" disabled={busy !== null} onClick={() => void now.run()} className="nimbus-sky-go">
+          {working ? <><Loader2 className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden /><span role="status" className="tabular-nums">{working}</span></> : now.label}
+        </button>
+        {busy === 'install' && progress?.percent != null && progress.phase === 'downloading' && (
+          <div role="progressbar" aria-label="Engine download" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.percent} className="h-1 w-56 overflow-hidden rounded-full bg-fg/10">
+            <div className="h-full origin-left rounded-full bg-fg transition-transform motion-reduce:transition-none" style={{ transform: `scaleX(${progress.percent / 100})` }} />
+          </div>
+        )}
+        <p className="max-w-[40ch] text-[13px] text-fg/70">{now.note}</p>
+        {error && <p role="alert" className="max-w-[44ch] text-[13px] text-danger-text">{error}</p>}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3" data-antigravity-setup={stage}>

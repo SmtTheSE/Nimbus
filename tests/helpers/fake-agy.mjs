@@ -3,6 +3,7 @@
 // account reads. Driven by the prompt text instead of a model:
 //   "RUN <command>"  asks permission to run <command>, then reports whether it ran
 //   "SLOW ..."       takes 400 ms before replying
+//   "CRASH ..."      does one step, then the whole engine goes away in the middle of the job
 //   anything else    replies "echo: <text>"
 // No network, no model, no plan quota.
 import fs from 'node:fs';
@@ -72,6 +73,11 @@ async function prompt(s, text) {
     append(s, { source: 'MODEL', type: 'RUN_COMMAND', content: allowed ? `ran ${command}` : 'denied by the user', status: allowed ? 'DONE' : 'ERROR' });
     append(s, { source: 'MODEL', type: 'PLANNER_RESPONSE', content: allowed ? `Done: ran ${command}` : 'I did not run it.', model: s.model, input_tokens: 10, output_tokens: 5 });
     return 'end_turn';
+  }
+  if (/^CRASH/m.test(text) && !/cut off in the middle/.test(text)) {
+    append(s, { source: 'MODEL', type: 'PLANNER_RESPONSE', content: '', model: s.model, tool_calls: [{ name: 'view_file', args: { AbsolutePath: '/tmp/a.txt' } }] });
+    await sleep(80);
+    process.exit(1);
   }
   if (text.startsWith('SLOW')) await sleep(400);
   if (s.cancelled) return 'cancelled';

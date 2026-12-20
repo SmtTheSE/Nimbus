@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { findUnconfirmedSends, flagUnconfirmedSends, sendKindOf } from '../backend/antigravity-bot/write-check.ts';
+import { withoutUncheckedNote } from '../shared/old-notes.ts';
 import { planReadBacks, readBack } from '../backend/antigravity-bot/read-back.ts';
 
 const cmd = (step: number, line: string) => ({ step, name: 'run_command', args: { CommandLine: line } });
@@ -13,6 +14,23 @@ test('outward actions are recognised; everything else is not', () => {
   assert.equal(sendKindOf({ name: 'mcp_tool', args: { ServerName: 'gmail-mcp', ToolName: 'send_message' } })?.kind, 'mail');
   assert.equal(sendKindOf(cmd(1, 'gmail search "is:unread"')), null);
   assert.equal(sendKindOf(cmd(1, 'gcalendar list --days 2')), null);
+});
+
+test('reading the help page of a tool is not a change to check', () => {
+  assert.equal(sendKindOf(cmd(1, 'gcalendar mutate update --help')), null);
+  assert.equal(sendKindOf(cmd(1, '"gmail mutate send --help"')), null);
+  assert.equal(sendKindOf(cmd(1, 'gmail mutate send --to a@b.com --body "try --help first"'))?.kind, 'mail');
+});
+
+test('an event that was changed is looked up by the id in the command when the answer was cut off', () => {
+  const plans = planReadBacks([cmd(1, 'gcalendar mutate update elrsaojr81357nf3 --attendee a@b.com --json')], [done(2, '{ "attendees": [ { "em')]);
+  assert.equal(plans[0].type === 'gcalendar' && plans[0].id, 'elrsaojr81357nf3');
+});
+
+test('an old "could not be checked" warning is not shown; one about something wrong is', () => {
+  const note = (line: string) => `Invited both.\n\n⚠️ Not confirmed:\n• ${line}\nCheck it before you count on it.`;
+  assert.equal(withoutUncheckedNote(note('the calendar event could not be checked: no id')), 'Invited both.');
+  assert.match(withoutUncheckedNote(note('the email is not in Gmail')), /not in Gmail/);
 });
 
 test('a send with no id is not passed: it is blocked from read-back and reported as not checked', async () => {

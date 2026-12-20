@@ -23,7 +23,7 @@ export type RunState = 'RUN_STATE_IDLE' | 'RUN_STATE_RUNNING' | 'RUN_STATE_CANCE
 /** The fields of a conversation Nimbus reads; everything else is passed through untyped. */
 export interface LsConversation {
   id?: string;
-  state?: { runState?: RunState };
+  state?: { runState?: RunState; /** The engine went away while this turn ran. */ cutOff?: boolean };
   [key: string]: unknown;
 }
 

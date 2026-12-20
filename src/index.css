@@ -1074,10 +1074,6 @@ dialog.nimbus-dialog {
   margin: auto;
 }
 
-dialog.nimbus-dialog.nimbus-dialog-wizard {
-  max-width: 720px;
-}
-
 /* Open and close motion comes from the shared <dialog> rules; Modals.tsx sets data-closing for
    the exit before it calls close(), so the sheet and its backdrop leave together */
 dialog.nimbus-dialog[data-closing="true"] {
@@ -1452,37 +1448,6 @@ dialog.nimbus-dialog::backdrop {
   animation: nimbus-status-sweep 2.4s linear infinite;
 }
 
-/* Setup wizard step transitions: 12px horizontal slide + fade over --motion-base */
-@keyframes nimbus-wizard-forward {
-  from {
-    opacity: 0;
-    transform: translateX(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-@keyframes nimbus-wizard-back {
-  from {
-    opacity: 0;
-    transform: translateX(-12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-
-.animate-nimbus-wizard-forward {
-  animation: nimbus-wizard-forward var(--motion-base) var(--ease-enter) both;
-}
-
-.animate-nimbus-wizard-back {
-  animation: nimbus-wizard-back var(--motion-base) var(--ease-enter) both;
-}
-
 .animate-nimbus-hud-in {
   animation: nimbus-hud-in var(--motion-bounce) var(--spring-bouncy) both;
 }
@@ -1720,8 +1685,6 @@ body.mode-mascot .nimbus-user-bubble.nimbus-flying { max-width: none; }
   .nimbus-mascot-out,
   .nimbus-line-in,
   .nimbus-status-shimmer,
-  .animate-nimbus-wizard-forward,
-  .animate-nimbus-wizard-back,
   .animate-nimbus-hud-in,
   .animate-nimbus-hud-out,
   .nimbus-ask,
@@ -1763,4 +1726,97 @@ body.mode-mascot .nimbus-user-bubble.nimbus-flying { max-width: none; }
     background-clip: border-box;
     color: var(--fg-muted);
   }
+}
+
+/* ---- The welcome: a whole window of sky the bot falls through ---- */
+dialog.nimbus-welcome {
+  --sky: linear-gradient(180deg, #7db5f7 0%, #a9cffa 38%, #d5e7fc 74%, #eef5fd 100%);
+  --sky-low: linear-gradient(180deg, #cfe3fb 0%, #e9f2fd 45%, var(--bg-canvas) 100%);
+  --sky-cloud: #ffffff;
+  --sky-raised: var(--bg-surface);
+  --sky-soft: color-mix(in srgb, var(--bg-surface) 72%, transparent);
+  position: fixed; inset: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none;
+  margin: 0; padding: 0; border: 0; overflow: hidden; background: #a9cffa; color: var(--fg);
+}
+dialog.nimbus-welcome::backdrop { background: transparent; }
+:root[data-theme="dark"] dialog.nimbus-welcome {
+  --sky: linear-gradient(180deg, #0b1330 0%, #14224f 45%, #223670 100%);
+  --sky-low: linear-gradient(180deg, #141c36 0%, #161a26 55%, var(--bg-canvas) 100%);
+  --sky-cloud: #7f97d8;
+  --sky-raised: #34406a;
+  --sky-soft: rgba(190, 207, 255, 0.16);
+  background: #14224f;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) dialog.nimbus-welcome {
+    --sky: linear-gradient(180deg, #0b1330 0%, #14224f 45%, #223670 100%);
+    --sky-low: linear-gradient(180deg, #141c36 0%, #161a26 55%, var(--bg-canvas) 100%);
+    --sky-cloud: #7f97d8;
+    --sky-raised: #34406a;
+    --sky-soft: rgba(190, 207, 255, 0.16);
+    background: #14224f;
+  }
+}
+.nimbus-sky { position: absolute; inset: 0; overflow: hidden; background: var(--sky); color: var(--sky-cloud); transition: opacity 600ms var(--ease-move), transform 620ms var(--ease-move); }
+.nimbus-sky-low { position: absolute; inset: 0; background: var(--sky-low); transition: opacity 1100ms var(--ease-move); }
+.nimbus-sky-cloud { position: absolute; top: 0; will-change: transform; animation: nimbus-sky-rise linear infinite; }
+:root[data-theme="dark"] .nimbus-sky-cloud svg { opacity: 0.4; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .nimbus-sky-cloud svg { opacity: 0.4; } }
+@keyframes nimbus-sky-rise { from { transform: translateY(105vh); } to { transform: translateY(-620px); } }
+
+.nimbus-welcome-drag { position: absolute; inset: 0 0 auto; height: 52px; -webkit-app-region: drag; }
+.nimbus-welcome-close { position: absolute; top: 14px; right: 16px; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 99px; color: var(--fg); opacity: 0.7; cursor: pointer; -webkit-app-region: no-drag; }
+.nimbus-welcome-close:hover { opacity: 1; background: var(--sky-soft); }
+.nimbus-welcome-stage { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 44px 24px 64px; text-align: center; transition: opacity 260ms var(--ease-exit), transform 520ms var(--ease-move); }
+.nimbus-welcome-fall { position: relative; display: flex; justify-content: center; width: 100%; }
+.nimbus-welcome-hero { display: block; animation: nimbus-welcome-drop 900ms var(--spring-bouncy) backwards; }
+.nimbus-welcome-sway { display: block; animation: nimbus-welcome-sway 5.2s ease-in-out infinite; }
+.nimbus-welcome-company { position: absolute; animation: nimbus-welcome-drop 900ms var(--spring-bouncy) backwards, nimbus-welcome-drift 6.4s ease-in-out infinite; }
+@keyframes nimbus-welcome-drop { from { opacity: 0; transform: translateY(-150px) scale(0.86); } 40% { opacity: 1; } }
+@keyframes nimbus-welcome-sway { 0%, 100% { transform: translateY(-5px) rotate(-2.5deg); } 50% { transform: translateY(6px) rotate(2.5deg); } }
+@keyframes nimbus-welcome-drift { 0%, 100% { translate: 0 -9px; rotate: -4deg; } 50% { translate: 4px 10px; rotate: 5deg; } }
+.nimbus-welcome-text { width: 100%; max-width: 620px; }
+.nimbus-welcome-text > * { animation: nimbus-rise-in var(--motion-spring) var(--spring) 160ms backwards; }
+.nimbus-welcome-text > p { animation-delay: 220ms; }
+.nimbus-welcome-text > h1 { font-size: 34px; line-height: 1.15; font-weight: 600; letter-spacing: -0.022em; outline: none; text-wrap: balance; }
+[data-step="hello"] .nimbus-welcome-text > h1 { font-size: 52px; letter-spacing: -0.032em; }
+.nimbus-welcome-text > p { margin: 10px auto 0; max-width: 46ch; font-size: 16px; line-height: 1.5; color: color-mix(in srgb, var(--fg) 78%, transparent); text-wrap: balance; }
+.nimbus-welcome-body { display: flex; flex-direction: column; align-items: center; gap: 18px; margin-top: 28px; animation-delay: 290ms !important; }
+.nimbus-welcome-foot { position: absolute; inset: auto 0 18px; display: flex; align-items: center; justify-content: space-between; padding: 0 22px; }
+.nimbus-welcome-dot { width: 6px; height: 6px; border-radius: 9px; background: var(--fg); opacity: 0.2; transition: opacity var(--motion-base) var(--ease-move); }
+.nimbus-welcome-dot[data-on] { opacity: 0.8; }
+
+.nimbus-sky-go { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 148px; height: 46px; padding: 0 26px; border-radius: 99px; background: var(--fg); color: var(--bg-canvas); font-size: 15px; font-weight: 500; cursor: pointer; }
+.nimbus-sky-go:hover:not(:disabled) { opacity: 0.88; }
+.nimbus-sky-go:disabled { cursor: default; opacity: 0.6; }
+.nimbus-sky-later { min-width: 56px; padding: 6px 10px; border-radius: 99px; font-size: 13.5px; color: color-mix(in srgb, var(--fg) 78%, transparent); cursor: pointer; }
+.nimbus-sky-later:hover { color: var(--fg); }
+.nimbus-sky-pill { flex-shrink: 0; height: 36px; padding: 0 16px; border-radius: 99px; background: var(--sky-soft); color: var(--fg); font-size: 13.5px; font-weight: 500; cursor: pointer; }
+.nimbus-sky-pill:hover { background: var(--sky-raised); }
+.nimbus-sky-ok { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 99px; background: var(--accent); color: var(--on-accent, #fff); animation: nimbus-pop-in var(--motion-bounce) var(--spring-bouncy) backwards; }
+.nimbus-sky-name { width: 100%; max-width: 380px; padding: 4px 8px; background: transparent; border: 0; border-bottom: 1.5px solid color-mix(in srgb, var(--fg) 22%, transparent); outline: none; text-align: center; font-size: 26px; font-weight: 500; letter-spacing: -0.015em; color: var(--fg); }
+.nimbus-sky-name:focus { border-color: var(--fg); }
+.nimbus-sky-look { display: grid; place-items: center; width: 58px; height: 54px; border-radius: 18px; cursor: pointer; }
+.nimbus-sky-look[aria-checked="true"] { background: var(--sky-soft); }
+.nimbus-sky-key { display: grid; place-items: center; min-width: 76px; height: 76px; border-radius: 20px; background: var(--sky-raised); color: var(--fg); font-family: inherit; font-size: 28px; font-weight: 500; box-shadow: 0 5px 0 color-mix(in srgb, var(--fg) 16%, var(--sky-raised)), 0 16px 30px rgba(20, 50, 100, 0.14); transition: transform var(--motion-bounce) var(--spring-bouncy), box-shadow var(--motion-base) var(--ease-move), background-color var(--motion-base) var(--ease-move), color var(--motion-base) var(--ease-move); }
+.nimbus-sky-key[data-down] { transform: translateY(4px); background: var(--accent); color: var(--on-accent, #fff); box-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 70%, #000); }
+.nimbus-sky-app { display: flex; flex-direction: column; align-items: center; gap: 10px; width: 124px; padding: 10px 4px; border-radius: 20px; cursor: pointer; }
+.nimbus-sky-app:hover:not(:disabled) { background: var(--sky-soft); }
+.nimbus-sky-ask { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 520px; height: 56px; padding: 0 10px 0 22px; border-radius: 99px; background: var(--sky-raised); box-shadow: 0 14px 40px rgba(20, 50, 100, 0.14); }
+:is(.nimbus-sky-go, .nimbus-sky-later, .nimbus-sky-pill, .nimbus-sky-look, .nimbus-sky-app, .nimbus-welcome-close):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Landing: the sky lifts away and the chat is there */
+dialog.nimbus-welcome[data-leaving] { background: transparent; pointer-events: none; }
+[data-leaving] .nimbus-sky { opacity: 0; transform: translateY(-14vh); }
+[data-leaving] .nimbus-welcome-stage { opacity: 0; transform: translateY(70px); }
+[data-leaving] :is(.nimbus-welcome-foot, .nimbus-welcome-close) { opacity: 0; }
+
+@media (max-height: 720px) {
+  .nimbus-welcome-stage { gap: 10px; }
+  .nimbus-welcome-body { margin-top: 18px; gap: 13px; }
+  .nimbus-welcome-text > h1 { font-size: 30px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nimbus-sky-cloud { animation: none; transform: translateY(var(--at)); }
+  .nimbus-welcome-hero, .nimbus-welcome-sway, .nimbus-welcome-company, .nimbus-welcome-text > * { animation: none; }
 }

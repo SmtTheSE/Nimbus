@@ -772,6 +772,8 @@ export interface NimbusBootstrap {
 
 export interface NimbusBridge {
   platform: string;
+  /** Every bot at work at this moment. */
+  getLiveRuns?: () => Promise<import('../shared/live-run.ts').LiveRun<OrchestrationTrace>[]>;
   getBootstrap: () => Promise<NimbusBootstrap>;
   updateSettings: (patch: Partial<NimbusSettings>) => Promise<NimbusSettings>;
   setActive: (projectId?: string, threadId?: string) => Promise<NimbusState>;
@@ -834,7 +836,7 @@ export interface NimbusBridge {
     source?: 'studio' | 'mascot';
     replaceMessageId?: string;
     rewriteMode?: 'shorter' | 'detail';
-  }) => Promise<{ ok: boolean; error?: string; threadId: string; trace: OrchestrationTrace }>;
+  }) => Promise<{ ok: boolean; error?: string; threadId: string; assistantMsg?: ThreadMessage | null; trace: OrchestrationTrace }>;
   cancelRun: (threadId?: string) => Promise<CancelRunResult>;
   undoMessageRewrite?: (threadId: string, messageId: string) => Promise<ThreadMessage | null>;
   createRoutine: (payload: { name: string; prompt: string; projectId?: string; schedule: Schedule; enabled?: boolean }) => Promise<Routine>;
@@ -1010,6 +1012,8 @@ export interface NimbusBridge {
   onMcpStatus: (cb: (snap: McpSnapshot) => void) => () => void;
   /** GitHub's one-click sign-in: the code to enter on github.com/login/device (already on the clipboard). */
   onMcpDeviceCode?: (cb: (info: { serverId: string; code: string; url: string }) => void) => () => void;
+  /** The shortcut that opens the floating cloud was pressed, in any app. */
+  onShortcutPressed?: (cb: () => void) => () => void;
   onOrchestratorEvent: (cb: (ev: any) => void) => () => void;
   onMascotState: (cb: (ms: MascotState) => void) => () => void;
   onAntigravityUsage: (cb: (u: { threadKey: string; tokens: AntigravityTurnInfo['tokens']; totals: AntigravityBotStatus['usageToday'] }) => void) => () => void;

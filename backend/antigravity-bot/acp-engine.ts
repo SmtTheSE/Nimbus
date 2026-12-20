@@ -106,6 +106,10 @@ export class AcpEngine {
   private httpPort: number | null = null;
   private stopped = false;
   private seeded = false;
+  /** Nimbus is closing: nothing starts the engine again, not even a check already on its way. */
+  private closed = false;
+  /** Conversations whose turn was running when the engine went away: they did not end, they were cut off. */
+  private cutOff = new Set<string>();
   /** Kept running: started again after a crash, with growing waits (see restartDelay). */
   private keepWarm = false;
   private crashes = 0;
@@ -134,6 +138,7 @@ export class AcpEngine {
 
   /** Starts the engine if it is not running (one start at a time). */
   ensure(): Promise<void> {
+    if (this.closed) return Promise.reject(new EngineError('Nimbus is closing.'));
     if (this.running && !this.starting) return Promise.resolve();
     if (!this.starting && Date.now() < this.retryAt) return Promise.reject(new EngineError(this.lastError || 'The Antigravity engine could not start.'));
     this.stopped = false;
@@ -238,6 +243,7 @@ export class AcpEngine {
     this.waiters.clear();
     // Conversations are kept on disk; they are loaded back the next time they are used
     for (const s of this.sessions.values()) {
+      if (s.runState === 'RUN_STATE_RUNNING') this.cutOff.add(s.id);
       s.held.clear();
       s.after = [];
       s.runState = 'RUN_STATE_IDLE';
@@ -259,7 +265,8 @@ export class AcpEngine {
   }
 
   /** Stops the engine (Nimbus quitting). The whole process tree goes, including its language server. */
-  async stop(): Promise<void> {
+  async stop({ forGood = false }: { forGood?: boolean } = {}): Promise<void> {
+    if (forGood) this.closed = true;
     this.stopped = true;
     this.keepWarm = false;
     if (this.restartTimer) clearTimeout(this.restartTimer);
@@ -423,6 +430,7 @@ export class AcpEngine {
   }
 
   private _startTurn(s: EngineSession, text: string): void {
+    this.cutOff.delete(s.id);
     s.runState = 'RUN_STATE_RUNNING';
     const prev = s.turn || Promise.resolve();
     const turn: Promise<void> = prev
@@ -449,7 +457,7 @@ export class AcpEngine {
   async getConversation(conversationId: string): Promise<LsConversation> {
     if (!this.running) await this.ensure();
     const s = this.sessions.get(conversationId);
-    return { id: conversationId, state: { runState: s?.runState || 'RUN_STATE_IDLE' } };
+    return { id: conversationId, state: { runState: s?.runState || 'RUN_STATE_IDLE', ...(this.cutOff.has(conversationId) ? { cutOff: true } : {}) } };
   }
 
   async getSteps(conversationId: string): Promise<LsJson[]> {

@@ -26,7 +26,9 @@ import { splitSignIn } from '../shared/sign-in.ts';
 import { hashText } from '../mcp-server/memory-file.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { RunLedger, interruptedNote } from './run-ledger.ts';
+import { RESUMED_NOTE, RunLedger, interruptedNote, resumable, type LedgerEntry } from './run-ledger.ts';
+import { resumeAfterRestart } from './antigravity-bot/carry-on.ts';
+import type { LiveRun } from '../shared/live-run.ts';
 import { quickAnswer } from '../shared/quick-answers.ts';
 import { tryFastLocalCommand } from './fast-router.ts';
 import { REMINDER_OFFER, REMINDER_TOOL_NOTE, asksForReminder } from '../shared/reminders.ts';
@@ -292,6 +294,8 @@ export interface RunPromptOptions {
   projectId?: string | null;
   /** The user's message is already in the chat (a follow-up that came too late for its run). */
   sentMessageId?: string;
+  /** This job was cut off by a restart and goes on: how many times that happened. */
+  resumes?: number;
   source?: string;
   routineRunId?: string;
   leadJobId?: string;
@@ -458,6 +462,9 @@ export class NimbusOrchestrator extends EventEmitter {
   private freeWaiters = new Map<string, Array<() => void>>();
   /** Threads with a lead run still in flight. */
   private leadThreads = new Set<string>();
+  /** Jobs the last close cut off, waiting for everything to be up. */
+  private toResume: LedgerEntry[] = [];
+  private closing = false;
   /** Original goal text for a thread's current lead run. */
   private leadGoals = new Map<string, string>();
 
@@ -750,18 +757,59 @@ export class NimbusOrchestrator extends EventEmitter {
 
   /**
    * Call once the store is loaded: each chat run that was cut off when Nimbus last stopped gets a note in
-   * its thread (and on the phone, for a phone thread) saying so, instead of being lost in silence.
+   * its thread (and on the phone, for a phone thread). The ones that can go on are kept for
+   * resumeInterruptedRuns; the others are only reported, never lost in silence.
    */
-  reportInterruptedRuns(): number {
+  reportInterruptedRuns(canResume = true): number {
     const threads = new Set(this.store.getState().threads.map((t) => t.id));
+    const engine = String(this.store.getState().settings.provider || '');
     let n = 0;
     for (const entry of this.runLedger?.leftovers.splice(0) ?? []) {
       if (!threads.has(entry.threadId)) continue;
+      if (canResume && resumable(entry) && (engine === 'antigravity-pro' || engine.startsWith('cli-'))) {
+        this.toResume.push(entry);
+        const note = this.store.appendMessage(entry.threadId, { role: 'assistant', content: RESUMED_NOTE, proactive: true });
+        this.emit('orchestrator:event', { type: 'proactive_message', threadId: entry.threadId, assistantMsg: note });
+        n++;
+        continue;
+      }
       const assistantMsg = this.store.appendMessage(entry.threadId, { role: 'assistant', content: interruptedNote(entry), proactive: true });
       this.emit('orchestrator:event', { type: 'proactive_message', threadId: entry.threadId, assistantMsg });
       n++;
     }
     return n;
+  }
+
+  /** Call once everything is up: the jobs that were cut off go on, each in its own chat. */
+  resumeInterruptedRuns(): number {
+    const jobs = this.toResume.splice(0);
+    for (const entry of jobs) {
+      if (this._runsMap().has(entry.threadId)) continue; // the user already wrote there
+      const thread = this.store.getState().threads.find((t) => t.id === entry.threadId);
+      if (!thread) continue;
+      // The whole request, not the ledger's short copy
+      const asked = [...thread.messages].reverse().find((m) => m.role === 'user' && !m.aside && m.content.startsWith(entry.prompt))?.content ?? entry.prompt;
+      void this.runPrompt({ prompt: asked, threadId: entry.threadId, source: entry.source, resumes: (entry.resumes ?? 0) + 1 })
+        .then((res) => {
+          // A phone hears it as news: the message it answered to is long gone
+          if (entry.source === 'remote' && res.assistantMsg) this.emit('orchestrator:event', { type: 'proactive_message', threadId: entry.threadId, assistantMsg: res.assistantMsg });
+        })
+        .catch((err: Error) => console.warn('[orchestrator] job could not go on:', err.message));
+    }
+    return jobs.length;
+  }
+
+  /** Nimbus is closing: runs that fall over from here on are not failures, they go on next time. */
+  beginShutdown(): void {
+    this.closing = true;
+  }
+
+  /** What every working bot is doing at this moment, for a window that opens in the middle of it. */
+  liveRuns(): LiveRun<OrchestrationTrace>[] {
+    return [...this._runsMap()].map(([threadId, trace]) => {
+      const turn = this._steersMap().get(threadId);
+      return { threadId, trace, startedAt: Date.parse(trace.startedAt) || Date.now(), text: turn?.text ?? '', background: this.leadThreads.has(threadId) };
+    });
   }
 
   /** Most recent active run (backwards-compatible view over `activeRuns`). */
@@ -901,7 +949,7 @@ export class NimbusOrchestrator extends EventEmitter {
     return { ok: true, threadId: thread.id, assistantMsg };
   }
 
-  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, leadJobId, handoff, team, teamFinal, carryFiles, replaceMessageId, rewriteMode, sentMessageId }: RunPromptOptions): Promise<RunPromptResult> {
+  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, leadJobId, handoff, team, teamFinal, carryFiles, replaceMessageId, rewriteMode, sentMessageId, resumes = 0 }: RunPromptOptions): Promise<RunPromptResult> {
     const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
     const resolvedThread =
@@ -970,7 +1018,7 @@ export class NimbusOrchestrator extends EventEmitter {
     const startedAt = Date.now();
     const asked = source === 'collect' ? 'Passing on what another bot sent' : prompt;
 
-    const visible = source !== 'collect';
+    const visible = source !== 'collect' && !resumes;
     const userMsg = rewriteOnly || !visible
       ? null
       : sentMessageId ? thread.messages.find((m) => m.id === sentMessageId) ?? null : this.store.appendMessage(thread.id, {
@@ -1000,7 +1048,7 @@ export class NimbusOrchestrator extends EventEmitter {
     };
 
     this._runsMap().set(thread.id, trace);
-    if (USER_SOURCES.has(source) || source === 'remote') this.runLedger?.start({ threadId: thread.id, prompt, source });
+    if (USER_SOURCES.has(source) || source === 'remote') this.runLedger?.start({ threadId: thread.id, prompt, source, ...(resumes ? { resumes } : {}) });
     const steered: SteeredRun = {
       trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false, prefix: '', suppressOutput: false, request: asked, source,
       supported: settings.provider === 'antigravity-pro' || String(settings.provider).startsWith('cli-') || settings.provider === 'ollama' || (settings.provider !== 'local' && Boolean(settings.apiKeys?.[settings.provider as keyof typeof settings.apiKeys])),
@@ -1092,7 +1140,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
     const collect = isLeadTemplate(project.templateId, TEAM_LEAD_IDS);
 
-    const execute = (): Promise<RunPromptResult> => this._runTurn({ prompt, thread, project, source, settings, trace, startedAt, userMsg, collect, rewriteOnly, steered, carryFiles, replaceMessageId, rewriteMode, resumingHeldTurn, requiredConversationId, team, teamFinal });
+    const execute = (): Promise<RunPromptResult> => this._runTurn({ prompt: resumes ? resumeAfterRestart(prompt) : prompt, resuming: Boolean(resumes), thread, project, source, settings, trace, startedAt, userMsg, collect, rewriteOnly, steered, carryFiles, replaceMessageId, rewriteMode, resumingHeldTurn, requiredConversationId, team, teamFinal });
 
     if (leadRun) {
       this.leadThreads.add(thread.id);
@@ -1119,6 +1167,7 @@ export class NimbusOrchestrator extends EventEmitter {
     collect,
     rewriteOnly,
     steered,
+    resuming,
     carryFiles,
     replaceMessageId,
     rewriteMode,
@@ -1138,6 +1187,7 @@ export class NimbusOrchestrator extends EventEmitter {
     collect: boolean;
     rewriteOnly: boolean;
     steered: SteeredRun;
+    resuming: boolean;
     carryFiles?: FileAttachment[];
     replaceMessageId?: RunPromptOptions['replaceMessageId'];
     rewriteMode?: RunPromptOptions['rewriteMode'];
@@ -1152,7 +1202,7 @@ export class NimbusOrchestrator extends EventEmitter {
       const availableTools: HubTool[] = rewriteOnly ? [] : this.mcpHub.getAllTools(allowedServers).filter((t) => this._serverOpen(project, t.serverId));
 
       // 1. Sub-100ms Local Natural-Language Daily & Coding Router (never touches slow cloud!)
-      const instantReply = resumingHeldTurn || rewriteOnly || source === 'collect' || source === 'team' ? null : await tryFastLocalCommand({
+      const instantReply = resuming || resumingHeldTurn || rewriteOnly || source === 'collect' || source === 'team' ? null : await tryFastLocalCommand({
         prompt,
         store: this.store,
         mcpHub: this.mcpHub,
@@ -1742,6 +1792,8 @@ export class NimbusOrchestrator extends EventEmitter {
           historyContext,
           missedIn: rewriteOnly || continuing ? undefined : (id) => missedChat(priorMessages, id),
           userWaiting,
+          // Waiting for helpers or a team is not an open end
+          finishOpen: () => this._isAutonomous() && !thread.team && !this.closing && !this.handoffs.outstanding(thread.id).length && !this.teams.running().some((t) => t.originThreadId === thread.id),
           routing: routingModeOf(settings.model),
           title: thread.title || project.name || 'Nimbus',
           onText: (txt, update) => {
@@ -2052,6 +2104,11 @@ export class NimbusOrchestrator extends EventEmitter {
       return result;
     } catch (err) {
       if (steered.stopped) trace.cancelled = true;
+      // Nimbus is closing: the job goes on when it opens again, so this is not a failure to show
+      if (this.closing && !trace.cancelled) {
+        this.runLedger?.keep(thread.id);
+        return { ok: false, error: 'Nimbus is closing.', threadId: thread.id, userMsg, assistantMsg: steered.message, trace };
+      }
       const errorMessage = (err as Error | undefined)?.message || String(err);
       trace.qc = {
         status: 'error',

@@ -18,6 +18,7 @@ const SHORTCUTS = [DEFAULT_SELECTION_SHORTCUT, 'CommandOrControl+Shift+Y', 'Comm
 /** Settings for what Nimbus does on your desktop: the selection hotkey, ⌘I context and the away card. */
 export function DesktopRows({ settings, isMac, save }: { settings: NimbusSettings; isMac: boolean; save: (patch: Partial<NimbusSettings>) => Promise<void> }) {
   const [hudContext, setHudContext] = useState(settings.hudContext !== false);
+  const [atLogin, setAtLogin] = useState(Boolean(settings.launchAtLogin));
   const [awayRecap, setAwayRecap] = useState(settings.awayRecap !== false);
   const [shortcut, setShortcut] = useState<string>(settings.selectionShortcut ?? DEFAULT_SELECTION_SHORTCUT);
   const [taken, setTaken] = useState(false);
@@ -25,11 +26,12 @@ export function DesktopRows({ settings, isMac, save }: { settings: NimbusSetting
   const [showMeTaken, setShowMeTaken] = useState(false);
 
   useEffect(() => {
+    setAtLogin(Boolean(settings.launchAtLogin));
     setHudContext(settings.hudContext !== false);
     setAwayRecap(settings.awayRecap !== false);
     setShortcut(settings.selectionShortcut ?? DEFAULT_SELECTION_SHORTCUT);
     setShowMeKey(settings.showMeShortcut ?? DEFAULT_SHOW_ME_SHORTCUT);
-  }, [settings.hudContext, settings.awayRecap, settings.selectionShortcut, settings.showMeShortcut]);
+  }, [settings.launchAtLogin, settings.hudContext, settings.awayRecap, settings.selectionShortcut, settings.showMeShortcut]);
 
   const options: SelectMenuOption[] = [
     ...SHORTCUTS.map((a) => ({ value: a, label: keyLabel(a, isMac) })),
@@ -42,6 +44,16 @@ export function DesktopRows({ settings, isMac, save }: { settings: NimbusSetting
     <div className="space-y-2">
       <GroupTitle>On your desktop</GroupTitle>
       <div className={groupClass}>
+        <SettingRow label="Open when I sign in" hint="So your bots and the floating cloud are ready after a restart.">
+          <Switch
+            checked={atLogin}
+            label="Open when I sign in"
+            onChange={(next) => {
+              setAtLogin(next);
+              void window.nimbus?.setLaunchAtLogin(next).catch(() => setAtLogin(!next));
+            }}
+          />
+        </SettingRow>
         <SettingRow
           label="Ask about highlighted text"
           hint={

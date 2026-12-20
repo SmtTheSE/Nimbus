@@ -322,6 +322,41 @@ test('a bot answers and asks for approval with the Antigravity app closed', asyn
   }
 });
 
+test('the engine going away in the middle of a job does not end the job', async () => {
+  const { AntigravityBot } = await import('../backend/antigravity-bot/bot.ts');
+  const bot = new AntigravityBot({
+    dataDir: tmp('agy-bot-'),
+    timings: { pollMs: 15, settleTicks: 3, startGraceMs: 400, approvalCheckMs: 30, launchWaitMs: 0, retryDelayMs: 300 },
+    makeEngine: async () => makeEngine(),
+    getSettings: () => ({ antigravityBotModel: 'gemini-4-hydrogen-low' }),
+  });
+  try {
+    const res = await bot.runTurn({ threadKey: 'c1', prompt: 'CRASH while sorting my files', botName: 'Testy', turnTimeoutMs: 8000 });
+    assert.match(res.text, /^echo: You were cut off in the middle of this job/);
+    assert.equal(bot.getSession('c1')!.conversationId, res.conversationId, 'the same conversation');
+  } finally {
+    await bot.stopAll();
+  }
+});
+
+test('closing Nimbus in the middle of a job does not wake the engine again', async () => {
+  const { AntigravityBot } = await import('../backend/antigravity-bot/bot.ts');
+  let made: AcpEngine | null = null;
+  const bot = new AntigravityBot({
+    dataDir: tmp('agy-bot-'),
+    timings: { pollMs: 15, settleTicks: 3, startGraceMs: 400, approvalCheckMs: 30, launchWaitMs: 0, retryDelayMs: 300 },
+    makeEngine: async () => (made = makeEngine()),
+    getSettings: () => ({ antigravityBotModel: 'gemini-4-hydrogen-low' }),
+  });
+  const run = bot.runTurn({ threadKey: 'q1', prompt: 'RUN gmail mutate send --to a@example.com', botName: 'Testy', turnTimeoutMs: 8000 });
+  const ended = assert.rejects(run);
+  await until(async () => Boolean(bot.getSession('q1')?.conversationId));
+  await bot.stopAll();
+  await ended;
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(made!.running, false);
+});
+
 // ---- kept running, and never the app ---------------------------------------------------------
 
 test('restarts wait 1 s, doubling, at most a minute', () => {

@@ -445,6 +445,7 @@ let summoning = false;
  * the bar, not Studio.
  */
 async function summonWithContext(selection: boolean, mode?: 'showme'): Promise<void> {
+  broadcast('nimbus:shortcut:pressed', null); // the welcome waits for it
   if (summoning) return;
   summoning = true;
   try {
@@ -1453,6 +1454,7 @@ function registerIpc(): void {
   };
 
   ipcMain.handle('nimbus:state:whole', () => wholeState());
+  ipcMain.handle('nimbus:live:get', () => orchestrator.liveRuns().map((r) => ({ ...r, trace: slimTrace(r.trace) })));
   ipcMain.handle('nimbus:bootstrap', async () => {
     const settings = store.getState().settings;
 
@@ -1643,10 +1645,10 @@ function registerIpc(): void {
   restartToUpdate = async () => {
     const busy = orchestrator.runLedger?.activeCount() ?? 0;
     // A job still running asks once; a second press restarts anyway (a stuck job must never block an
-    // update). Its chat says what was stopped when Nimbus opens again, and "continue" picks it up.
+    // update). The job goes on by itself when Nimbus opens again.
     if (busy > 0 && Date.now() > restartAnywayUntil) {
       restartAnywayUntil = Date.now() + 60_000;
-      return { ok: false, error: `${busy === 1 ? 'A bot is still working' : `${busy} bots are still working`}. Press again to update now: ${busy === 1 ? 'its chat says' : 'their chats say'} what was stopped, and "continue" picks it up.` };
+      return { ok: false, error: `${busy === 1 ? 'A bot is still working' : `${busy} bots are still working`}. Press again to update now: ${busy === 1 ? 'it goes on' : 'they go on'} when Nimbus opens again.` };
     }
     if (updater.status?.state !== 'ready') return { ok: false, error: 'No update is ready yet.' };
     // Everything is saved and stopped first: the Windows installer closes whatever is still running
@@ -3120,8 +3122,8 @@ app.whenReady().then(async () => {
   }
   noteAutonomousDefault('ready');
   registerIpc();
-  // A chat run cut off when Nimbus last stopped (crash, force quit, restart): say so in its thread
-  orchestrator.reportInterruptedRuns();
+  // A chat run cut off when Nimbus last stopped (crash, force quit, restart): its thread says so, and the job goes on once everything is up
+  orchestrator.reportInterruptedRuns(Boolean(runnerLock?.ok));
   const studio = createStudioWindow();
   createSystemTray();
   registerGlobalShortcuts();
@@ -3159,6 +3161,7 @@ app.whenReady().then(async () => {
     // Boot local HTTP+SSE Gateway & 24/7 Routine Scheduler
     gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
     phoneRemote.start().catch((err) => console.warn('[remote] start warning:', (err as Error).message));
+    if (runnerLock?.ok) orchestrator.resumeInterruptedRuns(); // jobs the last close cut off
     orchestrator.handoffs.reconcile(); // hand-offs cut off when the last host stopped
     if (runnerLock?.ok) orchestrator.teams.resume(); // team jobs go on where they were
     routines.start();
@@ -3339,6 +3342,7 @@ let shutdown: Promise<void> | null = null;
 function saveAndStop(): Promise<void> {
   shutdown ??= (async () => {
     isQuitting = true;
+    orchestrator.beginShutdown(); // jobs cut off from here on are picked up when Nimbus opens again
     const { failed } = await runShutdown([
       { name: 'teach', run: () => { teachOverlay?.destroy(); return teachRecorder.cancel(); } },
       { name: 'overlay', run: () => stopDrivingOverlay?.() },
@@ -3366,7 +3370,7 @@ app.on('will-quit', () => {
   showMe.stop();
 });
 
-// Quitting while a bot is mid-job cuts the job off (it is not redone on its own), so ask first.
+// Quitting while a bot is mid-job pauses the job until Nimbus opens again, so ask first.
 // The computer shutting down never asks.
 let quitAsking = false;
 let systemShuttingDown = false;
@@ -3384,7 +3388,7 @@ app.on('before-quit', (event) => {
         defaultId: 0,
         cancelId: 0,
         message: busy === 1 ? 'A bot is still working on a job.' : `Bots are still working on ${busy} jobs.`,
-        detail: 'Quitting now stops it partway. You can say "continue" in that chat later to pick it up.',
+        detail: busy === 1 ? 'If you quit now, it goes on when you open Nimbus again.' : 'If you quit now, they go on when you open Nimbus again.',
       })
       .then(({ response }) => {
         quitAsking = false;

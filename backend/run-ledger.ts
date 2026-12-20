@@ -4,15 +4,17 @@ import { renameRetryingSync } from './durable-file.ts';
 
 /**
  * Which chat runs are in flight, written to disk as each one starts and ends, so a run cut off by a crash,
- * a force quit or a restart is not lost in silence: on the next start Nimbus says what was stopped.
- * It does not redo the run by itself (part of it may already have happened, like a sent mail); the user
- * says "continue" and the bot picks up in the same conversation.
+ * a force quit or a restart is not lost: on the next start the bot picks it up in the same conversation,
+ * after looking at what is already done. A job cut off twice, or long ago, is only reported; the user
+ * says "continue" if it still matters.
  */
 export interface LedgerEntry {
   threadId: string;
   prompt: string;
   source: string;
   startedAt: string;
+  /** How many times it was already picked up again after a restart. */
+  resumes?: number;
 }
 
 const MAX_PROMPT = 300;
@@ -20,6 +22,7 @@ const MAX_PROMPT = 300;
 export class RunLedger {
   readonly file: string;
   private open = new Map<string, LedgerEntry>();
+  private kept = new Set<string>();
   /** Runs that were in flight when Nimbus last stopped, read once at start. */
   readonly leftovers: LedgerEntry[];
 
@@ -49,7 +52,13 @@ export class RunLedger {
     return this.open.size;
   }
 
+  /** This run was cut off by Nimbus closing: it stays on disk for the next start. */
+  keep(threadId: string): void {
+    this.kept.add(threadId);
+  }
+
   finish(threadId: string): void {
+    if (this.kept.has(threadId)) return;
     if (this.open.delete(threadId)) this.save();
   }
 
@@ -64,6 +73,16 @@ export class RunLedger {
     }
   }
 }
+
+/** A job is picked up by itself once, and only while it is still fresh. */
+export const RESUME_WITHIN_MS = 12 * 60 * 60_000;
+export function resumable(entry: LedgerEntry, now = Date.now()): boolean {
+  const age = now - Date.parse(entry.startedAt);
+  return (entry.resumes ?? 0) < 1 && age >= 0 && age < RESUME_WITHIN_MS;
+}
+
+/** What the chat says when a job goes on after a restart. */
+export const RESUMED_NOTE = 'Nimbus was closed while I was on this. I’m picking up where I left off.';
 
 /** The note left in a thread whose run was cut off. */
 export function interruptedNote(entry: LedgerEntry): string {

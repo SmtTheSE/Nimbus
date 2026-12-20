@@ -504,11 +504,10 @@ export function Composer({
                 aria-selected={idx === slashIndex}
                 onMouseEnter={() => setSlashIndex(idx)}
                 onMouseDown={(e) => { e.preventDefault(); applySlash(item.command); }}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs transition cursor-pointer ${idx === slashIndex ? 'bg-accent-tint text-fg' : 'text-fg hover:bg-hover'}`}
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-[13.5px] transition cursor-pointer ${idx === slashIndex ? 'bg-hover text-fg' : 'text-fg'}`}
               >
-                <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-accent-text" />
-                <span className="font-mono font-semibold text-accent-text">{item.command}</span>
-                <span className="min-w-0 flex-1 truncate text-fg-muted">{item.description}</span>
+                <span className="shrink-0 text-fg">{item.command}</span>
+                <span className="min-w-0 flex-1 truncate text-[13px] text-fg-muted">{item.description}</span>
               </button>
             ))}
           </div>

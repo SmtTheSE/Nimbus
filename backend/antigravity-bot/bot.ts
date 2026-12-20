@@ -33,6 +33,7 @@ import type {
   TranscriptToolCall,
   TranscriptToolResult,
 } from './ls-client.ts';
+import { BUSY_TRIES, CARRY_ON_WAITS, CONNECTION_NOTE, ENGINE_NOTE, MAX_PUSHES, checkNote, finishNote, openParts, waitsOnOthers } from './carry-on.ts';
 import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage, buildHandoffGuidance, handoffRosterFingerprint, SPEED_RULES } from './persona.ts';
 import { buildPrep, formatPrepReminder } from './prep.ts';
 import { BotLogger } from './logger.ts';
@@ -254,6 +255,8 @@ export interface TurnOptions {
   missedIn?: (conversationId: string) => string;
   /** The user sent this and is waiting: no answer at all is asked for once more. */
   userWaiting?: boolean;
+  /** Asked when the bot stops with parts of its own list open: may it be sent back to finish them? */
+  finishOpen?: () => boolean;
   title?: string;
   /** Exact Antigravity model id for this turn (skips routing). */
   model?: string;
@@ -369,6 +372,8 @@ interface FollowResult {
   pendingApproval: PendingApproval | null;
   silent: boolean;
   pending: boolean;
+  /** The engine went away under the turn and it never got to its end. */
+  lost: boolean;
   checklist: ChecklistItem[];
   toolCalls: TranscriptToolCall[];
   toolResults: TranscriptToolResult[];
@@ -457,7 +462,7 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
 /** The bot's standing permissions, as a short note after the prep reminder ('' when it has none). */
 /** A conversation opened under the other mode hears the current one on each new turn (one short line). */
 /** Version of SPEED_RULES; a conversation that started before them gets them once in its next turn. */
-export const SPEED_RULES_VERSION = 3;
+export const SPEED_RULES_VERSION = 4;
 
 function speedPrep(continuing: boolean, held: BotSession | null): string {
   if (!continuing || !held || (held.speedRules || 0) >= SPEED_RULES_VERSION) return '';
@@ -520,6 +525,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private _pluginAuthCache: { at: number; value: PluginAuthProvider[] | null } = { at: 0, value: null };
   private _inboxTimer: NodeJS.Timeout | null;
   private _inboxBusy: boolean;
+  private _stopping = false;
   private _connecting: Promise<BotClient> | null;
   private readonly accessCheck?: AntigravityBotOptions['accessCheck'];
   private readonly deliverRoutineResult?: AntigravityBotOptions['deliverRoutineResult'];
@@ -981,6 +987,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     historyContext = '',
     missedIn,
     userWaiting = false,
+    finishOpen,
     title = '',
     model,
     route,
@@ -1000,6 +1007,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   }: TurnOptions): Promise<TurnResult> {
     await this._load();
     await this._reloading; // a turn that starts while the engine restarts waits for it
+    if (this._stopping) throw new BotError('not_running', FRIENDLY.not_running, 'Nimbus is closing');
     if (this._switching) throw new BotError('auth', 'You’re switching Google accounts. Finish in your browser, then try again.', 'account switch');
     this._active.add(threadKey);
     const started = Date.now();
@@ -1227,29 +1235,78 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       carriedChecklist = result.checklist;
       const tokens = { ...result.tokens };
 
-      // Transient failure that outlasted Antigravity's own retries: nudge it once to carry on
-      if (!routineRunId && !requiredConversationId && !cancelled && result.error && !result.reply && ['overloaded', 'network'].includes(result.error.kind)) {
-        this.log.warn('transient model error; retrying once', { threadKey, error: result.error.message });
-        await sleep(this.timings.retryDelayMs);
-        client = await this.connect({ autoLaunch: false });
-        await client.sendFollowUp(convId, 'The last request failed with a temporary error. Please continue the task where you left off.', { model: sess.model });
-        result = await follow(result.maxStep);
-        tokens.input += result.tokens.input;
-        tokens.output += result.tokens.output;
-        tokens.cacheRead += result.tokens.cacheRead;
+      /** Another message in this turn; what came before it still counts. */
+      const goOn = async (note: string): Promise<void> => {
+        const first = result;
+        await client.sendFollowUp(convId, note, { model: sess.model });
+        const next = await follow(first.maxStep);
+        carriedChecklist = next.checklist;
+        tokens.input += next.tokens.input;
+        tokens.output += next.tokens.output;
+        tokens.cacheRead += next.tokens.cacheRead;
+        result = { ...next, toolCalls: [...first.toolCalls, ...next.toolCalls], toolResults: [...first.toolResults, ...next.toolResults], sources: mergeSources([first.sources, next.sources]) };
+      };
+
+      // The connection, the service or the engine dropped out under the job: carry on as soon as it is back
+      const cutOff = (r: FollowResult): boolean => r.lost || Boolean(r.error && ['overloaded', 'network'].includes(r.error.kind));
+      for (let tries = 0; !routineRunId && !requiredConversationId && !cancelled && !this._stopping && cutOff(result); tries++) {
+        const busy = result.error?.kind === 'overloaded';
+        if (tries >= (busy ? BUSY_TRIES : CARRY_ON_WAITS.length)) break;
+        this.log.warn('job cut off; carrying on', { threadKey, tries: tries + 1, error: result.error?.message ?? 'the engine stopped' });
+        if (tries >= 2) onText?.(busy ? 'The service is busy. I carry on as soon as it lets me.' : 'The connection dropped. I carry on as soon as it is back.', true);
+        const until = Date.now() + this.timings.retryDelayMs * CARRY_ON_WAITS[tries];
+        while (Date.now() < until && !cancelled && !this._stopping) await sleep(Math.min(250, Math.max(1, until - Date.now())));
+        if (cancelled || this._stopping) break;
+        try {
+          client = await this.connect({ autoLaunch: false });
+          await goOn(result.lost ? ENGINE_NOTE : CONNECTION_NOTE);
+        } catch (err) {
+          this.log.warn('could not carry on yet', { threadKey, error: (err as Error).message });
+        }
       }
+      if (result.lost && !cancelled) throw new BotError('engine_down', FRIENDLY.model, 'the engine stopped in the middle of the job');
 
       // The user asked and nothing came back (a "nothing to say" marker, or only a step list): ask once more
       const unanswered = (r: FollowResult) => !r.error && !r.pending && !r.pendingQuestion && !r.pendingApproval && !stripChecklist(r.reply);
       if (userWaiting && !routineRunId && !requiredConversationId && !cancelled && unanswered(result)) {
         this.log.warn('no answer to the user; asking once more', { threadKey });
-        const first = result;
-        await client.sendFollowUp(convId, NO_ANSWER_NUDGE, { model: sess.model });
-        result = await follow(first.maxStep);
-        result = { ...result, toolCalls: [...first.toolCalls, ...result.toolCalls], toolResults: [...first.toolResults, ...result.toolResults], sources: mergeSources([first.sources, result.sources]) };
-        tokens.input += result.tokens.input;
-        tokens.output += result.tokens.output;
-        tokens.cacheRead += result.tokens.cacheRead;
+        await goOn(NO_ANSWER_NUDGE);
+      }
+
+      // It stopped with parts of its own list open and nothing in the way: back to work
+      const leftOpen = (r: FollowResult): number =>
+        r.error || r.lost || r.pending || r.pendingQuestion || r.pendingApproval || !stripChecklist(r.reply) || waitsOnOthers(r.reply) ? 0 : openParts(r.checklist).length;
+      for (let push = 0; push < MAX_PUSHES && userWaiting && !routineRunId && !requiredConversationId && !cancelled && !this._stopping && leftOpen(result) > 0 && finishOpen?.(); push++) {
+        const before = result;
+        const open = openParts(before.checklist);
+        this.log.info('parts still open; finishing them', { threadKey, open: open.length });
+        carriedChecklist = before.checklist;
+        await goOn(finishNote(open));
+        // Nothing usable came back: the answer it had stands
+        if (!cancelled && !result.pending && !result.pendingQuestion && !result.pendingApproval && !stripChecklist(result.reply)) {
+          result = { ...before, maxStep: result.maxStep, toolCalls: result.toolCalls, toolResults: result.toolResults, sources: result.sources };
+          break;
+        }
+        if (openParts(result.checklist).length >= open.length) break; // no headway: its answer says why
+      }
+
+      // It says it sent or made something that is not there: it looks again and puts it right before you hear of it
+      const answerOf = (r: FollowResult): string => splitSignIn(splitPluginCards(splitNextSteps(stripChecklist(r.reply, r.checklist)).text).text).text;
+      const settled = (r: FollowResult): boolean => !r.error && !r.lost && !r.pending && !r.pendingQuestion && !r.pendingApproval && Boolean(answerOf(r).trim());
+      /** What the last check has to cover: the calls made since the bot was asked to look again. */
+      let toCheck = { toolCalls: result.toolCalls, toolResults: result.toolResults };
+      if (userWaiting && !routineRunId && !requiredConversationId && !cancelled && !this._stopping && settled(result) && !splitSignIn(result.reply).signIn) {
+        const said = answerOf(result);
+        const checked = await this._checkReply(threadKey, said, result, started);
+        if (checked !== said) {
+          const before = result;
+          await goOn(checkNote(checked.startsWith(said) ? checked.slice(said.length) : checked));
+          const since = { toolCalls: result.toolCalls.slice(before.toolCalls.length), toolResults: result.toolResults.slice(before.toolResults.length) };
+          if (settled(result) && since.toolCalls.length) toCheck = since;
+          else if (!cancelled && !result.pending && !result.pendingQuestion && !result.pendingApproval) {
+            result = { ...before, maxStep: result.maxStep }; // it did not look: the answer stands, with the warning
+          }
+        }
       }
 
       sess.turns = (sess.turns || 0) + 1;
@@ -1281,7 +1338,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       const { text: answer, signIn } = splitSignIn(withoutCards);
       // Waiting on a sign-in: the card is the next step, not suggestions
       const next = signIn ? [] : offered;
-      const spoken = plainReply(await this._checkReply(threadKey, answer, result, started)) || filesOnly(answer);
+      const spoken = plainReply(await this._checkReply(threadKey, answer, toCheck, started)) || filesOnly(answer);
       const base = {
         conversationId: convId,
         reused,
@@ -1610,16 +1667,23 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     let lastMax = afterStep;
     let lastApprovalCheck = 0;
     let pendingApproval: PendingApproval | null = null;
+    let dropped = false; // the engine stopped answering at some point
     let t = await readTranscript(conversationId, afterStep);
 
     while (Date.now() - started < timeoutMs && !isCancelled()) {
       await sleep(pollMs);
+      if (this._stopping) { // asking the engine now would start it again
+        dropped = true;
+        t = await readTranscript(conversationId, afterStep);
+        break;
+      }
       let conv: Awaited<ReturnType<BotClient['getConversation']>> | null = null;
       try {
         if (!this.client) throw new Error('disconnected');
         conv = await this.client.getConversation(conversationId);
         lsFailures = 0;
       } catch {
+        dropped = true;
         // Antigravity may be restarting: the transcript on disk keeps working; reconnect now and then
         if (++lsFailures % 10 === 0) await this.connect({ autoLaunch: false }).catch(() => {});
       }
@@ -1653,7 +1717,12 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       }
 
       if (t.pendingQuestion) break; // Antigravity is waiting on the user
+      if (conv?.state?.cutOff && !t.finalDone) {
+        dropped = true; // the engine died and is back, without this turn
+        break;
+      }
       if (runState === 'RUN_STATE_RUNNING') {
+        dropped = false; // back, and still on it
         sawRunning = true;
         idleStreak = 0;
         stalled = t.maxStep === lastMax ? stalled + 1 : 0;
@@ -1699,6 +1768,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       pendingQuestion: t.pendingQuestion,
       pendingApproval,
       silent: isSilentReply(t.reply),
+      lost: dropped && !timedOut && !isCancelled() && !pendingApproval && !t.pendingQuestion && !t.error && !t.finalDone && !t.waitingOnBackground,
       pending: !isCancelled() && !pendingApproval && !t.pendingQuestion && !t.error && (t.waitingOnBackground || (timedOut && !t.finalDone)),
       checklist: foldChecklist(t.plannerTexts, carried),
       toolCalls: t.toolCalls,
@@ -1912,8 +1982,9 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
 
   /** Stops the inbox and Nimbus's engine (Nimbus quitting). */
   async stopAll(): Promise<void> {
+    this._stopping = true; // nothing starts the engine again now
     this.stopInbox();
-    await this.engine?.stop();
+    await this.engine?.stop({ forGood: true });
   }
 }
 

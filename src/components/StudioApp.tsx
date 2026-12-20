@@ -34,6 +34,7 @@ import { BotAvatar } from './BotAvatar';
 import { HandoffLine, type LineBot } from './HandoffLine';
 import { BotMentions } from './BotMentions';
 import { Glide } from './Glide';
+import { withoutUncheckedNote } from '../../shared/old-notes.ts';
 import { SentBubble } from './SentBubble';
 import { WorkingRow } from './WorkingRow';
 import { isFlying, launchMessage } from '../lib/sendFlight';
@@ -41,18 +42,13 @@ import { TeamBoard, TeamCluster, TeamLink, TeamMessages, TeamOpenedLine, TeamTit
 import { groupThreads, teamLine, teamLinkLabel, teamLive } from '../lib/teamView';
 import { handoffLines, handoffWords, resolveUnifiedBotStream } from '../lib/handoffLines';
 import { botStatus } from '../lib/botStatus';
-import { useBackgroundThreads, useRunningThreads } from '../lib/useRunningThreads';
+import { clearSent, showSent, useLiveRuns, useWorkingThreads } from '../lib/useLiveRuns';
 import {
-  applyOrchestratorEventToRuns,
-  applyBackgroundEvent,
   draftKeyFor,
-  finishThreadRun,
   getDraft,
-  startThreadRun,
   updateDraftFiles,
   updateDraftText,
   type ThreadDraft,
-  type ThreadRunState,
 } from '../lib/threadSessions';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -145,7 +141,7 @@ import { sourcesOf } from '../../shared/sources.ts';
 import { ShareBotDialog } from './ShareBotDialog';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
-import { InstallWizardModal } from './InstallWizardModal';
+import { Welcome } from './Welcome';
 import { UpdateNotice } from './UpdateNotice';
 import { AwayRecapCard } from './AwayRecapCard';
 import type { AwayRecap } from '../../shared/away-recap.ts';
@@ -443,9 +439,8 @@ export const StudioApp: React.FC = () => {
 
   const [draftsByKey, setDraftsByKey] = useState<Record<string, ThreadDraft>>({});
   const [isDraggingFile, setIsDraggingFile] = useState(false);
-  const [runsByThread, setRunsByThread] = useState<Record<string, ThreadRunState>>({});
-  /** Lead jobs running in the background, tracked apart so the chat stays free but the banner can say what they are doing. */
-  const [backgroundRuns, setBackgroundRuns] = useState<Record<string, ThreadRunState>>({});
+  /** Lead jobs in the background are kept apart: their chat stays free, and still says what they are doing. */
+  const { runs: runsByThread, background: backgroundRuns } = useLiveRuns();
   const inFlightThreadsRef = useRef<Set<string>>(new Set());
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [petIndex, setPetIndex] = useState(0);
@@ -528,14 +523,8 @@ export const StudioApp: React.FC = () => {
   const deleteTimers = useRef(new Map<string, { timer: number; toastId: string }>());
   const routineTimers = useRef(new Map<string, { timer: number; toastId: string }>());
   const serverTimers = useRef(new Map<string, { timer: number; toastId: string }>());
-  // Bich's lead runs: a lead that acknowledged works in the background and leaves the chat free.
-  const backgroundThreads = useBackgroundThreads();
-  // Updated synchronously in the event handler so events right after lead_ack are already filtered.
-  const backgroundThreadsRef = useRef<Set<string>>(new Set());
-  /** Threads with a turn running now, across every bot (drives each bot's status). */
-  const runningThreads = useRunningThreads();
-  /** The same, with lead bots working in the background: what the bot list shows as working. */
-  const busyThreads = React.useMemo(() => new Set([...runningThreads, ...backgroundThreads]), [runningThreads, backgroundThreads]);
+  /** Chats with a turn running now, across every bot; leads at work in the background; and both, for the bot list. */
+  const { waiting: runningThreads, background: backgroundThreads, busy: busyThreads } = useWorkingThreads();
   const runningThreadsRef = useRef(runningThreads);
   runningThreadsRef.current = runningThreads;
   useDensity();
@@ -1053,28 +1042,7 @@ export const StudioApp: React.FC = () => {
       api.onMcpStatus((snap) => setMcp({ ...snap })),
       api.onMascotState((ms) => setMascotState({ ...ms })),
       api.onOrchestratorEvent((ev) => {
-        if (ev.type === 'lead_ack' && ev.threadId) {
-          const id = ev.threadId;
-          backgroundThreadsRef.current.add(id);
-          inFlightThreadsRef.current.delete(id);
-          setRunsByThread((cur) => finishThreadRun(cur, id));
-          setBackgroundRuns((cur) => applyBackgroundEvent(cur, ev));
-          return;
-        }
-        if (ev.type === 'lead_done') {
-          if (ev.threadId) {
-            const id = ev.threadId;
-            backgroundThreadsRef.current.delete(id);
-            setBackgroundRuns((cur) => applyBackgroundEvent(cur, ev));
-          }
-          return;
-        }
-        // A background lead run leaves its chat free to type in; the chat shows its words and steps all the same.
-        if (ev.threadId && backgroundThreadsRef.current.has(ev.threadId)) {
-          setBackgroundRuns((cur) => applyBackgroundEvent(cur, ev));
-          if (ev.type !== 'run_complete' && ev.type !== 'run_error') return;
-        }
-        setRunsByThread((cur) => applyOrchestratorEventToRuns(cur, ev));
+        if (ev.type === 'lead_ack' && ev.threadId) inFlightThreadsRef.current.delete(ev.threadId);
       }),
     ];
     return () => { live = false; window.clearTimeout(timeout); window.clearTimeout(retry); unsubs.forEach((u) => u()); };
@@ -1705,7 +1673,7 @@ export const StudioApp: React.FC = () => {
       runStartMsgCountRef.current[targetThreadId] = targetThread?.messages.length ?? 0;
       delete savedRunUserMsgIdRef.current[targetThreadId];
       inFlightThreadsRef.current.add(targetThreadId);
-      setRunsByThread((cur) => startThreadRun(cur, targetThreadId, optimisticLabel, Date.now(), hideOptimisticUser ? [] : attachedFiles));
+      showSent(targetThreadId, optimisticLabel, hideOptimisticUser ? [] : attachedFiles);
     }
     stickToBottomRef.current = true;
     setShowLatestBtn(false);
@@ -1750,7 +1718,7 @@ export const StudioApp: React.FC = () => {
     } finally {
       if (targetThreadId) {
         inFlightThreadsRef.current.delete(targetThreadId);
-        setRunsByThread((cur) => finishThreadRun(cur, targetThreadId));
+        clearSent(targetThreadId);
       }
     }
   };
@@ -2043,7 +2011,8 @@ export const StudioApp: React.FC = () => {
   const pendingApprovals: PendingApproval[] = mcp.pendingApprovals || [];
   const isMac = platform === 'darwin';
   const messages = unifiedStream.messages.filter(
-    (m) => !(m.role === 'user' && isReplyRewritePrompt(m.content || '')),
+    // Tidying up older messages is the app's business, not something to read in the chat
+    (m) => !(m.role === 'user' && isReplyRewritePrompt(m.content || '')) && m.kind !== 'compaction',
   );
   const handoffs = handoffLines(messages);
   const lineBot = (name: string, threadId: string | null): LineBot => {
@@ -3106,7 +3075,7 @@ export const StudioApp: React.FC = () => {
               const note = msg.handoff;
 
               // Strip internal `[Attached files: ...]` prefix from rendered user bubble and show clean FileCards
-              let displayContent = note ? handoffWords(msg.content, note) : msg.content;
+              let displayContent = note ? handoffWords(msg.content, note) : msg.role === 'assistant' ? withoutUncheckedNote(msg.content) : msg.content;
               let attachedCards: FileAttachment[] = msg.attachments || [];
               const attachMatch = msg.content.match(/^\[Attached files:\s*([^\]]+)\]\n?/);
               if (attachMatch) {
@@ -3162,27 +3131,8 @@ export const StudioApp: React.FC = () => {
                     </div>
                   )}
 
-                  {msg.role === 'system' && (msg.kind === 'compaction' || msg.kind === 'topic-break') ? (
-                    <div className="my-5 flex flex-col items-center">
-                      <div className="flex w-full items-center gap-3">
-                        <span aria-hidden className="h-px flex-1 bg-hairline" />
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-surface px-3 py-1 text-[11.5px] font-medium text-fg-muted">
-                          <Sparkles aria-hidden className="h-3 w-3 text-accent" />
-                          <span>{msg.content}</span>
-                        </span>
-                        <span aria-hidden className="h-px flex-1 bg-hairline" />
-                      </div>
-                      {msg.topicMeta?.summary && (
-                        <details className="mt-1.5 max-w-lg text-center">
-                          <summary className="cursor-pointer list-none text-[11px] text-fg-faint hover:text-fg-muted">
-                            View archived summary
-                          </summary>
-                          <p className="mt-1.5 rounded-xl border border-hairline bg-surface px-3 py-2 text-left text-[12px] leading-relaxed text-fg-muted">
-                            {msg.topicMeta.summary}
-                          </p>
-                        </details>
-                      )}
-                    </div>
+                  {msg.role === 'system' && msg.kind === 'topic-break' ? (
+                    <div className="my-5 text-center text-[12.5px] text-fg-muted">{msg.topicMeta?.topicTitle ? `New topic: ${msg.topicMeta.topicTitle}` : 'New topic'}</div>
                   ) : msg.role === 'user' ? (
                     <div className={`group/msg relative flex flex-col items-end gap-2 ${entranceFor(msg)}`}>
                       {attachedCards.map((f, i) => (
@@ -3651,7 +3601,7 @@ export const StudioApp: React.FC = () => {
               : 'relative z-10 shrink-0 px-6 sm:px-10 pb-5 pt-2 bg-transparent'
           }
         >
-          {showLatestBtn && !isEmptyChat && (
+          {showLatestBtn && !isEmptyChat && !/^\/[\w-]*$/.test(promptInput) && (
             <div
               data-latest-fade="true"
               className="nimbus-chat-bottom-fade pointer-events-none absolute -top-16 left-0 right-0 z-20 flex h-16 items-end justify-center pb-2.5"
@@ -4465,46 +4415,29 @@ export const StudioApp: React.FC = () => {
           }
         }}
       />
-      <InstallWizardModal
+      <Welcome
         open={installOpen}
         connectOnly={connectOnly}
         onClose={() => setInstallOpen(false)}
         platform={platform}
         settings={state.settings}
-        install={installStatus}
         permissions={permissions}
         hotkeyStatus={hotkeyStatus}
         antigravity={antigravity}
-        onAddBotTemplate={async (templateId) => {
-          const res = await window.nimbus?.addBotFromTemplate(templateId);
-          if (!res) return;
-          showToast(`Added ${res.project.name}`);
-          return { projectId: res.project.id, threadId: res.thread.id };
-        }}
-        onTryPrompt={async (prompt, target) => {
+        onFirstTask={async (prompt, target) => {
           if (!target || !window.nimbus) {
             void sendPrompt(prompt);
             return;
           }
-          // Switch to the bot picked in setup, then send once its thread is the active one.
+          // Send once the bot's own chat is the one on screen
           setState(await window.nimbus.setActive(target.projectId, target.threadId));
           setPendingStarter({ prompt, threadId: target.threadId });
         }}
-        onInstallApp={async () => {
+        onUpdateShortcut={async (globalShortcut) => {
           if (!window.nimbus) return;
-          const res = await window.nimbus.installNativeApp();
-          setInstallStatus(res);
-          showToast(isMac ? 'Nimbus added to Applications' : 'Nimbus added to Start Menu & Desktop');
-        }}
-        onUpdateHotkeys={async (payload) => {
-          if (!window.nimbus) return;
-          const st = await window.nimbus.updateHotkeys(payload);
-          setHotkeyStatus(st);
-          showToast('Shortcut updated');
-        }}
-        onToggleLoginItem={async (enabled) => {
-          if (!window.nimbus) return;
-          await window.nimbus.setLaunchAtLogin(enabled);
+          const status = await window.nimbus.updateHotkeys({ globalShortcut });
+          setHotkeyStatus(status);
+          if (!status.globalShortcut.registered || status.globalShortcut.accelerator !== globalShortcut) throw new Error('taken');
         }}
         onRefreshPermissions={async () => {
           if (!window.nimbus) return;
@@ -4513,19 +4446,12 @@ export const StudioApp: React.FC = () => {
         onOpenPrivacy={async (pane) => {
           await window.nimbus?.openPrivacyPane(pane);
         }}
-        onRegisterAntigravity={handleRegisterAntigravity}
         onRefreshAntigravity={async () => {
           if (!window.nimbus) return;
           setAntigravity(await window.nimbus.getAntigravityStatus());
         }}
-        onRunLiveTest={async () => {
-          if (!window.nimbus) return 'Unavailable';
-          const res = await window.nimbus.callMcpTool('nimbus-os-control', 'os_system_info', {});
-          return res.text;
-        }}
-        onCompleteOnboarding={async () => {
+        onComplete={async () => {
           await window.nimbus?.updateSettings({ onboardingCompleted: true });
-          if (!cannotAnswer) showToast('Nimbus is ready!');
         }}
       />
 

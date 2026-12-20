@@ -117,7 +117,8 @@ export function applyOrchestratorEventToRuns(
       ...runs,
       [threadId]: {
         running: true,
-        startedAt: ev.type === 'run_start' ? now : prev?.startedAt ?? now,
+        // The job's own start, so every window shows the same time
+        startedAt: ev.type === 'run_start' ? Date.parse(ev.trace?.startedAt ?? '') || now : prev?.startedAt ?? now,
         trace,
         streamText: prev?.streamText ?? '',
         optimisticUserText: prev?.optimisticUserText ?? null,

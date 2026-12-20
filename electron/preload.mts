@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('nimbusBridge', {
   platform: process.platform,
 
   // Bootstrap & state
+  getLiveRuns: () => ipcRenderer.invoke('nimbus:live:get'),
   getBootstrap: () => ipcRenderer.invoke('nimbus:bootstrap'),
   updateSettings: (patch: Payload) => ipcRenderer.invoke('nimbus:settings:update', patch),
   setActive: (projectId: string | undefined, threadId: string | undefined) => ipcRenderer.invoke('nimbus:active:set', { projectId, threadId }),
@@ -248,6 +249,7 @@ contextBridge.exposeInMainWorld('nimbusBridge', {
   onMascotState: (cb: (payload: Payload) => void) => subscribe('nimbus:mascot:state', cb),
   onAntigravityUsage: (cb: (payload: Payload) => void) => subscribe('nimbus:antigravity:usage', cb),
   onApprovalRequest: (cb: (payload: Payload) => void) => subscribe('nimbus:approval:request', cb),
+  onShortcutPressed: (cb: () => void) => subscribe('nimbus:shortcut:pressed', cb),
   onMascotCommandToggle: (cb: (payload: Payload) => void) => subscribe('nimbus:mascot:toggleHud', cb),
   pasteBack: (text: string) => ipcRenderer.invoke('nimbus:context:pasteBack', text),
   copyText: (text: string) => ipcRenderer.invoke('nimbus:context:copy', text),

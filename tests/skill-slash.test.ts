@@ -33,7 +33,7 @@ test('matchSlashSuggestions lists saved skills and /fanout as the user types /',
   const all = matchSlashSuggestions('/', SKILLS);
   assert.deepEqual(
     all.map((s) => s.command),
-    ['/weekly-invoice-report', '/triage-inbox', '/fanout', '/follow-ups', '/watch-pr', '/unwatch-pr', '/pr-watches', '/pr-brief'],
+    ['/weekly-invoice-report', '/triage-inbox', '/fanout', '/follow-ups'],
   );
 
   const filtered = matchSlashSuggestions('/week', SKILLS);

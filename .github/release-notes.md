@@ -1,13 +1,10 @@
 ## What's new
 
-- **Bots work as a team.** Give Nimbus something big and the lead bot opens a group chat, names it, and gives each piece to one bot. They talk the plan through, work at the same time, check each other's work, and bring you one answer. Rename the group whenever you like, and write in it any time.
-- **A new look for every bot.** Twelve soft cloud characters with lively eyes, a calmer chat, and any colour you like.
-- **A better floating cloud.** Click the cloud or press the shortcut and one clean bar opens. The full answer appears right there, with live progress, Stop, Copy, and a clear question when something needs your OK.
-- **Smoother everywhere.** Long chats open and scroll faster, messages lift off as you send them, and the app does far less work while your bots are busy.
-- **Easier to start.** Setup offers the apps people use most, and if your bots cannot answer yet, one button above the text box fixes it.
-- **Apps connect reliably.** Connectors install straight from Google's current list, and one that needs an address or a key asks for it first.
-- **The newest fast model.** Quick tasks and team work run on Gemini Helium when your Antigravity plan has it.
-- **Fixed:** the Chief of Staff going quiet after a job, Settings showing "Not connected" when it was connected, and the old app icon showing for a moment at launch.
+- **A new welcome.** Open Nimbus for the first time and your bot falls through the clouds with you. One thing on each screen: sign in, name your bot and pick its look, try the shortcut, add your apps, and give it a first task. Everything can wait, and it continues where you left off.
+- **The cloud and the chat are one.** The floating cloud and the app now show the same messages, the same steps and the same status, wherever you wrote. You can send another message while a bot is still working.
+- **Bots that finish the job.** If the internet drops, the engine stops or you restart Nimbus, your bot picks the job back up. It finishes steps it left open, and looks for another way when one fails.
+- **Less noise.** No more "Not confirmed" warnings on work that went fine, no notes about memory in the chat, and a short `/` list in plain words.
+- **Open when you sign in** is now a switch in Settings, under General.
 
 ## Download
 
@@ -26,7 +23,7 @@ These builds are not yet notarized by Apple or signed for Windows SmartScreen, s
 - **macOS:** open the dmg and drag Nimbus to Applications. Open it once, then go to System Settings > Privacy & Security, scroll down and click **Open Anyway**. On older macOS, right-click Nimbus and choose **Open** instead.
 - **Windows:** if SmartScreen appears, click **More info**, then **Run anyway**.
 
-A short setup then connects Google's engine, names your first bot and adds the apps you use. Checksums for every file are in `SHA256SUMS.txt`.
+A short welcome then connects Google's engine, names your first bot and adds the apps you use. Checksums for every file are in `SHA256SUMS.txt`.
 
 ## Nimbus 1
 

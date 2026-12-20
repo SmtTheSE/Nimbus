@@ -150,6 +150,8 @@ export function pairResults<C extends CallWithStep>(calls: C[], results: WriteRe
 export function sendKindOf(call: WriteCall): { kind: SendKind; what: string } | null {
   const line = str(call.args.CommandLine) || str(call.args.commandLine) || '';
   if (line) {
+    // Reading the help page, or a trial run, changes nothing
+    if (/\s(?:--help|-h|--dry-run)(?=\s|["']?$)/.test(line.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, (q) => (/\s/.test(q.slice(1, -1)) && !/^["'](?:gmail|gcalendar)\b/.test(q) ? '""' : q)))) return null;
     if (/\bgcalendar\s+mutate\s+(create|quick-add|recurring|update)\b/.test(line)) return { kind: 'event', what: 'the calendar event' };
     if (/\bgmail\s+mutate\s+(send|reply|forward)\b/.test(line)) return { kind: 'mail', what: 'the email' };
     if (/application\s+"Messages"[\s\S]*\bsend\b/i.test(line)) return { kind: 'message', what: 'the message' };
