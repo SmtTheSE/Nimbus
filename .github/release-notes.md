@@ -1,10 +1,11 @@
 ## What's new
 
-- **A new welcome.** Open Nimbus for the first time and your bot falls through the clouds with you. One thing on each screen: sign in, name your bot and pick its look, try the shortcut, add your apps, and give it a first task. Everything can wait, and it continues where you left off.
-- **The cloud and the chat are one.** The floating cloud and the app now show the same messages, the same steps and the same status, wherever you wrote. You can send another message while a bot is still working.
-- **Bots that finish the job.** If the internet drops, the engine stops or you restart Nimbus, your bot picks the job back up. It finishes steps it left open, and looks for another way when one fails.
-- **Less noise.** No more "Not confirmed" warnings on work that went fine, no notes about memory in the chat, and a short `/` list in plain words.
-- **Open when you sign in** is now a switch in Settings, under General.
+- **A new home for your bots.** Browse every bot by what it does, search, and open a page that says what it does, what it leaves to others, what happens on the first day and what to ask it.
+- **Software teams.** Add a team led by a Tech Lead, with bots for frontend, backend, review, testing, security and releases. Each works on its own branch, whoever writes the code never checks it, and pushing, releasing or deploying waits for your yes unless you turn on Autonomous mode.
+- **Better playbooks.** Every bot in the library now has written ways of doing its main jobs. Bots you already added get them too, unless you changed their instructions.
+- **Teams that work together better.** Bots share what they learn, the lead checks the whole result before you see it, and a piece that gets stuck goes to another bot that fits.
+- **Smoother.** Replies flow in without redrawing the window, and long chats open faster.
+- **Fewer needless questions.** Bots no longer ask before simply changing folder or searching, and every way of pushing code now asks first.
 
 ## Download
 
@@ -34,7 +35,7 @@ Nimbus is a personal assistant that lives on your desktop as a small cloud. You 
 - **Works while you are away.** Finished jobs show a count on the Dock and menu-bar icon, and an alert says what was done.
 - **Routines.** Each routine is one row with an on/off switch: daily, weekly, when a folder changes, when an email arrives, when a web page changes, at a set time, or when a webhook fires. Each webhook routine has its own key, sent as an `Authorization: Bearer` header, which opens only that routine.
 - **Reminders and alarms in words.** "Remind me at 5pm to call mom" or "tell me when this page drops below $500" are set up instantly, with no tokens used.
-- **Bot teams.** Add a ready-made team (Business, Back office, Founder's office) in one click. A Chief of Staff hands each job to the right bot and brings back one list of what needs your OK.
+- **Bot teams.** Add a ready-made team (Business, Back office, Founder's office, Software and more) in one click. A Chief of Staff hands each job to the right bot and brings back one list of what needs your OK.
 - **Social bot and sign in once.** A Social bot in the library makes posts and short videos and posts them to your pages after you approve, with a report of every link. When a job reaches a login, a card lets you fill in a secure form or sign in yourself in your browser. The bot never sees the password, and no bot can look at your screen until you are done.
 - **Connectors that sign in.** Google Slides, Gmail, Docs and other Antigravity connectors show whether they are signed in. If one is not, click **Sign in** in Connectors or on the card in the chat, and finish on Google's own page. Connecting one no longer needs a restart, and bots are told which connectors are ready so they do not ask you to sign in again.
 - **Works in your browser.** Bots can open sites in your own Chrome and do the job there, signed in as you. Turn on remote debugging once at `chrome://inspect/#remote-debugging` and allow the connection when Chrome asks. This needs Node.js installed.

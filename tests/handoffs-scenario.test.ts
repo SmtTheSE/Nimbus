@@ -26,6 +26,7 @@ const TIMINGS = { pollMs: 15, settleTicks: 3, startGraceMs: 400, backgroundIdleT
 let fake: FakeAntigravity;
 let NimbusOrchestrator: typeof Orchestrator;
 let NimbusStore: typeof Store;
+const running: Orchestrator[] = [];
 
 before(async () => {
   fake = await startFakeAntigravity({ scenarios: SCENARIOS });
@@ -36,6 +37,8 @@ before(async () => {
 });
 
 after(async () => {
+  // A bot may still be writing its last line: stop it first, or it waits minutes for an engine that is gone
+  for (const orch of running) await orch.agBot.stopAll();
   await fake.close();
 });
 
@@ -50,6 +53,7 @@ async function setup() {
   const inbox = store.createProject({ name: 'Inbox Bot' });
   store.setActive(files.project.id, files.thread.id); // the user is looking at the Files Bot
   const orch = new NimbusOrchestrator(store, hub, { timings: TIMINGS, connectClient: async () => new TestLsClient({ address: fake.address, csrfToken: fake.csrfToken }), readBackRunner: async () => ({ code: 0, stdout: '{}', stderr: '' }) });
+  running.push(orch);
   const thread = (id: string) => store.getState().threads.find((t) => t.id === id)!;
   const waitFor = async <T,>(fn: () => T, ms = 8000): Promise<NonNullable<T>> => {
     const until = Date.now() + ms;
