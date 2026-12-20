@@ -42,7 +42,7 @@ import { TeamBoard, TeamCluster, TeamLink, TeamMessages, TeamOpenedLine, TeamTit
 import { groupThreads, teamLine, teamLinkLabel, teamLive } from '../lib/teamView';
 import { handoffLines, handoffWords, resolveUnifiedBotStream } from '../lib/handoffLines';
 import { botStatus } from '../lib/botStatus';
-import { clearSent, showSent, useLiveRuns, useWorkingThreads } from '../lib/useLiveRuns';
+import { clearSent, showSent, useLiveText, useQuietLiveRuns, useWorkingThreads } from '../lib/useLiveRuns';
 import {
   draftKeyFor,
   getDraft,
@@ -139,6 +139,7 @@ import { SourceList } from './SourceList';
 import { FinishedStepsChip } from './OrchestrationCard';
 import { sourcesOf } from '../../shared/sources.ts';
 import { ShareBotDialog } from './ShareBotDialog';
+import { SOLID, Stage, ownColorOf } from './BotGallery';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
 import { Welcome } from './Welcome';
@@ -160,13 +161,16 @@ function formatBytes(bytes?: number) {
   return `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
 }
 
+// Made once: making one takes longer than all the rest of a divider
+const TIME = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+const DAY = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
 function formatTimeDivider(iso: string) {
   try {
     const d = new Date(iso);
     const now = new Date();
     const sameDay = d.toDateString() === now.toDateString();
-    const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    return sameDay ? `Today ${t}` : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${t}`;
+    const t = TIME.format(d);
+    return sameDay ? `Today ${t}` : `${DAY.format(d)} ${t}`;
   } catch {
     return '';
   }
@@ -337,6 +341,27 @@ const ReplyBodyWithSteers: React.FC<{
   );
 };
 
+/**
+ * The words of a reply while it is written, at a steady pace instead of in the bursts they arrive in.
+ * It listens by itself, so a new word draws this bubble and not the whole window.
+ */
+const LiveWords: React.FC<{ threadId: string; steers: SteerNote[]; bots: LineBot[]; about: ReadonlySet<string> }> = ({ threadId, steers, bots, about }) => {
+  const text = useSmoothText(useLiveText(threadId));
+  return <BotMentions value={{ bots, about }}><ReplyBodyWithSteers content={text} steers={steers} streaming /></BotMentions>;
+};
+/** The same before the reply is saved in the chat. `said`: what the chat shows already, so it is not there twice. */
+const LiveReply: React.FC<{ threadId: string; said?: string }> = ({ threadId, said }) => {
+  const live = useLiveText(threadId);
+  const text = useSmoothText(live);
+  if (!live || (said && said === live.trim())) return null;
+  return (
+    <div className="nimbus-density-transition nimbus-reply-settle w-full space-y-1 text-fg" style={{ fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.52)' }}>
+      <ReplyBodyWithSteers content={text} steers={NO_STEERS} streaming />
+    </div>
+  );
+};
+const NO_STEERS: SteerNote[] = [];
+
 const FileCard: React.FC<{ file: FileAttachment; onOpen?: () => void }> = ({ file, onOpen }) => {
   const ext = (file.ext || file.name.split('.').pop() || '').toLowerCase();
   const isSheet = ['xlsx', 'xls', 'csv'].includes(ext);
@@ -383,8 +408,8 @@ const AttachmentCard: React.FC<{ file: FileAttachment }> = ({ file }) => {
 };
 
 /** Messages drawn when a chat opens, and how many more each time you near the top. */
-const MESSAGES_AT_FIRST = 40;
-const MESSAGES_MORE = 60;
+const MESSAGES_AT_FIRST = 16;
+const MESSAGES_MORE = 24;
 
 export const StudioApp: React.FC = () => {
   const [state, setState] = useState<NimbusState | null>(null);
@@ -440,7 +465,7 @@ export const StudioApp: React.FC = () => {
   const [draftsByKey, setDraftsByKey] = useState<Record<string, ThreadDraft>>({});
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   /** Lead jobs in the background are kept apart: their chat stays free, and still says what they are doing. */
-  const { runs: runsByThread, background: backgroundRuns } = useLiveRuns();
+  const { runs: runsByThread, background: backgroundRuns } = useQuietLiveRuns();
   const inFlightThreadsRef = useRef<Set<string>>(new Set());
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [petIndex, setPetIndex] = useState(0);
@@ -1163,9 +1188,8 @@ export const StudioApp: React.FC = () => {
   const isLive = isRunning || Boolean(backgroundRun);
   const liveRun = backgroundRun ?? activeRunState;
   const liveTrace = liveRun?.trace ?? null;
+  /** The opening of the reply being written; LiveReply shows all of it. */
   const liveStreamText = liveRun?.streamText ?? '';
-  // What the reader sees: the reply at a steady pace, not in the bursts it arrives in
-  const smoothLiveText = useSmoothText(liveStreamText);
   // Text the chat already showed live (the sent bubble, the streaming reply), so the saved copy
   // that replaces it does not play its entrance a second time
   const liveShownRef = useRef<{ user: string; assistant: string }>({ user: '', assistant: '' });
@@ -3259,7 +3283,8 @@ export const StudioApp: React.FC = () => {
                             isRunning && !msg.aside && inThisRun && idx === messages.length - 1,
                           );
                           const backendSteers = (msg as ThreadMessageWithSteers).steers || [];
-                          const effectiveContent = isInProgressAssistant ? (liveStreamText || msg.content) : displayContent;
+                          if (isInProgressAssistant && liveStreamText) return <LiveWords threadId={liveRunThreadId ?? ''} steers={(msg as ThreadMessageWithSteers).steers || []} bots={mentionBots} about={handoffs.names.get(msg.id) ?? NO_NAMES} />;
+                          const effectiveContent = isInProgressAssistant ? msg.content : displayContent;
                           if (isInProgressAssistant && !effectiveContent.trim()) return null;
                           return (
                             <BotMentions value={{ bots: mentionBots, about: handoffs.names.get(msg.id) ?? NO_NAMES }}>
@@ -3549,7 +3574,7 @@ export const StudioApp: React.FC = () => {
                 const persistedRunAssistant = [...turnMsgs].reverse().find((m) => m.role === 'assistant' && !m.aside);
                 // A background run can follow other replies in the same stretch: only its own words count as shown
                 const lastSaid = (activeThread?.messages || []).findLast((m) => m.role === 'assistant' && !m.aside)?.content.trim();
-                const alreadyRenderedInList = backgroundRun ? Boolean(lastSaid && lastSaid === liveStreamText.trim()) : Boolean(persistedRunAssistant);
+                const alreadyRenderedInList = !backgroundRun && Boolean(persistedRunAssistant);
                 if (liveStreamText.trim()) liveShownRef.current.assistant = liveStreamText.trim().slice(0, 60);
 
                 const runningStep = liveTrace?.steps.find((s) => s.status === 'running');
@@ -3573,15 +3598,7 @@ export const StudioApp: React.FC = () => {
                 return (
                   <div data-live className="nimbus-density-transition flex flex-col items-start gap-2" style={{ marginTop: isLive ? 'var(--d-intra-turn-gap)' : 0 }}>
                     {isLive && !alreadyRenderedInList && liveStreamText && (
-                      <div
-                        className="nimbus-density-transition nimbus-reply-settle w-full space-y-1 text-fg"
-                        style={{
-                          fontSize: 'var(--d-text, 15px)',
-                          lineHeight: 'var(--d-leading, 1.52)',
-                        }}
-                      >
-                        <ReplyBodyWithSteers content={smoothLiveText} steers={[]} streaming />
-                      </div>
+                      <LiveReply threadId={(backgroundRun ? threadId : liveRunThreadId) ?? ''} said={backgroundRun || messages.at(-1)?.role === 'assistant' ? lastSaid : undefined} />
                     )}
                     <WorkingRow key={threadId} show={isLive} text={liveStatusPhrase} mood={liveMascotMood} look={activeLook} accent={accent} seed={activeBot.id} since={liveRun?.startedAt} />
                   </div>
@@ -4010,11 +4027,15 @@ export const StudioApp: React.FC = () => {
         open={libraryOpen}
         initialTab={botsInitialTab}
         onClose={() => setLibraryOpen(false)}
+        owned={Object.fromEntries(
+          state.projects.filter((p) => p.templateId).map((p) => [p.templateId!, { id: p.id, name: displayNameOf(p) }]).reverse()
+        )}
+        onOpenBot={switchBot}
         onScratch={() => setNewProjectOpen(true)}
         onAddTeam={async (teamId) => {
           const res = await window.nimbus?.addBotTeam?.(teamId);
           if (!res) return;
-          // Open the lead's thread: the person talks to the Chief of Staff
+          // Open the lead's thread: the person talks to the lead
           if (res.threadId) setState(await window.nimbus!.setActive(res.projectId, res.threadId));
           setPromptInput(res.firstRun, draftKeyFor(res.threadId, res.projectId));
           const joined = res.reused.length ? ` ${res.reused.join(', ')} joined from your bots.` : '';
@@ -4045,23 +4066,26 @@ export const StudioApp: React.FC = () => {
         )}
         renderManage={(openLibrary) => (
           <div>
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <span className="text-xs text-fg-muted">
-                {state.projects.length} {state.projects.length === 1 ? 'bot' : 'bots'}
-              </span>
+            <header className="mb-8 flex flex-wrap items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <h2 className="text-[28px] font-medium leading-tight tracking-[-0.025em] text-fg">Your bots</h2>
+                <p className="text-[14px] text-fg-muted">
+                  {state.projects.length} {state.projects.length === 1 ? 'bot' : 'bots'}. Open one to talk, or use its menu to change it.
+                </p>
+              </div>
               <div
                 role="radiogroup"
                 aria-label="Bots view"
                 data-manage-view-toggle="true"
-                className="inline-flex items-center rounded-full border border-hairline bg-raised p-0.5"
+                className="inline-flex items-center rounded-full"
               >
                 <button
                   type="button"
                   role="radio"
                   aria-checked={manageView === 'list'}
                   onClick={() => setPersistedManageView('list')}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                    manageView === 'list' ? 'bg-surface text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
+                  className={`inline-flex items-center gap-1.5 rounded-full h-8 px-3 text-[13px] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    manageView === 'list' ? 'bg-subtle font-medium text-fg' : 'text-fg-muted hover:text-fg'
                   }`}
                 >
                   <LayoutList aria-hidden className="h-3.5 w-3.5" />
@@ -4072,125 +4096,61 @@ export const StudioApp: React.FC = () => {
                   role="radio"
                   aria-checked={manageView === 'grid'}
                   onClick={() => setPersistedManageView('grid')}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                    manageView === 'grid' ? 'bg-surface text-fg shadow-xs' : 'text-fg-muted hover:text-fg'
+                  className={`inline-flex items-center gap-1.5 rounded-full h-8 px-3 text-[13px] transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                    manageView === 'grid' ? 'bg-subtle font-medium text-fg' : 'text-fg-muted hover:text-fg'
                   }`}
                 >
                   <LayoutGrid aria-hidden className="h-3.5 w-3.5" />
                   <span>Grid</span>
                 </button>
               </div>
-            </div>
-
-            {manageView === 'grid' ? (
-              <div
-                data-manage-view="grid"
-                className="grid max-h-[54vh] grid-cols-2 gap-2.5 overflow-y-auto pr-0.5 sm:grid-cols-3"
-              >
-                {state.projects.map((bot) => {
-                  const st = botStatus(bot.id, state.threads, busyThreads);
-                  const isBotRunning = st.status === 'working';
-                  const isBotWaiting = st.status === 'waiting';
-                  const statusDotClass = isBotRunning
-                    ? 'bg-success'
-                    : isBotWaiting
-                      ? 'bg-warning'
-                      : 'bg-fg-faint';
-                  const statusLabel = isBotRunning
-                    ? formatRunningElapsed(botRunStartedAt[bot.id], runNowTick)
-                    : isBotWaiting
-                      ? 'Needs you'
-                      : 'Idle';
-                  const lastReply = latestBotReplyPreview(bot.id, state.threads) || plainJob(bot) || 'No messages yet';
-                  const isCurrent = bot.id === activeBot.id;
-
-                  return (
-                    <button
-                      key={bot.id}
-                      type="button"
-                      disabled={creatingThread || botManagerBusy}
-                      data-manage-grid-card={bot.id}
-                      onClick={async () => {
-                        setManageMenuBotId(null);
-                        setBotManagerBusy(true);
-                        try {
-                          await switchBot(bot.id);
-                          setLibraryOpen(false);
-                        } catch {
-                          showToast('Could not open this bot. Try again.');
-                        } finally {
-                          setBotManagerBusy(false);
-                        }
-                      }}
-                      className={`group flex flex-col items-start rounded-2xl border p-3 text-left transition hover:bg-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-                        isCurrent ? 'border-accent/60 bg-subtle' : 'border-hairline bg-raised'
-                      }`}
-                    >
-                      <div className="flex w-full items-center gap-2.5">
-                        <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={36} />
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-medium text-fg">{displayNameOf(bot)}</div>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px]">
-                            <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
-                            <span
-                              className={`truncate ${
-                                isBotRunning
-                                  ? 'font-medium text-success-text'
-                                  : isBotWaiting
-                                    ? 'font-medium text-warning-text'
-                                    : 'text-fg-muted'
-                              }`}
-                            >
-                              {statusLabel}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <p className="mt-2.5 line-clamp-2 w-full text-xs leading-relaxed text-fg-muted">
-                        {lastReply}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-            <ul data-manage-view="list" className="max-h-[54vh] space-y-1.5 overflow-y-auto pr-0.5">
+              <button type="button" disabled={botManagerBusy} onClick={openLibrary} className={`${SOLID} h-9 px-4 text-[13.5px]`}>
+                Add a bot
+              </button>
+            </header>
+            <ul
+              data-manage-view={manageView}
+              className={manageView === 'grid' ? 'grid grid-cols-2 gap-4 md:grid-cols-3' : 'grid grid-cols-1 gap-x-12 gap-y-1 md:grid-cols-2'}
+            >
               {state.projects.map((bot) => {
                 const st = botStatus(bot.id, state.threads, busyThreads);
-                const rawJob = (bot.description || bot.instructions || '').replace(/\s+/g, ' ').trim();
-                const shortJob = rawJob ? rawJob.split(' ').slice(0, 5).join(' ') : 'General assistant';
+                const template = bot.templateId ? botTemplate(bot.templateId) : undefined;
+                const own = bot.description?.replace(/\s+/g, ' ').trim();
+                const about = template && (!own || own === template.tagline) ? template.profile.summary : own || plainJob(bot) || 'Helps with whatever you ask.';
+                const status = st.status === 'working' ? botLiveLine(st.threadId) || 'Working…' : st.status === 'waiting' ? 'Needs your OK' : '';
                 const menuOpen = manageMenuBotId === bot.id;
-                return (
-                  <li
-                    key={bot.id}
-                    className="relative flex items-center gap-3 rounded-2xl border border-hairline bg-raised px-3.5 py-2.5"
+                const openChat = async () => {
+                  setManageMenuBotId(null);
+                  setBotManagerBusy(true);
+                  try {
+                    await switchBot(bot.id);
+                    setLibraryOpen(false);
+                  } catch {
+                    showToast('Could not open this bot. Try again.');
+                  } finally {
+                    setBotManagerBusy(false);
+                  }
+                };
+                const name = (
+                  <button
+                    type="button"
+                    disabled={creatingThread || botManagerBusy}
+                    onClick={openChat}
+                    className="block max-w-full truncate text-left text-[14.5px] font-medium leading-5 text-fg cursor-pointer after:absolute after:inset-0 after:rounded-[inherit] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-accent"
                   >
-                    <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={34} />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-fg">{displayNameOf(bot)}</div>
-                      <div className="truncate text-xs text-fg-muted">{shortJob}</div>
-                    </div>
-                    {st.status === 'working' && (() => {
-                      const line = botLiveLine(st.threadId);
-                      return (
-                        <span
-                          title={line || st.label}
-                          className="inline-flex min-w-0 max-w-[45%] shrink items-center gap-1.5 rounded-full bg-accent-tint px-2 py-0.5 text-[11px] font-medium text-accent-text"
-                        >
-                          <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent animate-pulse" />
-                          <span className="truncate">{line || 'Working…'}</span>
-                        </span>
-                      );
-                    })()}
-                    {st.status === 'waiting' && (
-                      <span
-                        title={st.label}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-warning-tint px-2 py-0.5 text-[11px] font-medium text-warning-text"
-                      >
-                        <span>Needs OK</span>
-                      </span>
+                    {displayNameOf(bot)}
+                  </button>
+                );
+                const words = (
+                  <>
+                    {status && (
+                      <p title={status} className={`mt-0.5 truncate text-[12.5px] ${st.status === 'waiting' ? 'text-warning-text' : 'text-accent-text'}`}>{status}</p>
                     )}
-                    <div className="relative shrink-0">
+                    <p className="mt-1 line-clamp-2 text-[13.5px] leading-[1.5] text-fg-muted">{about}</p>
+                  </>
+                );
+                const menu = (
+                    <div className="relative z-10 shrink-0">
                       <button
                         type="button"
                         disabled={creatingThread || botManagerBusy}
@@ -4287,22 +4247,32 @@ export const StudioApp: React.FC = () => {
                         </div>
                       )}
                     </div>
+                );
+                return manageView === 'grid' ? (
+                  <li key={bot.id} data-manage-grid-card={bot.id} className={`nimbus-gallery-card group relative rounded-[22px] border border-hairline bg-surface p-2.5 ${menuOpen ? 'z-20' : ''}`}>
+                    <Stage color={ownColorOf(bot.id)} className="h-[132px] rounded-[14px]">
+                      <span className="nimbus-gallery-mascot"><BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={78} /></span>
+                    </Stage>
+                    <div className="flex items-start gap-2 px-1.5 pb-1 pt-3">
+                      <div className="min-w-0 flex-1">
+                        {name}
+                        {words}
+                      </div>
+                      {menu}
+                    </div>
+                  </li>
+                ) : (
+                  <li key={bot.id} className={`group relative -mx-3 flex items-start gap-3.5 rounded-2xl px-3 py-3 transition hover:bg-hover/60 ${menuOpen ? 'z-20' : ''}`}>
+                    <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={44} />
+                    <div className="min-w-0 flex-1">
+                      {name}
+                      {words}
+                    </div>
+                    {menu}
                   </li>
                 );
               })}
             </ul>
-            )}
-            <div className="mt-4 flex justify-end border-t border-hairline pt-3.5">
-              <button
-                type="button"
-                disabled={botManagerBusy}
-                onClick={openLibrary}
-                className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-raised px-4 py-1.5 text-xs font-medium text-fg transition hover:bg-hover disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-              >
-                <Plus aria-hidden className="h-3.5 w-3.5" />
-                Add from library
-              </button>
-            </div>
           </div>
         )}
       />

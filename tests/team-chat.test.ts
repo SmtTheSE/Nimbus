@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TEAM_LIMITS, addPiece, boardText, extractTeam, givePiece, judgePiece, leadRules, looksBigJob, nextJobs, parseMoves, settleAlone, submitPiece, teamVisible, wantsOneBot, withoutTeam,
+  TEAM_LIMITS, addFact, addPiece, boardText, extractTeam, fits, givePiece, judgePiece, leadRules, looksBigJob, nextJobs, parseMoves, settleAlone, submitPiece, teamVisible, trackRecord, wantsOneBot, withoutTeam,
   type TeamChat, type TeamPiece, cleanTeamName, nameFromPieces, teamNameProblem } from '../shared/team-chat.ts';
 
 const team = (over: Partial<TeamChat> = {}): TeamChat => ({
@@ -135,7 +135,10 @@ test('turns: the talk first, one turn per bot, earlier pieces first, never over 
   const a = piece(t, 'ann', 'Budget');
   piece(t, 'ann', 'Pricing');
   const c = piece(t, 'bob', 'Emails to customers', 'Emails', [a.id]);
-  assert.deepEqual(nextJobs(t, TEAM_LIMITS), [{ kind: 'talk', botId: 'ann' }]);
+  t.talk = ['ann', 'bob', 'cat'];
+  assert.deepEqual(nextJobs(t, TEAM_LIMITS), [{ kind: 'talk', botId: 'ann' }], 'one opens the talk');
+  t.talk = ['bob', 'cat'];
+  assert.deepEqual(nextJobs(t, TEAM_LIMITS).map((j) => j.botId), ['bob', 'cat'], 'the others react at the same time');
   t.talk = [];
   assert.deepEqual(nextJobs(t, TEAM_LIMITS).map((j) => [j.botId, j.pieceId]), [['ann', a.id]], 'ann has two pieces and does one; bob waits for the budget');
   a.status = 'done';
@@ -160,4 +163,50 @@ test('names: what the job is about, not a label, a copy, a list of bots or a nam
   assert.match(teamNameProblem('spring menu', about), /already/);
   assert.equal(cleanTeamName('**Group name: “Coffee app launch”.**'), 'Coffee app launch');
   assert.equal(nameFromPieces(['Budget', 'Emails', 'Site']), 'Budget, Emails +1');
+});
+
+test('what most others wait for is started first', () => {
+  const t = team({ memberIds: ['ann', 'bob', 'cat'] });
+  piece(t, 'ann', 'Poster');
+  const b = piece(t, 'bob', 'Budget numbers');
+  const c = piece(t, 'cat', 'Price list', 'What each thing costs', [b.id]);
+  piece(t, 'ann', 'Launch emails', 'Three mails for customers', [c.id]);
+  assert.equal(nextJobs(t, { ...TEAM_LIMITS, maxParallel: 1 })[0].pieceId, b.id);
+});
+
+test('a bot that waits for the user does not keep a colleague from working', () => {
+  const t = team();
+  piece(t, 'ann', 'Poster');
+  const b = piece(t, 'bob', 'Budget numbers');
+  t.jobs = [{ id: 'j', kind: 'work', botId: 'ann', pieceId: 'p1', startedAt: '', waitingOn: 'approval' }];
+  t.pieces[0].status = 'working';
+  assert.deepEqual(nextJobs(t, { ...TEAM_LIMITS, maxParallel: 1 }).map((j) => j.pieceId), [b.id]);
+  t.jobs[0].waitingOn = 'background';
+  assert.deepEqual(nextJobs(t, { ...TEAM_LIMITS, maxParallel: 1 }), []);
+});
+
+test('facts: said once, and another number is another fact', () => {
+  const t = team();
+  assert.ok(addFact(t, 'ann', 'The launch budget is $20,000 in total.'));
+  assert.ok(!addFact(t, 'bob', 'the launch budget is $20,000 in total'));
+  assert.ok(addFact(t, 'bob', 'The launch budget is $25,000 in total.'));
+  assert.ok(!addFact(t, 'bob', '  '));
+  assert.equal(t.facts?.length, 2);
+  const { say, moves } = parseMoves('Done with it. <fact>Launch is on May 4</fact> <ready/>');
+  assert.equal(say, 'Done with it.');
+  assert.deepEqual(moves, [{ kind: 'fact', text: 'Launch is on May 4' }, { kind: 'ready', text: '' }]);
+  assert.equal(teamVisible('Hi <fact>Launch is on May 4</fact><ready/>'), 'Hi');
+});
+
+test('a stuck piece goes to the bot it suits, and past work is remembered', () => {
+  const t = team();
+  const p = piece(t, 'ann', 'Press release');
+  const about: Record<string, string> = { bob: 'Looks after the numbers', cat: 'Writes every press text' };
+  settleAlone(t, TEAM_LIMITS, p, 'no idea', (id) => fits(p, about[id] ?? ''));
+  assert.equal(p.ownerId, 'cat');
+  p.status = 'done';
+  p.checked = true;
+  assert.deepEqual(trackRecord([t], 'cat'), { well: ['Press release'], passedOn: [] });
+  assert.deepEqual(trackRecord([t], 'ann'), { well: [], passedOn: ['Press release'] });
+  assert.deepEqual(trackRecord([t], 'bob'), { well: [], passedOn: [] });
 });

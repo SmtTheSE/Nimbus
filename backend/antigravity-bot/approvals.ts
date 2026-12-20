@@ -510,7 +510,9 @@ export function commandSegments(line: unknown = ''): string[] {
 
 /** Words of a simple command, with the binary reduced to its basename (/x/y/gmail -> gmail). */
 function words(segment: string): string[] {
-  const ws = segment.split(/\s+/);
+  // `git -C <folder> push` is a push: the folder and pager options before the subcommand say nothing about it
+  const plain = segment.replace(/^([^\s"']*\bgit)((?:\s+(?:--no-pager|-P|-C\s+(?:"[^"]*"|'[^']*'|\S+)))+)(?=\s)/, '$1');
+  const ws = plain.split(/\s+/);
   if (ws[0]) ws[0] = ws[0].replace(/^["']|["']$/g, '').split('/').pop() as string; // split() always yields at least one part
   return ws;
 }
@@ -549,6 +551,12 @@ export function ownsConversation(state: HookState, conversationId: string | unde
 /** Shell redirections (`< file`, `2>&1`, `>> log`), removed to see what the program alone does. */
 const REDIRECT = /\d*(?:<<?|>>?|&>)&?\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?/g;
 
+/** The quoted words of a search: `grep -E "pass|fail"` is one command, not two. */
+const SEARCH_WORDS = /(\b(?:[ef]?grep|rg)\b[^|;&\n"']*)(["'])([^"'`$\n]*)\2/g;
+
+/** Changes folder, prints words, looks if something is there or waits, with nothing hidden inside: part of any job. */
+const HARMLESS = /^(?:cd|pwd|echo|true|test|which|sleep)(?:\s[^`$]*)?$/;
+
 /**
  * Why a call falls outside a bot's scope, or null when the job covers it.
  *
@@ -565,13 +573,14 @@ export function outsideScope(actions: PermissionAction[], scope: readonly string
     return out ? { key: out.key, target: out.target } : null;
   }
   const patterns = scope.filter((x) => x.startsWith('command('));
-  for (const seg of commandSegments(line)) {
+  for (const seg of commandSegments(line.replace(SEARCH_WORDS, (_m, before: string, quote: string, what: string) => before + quote + what.replace(/[|;&]/g, '.') + quote))) {
     const specific = classifyCommand(seg).filter((a) => a.key !== 'shell.run');
     const out = specific.find((a) => !keys.has(a.key));
     if (out) return { key: out.key, target: out.target };
     // The program itself must be one Nimbus can name, or match a pattern: a redirect (`nc host < file`)
     // makes the line read a file, but says nothing about what the program does with it
     const program = classifyCommand(seg.replace(REDIRECT, ' ')).filter((a) => a.key !== 'shell.run');
+    if (!program.length && HARMLESS.test(seg)) continue;
     if (!program.length && !keys.has('shell.run') && !patterns.some((p) => commandMatches(seg, p))) return { key: 'shell.run', target: seg.slice(0, 200) };
   }
   return null;

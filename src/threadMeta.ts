@@ -49,15 +49,21 @@ function subscribe(listener: () => void) {
 }
 export function useThreadMeta() { return useSyncExternalStore(subscribe, readThreadMeta); }
 
+/** Worked out once per message: the bots list asks for every chat's title each time it is drawn. */
+const titles = new WeakMap<object, { content: string; title: string }>();
 export function threadTitle(thread: Thread, meta: ThreadMeta = {}): string {
   if (meta.title?.trim()) return meta.title.trim();
   if (thread.team) return thread.title;
   if (thread.messages.length === 0) return 'New chat';
   const first = thread.messages.find((message) => message.role === 'user');
+  const known = first && titles.get(first);
+  if (known && known.content === first.content) return known.title;
   const text = first?.content.replace(/^\[Attached files:[\s\S]*?\]\s*/, '').replace(/\s+/g, ' ').trim()
     || first?.attachments?.map((file) => file.name).join(', ') || 'Chat';
   const characters = Array.from(text);
-  return characters.length > 40 ? `${characters.slice(0, 39).join('')}…` : text;
+  const title = characters.length > 40 ? `${characters.slice(0, 39).join('')}…` : text;
+  if (first) titles.set(first, { content: first.content, title });
+  return title;
 }
 export function threadPreview(thread: Thread): string {
   return thread.messages.at(-1)?.content.replace(/^\[Attached files:[\s\S]*?\]\s*/, '').replace(/\s+/g, ' ').trim() || 'No messages yet';

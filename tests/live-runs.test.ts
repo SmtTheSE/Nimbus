@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NOTHING_LIVE, applyLiveEvent, joinLiveRuns } from '../src/lib/liveRuns.ts';
+import { NOTHING_LIVE, applyLiveEvent, joinLiveRuns, liveTextOf, quietLive } from '../src/lib/liveRuns.ts';
 import { lastExchange, wordsOf } from '../src/lib/exchange.ts';
 import { buildContextPrompt } from '../shared/desktop-context.ts';
 
@@ -45,4 +45,24 @@ test('what was on the screen is not shown as your words', () => {
   assert.notEqual(full, 'what is this?');
   assert.equal(wordsOf(full), 'what is this?');
   assert.equal(wordsOf('[Attached files: /tmp/a.png]\nlook'), 'look');
+});
+
+test('a window that does not show the words is not drawn again for them', () => {
+  const ev = (type: string, text?: string) => ({ type, threadId: 'a', text });
+  const begun = applyLiveEvent(NOTHING_LIVE, ev('run_start'));
+  const first = applyLiveEvent(begun, ev('stream', 'Hel'));
+  const quiet = quietLive(begun, first);
+  assert.equal(quiet, first, 'the first words: there is a reply now');
+  const more = applyLiveEvent(first, ev('stream', 'Hello there'));
+  assert.equal(quietLive(quiet, more), quiet, 'it only got longer');
+  assert.equal(liveTextOf(more, 'a'), 'Hello there');
+  const other = applyLiveEvent(more, ev('stream', 'Something else'));
+  assert.equal(quietLive(quiet, other), other, 'another reply');
+  assert.equal(quietLive(quiet, applyLiveEvent(more, ev('stream', ''))).runs.a.streamText, '', 'taken back');
+  const step = applyLiveEvent(more, { ...ev('step_start'), trace });
+  assert.equal(quietLive(quiet, step), step, 'a step');
+  assert.deepEqual(quietLive(quiet, applyLiveEvent(more, ev('run_complete'))).runs, {}, 'the end');
+  const second = applyLiveEvent(more, { type: 'run_start', threadId: 'b' });
+  assert.equal(quietLive(quiet, second), second, 'someone else started');
+  assert.equal(liveTextOf(second, 'nobody'), '');
 });

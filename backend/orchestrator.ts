@@ -1313,7 +1313,7 @@ export class NimbusOrchestrator extends EventEmitter {
         (USER_SOURCES.has(source) || source === 'remote') && !prompt.trimStart().startsWith('/') && !isShortQuestion(prompt) && !wantsOneBot(prompt) && this.handoffs.targetsFor(project.id).length >= 2;
       const teamBusy = rewriteOnly || thread.team ? '' : this.teams.noteFor(thread.id);
       const big = mayOpenTeam && !teamBusy && looksBigJob(prompt);
-      const leadNote = teamBusy || (mayOpenTeam ? teamNote(this.handoffs.targetsFor(project.id), big) : '');
+      const leadNote = teamBusy || (mayOpenTeam ? teamNote(this.handoffs.targetsFor(project.id), big, this.teams.pastWork(this.store.getState().projects.filter((p) => p.id !== project.id).map((p) => p.id))) : '');
       // Splitting a big job well is thinking work, even when the words ask for a build
       const route = team?.route ?? (teamFinal || big ? 'deep' as const : undefined);
       const handoffTargets = rewriteOnly || thread.team ? [] : this.handoffs.targetsFor(project.id);

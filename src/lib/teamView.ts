@@ -16,6 +16,7 @@ export function teamNow(team: TeamChat): { botId: string; text: string }[] {
       review: title ? `is checking ${title}` : 'is checking',
       answer: 'is answering',
       decide: 'is deciding how to go on',
+      whole: 'is checking that it all fits together',
     }[j.kind];
     return { botId: j.botId, text };
   });

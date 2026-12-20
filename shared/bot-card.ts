@@ -21,7 +21,7 @@ export const CARD_LIMITS = Object.freeze({
   name: 40,
   tagline: 140,
   instructions: 6000,
-  scopeItems: 20,
+  scopeItems: 80,
   scopeItem: 80,
   routines: 5,
   routineName: 60,

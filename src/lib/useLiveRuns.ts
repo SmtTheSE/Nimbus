@@ -1,15 +1,17 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import type { FileAttachment } from '../types';
-import { NOTHING_LIVE, applyLiveEvent, joinLiveRuns, type LiveState } from './liveRuns';
+import { NOTHING_LIVE, applyLiveEvent, joinLiveRuns, liveTextOf, quietLive, type LiveState } from './liveRuns';
 import { finishThreadRun, startThreadRun } from './threadSessions';
 
 /** This window's copy of who is working, kept by the rules in liveRuns.ts. */
 let state = NOTHING_LIVE;
+let quiet = NOTHING_LIVE;
 let listening = false;
 const readers = new Set<() => void>();
 function set(next: LiveState): void {
   if (next === state) return;
   state = next;
+  quiet = quietLive(quiet, next);
   for (const read of readers) read();
 }
 function subscribe(read: () => void): () => void {
@@ -28,10 +30,13 @@ function subscribe(read: () => void): () => void {
 }
 
 export const useLiveRuns = (): LiveState => useSyncExternalStore(subscribe, () => state);
+/** Who is working, without a new drawing for every word. The words themselves: `useLiveText`. */
+export const useQuietLiveRuns = (): LiveState => useSyncExternalStore(subscribe, () => quiet);
+export const useLiveText = (threadId: string): string => useSyncExternalStore(subscribe, () => liveTextOf(state, threadId));
 
 /** The chats at work: `waiting` hold their chat until the reply is in, `busy` also counts leads in the background. */
 export function useWorkingThreads(): { waiting: ReadonlySet<string>; background: ReadonlySet<string>; busy: ReadonlySet<string> } {
-  const live = useLiveRuns();
+  const live = useQuietLiveRuns();
   const a = Object.keys(live.runs).sort().join('|');
   const b = Object.keys(live.background).sort().join('|');
   return useMemo(() => {

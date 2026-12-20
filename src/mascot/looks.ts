@@ -103,7 +103,11 @@ function characters(): Record<string, MascotShapeId> {
 /** Characters that suit a job, by built-in bot or template. Any other bot gets one from its id. */
 const HOME: Record<string, MascotShapeId> = {
   nimbus: 'cumulus', 'chief-of-staff': 'cumulus', 'inbox-manager': 'puff', 'research-analyst': 'drizzle', 'docs-writer': 'gust',
-  'meeting-prep': 'sunny', 'bug-reproducer': 'thunder', 'brand-builder': 'squall', 'files-keeper': 'fog',
+  'meeting-prep': 'sunny', 'bug-reproducer': 'thunder', 'brand-builder': 'squall', 'files-keeper': 'fog', 'desktop-pilot': 'gust',
+  'deal-manager': 'dew', 'creative-strategist': 'dusk', 'finance-reports': 'breeze', 'customer-support': 'flurry',
+  'constraint-finder': 'thunder', 'social-manager': 'sunny', 'feedback-scout': 'dew',
+  'tech-lead': 'gust', 'frontend-engineer': 'dusk', 'backend-engineer': 'breeze', 'code-reviewer': 'squall', 'test-engineer': 'dew',
+  'release-engineer': 'fog', 'security-reviewer': 'drizzle',
   // The bots a new Nimbus starts with
   proj_os_control: 'cumulus', proj_code_lab: 'thunder', proj_mcp_hub: 'sunny',
 };

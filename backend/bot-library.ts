@@ -3,7 +3,7 @@
  * integrations its job needs switched on (the rest off for this bot), and its suggested routines,
  * created switched off so nothing runs until the user turns it on.
  */
-import { botTemplate, integrationWanted } from '../shared/bot-templates.ts';
+import { botTemplate, currentInstructions, integrationWanted } from '../shared/bot-templates.ts';
 import type { BotTemplate } from '../shared/bot-templates.ts';
 import { botTeam, teamTemplates } from '../shared/bot-teams.ts';
 import { parseBotCard } from '../shared/bot-card.ts';
@@ -54,6 +54,18 @@ export function addBotFromTemplate(
     routines.create({ name: r.name, prompt: r.prompt, projectId: project.id, schedule: r.schedule, enabled: false })
   );
   return { project: updated, thread, routines: made, template };
+}
+
+/** Gives library bots added by an earlier version their playbooks. Instructions the person edited are left alone. */
+export function giveBotsTheirPlaybooks(store: Pick<LibraryStore, 'getState' | 'updateProject'>): string[] {
+  const done: string[] = [];
+  for (const bot of store.getState().projects) {
+    const instructions = currentInstructions(bot.templateId, bot.instructions);
+    if (!instructions) continue;
+    store.updateProject(bot.id, { instructions });
+    done.push(bot.name);
+  }
+  return done;
 }
 
 export interface AddedTeam {

@@ -205,6 +205,12 @@ function argLines(args: Record<string, unknown> | undefined): [string, string][]
     .map(([name, value]) => [name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()), value.trim()]);
 }
 
+/** A reply at a steady pace while it is written. On its own, so a new word does not draw the whole bar. */
+const SteadyReply: React.FC<{ text: string; live: boolean; streaming: boolean }> = ({ text, live, streaming }) => {
+  const steady = useSmoothText(text);
+  return <MarkdownLite content={live ? steady : text} streaming={streaming} whole />;
+};
+
 export const FloatingMascotApp: React.FC = () => {
   useFollowSavedTheme();
   const [hudOpen, setHudOpen] = useState(false);
@@ -257,8 +263,6 @@ export const FloatingMascotApp: React.FC = () => {
   const liveTrace = activeRun?.trace ?? restTrace;
   const runStartedAt = activeRun?.startedAt ?? (Date.parse(liveTrace?.startedAt ?? '') || Date.now());
   const { asked: lastPrompt, answer: replyText } = lastExchange(activeThread, activeRun, { sent: activeThreadId ? sentByThread[activeThreadId] : undefined });
-  const steadyReply = useSmoothText(replyText);
-  const shownReply = activeRun?.streamText ? steadyReply : replyText;
   /** What was in front when ⌘I or the selection hotkey opened the bar (one prompt's worth). */
   const [deskCtx, setDeskCtx] = useState<DesktopContext | null>(null);
   /** Opened with the Show me key: what you type is sent as "show me …", and the bot points on screen. */
@@ -1496,9 +1500,9 @@ export const FloatingMascotApp: React.FC = () => {
                       <SentBubble text={lastPrompt} />
                     </div>
                   )}
-                  {shownReply && (
+                  {replyText && (
                     <div className="nimbus-reply-settle nimbus-ask-reply select-text" aria-live="polite">
-                      <MarkdownLite content={shownReply} streaming={busy} whole />
+                      <SteadyReply text={replyText} live={Boolean(activeRun?.streamText)} streaming={busy} />
                     </div>
                   )}
                   {isWorkingMood && (

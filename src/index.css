@@ -1406,6 +1406,13 @@ dialog.nimbus-dialog::backdrop {
 
 .nimbus-mascot-in { animation: nimbus-mascot-in var(--motion-bounce) var(--spring-bouncy) 200ms both; }
 .nimbus-mascot-out { animation: nimbus-mascot-out 220ms var(--ease-exit) both; }
+/* A card in the bot gallery: its mascot lifts a little when you point at the card */
+.nimbus-gallery-mascot { display: inline-flex; transition: transform var(--motion-bounce) var(--spring-bouncy); }
+.nimbus-gallery-card:hover .nimbus-gallery-mascot { transform: translateY(-3px) scale(1.05); }
+@media (prefers-reduced-motion: reduce) {
+  .nimbus-gallery-card:hover .nimbus-gallery-mascot { transform: none; }
+}
+
 .nimbus-line-in { animation: nimbus-rise-in var(--motion-spring) var(--spring) 280ms both; }
 
 /* The copy of a sent message on its way from the text box to the chat: it starts as the plain words you

@@ -32,6 +32,22 @@ export function applyLiveEvent(cur: LiveState, ev: LiveEvent, now = Date.now()):
   return runs === cur.runs ? cur : { ...cur, runs };
 }
 
+const sameButText = (a: ThreadRunState, b: ThreadRunState): boolean =>
+  a === b || (a.running === b.running && a.startedAt === b.startedAt && a.trace === b.trace && a.optimisticUserText === b.optimisticUserText && a.optimisticFiles === b.optimisticFiles &&
+    (a.streamText === b.streamText || (a.streamText.trim() !== '' && b.streamText.startsWith(a.streamText))));
+const onlyGrew = (a: Runs, b: Runs): boolean => a === b || (Object.keys(a).length === Object.keys(b).length && Object.keys(b).every((id) => a[id] !== undefined && sameButText(a[id], b[id])));
+
+/**
+ * The same state for a screen that does not show the words: it stays the very same object while a reply
+ * only gets longer, so a whole window is not drawn again for every few letters. Its `streamText` is the
+ * opening of the reply, enough to know that there is one.
+ */
+export const quietLive = (shown: LiveState, next: LiveState): LiveState =>
+  onlyGrew(shown.runs, next.runs) && onlyGrew(shown.background, next.background) ? shown : next;
+
+/** The words of the reply a chat is getting right now. */
+export const liveTextOf = (s: LiveState, threadId: string): string => (s.runs[threadId] ?? s.background[threadId])?.streamText ?? '';
+
 /** What was already under way when this window opened. Anything it has seen itself since is newer. */
 export function joinLiveRuns(cur: LiveState, found: readonly LiveRun<OrchestrationTrace>[]): LiveState {
   const next = { runs: { ...cur.runs }, background: { ...cur.background } };

@@ -26,6 +26,8 @@ export interface TeamLimits {
   maxTurnMinutes: number;
   /** Failed turns in a row, across the team, before the job ends. */
   maxFailures: number;
+  /** Times the lead looks at all the pieces together before the answer. */
+  maxLooks: number;
   /** Restarts of Nimbus one job is carried across. */
   maxResumes: number;
 }
@@ -43,6 +45,7 @@ export const TEAM_LIMITS: TeamLimits = Object.freeze({
   maxMinutes: 60,
   maxTurnMinutes: 20,
   maxFailures: 4,
+  maxLooks: 2,
   maxResumes: 3,
 });
 
@@ -96,7 +99,8 @@ export interface TeamIssue {
   parked?: boolean;
 }
 
-export type TeamJobKind = 'name' | 'talk' | 'work' | 'review' | 'answer' | 'decide';
+/** whole: the lead looks at all the finished pieces together. */
+export type TeamJobKind = 'name' | 'talk' | 'work' | 'review' | 'answer' | 'decide' | 'whole';
 /** One bot's turn. Kept with the team, so a restart knows what was cut off. */
 export interface TeamJob {
   id: string;
@@ -107,6 +111,12 @@ export interface TeamJob {
   issueIds?: string[];
   startedAt: string;
   waitingOn?: 'background' | 'approval' | 'question';
+}
+
+/** Something everyone has to build on: a number, a date, a decision. */
+export interface TeamFact {
+  by: string;
+  text: string;
 }
 
 export type TeamStatus = 'active' | 'wrapping' | 'done' | 'stopped' | 'failed';
@@ -138,6 +148,10 @@ export interface TeamChat {
   jobs: TeamJob[];
   /** Open question to the user. */
   question?: { text: string; messageId: string };
+  /** What the team found or agreed, told to every bot in every turn. */
+  facts?: TeamFact[];
+  /** Times the lead looked at the whole. */
+  looks?: number;
   /** Told to a bot in its next turn: what Nimbus did not let it do, and why. */
   hints: Record<string, string[]>;
   /** Last group message each bot has read. */
@@ -168,6 +182,8 @@ export interface TeamNote {
 
 const DELIVERABLE =
   /\b(website|site|landing page|web ?app|app|plan|strategy|budget|forecast|campaign|copy|blog|article|posts?|emails?|newsletter|deck|slides|presentation|report|research|analysis|spreadsheet|logo|design|brand|video|script|contract|proposal|pricing|schedule|itinerary|checklist|faq|press release|job description)s?\b|\b(kế hoạch|ngân sách|chiến dịch|báo cáo|nghiên cứu|bài viết|trang web|thiết kế|hợp đồng|lịch trình)/giu;
+/** Parts of a piece of software: three of them in one request is work for more than one. */
+const SOFTWARE = /\b(front ?-?end|back ?-?end|api|endpoint|database|schema|ui|screen|page|login|sign-?in|auth|test|e2e|docs|pipeline|ci|refactor|feature|review)s?\b/giu;
 const WHOLE = /\b(end[- ]to[- ]end|from scratch|everything (?:we|i|you) need|the whole|full(?:y)?|complete|comprehensive|in depth|all of (?:it|this))\b|\b(toàn bộ|từ đầu đến cuối|trọn gói)/iu;
 const PROJECT = /\b(launch|go[- ]to[- ]market|rebrand|business|company|start ?up|product|event|conference|wedding|move|migration|hiring|fundrais\w+|campaign|project)\b|\b(ra mắt|dự án|sự kiện|khởi nghiệp)/iu;
 const TEAM = /\b(as a team|with (?:the|your) team|the (?:whole )?team|all (?:the|your|my) bots|everyone|work together|group chat)\b|\b(cả đội|cả nhóm|cùng nhau|mọi người)/iu;
@@ -188,6 +204,8 @@ export function looksBigJob(prompt: string): boolean {
   const steps = (p.match(/(^|\n)\s*(\d+[.)]|[-*•])\s+\S/g) || []).length;
   let score = 0;
   if (kinds.size >= 2) score += kinds.size >= 3 ? 2 : 1;
+  const parts = new Set([...p.matchAll(SOFTWARE)].map((m) => m[0].toLowerCase().replace(/s$/, ''))).size;
+  if (parts >= 3) score += parts >= 4 ? 2 : 1;
   if (steps >= 3) score += steps >= 5 ? 2 : 1;
   if (WHOLE.test(p)) score += 1;
   if (PROJECT.test(p)) score += 1;
@@ -275,17 +293,18 @@ export function extractTeam(reply: string): { text: string; plan: TeamPlan | nul
 }
 
 export type TeamMove =
-  | { kind: 'result' | 'blocked' | 'concern' | 'askuser' | 'rename'; text: string }
+  | { kind: 'result' | 'blocked' | 'concern' | 'askuser' | 'rename' | 'fact'; text: string }
+  | { kind: 'ready'; text: string }
   | { kind: 'ask'; to: string; text: string }
   | { kind: 'approve' | 'fix' | 'disagree' | 'retry' | 'accept' | 'drop'; piece: string; text: string }
   | { kind: 'give'; piece: string; to: string; text: string }
   | { kind: 'add'; to: string; title: string; text: string; after: string[]; check: string };
 
-const MOVES = 'result|blocked|ask|approve|fix|disagree|concern|give|retry|accept|drop|add|askuser|rename|pass|say';
+const MOVES = 'result|blocked|ask|approve|fix|disagree|concern|give|retry|accept|drop|add|askuser|rename|fact|ready|pass|say';
 const CLOSED = new RegExp(`<(${MOVES}|handoff)\\b([^<>]*?)(?:/>|>([\\s\\S]*?)</\\1\\s*>)`, 'gi');
 const OPEN = new RegExp(`<(${MOVES}|handoff)\\b([^<>]*)>([\\s\\S]*?)(?=<(?:${MOVES}|handoff)\\b|$)`, 'gi');
 /** These say it all by themselves: without a closing tag, what follows is ordinary talk. */
-const BARE = new Set(['approve', 'accept', 'drop', 'retry', 'pass']);
+const BARE = new Set(['approve', 'accept', 'drop', 'retry', 'ready', 'pass']);
 
 /** What a bot does in a team turn (the tags) and what it says to the group (the rest). */
 export function parseMoves(reply: string): { say: string; moves: TeamMove[] } {
@@ -306,6 +325,8 @@ export function parseMoves(reply: string): { say: string; moves: TeamMove[] } {
       case 'blocked': moves.push({ kind: 'blocked', text: text || 'It did not say why.' }); break;
       case 'concern': if (text) moves.push({ kind: 'concern', text }); break;
       case 'askuser': if (text) moves.push({ kind: 'askuser', text }); break;
+      case 'fact': if (text) moves.push({ kind: 'fact', text }); break;
+      case 'ready': moves.push({ kind: 'ready', text: '' }); break;
       case 'rename': if (text || a.name) moves.push({ kind: 'rename', text: text || a.name }); break;
       // In a team, handing work to another bot is asking it: owners only change on the board
       case 'handoff':
@@ -326,7 +347,7 @@ export function parseMoves(reply: string): { say: string; moves: TeamMove[] } {
 /** A team reply as the user sees it in the bot's own chat: the words and the result, no tags. */
 export function teamVisible(reply: string): string {
   const { say, moves } = parseMoves(reply);
-  const said = moves.filter((m) => m.kind !== 'approve' && m.kind !== 'accept' && m.kind !== 'rename').map((m) => m.text).filter(Boolean);
+  const said = moves.flatMap((m) => (m.kind === 'approve' || m.kind === 'accept' || m.kind === 'rename' || m.kind === 'fact' || m.kind === 'ready' ? [] : [m.text])).filter(Boolean);
   return tidy([say, ...said].filter(Boolean).join('\n\n'));
 }
 
@@ -371,6 +392,18 @@ export function pickReviewer(team: TeamChat, ownerId: string, wanted?: string, n
   if (wanted && wanted !== ownerId && !not.includes(wanted) && (wanted === team.leadId || team.memberIds.includes(wanted))) return wanted;
   const free = team.memberIds.filter((id) => id !== ownerId && !not.includes(id));
   return free.sort((a, b) => checks(team, a) - checks(team, b))[0] ?? team.leadId;
+}
+
+const MAX_FACTS = 24;
+/** Something everyone builds on from now on. False when it is known already. */
+export function addFact(team: TeamChat, by: string, text: string): boolean {
+  const fact = oneLine(text, 300);
+  const known = team.facts ?? [];
+  // Numbers decide: "$20,000" and "$25,000" in the same sentence are two different facts
+  const same = (x: string): boolean => overlap(words(x), words(fact)) >= 0.8 && (x.match(/\d+/g) ?? []).join() === (fact.match(/\d+/g) ?? []).join();
+  if (!fact || known.some((f) => same(f.text))) return false;
+  team.facts = [...known, { by, text: fact }].slice(-MAX_FACTS);
+  return true;
 }
 
 /** Adds work for one bot. Refused when it is on the board already, so nothing is done twice. */
@@ -459,8 +492,8 @@ export function leadRules(team: TeamChat, piece: TeamPiece, by: string, what: 'a
 }
 
 /** When nobody settles a stuck piece: another bot, else what there is, else left out and said so. */
-export function settleAlone(team: TeamChat, limits: TeamLimits, piece: TeamPiece, why: string): 'given' | 'accepted' | 'dropped' {
-  const next = team.memberIds.filter((id) => !piece.tried.includes(id)).sort((a, b) => load(team, a) - load(team, b))[0];
+export function settleAlone(team: TeamChat, limits: TeamLimits, piece: TeamPiece, why: string, suits: (botId: string) => number = () => 0): 'given' | 'accepted' | 'dropped' {
+  const next = team.memberIds.filter((id) => !piece.tried.includes(id)).sort((a, b) => suits(b) - suits(a) || load(team, a) - load(team, b))[0];
   if (!piece.result && next && piece.turns < limits.maxPieceTurns && givePiece(team, piece, team.leadId, next, `It did not work out with the bot before you: ${why}`).ok) return 'given';
   if (piece.result) {
     piece.status = 'done';
@@ -475,6 +508,26 @@ export function settleAlone(team: TeamChat, limits: TeamLimits, piece: TeamPiece
 
 const ready = (team: TeamChat, p: TeamPiece): boolean => p.status === 'todo' && p.after.every((id) => { const x = pieceOf(team, id); return !x || finished(x); });
 
+/** How many unfinished pieces wait for this one, directly or further down. */
+function waitingFor(team: TeamChat, id: string, seen = new Set<string>()): number {
+  for (const p of team.pieces) if (!finished(p) && p.after.includes(id) && !seen.has(p.id)) { seen.add(p.id); waitingFor(team, p.id, seen); }
+  return seen.size;
+}
+
+/** How many words of a piece's title are in what is known about a bot. */
+export const fits = (piece: Pick<TeamPiece, 'title'>, about: string): number => { const known = words(about); return [...words(piece.title)].filter((w) => known.has(w)).length; };
+
+/** What each bot did in earlier teams, for a lead that has to choose: done well, or passed on to someone else. */
+export function trackRecord(teams: TeamChat[], botId: string): { well: string[]; passedOn: string[] } {
+  const well: string[] = [];
+  const passedOn: string[] = [];
+  for (const p of teams.slice(-20).reverse().flatMap((t) => t.pieces)) {
+    if (p.ownerId === botId && p.status === 'done' && p.checked && !p.fixes) well.push(oneLine(p.title, 40));
+    else if (p.ownerId !== botId && p.tried.includes(botId)) passedOn.push(oneLine(p.title, 40));
+  }
+  return { well: [...new Set(well)].slice(0, 3), passedOn: [...new Set(passedOn)].slice(0, 2) };
+}
+
 export type NextJob = Pick<TeamJob, 'kind' | 'botId' | 'pieceId' | 'askId' | 'issueIds'>;
 
 /** Whose turn it is now. One turn per bot at a time, so a bot never works against itself. */
@@ -482,7 +535,9 @@ export function nextJobs(team: TeamChat, limits: TeamLimits): NextJob[] {
   if (team.status !== 'active') return [];
   const busy = new Set(team.jobs.map((j) => j.botId));
   const out: NextJob[] = [];
-  const room = (): boolean => team.jobs.length + out.length < limits.maxParallel && team.turns + out.length < limits.maxTurns - 1;
+  // A bot that waits for the user's OK does not work, so it does not keep a colleague from working
+  const working = team.jobs.filter((j) => j.waitingOn !== 'approval' && j.waitingOn !== 'question').length;
+  const room = (): boolean => working + out.length < limits.maxParallel && team.turns + out.length < limits.maxTurns - 1;
   const give = (job: NextJob): void => {
     if (!room() || busy.has(job.botId)) return;
     busy.add(job.botId);
@@ -492,9 +547,9 @@ export function nextJobs(team: TeamChat, limits: TeamLimits): NextJob[] {
   // What the lead has to settle comes first: it may change who does what
   const open = team.issues.filter((i) => !i.parked);
   const userSpoke = open.some((i) => i.kind === 'user');
-  // The opening round: one at a time, so each has read the one before
+  // The opening round: one starts, then the others react at the same time
   if (team.talk.length && !userSpoke) {
-    if (!team.jobs.some((j) => j.kind !== 'name')) give({ kind: 'talk', botId: team.talk[0] });
+    if (!team.jobs.some((j) => j.kind !== 'name' && j.kind !== 'talk')) for (const botId of team.talk.length >= team.memberIds.length ? team.talk.slice(0, 1) : team.talk) give({ kind: 'talk', botId });
     return out;
   }
   if (open.length) give({ kind: 'decide', botId: team.leadId, issueIds: open.map((i) => i.id) });
@@ -502,7 +557,11 @@ export function nextJobs(team: TeamChat, limits: TeamLimits): NextJob[] {
   // Concerns from the opening round are settled before anyone starts
   if (open.some((i) => i.kind === 'concern') && team.pieces.every((p) => p.turns === 0)) return out;
   for (const p of team.pieces) if (p.status === 'review' && !team.jobs.some((j) => j.pieceId === p.id)) give({ kind: 'review', botId: p.reviewerId, pieceId: p.id });
-  for (const p of team.pieces) if (ready(team, p) && p.turns < limits.maxPieceTurns) give({ kind: 'work', botId: p.ownerId, pieceId: p.id });
+  // What most others wait for goes first
+  const next = team.pieces.filter((p) => ready(team, p) && p.turns < limits.maxPieceTurns).map((p) => ({ p, blocks: waitingFor(team, p.id) })).sort((a, b) => b.blocks - a.blocks);
+  for (const { p } of next) give({ kind: 'work', botId: p.ownerId, pieceId: p.id });
+  // Every piece is in: do they make one whole? Asked again after a change, then the answer goes out
+  if (team.dirty && allSettled(team) && team.pieces.filter((p) => p.status === 'done').length >= 2 && (team.looks ?? 0) < limits.maxLooks) give({ kind: 'whole', botId: team.leadId });
   return out;
 }
 

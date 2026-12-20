@@ -536,3 +536,46 @@ test('a deleted group ends even while it waits for the user', () => {
   assert.equal(team.status, 'stopped');
 });
 
+
+const WHOLE = /look at them together/;
+
+test('before the answer the lead looks at the whole once; when it fits, nothing more is asked', async () => {
+  const { open, ended, turns, finals } = make((t) => (WHOLE.test(t.prompt) ? '<ready/>' : good(t)));
+  const team = open();
+  await ended(team);
+  const looks = turns.filter((t) => WHOLE.test(t.prompt));
+  assert.equal(looks.length, 1);
+  assert.equal(looks[0].who, 'Chief');
+  assert.ok(team.pieces.every((p) => looks[0].prompt.includes(p.result)));
+  assert.equal(finals.length, 1);
+});
+
+test('pieces that contradict each other: the wrong one goes back, then a second look, then the answer', async () => {
+  let looks = 0;
+  const { open, ended, turns, finals } = make((t) => (WHOLE.test(t.prompt) ? (++looks === 1 ? 'The emails say another price. <retry piece="p2">Use the price from the budget</retry>' : 'Still not perfect. <retry piece="p2">Again</retry>') : good(t)));
+  const team = open();
+  await ended(team);
+  assert.equal(team.status, 'done');
+  assert.equal(looks, 2, 'never a third look');
+  assert.ok(turns.some((t) => /Your turn: do p2/.test(t.prompt) && /Use the price from the budget/.test(t.prompt)));
+  assert.equal(finals.length, 1);
+});
+
+test('a look at the whole that fails does not hold the answer back', async () => {
+  const { open, ended, finals } = make((t) => (WHOLE.test(t.prompt) ? { outcome: { kind: 'failed', error: 'offline' }, raw: '' } : good(t)));
+  const team = open();
+  await ended(team);
+  assert.equal(team.status, 'done');
+  assert.equal(finals.length, 1);
+});
+
+test('a fact one bot finds is told to every other bot and to the final answer', async () => {
+  const { open, ended, turns, finals, chats } = make((t) => (/Your turn: do p1/.test(t.prompt) ? '<fact>The total is $20,000</fact> Budget is in.\n<result>Budget: $20,000</result>' : WHOLE.test(t.prompt) ? '<ready/>' : good(t)));
+  const team = open();
+  await ended(team);
+  const at = turns.findIndex((t) => /Your turn: do p1/.test(t.prompt));
+  assert.match(turns.slice(at + 1).find((t) => WHOLE.test(t.prompt))!.prompt, /found or agreed[\s\S]*The total is \$20,000/);
+  assert.match(finals[0].prompt, /The total is \$20,000/);
+  assert.match(chats.pastWork(['ann', 'bob']), /Ann: did /);
+  assert.equal(chats.pastWork(['cat-who-never-worked']), '');
+});

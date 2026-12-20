@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BOT_TEAMS, botTeam, teamTemplates } from '../shared/bot-teams.ts';
-import { botTemplate, TEAM_INTELLIGENCE } from '../shared/bot-templates.ts';
+import { botTemplate, ENGINEERING, TEAM_INTELLIGENCE } from '../shared/bot-templates.ts';
+import { looksBigJob } from '../shared/team-chat.ts';
 import { buildPersonaPreamble } from '../backend/antigravity-bot/persona.ts';
 import { addTeamFromTemplate } from '../backend/bot-library.ts';
 
@@ -97,6 +98,10 @@ test('every team bot works from reality: real data with sources, the shared Busi
   for (const team of BOT_TEAMS) {
     for (const t of teamTemplates(team)) {
       if (t.id === 'inbox-manager' || t.id === 'meeting-prep' || t.id === 'research-analyst' || t.id === 'docs-writer') continue; // personal bots, not business ones
+      if (t.profile.categories[0] === 'engineering') {
+        assert.ok(t.instructions.includes(ENGINEERING), `${t.id} carries the code rules`);
+        continue;
+      }
       assert.ok(t.instructions.includes(TEAM_INTELLIGENCE), `${t.id} carries the team intelligence rules`);
     }
   }
@@ -122,4 +127,26 @@ test('the lead sees what each bot does, so it routes by job', () => {
   assert.match(text, /- Brand: Reach and reputation\./);
   assert.doesNotMatch(text, /- notes:/);
   assert.doesNotMatch(buildPersonaPreamble({ handoffTargets: ['Deal'], platform: 'darwin' }), /What each one does/);
+});
+
+test('every team has a page: what it does together, and steps that end with the lead', () => {
+  for (const team of BOT_TEAMS) {
+    assert.ok(team.about.length >= 90 && team.about.length <= 200, `${team.id}: about is ${team.about.length} characters`);
+    assert.equal(team.steps.length, 4);
+    assert.ok(team.steps[3].what.includes(botTemplate(team.lead)!.name));
+  }
+});
+
+test('the software team is a Tech Lead with builders and checkers, and who wrote it never checks it', () => {
+  assert.deepEqual(teamTemplates(botTeam('software-team')!).map((t) => t.name), ['Tech Lead', 'Frontend', 'Backend', 'Reviewer', 'QA']);
+  const lead = botTemplate('tech-lead')!;
+  assert.match(lead.instructions, /Who wrote it never checks it/);
+  assert.match(ENGINEERING, /git worktree add/);
+  assert.match(ENGINEERING, /never weaken a test/);
+});
+
+test('a feature with several parts looks like work for the team; a small fix does not', () => {
+  assert.ok(looksBigJob('Build a login feature with an API, a screen and tests'));
+  assert.ok(!looksBigJob('Fix the flaky login test in the api folder'));
+  assert.ok(!looksBigJob('Rename this variable in the settings page please'));
 });

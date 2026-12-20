@@ -42,7 +42,7 @@ import { chatgptSignIn, chatgptSignOut, chatgptStatus, chatgptUsage } from '../b
 import { findCodexBinary } from '../backend/cli-agent-runner.ts';
 import { detectAntigravityProStatus, discoverAntigravityCustomizations, ensureNimbusHubInAntigravity, registerNimbusMcpInAntigravity, syncSilentAntigravityConfig } from '../backend/antigravity-pro.ts';
 import { setAntigravityMcpConnected, useSignInCheck } from '../backend/antigravity-mcp.ts';
-import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate } from '../backend/bot-library.ts';
+import { addBotFromCard, addBotFromTemplate, addTeamFromTemplate, giveBotsTheirPlaybooks } from '../backend/bot-library.ts';
 import { getInstallStatus, getOfficialWindowsExe, installNativeApp } from '../backend/installer.ts';
 import { RoutineScheduler } from '../backend/routines.ts';
 import { createDesktopContextReader, type PasteTarget } from '../backend/desktop-context.ts';
@@ -3111,6 +3111,7 @@ app.whenReady().then(async () => {
   runnerLock = await takeOverLock(getDataDir(), 'app');
   if (!runnerLock.ok) console.warn('[nimbus] could not take the runner lock; holder:', runnerLock.holder);
   await store.load();
+  giveBotsTheirPlaybooks(store);
   if (store.recovery) {
     // Say so plainly: the damaged file was set aside, never overwritten, so it can still be recovered
     const r = store.recovery;
