@@ -19,16 +19,16 @@ const hostOf = (url: string) => {
 
 function Chip({ icon: Icon, label, title, onRemove, removeLabel }: { icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>; label: string; title: string; onRemove: () => void; removeLabel: string }) {
   return (
-    <span title={title} className="inline-flex max-w-[260px] items-center gap-1 rounded-full border border-hairline bg-raised py-0.5 pl-2 pr-1 text-[10.5px] text-fg-muted">
-      <Icon aria-hidden className="h-3 w-3 shrink-0 text-fg-faint" />
+    <span title={title} className="inline-flex max-w-[280px] items-center gap-1.5 rounded-full bg-subtle py-1 pl-2.5 pr-1 text-[12.5px] text-fg-muted">
+      <Icon aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-faint" />
       <span className="truncate">{label}</span>
       <button
         type="button"
         aria-label={removeLabel}
         onClick={onRemove}
-        className="grid h-4 w-4 shrink-0 cursor-pointer place-items-center rounded-full text-fg-faint transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full text-fg-faint transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
-        <X className="h-2.5 w-2.5" />
+        <X className="h-3 w-3" />
       </button>
     </span>
   );
@@ -62,12 +62,11 @@ export function HudContextBar({
   return (
     <div className="nimbus-enter-rise space-y-2" aria-label="From your screen">
       <div className="flex items-center gap-1.5">
-        <span className="text-[10px] font-medium uppercase tracking-wider text-fg-faint">From your screen</span>
-        <span className="h-px flex-1 bg-hairline" aria-hidden />
+        <span className="flex-1 text-[13px] text-fg-muted">From your screen</span>
         <button
           type="button"
           onClick={onClear}
-          className="cursor-pointer rounded-full px-1.5 text-[10.5px] text-fg-faint transition hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className="cursor-pointer -mr-2 rounded-full px-2 py-1 text-[13px] text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           Don't include
         </button>
@@ -97,16 +96,16 @@ export function HudContextBar({
       )}
 
       {showSelection && (
-        <div className="relative rounded-xl border border-hairline bg-raised py-1.5 pl-3 pr-7">
-          <span aria-hidden className="absolute inset-y-1.5 left-1.5 w-[3px] rounded-full bg-accent/70" />
-          <p className="line-clamp-3 whitespace-pre-wrap break-words text-[11.5px] leading-snug text-fg" title={ctx.selectedText}>
+        <div className="relative py-0.5 pl-3.5 pr-7">
+          <span aria-hidden className="absolute inset-y-1 left-0 w-[3px] rounded-full bg-accent" />
+          <p className="line-clamp-3 whitespace-pre-wrap break-words text-[13.5px] leading-snug text-fg" title={ctx.selectedText}>
             {ctx.selectedText}
           </p>
           <button
             type="button"
             aria-label="Don't include the selected text"
             onClick={() => onParts({ ...parts, selection: false })}
-            className="absolute right-1 top-1 grid h-5 w-5 cursor-pointer place-items-center rounded-full text-fg-faint transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className="absolute right-0 top-0 grid h-5 w-5 cursor-pointer place-items-center rounded-full text-fg-faint transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             <X className="h-3 w-3" />
           </button>
@@ -114,7 +113,7 @@ export function HudContextBar({
       )}
 
       {noSelectionRead && (
-        <p className="text-[10.5px] text-fg-muted">
+        <p className="text-[13px] text-fg-muted">
           No highlighted text came through from {ctx.app}. Some apps don't share it; copy it and paste it here instead.
         </p>
       )}
@@ -129,9 +128,9 @@ export function HudContextBar({
                 type="button"
                 disabled={disabled}
                 onClick={() => onAction(a.id)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-hairline bg-surface px-2.5 py-1 text-[11px] font-medium text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-45"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 text-[13px] text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-45"
               >
-                <Icon aria-hidden className="h-3 w-3 text-fg-muted" />
+                <Icon aria-hidden className="h-3.5 w-3.5 text-fg-muted" />
                 {a.label}
               </button>
             );
@@ -150,7 +149,7 @@ export function PasteBackRow({ app, onPaste, onCopy }: { app: string; onPaste: (
         type="button"
         onClick={onPaste}
         title={`Pastes the reply into ${app}. It also stays on your clipboard.`}
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-fg px-3 py-1 text-[11px] font-semibold text-canvas transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-fg px-3.5 py-1.5 text-[13px] font-medium text-canvas hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
         <ClipboardPaste aria-hidden className="h-3.5 w-3.5" />
         Paste into {app}
@@ -158,9 +157,9 @@ export function PasteBackRow({ app, onPaste, onCopy }: { app: string; onPaste: (
       <button
         type="button"
         onClick={onCopy}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-hairline bg-surface px-2.5 py-1 text-[11px] font-medium text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-subtle px-3 py-1.5 text-[13px] text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
       >
-        <Copy aria-hidden className="h-3 w-3 text-fg-muted" />
+        <Copy aria-hidden className="h-3.5 w-3.5 text-fg-muted" />
         Copy
       </button>
     </div>

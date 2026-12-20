@@ -269,10 +269,10 @@ test('nothing happened: no card', () => {
 // ---- long links wrap inside chat bubbles -----------------------------------------------------
 
 test('user bubbles wrap long unbroken text such as links', () => {
-  for (const file of ['../src/components/StudioApp.tsx', '../src/components/FloatingMascotApp.tsx']) {
-    const src = readFileSync(new URL(file, import.meta.url), 'utf8');
-    const bubbles = src.split('\n').filter((l) => /nimbus-bubble-tail .*max-w-\[82%\]|bg-bubble-user px-3/.test(l));
-    assert.ok(bubbles.length > 0, file);
-    for (const line of bubbles) assert.match(line, /\[overflow-wrap:anywhere\]/, `${file}: ${line.trim()}`);
-  }
+  const read = (file: string) => readFileSync(new URL(`../src/components/${file}`, import.meta.url), 'utf8');
+  const bubbles = read('SentBubble.tsx').split('\n').filter((l) => /nimbus-user-bubble /.test(l));
+  assert.ok(bubbles.length > 0);
+  for (const line of bubbles) assert.match(line, /\[overflow-wrap:anywhere\]/, line.trim());
+  // The floating bar shows the same bubble
+  assert.match(read('FloatingMascotApp.tsx'), /<SentBubble text=/);
 });

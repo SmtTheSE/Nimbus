@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import type { ThemePreference } from '../../theme';
-import type { DensityMode, TitleBarMode } from '../../layoutPrefs';
+import type { DensityMode } from '../../layoutPrefs';
 import { useSeasonalEffects } from '../../layoutPrefs';
 import { PaneHeader, SettingRow, Switch, Segmented, controlClass, groupClass, inputClass } from './ui';
 import { DEFAULT_CLOUD_PERSONA } from '../../../shared/voice.ts';
@@ -21,8 +21,6 @@ export interface AppearancePaneProps {
   onThemeChange: (theme: ThemePreference) => void;
   density: DensityMode;
   onDensityChange: (density: DensityMode) => void;
-  titleBar: TitleBarMode;
-  onTitleBarChange: (mode: TitleBarMode) => void;
   mascotPersona: string;
   savedPersona: string;
   onPersonaChange: (persona: string) => void;
@@ -36,8 +34,6 @@ export function AppearancePane({
   onThemeChange,
   density,
   onDensityChange,
-  titleBar,
-  onTitleBarChange,
   mascotPersona,
   savedPersona,
   onPersonaChange,
@@ -76,13 +72,6 @@ export function AppearancePane({
               { value: 'comfortable', label: 'Comfortable' },
               { value: 'compact', label: 'Compact' },
             ]}
-          />
-        </SettingRow>
-        <SettingRow label="Separate title bar">
-          <Switch
-            label="Separate title bar"
-            checked={titleBar === 'separate'}
-            onChange={(checked) => onTitleBarChange(checked ? 'separate' : 'merged')}
           />
         </SettingRow>
         <SettingRow label="Seasonal effects" hint="Snow, petals or leaves by season.">

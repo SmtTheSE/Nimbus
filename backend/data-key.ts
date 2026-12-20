@@ -17,6 +17,8 @@ const SERVICE = 'Nimbus Data Key';
 const ACCOUNT = 'nimbus';
 const PREFIX = Buffer.from('nk1');
 const SECURITY = '/usr/bin/security';
+/** What `security` answers when the key was never made (errSecItemNotFound). */
+const NOT_FOUND = 44;
 
 export interface KeyStore {
   get(): string | null;
@@ -35,6 +37,8 @@ export function macKeyStore(run: Run = defaultRun): KeyStore {
   return {
     get() {
       const r = run(SECURITY, ['find-generic-password', '-s', SERVICE, '-a', ACCOUNT, '-w']);
+      // A locked keychain is not a missing key: making a new one would replace the key and lose every saved account
+      if (r.status !== 0 && r.status !== NOT_FOUND) throw new Error('The keychain could not be read.');
       const hex = r.status === 0 ? r.stdout.trim() : '';
       return /^[0-9a-f]{64}$/.test(hex) ? hex : null;
     },
@@ -45,7 +49,7 @@ export function macKeyStore(run: Run = defaultRun): KeyStore {
   };
 }
 
-/** Nimbus's key, made the first time. Null when the keychain cannot be used. */
+/** Nimbus's key, made the first time. Null when the keychain does not keep it; throws when it cannot be read now. */
 export function dataKey(store: KeyStore): Buffer | null {
   const have = store.get();
   if (have) return Buffer.from(have, 'hex');

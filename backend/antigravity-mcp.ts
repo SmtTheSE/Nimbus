@@ -8,7 +8,8 @@
  * record `enabled`, and hand the server spec to the MCP hub.
  *
  * Archive downloads stay on https://*.gstatic.com, the host Antigravity's
- * marketplace uses, and the sha256 in that marketplace entry has to match.
+ * marketplace uses, and the sha256 in that marketplace entry has to match. The
+ * lists themselves are kept fresh by plugin-list.ts, without Antigravity's IDE.
  */
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -17,17 +18,25 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { renameRetrying } from './durable-file.ts';
+import { setupFields, type SetupField } from '../shared/mcp-setup.ts';
+import { listDate, refreshPluginLists } from './plugin-list.ts';
+import { getDataDir } from './store.ts';
 
 const execFileAsync = promisify(execFile);
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/;
 const ARCHIVE_BYTES_MAX = 100 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
 
 export interface AntigravityMcpRoots {
   /** `~/.gemini/config` — config.json, mcp_config.json, plugins/. */
   configDir: string;
   /** `~/.gemini/antigravity/cache/marketplaces` — one marketplace.json per dir. */
   marketplaceDir: string;
+  /** Nimbus's own copy of Google's plugin lists (plugin-list.ts). Unset: only `marketplaceDir` is read, nothing is downloaded. */
+  ownListDir?: string;
+  /** How the lists and archives are downloaded (tests replace it). */
+  fetchImpl?: typeof fetch;
   /** `~/.gemini/antigravity/plugin_data`. Plugin servers read this as PLUGIN_DATA. */
   pluginDataDir?: string;
   /**
@@ -67,6 +76,8 @@ export interface AntigravityHubSpec {
   cwd: string;
   enabled: boolean;
   description: string;
+  /** Values the person has to fill in before it can start. */
+  setup?: SetupField[];
 }
 
 interface PluginManifest {
@@ -92,6 +103,8 @@ export interface RawMcpServer {
   serverUrl?: string;
   httpUrl?: string;
   headers?: Record<string, string>;
+  /** What each ${NAME} in this entry is, for the person filling it in. */
+  variables?: unknown;
 }
 
 export interface MarketplacePlugin {
@@ -118,6 +131,7 @@ export function defaultAntigravityMcpRoots(): AntigravityMcpRoots {
     configDir: path.join(home, '.gemini', 'config'),
     marketplaceDir: path.join(home, '.gemini', 'antigravity', 'cache', 'marketplaces'),
     pluginDataDir: path.join(home, '.gemini', 'antigravity', 'plugin_data'),
+    ownListDir: path.join(getDataDir(), 'plugin-lists'),
   };
 }
 
@@ -281,7 +295,7 @@ function isUnreachable(message: string): boolean {
  * website answering instead of a server says so (never the page's HTML), and an address that cannot be
  * reached says so.
  */
-export function explainMcpConnectError(message: string, serverName?: string, url?: string): string {
+export function explainMcpConnectError(message: string, serverName?: string, url?: string, httpStatus?: number): string {
   const name = serverName || 'This server';
   let host = '';
   try {
@@ -296,7 +310,13 @@ export function explainMcpConnectError(message: string, serverName?: string, url
   if (isUnreachable(message)) return `${name} could not be reached${host ? ` at ${host}` : ''}. Check your internet connection, VPN or firewall, then click Reconnect.`;
   if (/no access token provided/i.test(message)) return SIGN_IN_SUPABASE;
   if (/api key required/i.test(message)) return SIGN_IN_POSTMAN;
-  if (isUnauthorizedMessage(message)) return signInGeneric(serverName);
+  if (httpStatus === 401 || isUnauthorizedMessage(message)) return signInGeneric(serverName);
+  // Many servers refuse with a bare status and no words
+  if (httpStatus && /endpoint:\s*$/i.test(message)) {
+    return httpStatus >= 500
+      ? `${name} is having a problem on its side (HTTP ${httpStatus}). Click Reconnect in a few minutes.`
+      : `${name} refused the connection (HTTP ${httpStatus}). Check your account with them, then click Reconnect.`;
+  }
   return message;
 }
 
@@ -359,13 +379,8 @@ export async function setAntigravityPluginConnected(
   if (!ID_RE.test(pluginId)) return { ok: false, error: 'Unknown plugin.' };
 
   if (connected && !(await exists(pluginDir(roots, pluginId)))) {
-    const entry = await findCatalogEntry(roots, pluginId);
-    if (!entry) return { ok: false, error: 'Antigravity does not list that plugin.' };
-    try {
-      await installCatalogPlugin(roots, entry);
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : 'Could not install that plugin.' };
-    }
+    const failed = await installListedPlugin(roots, pluginId);
+    if (failed) return { ok: false, error: failed };
   }
 
   if (!(await exists(pluginDir(roots, pluginId)))) {
@@ -501,6 +516,11 @@ async function toSpec(
     enabled: true,
     description,
   };
+  // Some plugins ship a stand-in address ("https://not-setup/…") that the person has to replace
+  const standIn = /^https?:\/\/not-?setup(\/|$)/i.test(spec.url);
+  if (standIn) spec.url = '${MCP_SERVER_URL}';
+  const setup = setupFields(spec, standIn ? [{ name: 'MCP_SERVER_URL', title: `${name} MCP server address`, description: 'Copy it from your account, starting with https://' }] : raw.variables);
+  if (setup.length) spec.setup = setup;
   if (transport !== 'stdio' || !plugin) return spec;
 
   const dir = pluginDir(plugin.roots, plugin.pluginId);
@@ -599,23 +619,64 @@ async function readServerMap(file: string): Promise<[string, RawMcpServer][]> {
   return Object.entries(map).filter((entry): entry is [string, RawMcpServer] => Boolean(entry[1]) && typeof entry[1] === 'object');
 }
 
+/** Every listed plugin. When Nimbus and Antigravity both have a list, the one Google changed last is used. */
 export async function readCatalog(roots: AntigravityMcpRoots): Promise<CatalogEntry[]> {
-  const dirs = await fs.readdir(roots.marketplaceDir, { withFileTypes: true }).catch(() => []);
-  const entries: CatalogEntry[] = [];
-  for (const dir of dirs) {
-    if (!dir.isDirectory()) continue;
-    const json = await readJson<{ name?: string; plugins?: MarketplacePlugin[] }>(path.join(roots.marketplaceDir, dir.name, 'marketplace.json'));
-    const marketplace = json?.name || dir.name;
-    for (const plugin of json?.plugins || []) {
-      if (plugin && typeof plugin.name === 'string') entries.push({ marketplace, plugin });
+  const lists = new Map<string, { at: number; plugins: MarketplacePlugin[] }>();
+  for (const root of [roots.ownListDir, roots.marketplaceDir]) {
+    if (!root) continue;
+    for (const dir of await fs.readdir(root, { withFileTypes: true }).catch(() => [])) {
+      if (!dir.isDirectory()) continue;
+      const folder = path.join(root, dir.name);
+      const json = await readJson<{ name?: string; plugins?: MarketplacePlugin[] }>(path.join(folder, 'marketplace.json'));
+      if (!Array.isArray(json?.plugins)) continue;
+      const marketplace = json.name || dir.name;
+      const at = await listDate(folder);
+      const have = lists.get(marketplace);
+      if (!have || at > have.at) lists.set(marketplace, { at, plugins: json.plugins });
     }
   }
-  return entries;
+  return [...lists].flatMap(([marketplace, { plugins }]) =>
+    plugins.filter((plugin) => plugin && typeof plugin.name === 'string').map((plugin) => ({ marketplace, plugin })));
 }
 
 async function findCatalogEntry(roots: AntigravityMcpRoots, pluginId: string): Promise<CatalogEntry | null> {
   const entries = await readCatalog(roots);
   return entries.find((entry) => entry.plugin.name === pluginId) || null;
+}
+
+/** Thrown when a download is not the file the list describes. */
+class StaleListError extends Error {}
+
+/** A list checked this recently is good enough to install from. */
+const FRESH_FOR_INSTALL_MS = 60_000;
+
+/**
+ * Installs a plugin from an up-to-date list. Google replaces archives in place, so a file that does not
+ * match means the list just changed: look again once, then say so. Returns what went wrong, or null.
+ */
+async function installListedPlugin(roots: AntigravityMcpRoots, pluginId: string): Promise<string | null> {
+  const refresh = (maxAgeMs: number) => roots.ownListDir
+    ? refreshPluginLists(roots.ownListDir, { maxAgeMs, fetchImpl: roots.fetchImpl })
+    : Promise.resolve({ ok: true, changed: false });
+  let list = await refresh(FRESH_FOR_INSTALL_MS);
+  for (let last = false; ; last = true) {
+    const entry = await findCatalogEntry(roots, pluginId);
+    if (!entry) return list.ok ? 'That connector is no longer offered by Google.' : 'Could not load the list of connectors. Check your internet connection and try again.';
+    try {
+      await installCatalogPlugin(roots, entry);
+      return null;
+    } catch (err) {
+      if (!(err instanceof StaleListError)) return err instanceof Error ? err.message : 'Could not install that plugin.';
+      if (!last) {
+        list = await refresh(0);
+        continue;
+      }
+      const name = entry.plugin.displayName || labelFromId(pluginId);
+      return list.ok
+        ? `${name} is being updated by its maker right now, so nothing was installed. Try again in a few minutes.`
+        : `Could not check that the download of ${name} is the real one, so nothing was installed. Check your internet connection and try again.`;
+    }
+  }
 }
 
 export function allowedPluginArchiveUrl(raw: string): boolean {
@@ -637,13 +698,15 @@ async function installCatalogPlugin(roots: AntigravityMcpRoots, entry: CatalogEn
   const dest = pluginDir(roots, pluginId);
   const tmp = path.join(os.tmpdir(), `nimbus-plugin-${crypto.randomBytes(6).toString('hex')}.zip`);
   try {
-    const res = await fetch(source.url, { redirect: 'manual' });
+    const res = await (roots.fetchImpl ?? fetch)(source.url, { redirect: 'manual', signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) }).catch((err: Error) => {
+      throw new Error(err.name === 'TimeoutError' ? 'The download took too long. Try again.' : 'The download did not start. Check your internet connection and try again.');
+    });
     if (res.status >= 300 && res.status < 400) throw new Error('The plugin download redirected.');
     if (!res.ok) throw new Error(`The plugin download failed (${res.status}).`);
     const bytes = Buffer.from(await res.arrayBuffer());
     if (bytes.length > ARCHIVE_BYTES_MAX) throw new Error('That plugin archive is too large.');
     const digest = crypto.createHash('sha256').update(bytes).digest('hex');
-    if (digest !== source.sha256.toLowerCase()) throw new Error('The plugin archive did not match Antigravity\'s checksum.');
+    if (digest !== source.sha256.toLowerCase()) throw new StaleListError('The download is not the file the list describes.');
     await fs.writeFile(tmp, bytes);
     await extractPluginArchive(tmp, dest);
     if (!(await exists(path.join(dest, 'plugin.json')))) throw new Error('That archive has no plugin.json.');

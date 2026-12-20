@@ -94,7 +94,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Approval gate enforced inside Antigravity: a PreToolUse hook (opt-in: Studio toggle or `npm run approval-gate -- on`) holds the bot's email sends, calendar invites, Drive sharing, git push, publishing and bulk deletes; Antigravity's own permission pauses become Allow once / Always allow / Deny cards; unanswered approvals expire as "no" |
 | Done | Skills: save a corrected workflow as a skill, then create a routine pinned to that skill version. Test the routine and review its result before turning it on. |
 | Done | Routine run history (running / done / nothing new / needs your OK / failed with a reason), Test button, own thread per routine, pause after 7 days away or 3 failures in a row |
-| Done | Model routing: each turn goes to the Gemini model that fits it (Hydrogen for quick tasks, Neon for reasoning, code and writing, the Orchestrator for long jobs), a correction moves the thread one step up, and a labeled eval set in CI keeps the router honest |
+| Done | Model routing: each turn goes to the Gemini model that fits it (Helium for quick tasks and team work, Neon for reasoning, code and writing, the Orchestrator for long jobs), a correction moves the thread one step up, and a labeled eval set in CI keeps the router honest |
 | Done | Live progress that says what is really happening: before the first step the line follows your request ("Finding cheap flights to Bangkok"), then each real step ("Reading recorder.ts", "Searching the web for ...", "Running the tests", "Opening Safari"), then the bot's own milestones; the same line in Studio, the cloud, each working bot in the bot list, the phone page and Telegram (`shared/progress-line.ts`). On Telegram a job with no checklist gets its live message only after about 8 seconds, so a quick reply stays one message. File names only, never folders, secret-looking files or command lines |
 | Done | TypeScript backend: bot, orchestrator, services, Electron main process, scripts and tests are all strict TypeScript |
 | Done | Milestone status and a simple to-do checklist for long jobs, instead of raw tool steps |
@@ -338,6 +338,18 @@ Each handoff is saved before the receiving bot starts, with a key from the messa
 
 Messages that are part of a handoff carry `handoff: { id, event, from, to, otherThreadId, relay? }`, with `event` one of `sent`, `received`, `reply`, `waiting`, `failed`, `refused`. `relay` is `pending` or `done` when the asking bot tells the answer in its own words. A thread that received a handoff has `handoffId`. `setActive(undefined, threadId)` opens a thread and selects its bot.
 
+**Team chats.** When a job is too big for one bot, the Chief of Staff opens a group chat by itself, names it, picks two to five bots and gives each piece one owner. A small request stays an ordinary reply, and "just you" keeps it that way.
+
+- The bots first talk the plan through, then work at the same time in chats of their own. The group shows what they say to each other and who is doing what.
+- One owner per piece is enforced by Nimbus, not only asked of the bots: a piece that repeats another is not added, only its owner can deliver it, and nobody checks their own work.
+- Every piece is checked by a teammate and goes back to its owner when something is missing, at most twice. The lead settles disagreements, stuck pieces and failed turns, and asks you only what is yours to decide.
+- Write in the group at any time: to the lead, or to one bot with `@Name`. Stop ends the job; "continue" picks it up again.
+- The lead gives the group a name that says what the job is. Click the name to change it; your name stays unless you ask for another.
+- One answer comes back to the chat you asked in, with a link to the group.
+- Limits per job: 8 pieces, 3 bots at the same moment, 40 turns and 60 minutes, not counting the time it waits for you. At a limit you get what is finished and what is missing. A job goes on after Nimbus restarts.
+
+It works with every engine and follows the hand-off switch above. The rules are in `shared/team-chat.ts`, the runner in `backend/team-chats.ts`.
+
 **Teamwork in Studio.** Open the handoff chip in a chat to see the other bot's thread. The Teamwork panel has the goal and roadmap, open offers, memory editors and handoff limits.
 
 
@@ -486,6 +498,8 @@ Studio's inspector has a **What the bot may do on this computer** panel. Each pe
 - **Sign in once:** beyond logins you put in the Vault, bots never ask for, look up or type a password or login code, and never search chats, notes or mail for one. When a job reaches a login, the bot shows a card: press Open and fill in a secure form: a login, a new account (kept in the Vault), a code, or details such as an ID number. What you type goes to the site or the Vault, never into the chat. After a login form, the bot has Nimbus sign in with it and carries on; a login you choose not to save is forgotten after 20 minutes. Or use the page itself, or Skip. The bot never sees a password or code, and the sign-in stays there for the bot's later runs. While the card waits, no bot may see or control the screen (`paused:sign-in`, even in Autonomous mode); the pause ends when you answer, send anything in that chat, or after 20 minutes. A bot never works around a login the owner declined (another device approval, a face scan, a code sent to someone else).
 - **Google account:** Settings → General shows the Google account bots run on. **Switch account** signs out of it and opens Google's sign-in for another; plan usage, models and Antigravity connectors are then read again. It waits until no bot is working. A switch made in Antigravity's own command-line tool is followed too. Accounts added under Connected apps are separate.
 - **Vault:** Settings → Vault keeps logins, cards and contact details for bots. They are sealed with the system keychain in `vault.json` on this computer; without a keychain nothing is kept. Bots see which sites, usernames and contact details there are, never a password, authenticator key or card number, and neither does Settings once saved. When a bot needs a login, Nimbus opens the site in Chrome, checks the page is https and the saved site (or that site's own sign-in address, such as accounts.example.com), fills in the login (and the two-factor code, if you saved its setup key) and submits it. Choose which bots may use an item, and whether to be asked each time; cards always ask, and filling one in never presses Pay. Logins can be imported from a browser or password manager CSV, read only on this computer. The website itself receives the password, as with any sign-in, so use it on sites you trust. Needs remote debugging turned on in Chrome (`chrome://inspect/#remote-debugging`).
+- **Connector list:** Nimbus downloads Google's public connector lists itself (`backend/plugin-list.ts`) and checks every download against the current one, so connectors install without the Antigravity IDE. A connector that needs an address or a key asks for it in a short form before it connects.
+- **Mascots:** each bot is one of twelve cloud characters (`src/mascot/shapes.ts`), given on first sight and kept; change the character, colour or picture with the pencil on the bot.
 - **Connector sign-in:** Antigravity connectors such as Google Slides sign in on the provider's own page, started from Connectors or from the card a reply shows in place of Antigravity's connector tag. Nimbus asks the engine for each connector's sign-in state, marks signed-out ones as needing sign-in, and tells bots which ones are ready. It only starts OAuth sign-ins; API keys stay in Antigravity, and Nimbus never sees a token or password.
 - **Order:** locked first (this still wins when Autonomous mode is on). Then, if Autonomous mode is on, everything else is allowed without asking, including categories set to Never or Ask, and the audit log records the allow as `autonomous`. If Autonomous mode is off: Never, then your "never allow" rules, then your "always allow" rules (from Always allow on an approval card), then your "ask first" rules, then Ask, then commands whose code can't be read ahead of time (`eval`, `sh -c`, `curl | sh`, `base64 -d | sh`), which always ask, then the built-in ask-first list (git push, publishing, calendar invites, Drive sharing, bulk deletes). An always-allow rule only applies when it covers every command in the line, and it can never beat Never or a locked path. Even when Autonomous mode is on, recoverable deletes still go to Trash, and a take-over or a password app in front still stops computer-use.
 - **Where it is enforced:**
@@ -510,17 +524,20 @@ Each turn is sent to the Gemini model that fits it. The router is deterministic 
 
 | Route | When | Model |
 |---|---|---|
-| Quick | greetings, one-line questions, "/fast" | Gemini 4 Hydrogen (Low) |
-| Task | actions: open, find, remind, schedule, summarize, translate | Gemini 4 Hydrogen (Medium) |
+| Quick | greetings, "/fast"; a one-line question of fact gets Medium | Gemini Helium (Low) |
+| Task | actions: open, find, remind, schedule, summarize, translate | Gemini Helium (Medium) |
 | Deep | why / compare / plan / debug / decide, code, long briefs, "think hard", "/deep" | Gemini 4 Neon (High) |
 | Long job | recurring, multi-step or end-to-end work ("every morning", "build me a site") | Orchestrator (Neon) |
 | Writing | drafts, replies, posts, rewrites | Gemini 4 Neon (Medium) |
+| Team work | one bot's own piece of a team job | Gemini Helium (High) |
+
+Google recommends Helium for fast, high-volume work and for helpers working in parallel, with Neon planning and checking. An Antigravity that does not have Helium yet gets the matching Hydrogen model instead; the router only ever picks a model the installed engine lists.
 
 - A chat keeps one Antigravity conversation whatever model a turn runs on. The model goes with each message (`cascadeConfig.plannerConfig.requestedModel`, the same way Antigravity's own model picker switches), so a switch keeps everything the bot already did in that chat: its tool calls, the files it read, its plan. Nothing is pasted in again. The choice lasts one message, so every message carries it. Antigravity does not trim these conversations (one thread grew from 45k to 470k tokens over 101 model calls, each re-reading all of it), so Nimbus caps them: when a conversation has passed 160k tokens (`settings.antigravityMaxContextTokens`, 60k to 900k), the next turn starts a fresh one seeded with the recent chat, the open job list, and a note that earlier work is on disk. The old conversation is also written out as markdown in `handovers/` in Nimbus's data folder (each request, reply, tool call, and the start and end of each result, `backend/antigravity-bot/handover.ts`), and the fresh conversation is told where it is, so it can read back an exact path, command or error instead of relying on a summary. It never moves while an approval or a question is waiting. Only an older Antigravity that can't take a model per message gets a new conversation seeded with recent history (`backend/antigravity-bot/model-switch.ts`). A thread still only moves **up** mid-task; an easy follow-up stays on its model.
 - A correction ("that's wrong", "try again", "sai rồi") moves the thread one step up the ladder, at most twice.
 - A held approval or question is always answered in the conversation that asked it.
 - Models whose plan quota is nearly used up are skipped for the nearest one that still has quota.
-- Studio modes: **Auto** (default), **Fast** (Hydrogen only) and **Max** (Neon or better). Setting `antigravityBotModel` pins every turn to one model and turns routing off.
+- Studio modes: **Auto** (default), **Fast** (Helium only) and **Max** (Neon or better). Setting `antigravityBotModel` pins every turn to one model and turns routing off.
 - `tests/model-router.test.ts` holds a labeled set of real requests (English and Vietnamese). CI fails if accuracy drops below 90% or more than 3% of requests are sent to a weaker model than they need.
 
 ```bash
@@ -602,6 +619,7 @@ nimbus-orchestrator/
 │   ├── antigravity-pro.ts      # Antigravity Pro Account & MCP config sync
 │   ├── antigravity_bridge.py   # Optional Google Antigravity Python SDK bridge
 │   ├── handoffs.ts             # Bot-to-bot hand-offs
+│   ├── team-chats.ts           # Group chats for big jobs
 │   ├── workspace-check.ts      # Google Workspace coverage check
 │   ├── updates.ts              # GitHub Releases update check + verified download
 │   ├── self-update.ts          # Background download and restart-to-update

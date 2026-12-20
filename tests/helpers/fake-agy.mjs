@@ -31,9 +31,15 @@ const ask = (params) => new Promise((resolve) => {
   send({ id, method: 'session/request_permission', params });
 });
 
+const TOKEN = process.env.FAKE_AGY_TOKEN || '';
 // The engine's language server, for GetUserStatus; its port goes in the log, as the real one's does
 const ls = http.createServer((req, res) => {
   res.setHeader('Content-Type', 'application/json');
+  // Engines from 1.6.1 on answer only programs that send the token from their discovery file
+  if (TOKEN && req.headers['x-codeium-csrf-token'] !== TOKEN) {
+    res.statusCode = 401;
+    return res.end(JSON.stringify({ code: 'unauthenticated', message: 'unauthenticated: missing CSRF token' }));
+  }
   if (signedOut) {
     res.statusCode = 401;
     return res.end(JSON.stringify({ code: 'unauthenticated', message: 'You are not logged into Antigravity.' }));
@@ -41,6 +47,10 @@ const ls = http.createServer((req, res) => {
   res.end(JSON.stringify(req.url.endsWith('/GetUserStatus') ? { userStatus: { name: 'Fake User', email: account(), planStatus: { planInfo: { planName: 'Pro' } } } } : {}));
 });
 ls.listen(0, '127.0.0.1', () => {
+  if (TOKEN && !process.env.FAKE_AGY_HIDE_TOKEN) {
+    fs.mkdirSync(path.join(home, 'daemon'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'daemon', `cli_${ls.address().port}.json`), JSON.stringify({ pid: process.pid, httpPort: ls.address().port, csrfToken: TOKEN }));
+  }
   fs.mkdirSync(path.join(home, 'log'), { recursive: true });
   fs.writeFileSync(path.join(home, 'log', `acp-server-20260101_000000-${process.pid}.log`), `I0101 server.go:1427] Language server listening on random port at ${ls.address().port} for HTTP\n`);
 });

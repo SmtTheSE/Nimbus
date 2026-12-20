@@ -17,9 +17,10 @@ import { readSignInPause } from '../mcp-server/sign-in-pause.mjs';
 import { getDataDir } from './store.ts';
 import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from './store.ts';
 import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
-import { McpCredentialVault, NimbusOAuthProvider, accountUrl, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
+import { McpCredentialVault, NimbusOAuthProvider, accountUrl, credentialKey, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
 import type { SignInResult } from './mcp-auth.ts';
 import { ghCliToken, githubClientId, githubDeviceSignIn, githubLoginOf, GITHUB_TOKEN_PAGE, GITHUB_TOKEN_STEPS, isGithubMcpUrl, withGithubToolsets } from './github-token.ts';
+import { fillServer, missingFields, setupText } from '../shared/mcp-setup.ts';
 import { isMissingProgramError, missingProgramMessage, resolveLaunch } from './command-path.ts';
 
 /** Nimbus's own Node: the app binary run as Node under Electron, or this Node otherwise. Always present. */
@@ -86,6 +87,8 @@ export interface McpConnection {
   error?: string;
   /** The server answered 401: a sign-in or token would fix it. */
   needsSignIn?: boolean;
+  /** It needs values from the person first (an address, a key). */
+  needsSetup?: boolean;
   /** The program the server runs is not on this computer (or not on Nimbus's PATH). */
   missingProgram?: boolean;
   /** Set while Nimbus itself closes it, so the close is not taken for a crash. */
@@ -93,6 +96,18 @@ export interface McpConnection {
   tools: HubTool[];
   /** The account the server is signed in as (GitHub: the login), when it says. */
   account?: { name: string; avatar?: string };
+}
+
+/** The HTTP status a remote server answered with, when the SDK's error carries one. */
+export function httpStatusOf(err: unknown): number | undefined {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'number' && code >= 400 && code < 600 ? code : undefined;
+}
+
+/** A refusal a sign-in would fix. Servers word it any way they like (or not at all), so the 401 itself decides. */
+export function isSignInError(err: unknown): boolean {
+  return err instanceof SignInNeededError || (err as Error | null)?.name === 'UnauthorizedError' || httpStatusOf(err) === 401
+    || isUnauthorizedMessage((err as Error | null)?.message || String(err));
 }
 
 /** A call that failed because the connection is gone, not because the tool said no. */
@@ -147,6 +162,10 @@ export interface McpServerSnapshot extends McpServerConfig {
   tools: HubTool[];
   /** The server refused for lack of a sign-in. */
   needsSignIn: boolean;
+  /** It needs values from the person first (its `setup` fields). */
+  needsSetup: boolean;
+  /** Names of the setup fields that have a value, never the values. */
+  setupSaved: string[];
   /** The program the server runs is missing. */
   missingProgram: boolean;
   /** What Nimbus sends: a pasted token, a browser sign-in, or nothing. */
@@ -245,8 +264,44 @@ export class McpHub extends EventEmitter {
     this.emit('status', this.getSnapshot());
   }
 
-  async connectServer(serverConfig: McpServerInput & { id: string }): Promise<ConnectResult> {
-    await this.disconnectServer(serverConfig.id);
+  /** Setup values for one server: what the person saved, else the same name in the environment. */
+  private setupValues(server: McpServerInput): Record<string, string | undefined> {
+    const saved = server.id ? this.vault.valuesOf(server.id) : {};
+    return Object.fromEntries((server.setup || []).map((f) => [f.name, saved[f.name] || process.env[f.name]]));
+  }
+
+  /** The server with the person's values in place. Never shown or saved: it can hold keys. */
+  private filled<T extends McpServerInput>(server: T): T {
+    return server.setup?.length ? fillServer(server, this.setupValues(server)) : server;
+  }
+
+  /** Saves what the person filled in for one server, then connects it. An empty field keeps its saved value. */
+  async setServerValues(serverId: string, values: Record<string, string>): Promise<ConnectResult> {
+    const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
+    if (!server?.setup?.length) return { ok: false, error: 'That connector has nothing to set up.' };
+    const known = new Set(server.setup.map((f) => f.name));
+    const next = { ...this.vault.valuesOf(serverId) };
+    for (const [k, v] of Object.entries(values || {})) if (known.has(k) && typeof v === 'string' && v.trim()) next[k] = v.trim();
+    const filled = fillServer(server, next);
+    if (filled.transport === 'http' && !missingFields(server.setup, next).length && !credentialKey(filled.url || '')) {
+      return { ok: false, error: 'That address does not look right. It should start with https://' };
+    }
+    this.vault.setValues(serverId, next);
+    const on = server.enabled ? server : this.store.upsertMcpServer({ ...server, enabled: true });
+    return this.connectServer(on);
+  }
+
+  async connectServer(saved: McpServerInput & { id: string }): Promise<ConnectResult> {
+    await this.disconnectServer(saved.id);
+    if (saved.setup?.length) this.vault.reload();
+    const missing = missingFields(saved.setup || [], this.setupValues(saved));
+    if (missing.length) {
+      const error = setupText(saved.name || saved.id, missing);
+      this.connections.set(saved.id, { client: null, transport: null, status: 'error', error, needsSetup: true, tools: [] });
+      this.emit('status', this.getSnapshot());
+      return { ok: false, error };
+    }
+    const serverConfig = this.filled(saved);
     this.connections.set(serverConfig.id, {
       client: null,
       transport: null,
@@ -348,13 +403,13 @@ export class McpHub extends EventEmitter {
       return { ok: true, toolCount: enrichedTools.length };
     } catch (err) {
       const message = (err as Error | undefined)?.message || String(err);
-      const needsSignIn = serverConfig.transport === 'http' && (err instanceof SignInNeededError || (err as Error)?.name === 'UnauthorizedError' || isUnauthorizedMessage(message));
+      const needsSignIn = serverConfig.transport === 'http' && isSignInError(err);
       const missingProgram = serverConfig.transport !== 'http' && isMissingProgramError(message);
       const error = needsSignIn && err instanceof SignInNeededError
         ? message
         : serverConfig.transport !== 'http' && isMissingProgramError(message)
           ? missingProgramMessage(serverConfig.name || serverConfig.id, serverConfig.command || 'node')
-          : explainMcpConnectError(message, serverConfig.name, serverConfig.url);
+          : explainMcpConnectError(message, serverConfig.name, serverConfig.url, needsSignIn ? 401 : httpStatusOf(err));
       this.connections.set(serverConfig.id, {
         client: null,
         transport: null,
@@ -414,7 +469,8 @@ export class McpHub extends EventEmitter {
 
   /** Browser sign-in for one HTTP server, then reconnect it. */
   async signInServer(serverId: string, openBrowser: (url: URL) => void | Promise<void>): Promise<SignInResult> {
-    const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
+    const saved = this.store.getState().mcpServers.find((s) => s.id === serverId);
+    const server = saved && this.filled(saved);
     if (!server) return { ok: false, error: 'That server is not in Nimbus.' };
     if (server.transport !== 'http' || !server.url) return { ok: false, error: 'Only HTTP servers sign in. Add keys for a local server as environment variables.' };
     // GitHub: one-click device sign-in with Nimbus's GitHub app, for whichever account the person
@@ -433,7 +489,7 @@ export class McpHub extends EventEmitter {
     const res = await signInWithBrowser(this.vault, server.url, openBrowser, { serverName: server.name, vaultUrl: accountUrl(server) });
     if (!res.ok) return res;
     if (server.enabled) {
-      const connected = await this.connectServer(server);
+      const connected = await this.connectServer(saved!);
       if (!connected.ok) return { ok: false, error: connected.error || 'Signed in, but the server still refused.' };
     }
     return { ok: true };
@@ -441,7 +497,8 @@ export class McpHub extends EventEmitter {
 
   /** Save (or clear, with '') a pasted token for one HTTP server, then reconnect it. */
   async setServerToken(serverId: string, token: string): Promise<ConnectResult> {
-    const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
+    const saved = this.store.getState().mcpServers.find((s) => s.id === serverId);
+    const server = saved && this.filled(saved);
     if (!server) return { ok: false, error: 'That server is not in Nimbus.' };
     if (server.transport !== 'http' || !server.url) return { ok: false, error: 'Only HTTP servers take a token.' };
     // A GitHub token is checked with GitHub first, so a wrong one is never saved
@@ -451,9 +508,9 @@ export class McpHub extends EventEmitter {
       if (!who.ok) return who;
     }
     this.vault.setBearer(accountUrl(server), token);
-    if (!token.trim()) return server.enabled ? this.connectServer(server) : { ok: true };
+    if (!token.trim()) return server.enabled ? this.connectServer(saved!) : { ok: true };
     // Signing in means "use it": a server that was off is turned on
-    const on = server.enabled ? server : this.store.upsertMcpServer({ ...server, enabled: true });
+    const on = saved!.enabled ? saved! : this.store.upsertMcpServer({ ...saved!, enabled: true });
     return this.connectServer(on);
   }
 
@@ -468,10 +525,11 @@ export class McpHub extends EventEmitter {
 
   /** Forget the pasted token and browser sign-in for one server. */
   async signOutServer(serverId: string): Promise<void> {
-    const server = this.store.getState().mcpServers.find((s) => s.id === serverId);
+    const saved = this.store.getState().mcpServers.find((s) => s.id === serverId);
+    const server = saved && this.filled(saved);
     if (!server?.url) return;
     this.vault.forget(accountUrl(server));
-    if (server.enabled) await this.connectServer(server);
+    if (server.enabled) await this.connectServer(saved!);
   }
 
   async disconnectServer(serverId: string): Promise<void> {
@@ -509,7 +567,7 @@ export class McpHub extends EventEmitter {
   /**
    * Tools the Nimbus Hub bridge hands to Antigravity-run bots: every connected server added in Nimbus.
    * Left out: the built-in OS server (registered with the engine on its own), and servers that came from
-   * Antigravity, which the engine already runs, unless Nimbus holds their sign-in.
+   * Antigravity, which the engine already runs, unless Nimbus holds their sign-in or setup values.
    */
   bridgeTools(): BridgeTool[] {
     const servers = new Map((this.store.getState().mcpServers || []).map((s) => [s.id, s]));
@@ -518,7 +576,7 @@ export class McpHub extends EventEmitter {
       const server = servers.get(tool.serverId);
       if (!server || server.builtin) continue;
       const fromAntigravity = server.id.startsWith('agy-') || /imported from antigravity/i.test(server.description || '');
-      if (fromAntigravity && !(server.transport === 'http' && server.url && this.vault.kind(accountUrl(server)))) continue;
+      if (fromAntigravity && !server.setup?.length && !(server.transport === 'http' && server.url && this.vault.kind(accountUrl(server)))) continue;
       out.push({
         name: bridgeToolName(tool.serverId, tool.name),
         serverId: tool.serverId,
@@ -544,8 +602,10 @@ export class McpHub extends EventEmitter {
           toolCount: conn?.tools?.length || 0,
           tools: conn?.tools || [],
           needsSignIn: Boolean(conn?.needsSignIn),
+          needsSetup: Boolean(conn?.needsSetup),
+          setupSaved: s.setup?.length ? Object.keys(this.vault.valuesOf(s.id)) : [],
           missingProgram: Boolean(conn?.missingProgram),
-          signIn: s.transport === 'http' && s.url ? this.vault.kind(accountUrl(s)) : null,
+          signIn: s.transport === 'http' && s.url ? this.vault.kind(accountUrl(this.filled(s))) : null,
           signedInAs: conn?.status === 'connected' ? conn.account || null : null,
         };
       }),
@@ -652,7 +712,7 @@ export class McpHub extends EventEmitter {
     const name = server?.name || serverId;
     const message = (err as Error | undefined)?.message || String(err);
     const http = server?.transport === 'http';
-    const signIn = http && (err instanceof SignInNeededError || (err as Error)?.name === 'UnauthorizedError' || isUnauthorizedMessage(message));
+    const signIn = http && isSignInError(err);
     if (!signIn && !isConnectionLost(err)) return;
     conn.closing = true;
     void conn.client?.close().catch(() => {});
@@ -660,7 +720,7 @@ export class McpHub extends EventEmitter {
       client: null,
       transport: null,
       status: 'error',
-      error: signIn ? (err instanceof SignInNeededError ? message : explainMcpConnectError(message, name, server?.url)) : stoppedMessage(name),
+      error: signIn ? (err instanceof SignInNeededError ? message : explainMcpConnectError(message, name, server?.url, 401)) : stoppedMessage(name),
       needsSignIn: signIn,
       tools: [],
     });
@@ -737,6 +797,7 @@ export class McpHub extends EventEmitter {
         enabled: true,
         builtin: false,
         description: spec.description,
+        ...(spec.setup ? { setup: spec.setup } : {}),
       });
       await this.connectServer(rec);
     }));

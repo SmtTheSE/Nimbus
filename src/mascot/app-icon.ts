@@ -67,12 +67,12 @@ export async function renderAppIcons(svg: SVGSVGElement): Promise<AppIconImages>
   d.roundRect(100, 100, 824, 824, 185);
   d.fill();
   d.restore();
-  // The mascot's viewBox is 120 units with the body around 13..107 x 18..90; fill most of the tile.
-  d.drawImage(img, 152, 128, 720, 720);
+  // Same placing as scripts/draw-icon.mjs, so going from one icon to the other never jumps
+  d.drawImage(img, 152, 152, 720, 720);
 
   const [tray, t] = canvas(64);
-  // Crop to the body (x 11..109, y 4..102 in the 120 viewBox) so it fills the menu bar slot.
-  t.drawImage(img, (11 / 120) * 1024, (4 / 120) * 1024, (98 / 120) * 1024, (98 / 120) * 1024, 0, 0, 64, 64);
+  // Crop to the body (8..112 of the 120 canvas) so it fills the menu bar slot.
+  t.drawImage(img, (8 / 120) * 1024, (8 / 120) * 1024, (104 / 120) * 1024, (104 / 120) * 1024, 0, 0, 64, 64);
 
   return { dock: dock.toDataURL('image/png'), tray: tray.toDataURL('image/png') };
 }

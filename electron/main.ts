@@ -1,3 +1,4 @@
+import { StateFeed, slimMessage, slimTrace } from '../shared/state-sync.ts';
 import { cleanAppRequest } from '../shared/bot-app-access.ts';
 import { signInOf } from '../shared/sign-in.ts';
 import { startSignInPause } from '../mcp-server/sign-in-pause.mjs';
@@ -78,7 +79,7 @@ import { registerFilePreviews, registerMediaScheme } from './file-previews.ts';
 import { imagePreview, savePastedImage } from '../backend/pasted.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { backgroundRunnerStatus, macAgentHealthy, macAgentPlist, setBackgroundRunner, windowsVbsPath } from '../backend/background-runner.ts';
@@ -644,9 +645,9 @@ routines.on('updated', (list: Array<{ history?: Array<{ status: string }> }>) =>
     powerSaveBlocker.stop(routineBlocker);
     routineBlocker = null;
   }
-  broadcast('nimbus:state:updated', store.getState());
+  stateChanged();
 });
-orchestrator.on('work:updated', () => broadcast('nimbus:state:updated', store.getState()));
+orchestrator.on('work:updated', () => stateChanged());
 /**
  * "Show me": the bot's cloud points at the screen, with its step card in a screen corner
  * (electron/show-me-overlay.ts).
@@ -665,7 +666,7 @@ const showMe = createShowMe({
   doIt: (prompt, projectId, threadId) => {
     void orchestrator
       .runPrompt({ prompt, projectId, threadId, source: 'mascot' })
-      .then(() => broadcast('nimbus:state:updated', store.getState()))
+      .then(() => stateChanged())
       .catch((err) => console.warn('[show-me] do it for me:', (err as Error).message));
   },
 });
@@ -885,6 +886,51 @@ phoneRemote.core.on('awake', (on: boolean) => {
   }
 });
 
+/** The windows' copy of the state: several changes close together go out as one (shared/state-sync.ts). */
+const stateFeed = new StateFeed();
+let stateTimer: NodeJS.Timeout | null = null;
+function stateChanged(): void {
+  stateTimer ??= setTimeout(sendState, 12);
+}
+/** Sends what changed now; returns the number of the newest change. */
+function sendState(): number {
+  if (stateTimer) clearTimeout(stateTimer);
+  stateTimer = null;
+  const patch = stateFeed.next(store.getState());
+  if (patch) broadcast('nimbus:state:patch', JSON.stringify(patch));
+  return stateFeed.seq;
+}
+function wholeState(): string {
+  sendState();
+  return JSON.stringify(stateFeed.full(store.getState()));
+}
+
+/** A reply being written goes out at most 30 times a second, and always before whatever comes next. */
+const liveText = new Map<string, OrchestratorEvent>();
+let liveTimer: NodeJS.Timeout | null = null;
+function sendLiveText(): void {
+  if (liveTimer) clearTimeout(liveTimer);
+  liveTimer = null;
+  for (const ev of liveText.values()) broadcast('nimbus:orchestrator:event', ev);
+  liveText.clear();
+}
+const MESSAGE_EVENTS = new Set(['lead_ack', 'run_complete', 'run_error', 'proactive_message', 'handoff_told', 'team_message']);
+function sendRunEvent(ev: OrchestratorEvent): void {
+  if (ev.type === 'stream' && typeof ev.threadId === 'string') {
+    const { trace: _known, ...text } = ev; // its steps were sent as they happened
+    liveText.set(ev.threadId, text as OrchestratorEvent);
+    liveTimer ??= setTimeout(sendLiveText, 33);
+    return;
+  }
+  if (liveText.size) sendLiveText();
+  // The chat already holds the message when its run starts or ends, so nothing blinks out in between
+  if (stateTimer || MESSAGE_EVENTS.has(ev.type)) sendState();
+  const slim = { ...ev } as Record<string, unknown>;
+  if (slim.trace) slim.trace = slimTrace(slim.trace);
+  if (slim.assistantMsg) slim.assistantMsg = slimMessage(slim.assistantMsg);
+  broadcast('nimbus:orchestrator:event', slim);
+}
+
 function broadcast(channel: string, payload: unknown): void {
   for (const win of [studioWindow, mascotWindow]) {
     if (win && !win.isDestroyed()) {
@@ -969,12 +1015,12 @@ function createStudioWindow(): BrowserWindow {
     minHeight: 660,
     title: 'Nimbus',
     // Windows taskbar and Alt+Tab icon (macOS takes the Dock icon from the app bundle).
-    ...(isMac ? {} : { icon: APP_ICON_PATH }),
+    ...(isMac ? {} : { icon: savedAppIcons()?.dock ?? APP_ICON_PATH }),
     backgroundColor: chrome.bg,
     show: false,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     ...(isMac
-      ? { trafficLightPosition: { x: 14, y: 16 } }
+      ? { trafficLightPosition: { x: 14, y: 20 } }
       : { titleBarOverlay: chrome.overlay }),
     webPreferences: {
       preload: PRELOAD_PATH,
@@ -1123,6 +1169,20 @@ function trayImage(source: Electron.NativeImage): Electron.NativeImage {
   return out;
 }
 
+/** Your bot's icon from last time, so the app starts with it instead of changing once the window is up. */
+const SAVED_ICONS = { dock: path.join(getDataDir(), 'app-icon.png'), tray: path.join(getDataDir(), 'app-icon-tray.png') };
+function savedAppIcons(): { dock: Electron.NativeImage; tray: Electron.NativeImage } | null {
+  const images = { dock: nativeImage.createFromPath(SAVED_ICONS.dock), tray: nativeImage.createFromPath(SAVED_ICONS.tray) };
+  return images.dock.isEmpty() || images.tray.isEmpty() ? null : images;
+}
+async function saveAppIcons(icons: { dock: Electron.NativeImage; tray: Electron.NativeImage } | null): Promise<void> {
+  if (!icons) {
+    await Promise.all(Object.values(SAVED_ICONS).map((file) => rm(file, { force: true })));
+    return;
+  }
+  await Promise.all([writeFile(SAVED_ICONS.dock, icons.dock.toPNG()), writeFile(SAVED_ICONS.tray, icons.tray.toPNG())]);
+}
+
 function applyAppIcons(icons: { dock: Electron.NativeImage; tray: Electron.NativeImage } | null): void {
   const dock = icons?.dock ?? nativeImage.createFromPath(APP_ICON_PATH);
   if (process.platform === 'darwin') {
@@ -1140,7 +1200,8 @@ function createSystemTray(): void {
   // The colour mascot, with an @2x file for Retina and high-DPI Windows. Not a template image,
   // so macOS keeps its colours in the menu bar.
   const file = process.platform === 'darwin' ? 'tray.png' : 'tray-win.png';
-  tray = new Tray(nativeImage.createFromPath(path.join(ASSETS_DIR, file)));
+  const saved = savedAppIcons();
+  tray = new Tray(saved ? trayImage(saved.tray) : nativeImage.createFromPath(path.join(ASSETS_DIR, file)));
   tray.setToolTip('Nimbus Bot');
 
   const rebuildMenu = () => {
@@ -1217,7 +1278,7 @@ function createSystemTray(): void {
 
   function updateSafety(mode: SafetyMode): void {
     store.updateSettings({ safetyMode: mode });
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     rebuildMenu();
   }
 
@@ -1235,7 +1296,7 @@ function toggleMascotVisibility(explicit?: boolean): boolean {
   if (target) whenMascotPainted(() => mascotWindow!.showInactive());
   else mascotWindow!.hide();
   store.updateSettings({ mascotVisible: target });
-  broadcast('nimbus:state:updated', store.getState());
+  stateChanged();
   return target;
 }
 
@@ -1391,6 +1452,7 @@ function registerIpc(): void {
     return bootstrapExtrasInFlight;
   };
 
+  ipcMain.handle('nimbus:state:whole', () => wholeState());
   ipcMain.handle('nimbus:bootstrap', async () => {
     const settings = store.getState().settings;
 
@@ -1418,7 +1480,7 @@ function registerIpc(): void {
     };
 
     return {
-      state: store.getState(),
+      wholeState: wholeState(),
       mcp: mcpHub.getSnapshot(),
       agents: AGENT_ROSTER,
       modelCatalog: bootstrapExtrasCache?.modelCatalog ?? defaultCatalog,
@@ -1435,25 +1497,25 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:routines:create', (_e: IpcMainInvokeEvent, payload: any) => {
     const r = routines.create({ ...payload, schedule: parseSchedule(payload?.schedule ?? { kind: 'manual' }) });
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return r;
   });
 
   ipcMain.handle('nimbus:routines:update', (_e: IpcMainInvokeEvent, { id, patch }: { id: string; patch: any }) => {
     const r = routines.update(id, patch?.schedule === undefined ? patch : { ...patch, schedule: parseSchedule(patch.schedule) });
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return r;
   });
 
   ipcMain.handle('nimbus:routines:remove', (_e: IpcMainInvokeEvent, id: string) => {
     const ok = routines.remove(id);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return ok;
   });
 
   ipcMain.handle('nimbus:routines:run', async (_e: IpcMainInvokeEvent, id: string) => {
     const res = await routines.runNow(id, 'studio');
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
   });
 
@@ -1502,14 +1564,14 @@ function registerIpc(): void {
       await routines.reconnectMail(id);
       await store.saveNow();
     } finally {
-      broadcast('nimbus:state:updated', store.getState());
+      stateChanged();
     }
   });
 
   ipcMain.handle('nimbus:routines:test', async (_e: IpcMainInvokeEvent, id: string, sample?: unknown) => {
     const input = typeof sample === 'string' ? sample.trim().slice(0, 4000) : '';
     const res = await routines.runNow(id, 'test', input ? `Sample for this test run:\n${input}` : '');
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
   });
 
@@ -1517,7 +1579,7 @@ function registerIpc(): void {
     if (!store.getState().threads.some((thread) => thread.id === threadId)) throw new Error('Open a chat to link the watch.');
     if (typeof url !== 'string' || /[\r\n]/.test(url)) throw new Error('Enter the URL of one GitHub pull request.');
     const reply = await orchestrator.prFollowThrough.fromChat(`/${readiness ? 'watch-pr-ready' : 'watch-pr'} ${url}`, threadId);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return reply || '';
   });
 
@@ -1526,12 +1588,12 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:offers:list', () => initiative.offers('open'));
   ipcMain.handle('nimbus:offers:accept', async (_e: IpcMainInvokeEvent, id: string) => {
     const res = await initiative.accept(String(id));
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
   });
   ipcMain.handle('nimbus:offers:dismiss', (_e: IpcMainInvokeEvent, id: string) => {
     const offer = initiative.dismiss(String(id));
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return offer;
   });
   ipcMain.handle('nimbus:initiative:get', () => ({ settings: initiative.settings(), state: store.getState().initiative ?? null }));
@@ -1539,13 +1601,13 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:initiative:scanNow', () => initiative.scan());
   ipcMain.handle('nimbus:initiative:mute', (_e: IpcMainInvokeEvent, { projectId, muted }: { projectId: string; muted: boolean }) => {
     const project = store.updateProject(String(projectId), { initiativeMuted: Boolean(muted) });
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return project;
   });
   const desktopNotifsEnabled = () => store.getState().settings.desktopNotifications === true;
 
   initiative.on('offers', (made: { title: string }[]) => {
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     if (desktopNotifsEnabled() && Notification.isSupported()) {
       new Notification({ title: 'Nimbus has an idea', body: made.map((o) => o.title).join(' · ').slice(0, 200), silent: true }).show();
     }
@@ -1891,13 +1953,13 @@ function registerIpc(): void {
     if (!snapshot) throw new Error('The skill is no longer available.');
     const r = createSkillRoutine(routines, snapshot, { title, projectId, schedule });
     await store.saveNow();
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return r;
   });
 
   ipcMain.handle('nimbus:routines:suggestion', async (_e: IpcMainInvokeEvent, decision: RoutineSuggestionDecision) => {
     const result = await decideRoutineSuggestion(store, routines, orchestrator.agBot.skills, decision);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return result;
   });
 
@@ -1976,7 +2038,7 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:runner:set', async (_e: IpcMainInvokeEvent, enabled: unknown) => {
     const res = await setBackgroundRunner(Boolean(enabled), backgroundRunnerOptions());
     store.updateSettings({ backgroundRunner: Boolean(res.installed) } satisfies HostFlags as SettingsPatch);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
   });
 
@@ -2090,7 +2152,7 @@ function registerIpc(): void {
       ...(typeof sm === 'string' && sm.length <= 60 ? { showMeShortcut: sm } : {}),
     });
     const status = registerGlobalShortcuts();
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return status;
   });
 
@@ -2111,7 +2173,7 @@ function registerIpc(): void {
       console.warn('[nimbus] setLoginItemSettings warning:', err);
     }
     store.updateSettings({ launchAtLogin: openAtLogin });
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return { openAtLogin };
   });
 
@@ -2147,7 +2209,7 @@ function registerIpc(): void {
     const status = await detectAntigravityProStatus(mcpHub.getBuiltinMcpPath(), {
       engine: () => orchestrator.agBot.engineCheck(),
     });
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return {
       ok: result.ok,
       error: result.ok ? undefined : result.error,
@@ -2195,7 +2257,7 @@ function registerIpc(): void {
     if (patch && typeof patch === 'object' && 'silentAntigravity' in patch) {
       syncSilentAntigravityConfig(next.silentAntigravity !== false).catch(() => {});
     }
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return next;
   });
 
@@ -2226,8 +2288,7 @@ function registerIpc(): void {
     if (studioWindow?.webContents === event.sender && studioWindow.isFocused()) {
       clearManualUnread(store.getState().activeThreadId);
     }
-    broadcast('nimbus:state:updated', store.getState());
-    return store.getState();
+    return { stateAt: sendState() };
   });
 
   ipcMain.handle('nimbus:thread:unread', async (event, threadId: unknown, unread: unknown, seenReplyId?: unknown) => {
@@ -2237,13 +2298,13 @@ function registerIpc(): void {
     if (seenReplyId !== undefined) {
       if (threadId !== state.activeThreadId || studioWindow?.webContents !== event.sender || !studioWindow.isFocused()) return false;
       const changed = store.setThreadUnread(threadId, unread, seenReplyId);
-      if (changed) broadcast('nimbus:state:updated', state);
+      if (changed) stateChanged();
       return changed;
     }
     if (!state.threads.some((thread) => thread.id === threadId)) throw new Error('Chat not found.');
     const changed = store.setThreadUnread(threadId, unread);
     await store.saveNow();
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return changed;
   });
 
@@ -2264,7 +2325,7 @@ function registerIpc(): void {
     const given = String(payload?.name || '').trim();
     const hasCustomName = Boolean(given && !/^(?:new project|new bot)$/i.test(given));
     await postIntro(res.project.id, res.thread.id, { askName: !hasCustomName }).catch(() => {});
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
   });
 
@@ -2272,7 +2333,7 @@ function registerIpc(): void {
     const integrations = await discoverAntigravityCustomizations().catch(() => []);
     const added = addBotFromTemplate(templateId, { store, routines, integrations });
     await postIntro(added.project.id, added.thread?.id).catch(() => {});
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return { project: added.project, thread: added.thread, routines: added.routines, firstRun: added.template.firstRun };
   });
 
@@ -2280,7 +2341,7 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:library:addFromCard', (_e: IpcMainInvokeEvent, card: unknown) => {
     try {
       const added = addBotFromCard(card, { store, routines });
-      broadcast('nimbus:state:updated', store.getState());
+      stateChanged();
       return { ok: true, project: added.project, thread: added.thread, routines: added.routines };
     } catch (err) {
       return { ok: false, error: (err as Error).message };
@@ -2316,7 +2377,7 @@ function registerIpc(): void {
     if (!report?.projectId) throw new Error('This report has no bot that can refresh it.');
     routines.linkReport(report.id, report.projectId, routineId);
     await store.saveNow();
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
   });
   ipcMain.handle('nimbus:reports:publishRevision', (event: IpcMainInvokeEvent, id: string) => {
     requireStudio(event);
@@ -2372,13 +2433,13 @@ function registerIpc(): void {
       (singleStream
         ? store.getOrCreatePrimaryThread(team.lead.project.id, { activate: true })
         : store.createThread(team.lead.project.id, 'Team kickoff'));
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return { projectId: team.lead.project.id, threadId: thread?.id || null, added: team.added, reused: team.reused, firstRun: team.firstRun };
   });
 
   ipcMain.handle('nimbus:project:update', (_e: IpcMainInvokeEvent, { projectId, patch }: { projectId: string; patch: any }) => {
     const res = store.updateProject(projectId, patch);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
   });
 
@@ -2386,39 +2447,45 @@ function registerIpc(): void {
     const { botIds, apps, on } = cleanAppRequest(raw);
     if (!botIds.length || !apps.length) return { ok: false, changed: 0, error: 'Choose at least one app and one bot.' };
     const changed = store.setAppsForBots(botIds, apps, on);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return { ok: true, changed };
   });
 
   ipcMain.handle('nimbus:project:delete', (_e: IpcMainInvokeEvent, projectId: string) => {
     const ok = store.deleteProject(projectId);
     if (ok) void orchestrator.forgetBotMemoryState(projectId).catch(() => {});
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return ok;
   });
 
   ipcMain.handle('nimbus:thread:create', (_e: IpcMainInvokeEvent, { projectId, title }: { projectId: string; title?: string }) => {
     const res = store.createThread(projectId, title);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
   });
 
   ipcMain.handle('nimbus:thread:primary', (_e: IpcMainInvokeEvent, projectId: string) => {
     const res = store.getOrCreatePrimaryThread(projectId, { activate: true });
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
   });
 
   ipcMain.handle('nimbus:thread:newTopic', async (_e: IpcMainInvokeEvent, { projectId, topicTitle }: { projectId: string; topicTitle?: string }) => {
     const res = await orchestrator.startNewTopic(projectId, topicTitle);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
   });
 
   ipcMain.handle('nimbus:thread:compact', async (_e: IpcMainInvokeEvent, threadId: string) => {
     const res = await orchestrator.compactThread(threadId, 'manual');
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
+  });
+
+  ipcMain.handle('nimbus:team:rename', async (_e: IpcMainInvokeEvent, threadId: string, name: string) => {
+    const ok = orchestrator.teams.renameByUser(String(threadId ?? ''), String(name ?? ''));
+    if (ok) stateChanged();
+    return ok;
   });
 
   ipcMain.handle('nimbus:topics:list', async (_e: IpcMainInvokeEvent, projectId: string) => {
@@ -2433,7 +2500,7 @@ function registerIpc(): void {
     'nimbus:memoryBank:add',
     async (_e: IpcMainInvokeEvent, { projectId, text, inclusion, site }: { projectId: string; text: string; inclusion?: 'essential' | 'searchable'; site?: string | null }) => {
       const entry = await orchestrator.addBotMemory(projectId, text, { inclusion, site });
-      broadcast('nimbus:state:updated', store.getState());
+      stateChanged();
       return entry;
     },
   );
@@ -2445,7 +2512,7 @@ function registerIpc(): void {
       { projectId, memoryId, patch }: { projectId: string; memoryId: string; patch: { text?: string; inclusion?: 'essential' | 'searchable'; site?: string | null; expectedRevision?: number } },
     ) => {
       const entry = await orchestrator.updateBotMemory(projectId, memoryId, patch);
-      broadcast('nimbus:state:updated', store.getState());
+      stateChanged();
       return entry;
     },
   );
@@ -2457,20 +2524,20 @@ function registerIpc(): void {
       { projectId, memoryId, inclusion, expectedRevision }: { projectId: string; memoryId: string; inclusion: 'essential' | 'searchable'; expectedRevision?: number },
     ) => {
       const entry = await orchestrator.setBotMemoryInclusion(projectId, memoryId, inclusion, expectedRevision);
-      broadcast('nimbus:state:updated', store.getState());
+      stateChanged();
       return entry;
     },
   );
 
   ipcMain.handle('nimbus:memoryBank:delete', async (_e: IpcMainInvokeEvent, { projectId, memoryId }: { projectId: string; memoryId: string }) => {
     const ok = await orchestrator.deleteBotMemory(projectId, memoryId);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return ok;
   });
 
   ipcMain.handle('nimbus:memoryBank:clear', async (_e: IpcMainInvokeEvent, projectId: string) => {
     const count = await orchestrator.clearBotMemories(projectId);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return count;
   });
 
@@ -2480,26 +2547,26 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:memoryBank:review', async (_e: IpcMainInvokeEvent, projectId: string) => {
     const res = await orchestrator.runMemoryReview(projectId);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return res;
   });
 
   ipcMain.handle('nimbus:thread:delete', (_e: IpcMainInvokeEvent, threadId: string) => {
     const ok = store.deleteThread(threadId);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return ok;
   });
 
   ipcMain.handle('nimbus:orchestrator:run', async (_e: IpcMainInvokeEvent, payload: any) => {
     const result = await orchestrator.runPrompt(payload);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return result;
   });
 
   ipcMain.handle('nimbus:thread:fork', (_e: IpcMainInvokeEvent, threadId: string, messageId: string) => {
     if (typeof threadId !== 'string' || typeof messageId !== 'string') throw new Error('Choose a chat and message to branch.');
     const newThreadId = store.forkThread(threadId, messageId);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return newThreadId;
   });
 
@@ -2507,7 +2574,7 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:message:undoRewrite', (_e: IpcMainInvokeEvent, threadId: string, messageId: string) => {
     const msg = store.undoMessageRewrite(threadId, messageId);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return msg;
   });
 
@@ -2531,7 +2598,7 @@ function registerIpc(): void {
       account: label,
       description: base.description,
     });
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     const res = await mcpHub.signInServer(rec.id, (url) => shell.openExternal(url.toString()));
     bringAppToFront();
     return { ...res, serverId: rec.id, snapshot: mcpHub.getSnapshot() };
@@ -2542,7 +2609,7 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:accounts:setBots', (_e: IpcMainInvokeEvent, { key, botIds }: { key?: unknown; botIds?: unknown } = {}) => {
     if (typeof key !== 'string' || !/^(google|mcp):.{1,200}$/.test(key)) throw new Error('Choose an account.');
     store.setAccountBots(key, Array.isArray(botIds) ? botIds.map(String) : null);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return store.getState().accountBots || {};
   });
 
@@ -2568,7 +2635,7 @@ function registerIpc(): void {
     const rec = store.upsertMcpServer(serverConfig);
     if (typeof token === 'string' && token.trim() && rec.transport === 'http' && rec.url) mcpHub.vault.setBearer(accountUrl(rec), token);
     if (rec.enabled) await mcpHub.connectServer(rec);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return mcpHub.getSnapshot();
   });
 
@@ -2576,9 +2643,10 @@ function registerIpc(): void {
     // An extra account's sign-in goes with it; nothing else of it stays on disk
     const gone = store.getState().mcpServers.find((s) => s.id === serverId);
     if (gone?.account && gone.url) mcpHub.vault.forget(accountUrl(gone));
+    if (gone?.setup?.length) mcpHub.vault.setValues(serverId, {});
     await mcpHub.disconnectServer(serverId);
     store.removeMcpServer(serverId);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return mcpHub.getSnapshot();
   });
 
@@ -2589,7 +2657,7 @@ function registerIpc(): void {
     store.scheduleSave();
     if (enabled) await mcpHub.connectServer(server);
     else await mcpHub.disconnectServer(serverId);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return mcpHub.getSnapshot();
   });
 
@@ -2603,14 +2671,14 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:mcp:signIn', async (_e: IpcMainInvokeEvent, serverId: string) => {
     const res = await mcpHub.signInServer(String(serverId), (url) => shell.openExternal(url.toString()));
     // A sign-in turns the server on: the app's lists see that too
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     if (res.ok) bringAppToFront();
     return { ...res, snapshot: mcpHub.getSnapshot() };
   });
 
   ipcMain.handle('nimbus:mcp:setToken', async (_e: IpcMainInvokeEvent, { serverId, token }: { serverId: string; token: string }) => {
     const res = await mcpHub.setServerToken(String(serverId), typeof token === 'string' ? token : '');
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return { ...res, snapshot: mcpHub.getSnapshot() };
   });
 
@@ -2625,7 +2693,7 @@ function registerIpc(): void {
     if (ok) {
       // Signing in is choosing ChatGPT: bots run on it right away, with Auto routing
       store.updateSettings({ provider: 'cli-codex', model: 'auto' });
-      broadcast('nimbus:state:updated', store.getState());
+      stateChanged();
       bringAppToFront();
     }
     return { ok, ...(ok ? {} : { error: res.error || 'Sign-in did not finish.' }), account };
@@ -2645,6 +2713,14 @@ function registerIpc(): void {
     return chatgptStatus(bin);
   });
 
+  // What a connector needs before it can start (its own address, a key): saved on this computer, then connected
+  ipcMain.handle('nimbus:mcp:setValues', async (_e: IpcMainInvokeEvent, { serverId, values }: { serverId: string; values: Record<string, string> }) => {
+    const res = await mcpHub.setServerValues(String(serverId), values && typeof values === 'object' ? values : {});
+    stateChanged();
+    broadcast('nimbus:connectors:updated', undefined);
+    return { ...res, snapshot: mcpHub.getSnapshot() };
+  });
+
   ipcMain.handle('nimbus:mcp:signOut', async (_e: IpcMainInvokeEvent, serverId: string) => {
     await mcpHub.signOutServer(String(serverId));
     return mcpHub.getSnapshot();
@@ -2656,7 +2732,7 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:mcp:import', async (_e: IpcMainInvokeEvent, source: any) => {
     const res = await mcpHub.importFromExternalConfig(source);
-    broadcast('nimbus:state:updated', store.getState());
+    stateChanged();
     return { ...res, snapshot: mcpHub.getSnapshot() };
   });
 
@@ -2674,7 +2750,9 @@ function registerIpc(): void {
   // Dock / taskbar and menu bar / tray icons follow the active bot's customized mascot.
   ipcMain.on('nimbus:appIcon:set', (e: IpcMainEvent, icons: unknown) => {
     if (!studioWindow || studioWindow.isDestroyed() || e.sender !== studioWindow.webContents) return;
-    applyAppIcons(parseAppIcons(icons));
+    const next = parseAppIcons(icons);
+    applyAppIcons(next);
+    void saveAppIcons(next).catch((err) => console.warn('[nimbus] could not keep the app icon:', (err as Error).message));
   });
 
   // Studio caption buttons (Windows/Linux overlay) and window background follow the in-app theme.
@@ -2894,7 +2972,7 @@ function clearManualUnread(threadId: string): void {
 function openThread(threadId: string): void {
   store.setActive(undefined, threadId);
   clearManualUnread(threadId);
-  broadcast('nimbus:state:updated', store.getState());
+  stateChanged();
   bringAppToFront();
 }
 
@@ -2920,11 +2998,11 @@ function turnFinished(msg: unknown): boolean {
 }
 
 orchestrator.on('orchestrator:event', (ev: OrchestratorEvent) => {
-  broadcast('nimbus:orchestrator:event', ev);
+  sendRunEvent(ev);
   const threadId = typeof ev.threadId === 'string' ? ev.threadId : '';
   const run = (ev.trace as { source?: string } | undefined)?.source;
   // A bot working for another bot is not your alert: the bot you asked tells you
-  if (threadId && !nimbusFocused() && run !== 'handoff' && !(ev.assistantMsg as { handoff?: { relay?: string } } | null)?.handoff?.relay) {
+  if (threadId && !nimbusFocused() && run !== 'handoff' && run !== 'team' && !(ev.assistantMsg as { handoff?: { relay?: string } } | null)?.handoff?.relay) {
     if (ev.type === 'run_complete' && turnFinished(ev.assistantMsg)) {
       countDoneWhileAway();
       const reply = (ev.assistantMsg as { content?: string } | null)?.content;
@@ -2937,8 +3015,8 @@ orchestrator.on('orchestrator:event', (ev: OrchestratorEvent) => {
     }
   }
   // Routine / gateway runs and proactive "work landed" messages must show up live too
-  if (ev.type === 'proactive_message' || ev.type === 'handoff_told' || ev.type === 'run_complete' || ev.type === 'run_error') {
-    broadcast('nimbus:state:updated', store.getState());
+  if (ev.type === 'proactive_message' || ev.type === 'handoff_told' || ev.type === 'team_message' || ev.type === 'run_complete' || ev.type === 'run_error') {
+    stateChanged();
   }
 });
 orchestrator.on('mascot:state', (ms: unknown) => broadcast('nimbus:mascot:state', ms));
@@ -3020,11 +3098,12 @@ app.whenReady().then(async () => {
     }
     callback(false);
   });
-  // A real app in the Dock. The packaged app uses its bundle icon; run from source, use the mascot too.
+  // A real app in the Dock, with your bot's icon from the first moment. Without one the packaged app uses its
+  // bundle icon; run from source, use the mascot too.
   if (process.platform === 'darwin' && app.dock) {
     void app.dock.show();
-    const dockIcon = nativeImage.createFromPath(APP_ICON_PATH);
-    if (!app.isPackaged && !dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
+    const dockIcon = savedAppIcons()?.dock ?? (app.isPackaged ? null : nativeImage.createFromPath(APP_ICON_PATH));
+    if (dockIcon && !dockIcon.isEmpty()) app.dock.setIcon(dockIcon);
   }
   // The runner may have just saved a watch outcome. Take over before loading shared state.
   runnerLock = await takeOverLock(getDataDir(), 'app');
@@ -3081,6 +3160,7 @@ app.whenReady().then(async () => {
     gateway.start().catch((err) => console.warn('[gateway] start warning:', err));
     phoneRemote.start().catch((err) => console.warn('[remote] start warning:', (err as Error).message));
     orchestrator.handoffs.reconcile(); // hand-offs cut off when the last host stopped
+    if (runnerLock?.ok) orchestrator.teams.resume(); // team jobs go on where they were
     routines.start();
     initiative.start();
     startDesktopWatch();

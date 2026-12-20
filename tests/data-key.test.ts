@@ -96,3 +96,14 @@ test('the vault moves to the Nimbus key the same way', async () => {
   assert.equal((after as unknown as { load(): unknown[] }).load().length, 1);
   assert.equal((later as unknown as { load(): unknown[] }).load().length, 1, 'opens after the next update too');
 });
+
+test('a locked keychain never replaces the key: saved accounts stay readable', () => {
+  let written = 0;
+  const locked = macKeyStore((_cmd, args) => {
+    if (args[0] === '-i') written++;
+    return { status: args[0] === '-i' ? 0 : 36, stdout: '' };
+  });
+  assert.throws(() => dataKey(locked));
+  assert.throws(() => dataKey(macKeyStore(() => ({ status: null, stdout: '' }))), 'nor one that did not answer in time');
+  assert.equal(written, 0);
+});

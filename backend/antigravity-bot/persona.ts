@@ -3,6 +3,7 @@ import { FILE_RULE } from '../../shared/output-files.ts';
 import { CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE } from '../../shared/voice.ts';
 import { pluginAuthNote } from '../../shared/plugin-auth.ts';
 import { NEXT_STEPS_RULE } from '../../shared/next-steps.ts';
+import { UPDATE_RULE } from '../../shared/updates.ts';
 import { SIGN_IN_RULE } from '../../shared/sign-in.ts';
 import { SILENT_TOKEN } from './ls-client.ts';
 import { REPORT_GUIDE } from '../../shared/report.ts';
@@ -175,7 +176,8 @@ export function buildPersonaPreamble({
     `- ${FILE_RULE}`,
     FOLLOW_UP_RULE,
     '- Match the user\'s language and brevity: a short casual message gets a short casual reply; if they write in another language, reply naturally in that language.',
-    '- Never narrate tool use ("let me check", "I ran", "I have started working on your request") and never paste raw logs or JSON unless asked.',
+    `- ${UPDATE_RULE}`,
+    '- Outside an update, never narrate tool use ("let me check", "I ran", "I have started working on your request") and never paste raw logs or JSON unless asked.',
     NEXT_STEPS_RULE,
   ]
     .filter(Boolean)
@@ -225,7 +227,7 @@ export function buildFollowUpMessage({
   /** Done-or-open prep for this turn. The bot reads it; it is not the reply. */
   prep?: string;
 }): string {
-  const parts: string[] = [`<reply_style>\n${CLOUD_VOICE_RULE}\n</reply_style>\n<follow_ups>\n${FOLLOW_UP_RULE}\n</follow_ups>\n<files>\n${FILE_RULE}\n</files>`];
+  const parts: string[] = [`<reply_style>\n${CLOUD_VOICE_RULE}\n</reply_style>\n<follow_ups>\n${FOLLOW_UP_RULE}\n</follow_ups>\n<updates>\n${UPDATE_RULE}\n</updates>\n<files>\n${FILE_RULE}\n</files>`];
   if (prep) parts.push(prep);
   if (aboutMe !== undefined) {
     const body = aboutMe.trim() ? `<about_me>\n${aboutMe.trim()}\n</about_me>` : '(it is empty now)';

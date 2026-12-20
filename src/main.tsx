@@ -1,3 +1,4 @@
+import './lib/nimbusBridge'; // first: everything below uses window.nimbus
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import './index.css';

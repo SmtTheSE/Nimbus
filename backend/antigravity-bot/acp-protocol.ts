@@ -79,6 +79,24 @@ export function httpPortFromLog(text: string): number | null {
   return port && port < 65536 ? port : null;
 }
 
+/**
+ * The token the engine's language server asks its local programs for (1.6.1 and later), from the file the
+ * engine writes for them. Only the file of this very engine counts: same process, same port.
+ */
+export function lsTokenFrom(text: string, pid: number, port: number): string | null {
+  try {
+    const d = JSON.parse(text) as { pid?: unknown; httpPort?: unknown; csrfToken?: unknown };
+    return d.pid === pid && d.httpPort === port && typeof d.csrfToken === 'string' && /^[\x21-\x7e]{1,512}$/.test(d.csrfToken) ? d.csrfToken : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when the language server refused Nimbus itself, which says nothing about the Google sign-in. */
+export function isRefusedProgram(message: string): boolean {
+  return /csrf/i.test(message);
+}
+
 /** The key Antigravity's plugin manifests (binaries.json) use for this computer. */
 export function pluginPlatformKey(platform: string, arch: string): string | null {
   const os = platform === 'darwin' ? 'darwin' : platform === 'win32' ? 'windows' : platform === 'linux' ? 'linux' : null;
@@ -109,5 +127,5 @@ export function engineModels(result: unknown): string[] {
 
 /** True when an engine error means the user is not signed in to Antigravity. */
 export function isSignInError(message: string): boolean {
-  return /not logged in|log ?in with google|unauthenticated|auth(entication)? required|sign.?in/i.test(message);
+  return !isRefusedProgram(message) && /not logged in|log ?in with google|unauthenticated|auth(entication)? required|sign.?in/i.test(message);
 }

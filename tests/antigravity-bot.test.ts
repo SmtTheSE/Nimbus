@@ -105,6 +105,12 @@ const SCENARIOS: Record<string, Scenario> = {
     { after: 150, steps: [{ system: 'schedule fired' }, { planner: { content: 'The nightly build failed: 2 tests broke in auth.' } }, { idle: true }] },
   ],
   answeredthenquiet: [{ planner: { content: 'Your draft: Hello world.' } }, { system: 'late background note' }, { planner: { content: '[silent]' } }, { idle: true }],
+  // Says what it is about to do, works, answers
+  saysfirst: [{ planner: { content: "<update>I'll look at the failed runs first.</update>", tools: [{ name: 'read_file', args: { Path: '/a' } }] } }, { wait: 120 }, { tool: { content: 'log' } }, { planner: { content: 'A setting is missing.' } }, { idle: true }],
+  // Says what it is about to do, works, then stops without a word
+  onlyupdate: [{ planner: { content: '<update>Looking now.</update>', tools: [{ name: 'read_file', args: { Path: '/a' } }] } }, { wait: 60 }, { tool: { content: 'log' } }, { idle: true }],
+  // Outlives the turn, then stops without a word
+  longsilent: [{ planner: { content: '<update>This one takes a while.</update>', tools: [{ name: 'read_file', args: { Path: '/a' } }] } }, { wait: 500 }, { tool: { content: 'log' } }, { idle: true }],
   quiet: [{ planner: { content: '[silent]' } }, { idle: true }],
   slow: [{ wait: 600 }, { planner: { content: 'Finally done: exported 1,240 rows.' } }, { idle: true }],
   // Keeps running until cancelled, so a cancel always lands first, even on a slow runner
@@ -1017,7 +1023,7 @@ test('routing: a fresh thread is created on the model the router picked, with th
 test('routing: a light follow-up stays in the same conversation; a harder one upgrades', async () => {
   const bot = makeBot();
   const first = await turn(bot, 'r2', 'open Spotify #scenario:reply');
-  assert.equal(first.model, 'gemini-4-hydrogen-medium');
+  assert.equal(first.model, 'gemini-helium-medium');
   const light = await turn(bot, 'r2', 'thanks #scenario:reply');
   assert.equal(light.reused, true, 'never downgrades or restarts for an easy turn');
   const hard = await turn(bot, 'r2', 'why does my build fail with this stack trace? #scenario:reply');
@@ -1027,7 +1033,7 @@ test('routing: a light follow-up stays in the same conversation; a harder one up
 });
 
 const MODEL_CONFIGS = {
-  clientModelConfigs: ['gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-neon-high'].map((modelId, i) => ({ modelId, modelOrAlias: { model: `MODEL_PLACEHOLDER_M${500 + i}` } })),
+  clientModelConfigs: ['gemini-helium-medium', 'gemini-helium-high', 'gemini-4-neon-high'].map((modelId, i) => ({ modelId, modelOrAlias: { model: `MODEL_PLACEHOLDER_M${500 + i}` } })),
 };
 const sentModels = () => fake.callsTo('SendUserCascadeMessage').map((c) => c.body.cascadeConfig?.plannerConfig?.requestedModel?.model ?? null);
 
@@ -1035,7 +1041,7 @@ test('routing: when Antigravity takes a model per message, a harder turn switche
   fake.options.modelConfigs = MODEL_CONFIGS;
   const bot = makeBot();
   const first = await turn(bot, 'r2b', 'open Spotify #scenario:reply');
-  assert.equal(first.model, 'gemini-4-hydrogen-medium');
+  assert.equal(first.model, 'gemini-helium-medium');
   const hard = await turn(bot, 'r2b', 'why does my build fail with this stack trace? #scenario:reply');
   assert.equal(hard.reused, true, 'no new conversation, no history pasted in');
   assert.equal(hard.conversationId, first.conversationId);
@@ -1054,7 +1060,7 @@ test('routing: a correction in a per-message-model Antigravity stays in the conv
   const first = await turn(bot, 'r3b', 'list the apps that are running #scenario:reply');
   const fixed = await turn(bot, 'r3b', "that's wrong, include background apps #scenario:reply");
   assert.equal(fixed.routing?.escalated, true);
-  assert.equal(fixed.model, 'gemini-4-hydrogen-high');
+  assert.equal(fixed.model, 'gemini-helium-high');
   assert.equal(fixed.conversationId, first.conversationId);
   assert.equal(bot.getSession('r3b')?.escalations, 1);
 });
@@ -1064,7 +1070,7 @@ test('routing: a correction moves the thread one rung up and is counted', async 
   await turn(bot, 'r3', 'list the apps that are running #scenario:reply');
   const fixed = await turn(bot, 'r3', "that's wrong, include background apps #scenario:reply");
   assert.equal(fixed.routing?.escalated, true);
-  assert.equal(fixed.model, 'gemini-4-hydrogen-high');
+  assert.equal(fixed.model, 'gemini-helium-high');
   assert.equal(bot.getSession('r3')!.escalations, 1);
 });
 
@@ -1138,5 +1144,51 @@ test('status falls back to GetUserStatus when the quota summary is down', async 
   } finally {
     fake.options.quotaSummary = undefined;
     fake.options.userStatus = undefined;
+  }
+});
+
+// ---- saying something while it works ----
+
+test('what a bot says before its first tool call shows at once and is never the answer', async () => {
+  const shown: [string, boolean | undefined][] = [];
+  const res = await turn(makeBot(), 'u1', 'why did it fail #scenario:saysfirst', { userWaiting: true, onText: (text, update) => void shown.push([text, update]) });
+  assert.deepEqual(shown, [["I'll look at the failed runs first.", true], ['A setting is missing.', false]]);
+  assert.equal(res.text, 'A setting is missing.');
+});
+
+test('an update followed by silence is not an answer: the bot is asked for one', async () => {
+  const res = await turn(makeBot(), 'u2', 'why did it fail #scenario:onlyupdate', { userWaiting: true });
+  assert.ok(!/Looking now/.test(res.text));
+  assert.ok(res.text);
+  assert.match(JSON.stringify(fake.callsTo('SendUserCascadeMessage').at(-1)!.body), /seen no answer to it/);
+});
+
+test('a long job that stops without a word still ends in an answer', async () => {
+  const bot = makeBot();
+  const landed: LandedEvent[] = [];
+  bot.on('work-landed', (e) => landed.push(e));
+  const res = await turn(bot, 'u3', 'check it all #scenario:longsilent', { userWaiting: true, turnTimeoutMs: 200 });
+  assert.equal(res.pending, true);
+  assert.match(res.text, /^This one takes a while\.\n\n.*I'll message you here/s);
+  const ev = await waitFor(() => landed.find((e) => e.threadKey === 'u3'));
+  bot.stopInbox();
+  assert.ok(ev.text);
+  assert.match(JSON.stringify(fake.callsTo('SendUserCascadeMessage').at(-1)!.body), /seen no answer to it/);
+});
+
+test('a long job that never answers, even when asked, says so once', async () => {
+  const bot = makeBot();
+  const landed: LandedEvent[] = [];
+  bot.on('work-landed', (e) => landed.push(e));
+  await turn(bot, 'u4', 'check it all #scenario:longsilent', { userWaiting: true, turnTimeoutMs: 200 });
+  fake.options.nextScenario = 'quiet';
+  try {
+    const ev = await waitFor(() => landed.find((e) => e.threadKey === 'u4'));
+    assert.match(ev.text, /No answer came back/);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(landed.filter((e) => e.threadKey === 'u4').length, 1);
+  } finally {
+    bot.stopInbox();
+    fake.options.nextScenario = null;
   }
 });

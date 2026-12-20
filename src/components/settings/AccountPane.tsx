@@ -248,7 +248,7 @@ export const AccountPane: React.FC<AccountPaneProps> = ({
               className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-hairline bg-raised"
               aria-hidden
             >
-              <CloudMascotAvatar bare staticBody size={22} />
+              <CloudMascotAvatar bare size={22} />
             </span>
             <div className="min-w-0">
               <div className="truncate text-sm font-medium text-fg">Antigravity</div>

@@ -25,6 +25,7 @@ import {
   engineModels,
   heldStepFor,
   httpPortFromLog,
+  lsTokenFrom,
   isSignInError,
   optionFor,
   pluginPlatformKey,
@@ -402,6 +403,10 @@ export class AcpEngine {
     return Promise.resolve(Object.fromEntries(this.models.map((m) => [m, { alias: m }])));
   }
 
+  listedModels(): string[] {
+    return [...this.models];
+  }
+
   /** Any listed model can run any message; before the engine has listed them, assume it can. */
   async canSetModel(model: string): Promise<boolean> {
     return !this.models.length || this.models.includes(model);
@@ -516,12 +521,13 @@ export class AcpEngine {
       this.httpPort = await this._findHttpPort();
     }
     if (!this.httpPort) throw new EngineError('The engine has not started its language server yet.');
+    const token = await this._lsToken(this.httpPort);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
       const res = await fetch(`http://127.0.0.1:${this.httpPort}/${LS_SVC}/${method}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1' },
+        headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', ...(token ? { 'x-codeium-csrf-token': token } : {}) },
         body: JSON.stringify(body),
         signal: controller.signal,
       });
@@ -534,6 +540,13 @@ export class AcpEngine {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** This engine's token for local programs; null on engines older than 1.6.1, which ask for none. Never logged or kept. */
+  private async _lsToken(port: number): Promise<string | null> {
+    if (!this.pid) return null;
+    const text = await fsp.readFile(path.join(this.opts.cliHome, 'daemon', `cli_${port}.json`), 'utf8').catch(() => '');
+    return lsTokenFrom(text, this.pid, port);
   }
 
   /** The port from this engine's own log file (named after its process id). */

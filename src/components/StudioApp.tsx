@@ -1,4 +1,4 @@
-import { ReplyFile } from './ReplyFile';
+import { ReplyFiles } from './ReplyFile';
 import { copyText } from '../lib/copyText';
 import { ApprovalCard } from './ApprovalCard';
 import { OfferChoices } from './OfferChoices';
@@ -27,19 +27,24 @@ import {
   useDensity,
   usePinnedBotIds,
   useSeasonalEffects,
-  useTitleBarMode,
 } from '../layoutPrefs';
 import { SeasonalBackdrop } from './SeasonalEffects';
-import { TitleStrip } from './TitleStrip';
 import { SettingsPage, type SettingsSection } from './SettingsPage';
 import { BotAvatar } from './BotAvatar';
 import { HandoffLine, type LineBot } from './HandoffLine';
 import { BotMentions } from './BotMentions';
+import { Glide } from './Glide';
+import { SentBubble } from './SentBubble';
+import { WorkingRow } from './WorkingRow';
+import { isFlying, launchMessage } from '../lib/sendFlight';
+import { TeamBoard, TeamCluster, TeamLink, TeamMessages, TeamOpenedLine, TeamTitle } from './TeamChatView';
+import { groupThreads, teamLine, teamLinkLabel, teamLive } from '../lib/teamView';
 import { handoffLines, handoffWords, resolveUnifiedBotStream } from '../lib/handoffLines';
 import { botStatus } from '../lib/botStatus';
 import { useBackgroundThreads, useRunningThreads } from '../lib/useRunningThreads';
 import {
   applyOrchestratorEventToRuns,
+  applyBackgroundEvent,
   draftKeyFor,
   finishThreadRun,
   getDraft,
@@ -49,7 +54,7 @@ import {
   type ThreadDraft,
   type ThreadRunState,
 } from '../lib/threadSessions';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Plus,
@@ -80,6 +85,7 @@ import {
   CornerDownLeft,
   CornerDownRight,
   GitBranch,
+  Undo2,
   GripVertical,
   Sparkles,
 } from 'lucide-react';
@@ -117,7 +123,7 @@ import type {
 import { engineChoices, engineOf, switchEngine } from '../lib/engines';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
-import { setMascotLook, useAllMascotLooks, useMascotLook } from '../mascot/looks';
+import { assignCharacters, setMascotLook, useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
@@ -165,26 +171,6 @@ function formatTimeDivider(iso: string) {
     const sameDay = d.toDateString() === now.toDateString();
     const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     return sameDay ? `Today ${t}` : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${t}`;
-  } catch {
-    return '';
-  }
-}
-
-function formatRelativeTime(iso?: string) {
-  if (!iso) return '';
-  try {
-    const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
-    if (diffSec < 45) return 'Just now';
-    const min = Math.floor(diffSec / 60);
-    if (min === 1) return '1 minute ago';
-    if (min < 60) return `${min} minutes ago`;
-    const hr = Math.floor(min / 60);
-    if (hr === 1) return '1 hour ago';
-    if (hr < 24) return `${hr} hours ago`;
-    const days = Math.floor(hr / 24);
-    if (days === 1) return 'Yesterday';
-    if (days < 30) return `${days} days ago`;
-    return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' });
   } catch {
     return '';
   }
@@ -282,7 +268,7 @@ function latestBotReplyPreview(botId: string, threads: Thread[]): string {
   let latestTs = -1;
   let latestText = '';
   for (const t of threads) {
-    if (t.projectId !== botId || !t.messages?.length) continue;
+    if (t.projectId !== botId || t.team || !t.messages?.length) continue;
     for (let i = t.messages.length - 1; i >= 0; i -= 1) {
       const m = t.messages[i];
       if (m.role !== 'assistant' || !m.content?.trim()) continue;
@@ -308,6 +294,8 @@ function formatRunningElapsed(startedAt?: number, now = Date.now()): string {
 }
 
 const NO_NAMES: ReadonlySet<string> = new Set();
+/** A bot nobody has talked to for this long naps in the list. */
+const RESTING_AFTER = 24 * 3600_000;
 
 const ReplyBodyWithSteers: React.FC<{
   content: string;
@@ -335,11 +323,11 @@ const ReplyBodyWithSteers: React.FC<{
           </div>
         ))}
       {segments.length === 0 && content ? (
-        <MarkdownLite content={content} streaming={streaming} whole={whole} />
+        <div className="nimbus-bot-bubble"><MarkdownLite content={content} streaming={streaming} whole={whole} /></div>
       ) : (
         segments.map((seg, idx) =>
           seg.type === 'text' ? (
-            <MarkdownLite key={`t-${idx}`} content={seg.content} streaming={streaming && idx === lastTextIdx} whole={whole} />
+            <div key={`t-${idx}`} className="nimbus-bot-bubble"><MarkdownLite content={seg.content} streaming={streaming && idx === lastTextIdx} whole={whole} /></div>
           ) : (
             <div key={seg.steer.clientId || `${seg.steer.at}-a-${idx}`} className="nimbus-steer-note">
               <CornerDownLeft className="h-3.5 w-3.5 shrink-0 text-fg-muted self-center" aria-hidden />
@@ -397,6 +385,10 @@ const AttachmentCard: React.FC<{ file: FileAttachment }> = ({ file }) => {
   const card = <FileCard file={file} onOpen={reveal} />;
   return file.path && previewTypeOf(file.name) ? <ImagePreview path={file.path} name={file.name} onOpen={reveal} fallback={card} /> : card;
 };
+
+/** Messages drawn when a chat opens, and how many more each time you near the top. */
+const MESSAGES_AT_FIRST = 40;
+const MESSAGES_MORE = 60;
 
 export const StudioApp: React.FC = () => {
   const [state, setState] = useState<NimbusState | null>(null);
@@ -523,6 +515,13 @@ export const StudioApp: React.FC = () => {
   const [draggingPinnedId, setDraggingPinnedId] = useState<string | null>(null);
   const [dragOverPinnedId, setDragOverPinnedId] = useState<string | null>(null);
   const [openMsgMenuId, setOpenMsgMenuId] = useState<string | null>(null);
+  /** The menu opens upwards when the text box is too close below. */
+  const [msgMenuUp, setMsgMenuUp] = useState(false);
+  const toggleMsgMenu = (id: string, button: HTMLElement) => {
+    const floor = scrollContainerRef.current?.getBoundingClientRect().bottom ?? window.innerHeight;
+    setMsgMenuUp(floor - button.getBoundingClientRect().bottom < 200);
+    setOpenMsgMenuId((cur) => (cur === id ? null : id));
+  };
   const [pendingThreadIds, setPendingThreadIds] = useState<Set<string>>(new Set());
   const [pendingRoutineIds, setPendingRoutineIds] = useState<Set<string>>(new Set());
   const [pendingServerIds, setPendingServerIds] = useState<Set<string>>(new Set());
@@ -535,15 +534,18 @@ export const StudioApp: React.FC = () => {
   const backgroundThreadsRef = useRef<Set<string>>(new Set());
   /** Threads with a turn running now, across every bot (drives each bot's status). */
   const runningThreads = useRunningThreads();
+  /** The same, with lead bots working in the background: what the bot list shows as working. */
+  const busyThreads = React.useMemo(() => new Set([...runningThreads, ...backgroundThreads]), [runningThreads, backgroundThreads]);
   const runningThreadsRef = useRef(runningThreads);
   runningThreadsRef.current = runningThreads;
   useDensity();
-  const { titleBar } = useTitleBarMode();
-  const separateTitleBar = titleBar === 'separate';
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('account');
   const [installOpen, setInstallOpen] = useState(false);
+  /** Setup opened again after it was finished: only the connecting is left. */
+  const [connectOnly, setConnectOnly] = useState(false);
+  const openSetup = () => { setConnectOnly(Boolean(state?.settings.onboardingCompleted)); setInstallOpen(true); };
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [botManagerBusy, setBotManagerBusy] = useState(false);
   const [manageMenuBotId, setManageMenuBotId] = useState<string | null>(null);
@@ -587,6 +589,7 @@ export const StudioApp: React.FC = () => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const messageListRef = useRef<HTMLDivElement>(null);
   const composerDockRef = useRef<HTMLDivElement>(null);
+  const botListRef = useRef<HTMLElement>(null);
   const [composerHeight, setComposerHeight] = useState(96);
   const stickToBottomRef = useRef(true);
   const [showLatestBtn, setShowLatestBtn] = useState(false);
@@ -793,10 +796,26 @@ export const StudioApp: React.FC = () => {
     }
   };
 
+  /** Antigravity is missing or signed out: nothing sent now can be answered, so say so before it is sent. */
+  const cannotAnswer = Boolean(
+    state && ['antigravity-pro', 'cli-agy'].includes(state.settings.provider) &&
+    antigravity && !antigravity.conversationServiceReady && (antigravity.signedOut || (!antigravity.agyInstalled && !antigravity.agyPath)),
+  );
+  // Signed in somewhere else meanwhile (a browser, a terminal): the line goes by itself
+  useEffect(() => {
+    const api = window.nimbus;
+    if (!cannotAnswer || !api) return;
+    const look = () => { void api.getAntigravityStatus().then((s) => { if (s) setAntigravity(s); }).catch(() => {}); };
+    const off = api.onAntigravityAccount?.(look);
+    window.addEventListener('focus', look);
+    return () => { off?.(); window.removeEventListener('focus', look); };
+  }, [cannotAnswer]);
   const showActionError = (msg: string) => {
+    // The line above the text box already says it, with the button to fix it
+    if (cannotAnswer && /antigravity/i.test(msg)) return;
     const lower = msg.toLowerCase();
     if (/antigravity.*(not installed|could not start)|could not start antigravity/.test(lower)) {
-      pushToast({ text: 'Antigravity isn’t set up yet, so your bots can’t answer.', tone: 'danger', durationMs: 12000, action: { label: 'Set up', onClick: () => setInstallOpen(true) } });
+      pushToast({ text: 'Antigravity isn’t set up yet, so your bots can’t answer.', tone: 'danger', durationMs: 12000, action: { label: 'Set up', onClick: () => openSetup() } });
       return;
     }
     if (/antigravity.*not running|launch antigravity|antigravity isn|start antigravity|sign in to antigravity|not answering/.test(lower)) {
@@ -892,7 +911,7 @@ export const StudioApp: React.FC = () => {
     if (!state) return;
     const workingBotIds = new Set<string>();
     for (const bot of state.projects) {
-      if (botStatus(bot.id, state.threads, runningThreads).status === 'working') {
+      if (botStatus(bot.id, state.threads, busyThreads).status === 'working') {
         workingBotIds.add(bot.id);
       }
     }
@@ -912,7 +931,7 @@ export const StudioApp: React.FC = () => {
     setRunNowTick(Date.now());
     const id = window.setInterval(() => setRunNowTick(Date.now()), 15_000);
     return () => window.clearInterval(id);
-  }, [state, runningThreads]);
+  }, [state, busyThreads]);
 
   // Close message "⋯" action menu on outside click or Escape
   useEffect(() => {
@@ -1039,21 +1058,21 @@ export const StudioApp: React.FC = () => {
           backgroundThreadsRef.current.add(id);
           inFlightThreadsRef.current.delete(id);
           setRunsByThread((cur) => finishThreadRun(cur, id));
-          setBackgroundRuns((cur) => applyOrchestratorEventToRuns(cur, { ...ev, type: 'run_start' }));
+          setBackgroundRuns((cur) => applyBackgroundEvent(cur, ev));
           return;
         }
         if (ev.type === 'lead_done') {
           if (ev.threadId) {
             const id = ev.threadId;
             backgroundThreadsRef.current.delete(id);
-            setBackgroundRuns((cur) => { const next = { ...cur }; delete next[id]; return next; });
+            setBackgroundRuns((cur) => applyBackgroundEvent(cur, ev));
           }
           return;
         }
-        // Events from a background lead run don't make its chat look busy again; they feed the banner's live line.
-        if (ev.threadId && backgroundThreadsRef.current.has(ev.threadId) && ev.type !== 'run_complete' && ev.type !== 'run_error') {
-          setBackgroundRuns((cur) => applyOrchestratorEventToRuns(cur, ev));
-          return;
+        // A background lead run leaves its chat free to type in; the chat shows its words and steps all the same.
+        if (ev.threadId && backgroundThreadsRef.current.has(ev.threadId)) {
+          setBackgroundRuns((cur) => applyBackgroundEvent(cur, ev));
+          if (ev.type !== 'run_complete' && ev.type !== 'run_error') return;
         }
         setRunsByThread((cur) => applyOrchestratorEventToRuns(cur, ev));
       }),
@@ -1084,17 +1103,21 @@ export const StudioApp: React.FC = () => {
     const realIds = new Set(real.map((t) => t.id));
     return [...real, ...stubThreads.filter((t) => !realIds.has(t.id))];
   }, [state?.threads, stubThreads]);
-  const botThreads = allThreads.filter((t) => t.projectId === activeBot?.id);
+  // Team chats have a place of their own; they are never a bot's ordinary chat
+  const botThreads = allThreads.filter((t) => t.projectId === activeBot?.id && !t.team);
   const singleStreamMode = state?.settings.singleStreamMode !== false;
   const primaryBotThread = activeBot?.primaryThreadId
     ? botThreads.find((t) => t.id === activeBot.primaryThreadId)
     : undefined;
   const activeThread: ThreadWithBranch | undefined =
     (activeStubThreadId ? botThreads.find((t) => t.id === activeStubThreadId) : undefined) ||
-    botThreads.find((t) => t.id === state?.activeThreadId) ||
+    allThreads.find((t) => t.id === state?.activeThreadId && t.projectId === activeBot?.id) ||
     primaryBotThread ||
     botThreads[0];
   const activeThreadId = activeThread?.id;
+  const activeTeam = activeThread?.team ? state?.teamChats?.find((t) => t.id === activeThread.team!.id) : undefined;
+  const groupThread = activeThread?.team?.role === 'group' ? activeThread : undefined;
+  const activeTeamLive = Boolean(groupThread && teamLive(activeTeam));
   const unreadReplyId = activeThread?.unread?.kind === 'reply' ? activeThread.unread.messageId : undefined;
   useEffect(() => {
     if (!activeThreadId || !unreadReplyId || settingsOpen) return;
@@ -1115,7 +1138,7 @@ export const StudioApp: React.FC = () => {
   const unreadByBot = React.useMemo(() => {
     const latest = new Map<string, Thread>();
     for (const thread of state?.threads ?? []) {
-      if (!thread.unread || metadata[thread.id]?.archived || pendingThreadIds.has(thread.id)) continue;
+      if (!thread.unread || thread.team || metadata[thread.id]?.archived || pendingThreadIds.has(thread.id)) continue;
       const current = latest.get(thread.projectId);
       if (!current || thread.updatedAt > current.updatedAt) latest.set(thread.projectId, thread);
     }
@@ -1157,7 +1180,7 @@ export const StudioApp: React.FC = () => {
   /** What a working bot is doing right now, for the bot list ("Reading recorder.ts"); '' when unknown. */
   const botLiveLine = (threadId: string | null): string => {
     if (!threadId) return '';
-    const run = runsByThread[threadId];
+    const run = runsByThread[threadId] ?? backgroundRuns[threadId];
     if (!run?.running) return '';
     const thread = state?.threads.find((t) => t.id === threadId);
     const prompt = run.optimisticUserText || [...(thread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
@@ -1167,8 +1190,12 @@ export const StudioApp: React.FC = () => {
     activeRunState?.running ||
       (liveRunThreadId && (inFlightThreadsRef.current.has(liveRunThreadId) || runningThreads.has(liveRunThreadId))),
   );
-  const liveTrace = activeRunState?.trace ?? null;
-  const liveStreamText = activeRunState?.streamText ?? '';
+  // A lead bot at work in the background: the chat stays free to type in, but never silent
+  const backgroundRun = !isRunning && activeThread?.id ? backgroundRuns[activeThread.id] : undefined;
+  const isLive = isRunning || Boolean(backgroundRun);
+  const liveRun = backgroundRun ?? activeRunState;
+  const liveTrace = liveRun?.trace ?? null;
+  const liveStreamText = liveRun?.streamText ?? '';
   // What the reader sees: the reply at a steady pace, not in the bursts it arrives in
   const smoothLiveText = useSmoothText(liveStreamText);
   // Text the chat already showed live (the sent bubble, the streaming reply), so the saved copy
@@ -1184,7 +1211,7 @@ export const StudioApp: React.FC = () => {
     const wasLive = msg.role === 'user'
       ? Boolean(shown.user) && content.endsWith(shown.user)
       : Boolean(shown.assistant) && content.startsWith(shown.assistant);
-    const cls = !fresh || wasLive ? '' : msg.role === 'user' ? 'nimbus-send-rise' : 'nimbus-reply-settle';
+    const cls = !fresh || wasLive || (msg.role === 'user' && isFlying(content)) ? '' : msg.role === 'user' ? 'nimbus-send-rise' : 'nimbus-reply-settle';
     entranceByMsgIdRef.current.set(msg.id, cls);
     return cls;
   };
@@ -1282,7 +1309,7 @@ export const StudioApp: React.FC = () => {
       setState(await window.nimbus.setActive(id, targetBot?.primaryThreadId));
       return;
     }
-    const status = botStatus(id, state?.threads ?? [], runningThreads);
+    const status = botStatus(id, state?.threads ?? [], busyThreads);
     const waitingThreadId = status.status === 'waiting' ? status.threadId : null;
     const nextThreadId = waitingThreadId ?? unreadByBot.get(id)?.id ?? loadLastThreadsByBot()[id];
     setState(await window.nimbus.setActive(id, nextThreadId));
@@ -1454,6 +1481,12 @@ export const StudioApp: React.FC = () => {
   const scrollToBottom = React.useCallback((behavior: ScrollBehavior = 'auto') => {
     bottomFollower.follow(behavior === 'instant');
   }, [bottomFollower]);
+  /** What slides when the chat changes: each message, the working row, and the text box (last). */
+  const chatItems = () => [
+    ...[...(messageListRef.current?.children ?? [])].filter((el) => !el.matches('[data-live], [aria-hidden]')),
+    ...(messageListRef.current?.querySelectorAll('[data-working]') ?? []),
+    ...(composerDockRef.current?.querySelectorAll('form') ?? []),
+  ];
   // The user taking the wheel (or keys, or a finger) always wins over following
   const noteUserScroll = (e: React.WheelEvent | React.TouchEvent | React.KeyboardEvent) => {
     if ('key' in e && !['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(e.key)) return;
@@ -1461,9 +1494,32 @@ export const StudioApp: React.FC = () => {
     if (!('deltaY' in e) || e.deltaY < 0) bottomFollower.stop();
   };
 
+  // A long chat opens with its latest messages; older ones join as you scroll up to them
+  const [shownMessages, setShownMessages] = useState<{ threadId?: string; count: number }>({ count: MESSAGES_AT_FIRST });
+  const shownCount = shownMessages.threadId === activeThread?.id ? shownMessages.count : MESSAGES_AT_FIRST;
+  const fromBottomRef = useRef<number | null>(null);
+  const showOlder = (count = shownCount + MESSAGES_MORE) => {
+    const el = scrollContainerRef.current;
+    if (el) fromBottomRef.current = el.scrollHeight - el.scrollTop;
+    setShownMessages({ threadId: activeThread?.id, count });
+  };
+  // What you are reading stays where it is while older messages appear above it
+  React.useLayoutEffect(() => {
+    const el = scrollContainerRef.current;
+    if (el && fromBottomRef.current !== null) el.scrollTop = el.scrollHeight - fromBottomRef.current;
+    fromBottomRef.current = null;
+  }, [shownCount]);
+  // Too few to fill the window: nothing to scroll, so bring the older ones in at once
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (el && el.clientHeight > 0 && el.scrollHeight < el.clientHeight + 900 && unifiedStream.messages.length > shownCount) showOlder();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeThread?.id, shownCount, unifiedStream.messages.length]);
+
   const handleStreamScroll = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
+    if (el.scrollTop < 900 && !bottomFollower.isAuto() && unifiedStream.messages.length > shownCount) showOlder();
     if (bottomFollower.isAuto() && performance.now() - userScrollAtRef.current > 250) return;
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
     const nearBottom = distFromBottom <= 120;
@@ -1496,6 +1552,11 @@ export const StudioApp: React.FC = () => {
     if (!result || result.threadId !== activeThread?.id || drawerTab) return;
     workResult.current = null;
     const target = document.getElementById(`message-${result.messageId}`);
+    if (!target && shownCount < unifiedStream.messages.length && unifiedStream.messages.some((m) => m.id === result.messageId)) {
+      workResult.current = result; // further up: show the whole chat, then go there
+      setShownMessages({ threadId: activeThread?.id, count: Infinity });
+      return;
+    }
     if (!target) {
       scrollToBottom();
       return;
@@ -1503,12 +1564,12 @@ export const StudioApp: React.FC = () => {
     stickToBottomRef.current = false;
     target.scrollIntoView({ block: 'start' });
     target.focus({ preventScroll: true });
-  }, [activeThread?.id, drawerTab, scrollToBottom]);
+  }, [activeThread?.id, drawerTab, scrollToBottom, shownCount]);
 
   // Follow new turns smoothly only when user is near the bottom.
   useEffect(() => {
     if (!stickToBottomRef.current) return;
-    scrollToBottom(isRunning && liveStreamText ? 'auto' : 'smooth');
+    scrollToBottom(isLive && liveStreamText ? 'auto' : 'smooth');
   }, [activeThread?.messages.length, optimisticUserText, scrollToBottom]);
 
   // While streaming text, keep scroll pinned instantaneously when sticking.
@@ -1628,6 +1689,11 @@ export const StudioApp: React.FC = () => {
     const filesPrefix = preserveDraft ? '' : attachedFilesLine(attachedFiles);
     const finalPrompt = `${filesPrefix}${rawText || 'Inspect the attached file(s).'}`.trim();
 
+    // The words lift off from where they are: the text box, or the button that says them
+    if (!hideOptimisticUser) {
+      const pressed = customText ? document.activeElement?.closest<HTMLElement>('main button') : null;
+      launchMessage(rawText, pressed ?? composerRef.current);
+    }
     if (!customText && !preserveDraft) {
       setPromptInput('', targetDraftKey);
     }
@@ -1713,6 +1779,7 @@ export const StudioApp: React.FC = () => {
     const files = pendingFiles;
     const text = promptInput.trim();
     if (!threadId || !window.nimbus || (!text && !files.length)) return;
+    launchMessage(text, composerRef.current);
     setPromptInput('', key);
     setPendingFiles([], key);
     stickToBottomRef.current = true;
@@ -1803,6 +1870,9 @@ export const StudioApp: React.FC = () => {
     });
   };
   orderedProjectsRef.current = state ? computeOrderedProjects(state.projects, botOrder) : [];
+  // Before anything is drawn, so a new bot is born with its own mascot
+  const botIds = state?.projects.map((p) => p.id).join() ?? '';
+  useMemo(() => assignCharacters((state?.projects ?? []).map((p) => ({ id: p.id, templateId: p.templateId }))), [botIds]);
 
   useEffect(() => {
     const updateGhost = () => {
@@ -1901,7 +1971,7 @@ export const StudioApp: React.FC = () => {
 
   if (!state || !mcp || !activeBot || !mascotState) {
     return (
-      <div className="h-full flex flex-col items-center justify-center gap-4 bg-canvas p-6 text-fg">
+      <div className="nimbus-splash h-full flex flex-col items-center justify-center gap-4 p-6 text-fg">
         <CloudMascotAvatar mood={bootstrapError ? 'idle' : 'thinking'} size={64} />
         <p role="status" className="text-sm text-fg-muted">{bootstrapError || 'Opening your bots…'}</p>
         {bootstrapError && <button onClick={() => setBootstrapAttempt(n => n + 1)} className="rounded-full border border-hairline px-4 py-2 text-sm hover:bg-hover focus-visible:ring-2 focus-visible:ring-accent">Try again</button>}
@@ -1913,7 +1983,7 @@ export const StudioApp: React.FC = () => {
   const botDisplayName = activeLook?.name || activeBot.name;
   const botShortName = botDisplayName;
   const activeBotJob = botJobLine(activeBot);
-  const activeStatus = botStatus(activeBot.id, state.threads, runningThreads);
+  const activeStatus = botStatus(activeBot.id, state.threads, busyThreads);
   const isDriveMatch = (text?: string | null) =>
     Boolean(text && /\b(gdrive|google[\s_-]*drive)\b/i.test(text));
   const driveConnected = Boolean(
@@ -1982,7 +2052,7 @@ export const StudioApp: React.FC = () => {
   };
   const mentionBots = (state?.projects ?? []).filter((p) => p.id !== activeThread?.projectId).map((p) =>
     lineBot(p.name, messages.findLast((m) => m.handoff?.to === p.name && m.handoff.event !== 'received')?.handoff?.otherThreadId ?? null));
-  const effectiveMascotMood: MascotState['mood'] = isRunning
+  const effectiveMascotMood: MascotState['mood'] = isLive
     ? liveStreamText
       ? 'speaking'
       : liveTrace?.steps.some((s) => s.status === 'running') ||
@@ -2009,6 +2079,13 @@ export const StudioApp: React.FC = () => {
     }
     setCopiedMsgId(msgId);
     window.setTimeout(() => setCopiedMsgId((cur) => (cur === msgId ? null : cur)), 1600);
+  };
+  /** From one bot's work to its group; from the group to the chat it came from. */
+  const backFromTeam = (groupThread ? activeTeam?.originThreadId : activeTeam?.threadId ?? state.threads.find((t) => t.team?.role === 'group' && t.team.id === activeThread?.team?.id)?.id) ?? primaryBotThread?.id ?? '';
+  const openThread = (threadId: string) => {
+    const thread = state?.threads.find((t) => t.id === threadId);
+    if (thread) void selectChat(thread).catch(() => showToast('Could not open the chat. Try again.'));
+    else showToast('This chat is no longer available.');
   };
   const isEmptyChat = messages.length === 0 && !optimisticUserText && !isRunning;
   const commands: PaletteCommand[] = [
@@ -2065,48 +2142,28 @@ export const StudioApp: React.FC = () => {
         attachFiles(e.dataTransfer.files);
       }}
     >
-      {/* titleBar:separate */}
-      {separateTitleBar && (
-        <TitleStrip
-          botId={activeBot.id}
-          botName={botDisplayName}
-          botAccent={accent}
-          chatTitle={
-            singleStreamMode
-              ? activeThread?.activeTopic || undefined
-              : activeThread && activeThread.messages.length > 0
-                ? threadTitle(activeThread, metadata[activeThread.id])
-                : undefined
-          }
-          platform={platform}
-          onOpenMascot={() => setMascotPopoverBotId((cur) => (cur === activeBot.id ? null : activeBot.id))}
-          onOpenBots={() => {
-            setBotsInitialTab('library');
-            setLibraryOpen(true);
-          }}
-        />
-      )}
-
-      <div className={`flex flex-1 min-h-0 overflow-hidden ${separateTitleBar ? 'border-t-[0.8px] border-hairline' : ''}`}>
-      {/* LEFT BOT LIST (expandable 190px / folded 52px) */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+      {/* LEFT BOT LIST. One grid: 12px gutter, 10px row padding, a 50px column for mascots and icons, 13px, then text. */}
       <aside
         aria-label="Bots sidebar"
-        className={`nimbus-rail-transition shrink-0 border-r-[0.8px] border-hairline bg-rail flex flex-col pb-2.5 select-none ${
-          railExpanded ? 'w-[190px] items-stretch' : 'w-[52px] items-center'
-        } ${isMac && !separateTitleBar ? 'pt-11' : 'pt-2.5'}`}
+        className={`nimbus-rail-transition shrink-0 bg-rail flex flex-col pb-2.5 select-none ${
+          railExpanded ? 'w-[clamp(250px,30vw,330px)] items-stretch' : `${isMac ? 'w-[78px]' : 'w-[60px]'} items-center`
+        }`}
       >
+        {/* The window has no bar of its own: on a Mac its buttons sit here, level with the chat header */}
+        <div aria-hidden className={`app-drag w-full shrink-0 ${isMac ? 'h-[54px]' : 'h-3'}`} />
         {/* Search bots: shown only when expanded and there are more than 6 bots */}
         {railExpanded && state.projects.length > 6 && (
-          <div className="shrink-0 px-2 pb-2">
-            <div className="flex items-center gap-1.5 rounded-lg bg-subtle px-2 py-1 transition-[box-shadow] focus-within:ring-2 focus-within:ring-accent">
-              <Search aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
+          <div className="shrink-0 px-3 pb-2">
+            <div className="flex h-9 items-center gap-2 rounded-xl bg-subtle px-2.5 transition-[box-shadow] focus-within:ring-2 focus-within:ring-accent">
+              <Search aria-hidden className="h-4 w-4 shrink-0 stroke-[1.75] text-fg-muted" />
               <input
                 type="text"
                 value={botSearch}
                 onChange={(e) => setBotSearch(e.target.value)}
                 aria-label="Search bots"
                 placeholder="Search bots"
-                className="min-w-0 flex-1 bg-transparent text-[12px] text-fg placeholder:text-fg-muted focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-[13px] text-fg placeholder:text-fg-muted focus:outline-none"
               />
               {botSearch && (
                 <button
@@ -2115,7 +2172,7 @@ export const StudioApp: React.FC = () => {
                   onClick={() => setBotSearch('')}
                   className="rounded-full text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                 >
-                  <X aria-hidden className="h-3 w-3" />
+                  <X aria-hidden className="h-4 w-4 stroke-[1.75]" />
                 </button>
               )}
             </div>
@@ -2124,7 +2181,7 @@ export const StudioApp: React.FC = () => {
 
         {/* Scrollable middle: Pinned + Recent bots */}
         {(() => {
-          const RECENT_LIMIT = 7;
+          const RECENT_LIMIT = 9;
           const pinnedSet = new Set(pinnedIds);
           const q = botSearch.trim().toLowerCase();
 
@@ -2186,9 +2243,9 @@ export const StudioApp: React.FC = () => {
             });
           };
 
-          const renderBotRow = (bot: Project, botIdx: number, isPinnedRow = false) => {
-            const active = bot.id === activeBot.id;
-            const st = botStatus(bot.id, state.threads, runningThreads);
+          const renderBotRow = (bot: Project, isPinnedRow = false) => {
+            const active = bot.id === activeBot.id && !groupThread;
+            const st = botStatus(bot.id, state.threads, busyThreads);
             const isBotRunning = st.status === 'working';
             const hasUnread = unreadByBot.has(bot.id);
             const popoverOpen = mascotPopoverBotId === bot.id;
@@ -2247,8 +2304,8 @@ export const StudioApp: React.FC = () => {
                 } ${draggingPinnedId === bot.id ? 'opacity-50' : ''}`}
               >
                 {railExpanded && renamingBot?.id === bot.id ? (
-                  <div className="flex w-full items-center gap-2 rounded-xl bg-subtle px-1.5 py-1.5">
-                    <span className="shrink-0"><BotAvatar botId={bot.id} accent={bot.accent} status={st.status} active={active} size={32} ring={false} /></span>
+                  <div className="flex w-full items-center gap-[13px] rounded-[13px] bg-rail-selected px-2.5 py-2">
+                    <span className="flex shrink-0"><BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={50} /></span>
                     <input
                       autoFocus
                       aria-label={`Rename ${displayNameOf(bot)}`}
@@ -2261,7 +2318,7 @@ export const StudioApp: React.FC = () => {
                         else if (e.key === 'Escape') { e.preventDefault(); setRenamingBot(null); }
                       }}
                       onBlur={() => void commitBotRename(bot)}
-                      className="min-w-0 flex-1 rounded-md border border-accent bg-surface px-1.5 py-0.5 text-[13px] font-medium text-fg focus:outline-none"
+                      className="min-w-0 flex-1 rounded-md border border-accent bg-surface px-1.5 py-1 -ml-[7px] text-[15px] font-medium text-fg focus:outline-none"
                     />
                   </div>
                 ) : (
@@ -2314,65 +2371,61 @@ export const StudioApp: React.FC = () => {
                   aria-current={active ? 'true' : undefined}
                   className={`nimbus-press-row relative flex transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                     railExpanded
-                      ? 'w-full items-center gap-2 rounded-xl px-1.5 py-1.5 pr-6 text-left'
-                      : 'h-10 w-10 items-center justify-center rounded-xl leading-none'
+                      ? 'w-full items-center gap-[13px] rounded-[13px] px-2.5 py-2 text-left'
+                      : 'h-11 w-11 items-center justify-center rounded-[13px] leading-none'
                   } ${
                     active
-                      ? 'bg-subtle text-fg'
+                      ? 'bg-rail-selected text-fg'
                       : 'text-fg-muted hover:bg-hover hover:text-fg'
                   }`}
                 >
                   <span
-                    className={`nimbus-bot-rail-avatar nimbus-mascot-idle relative shrink-0 ${active ? 'nimbus-mascot-idle--lively' : ''}`}
-                    style={{ '--mascot-delay': `${botIdx * 0.7}s` } as React.CSSProperties}
+                    className="relative flex shrink-0"
                   >
                     {botSelectMode && railExpanded && (
                       <span
                         aria-hidden="true"
-                        className={`absolute -left-1 -top-1 z-20 flex h-4 w-4 items-center justify-center rounded-full border transition-colors ${
+                        className={`absolute -left-0.5 -top-0.5 z-20 flex h-5 w-5 items-center justify-center rounded-full border transition-colors ${
                           selectedBotIds.has(bot.id)
                             ? 'border-accent bg-accent text-on-accent'
                             : 'border-fg-faint/70 bg-rail'
                         }`}
                       >
-                        {selectedBotIds.has(bot.id) && <Check className="h-2.5 w-2.5 stroke-[2.75]" />}
+                        {selectedBotIds.has(bot.id) && <Check className="h-3 w-3 stroke-[2.5]" />}
                       </span>
                     )}
                     <BotAvatar
                       botId={bot.id}
                       accent={bot.accent}
                       status={st.status}
-                      active={active}
-                      size={32}
-                      ring={false}
+                      size={railExpanded ? 50 : 38}
+                      resting={!active && !hasUnread && Date.now() - (lastActivityByBot.get(bot.id) ?? 0) > RESTING_AFTER}
                     />
                     {!railExpanded && hasUnread && (
                       <span
                         data-unread-dot="true"
                         aria-hidden="true"
-                        className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-rail"
+                        className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-accent ring-2 ring-rail"
                       />
                     )}
                   </span>
                   {railExpanded && (
                     <span className="min-w-0 flex-1">
                       <span className="flex items-center gap-1.5">
-                        <span className="min-w-0 flex-1 truncate text-[13px] font-medium leading-tight text-fg">
+                        <span className="min-w-0 flex-1 truncate text-[15px] font-medium leading-[1.35] text-fg">
                           {displayNameOf(bot)}
                         </span>
                         {hasUnread && (
                           <span
                             data-unread-dot="true"
                             aria-hidden="true"
-                            className="h-2 w-2 shrink-0 rounded-full bg-accent"
+                            className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent"
                           />
                         )}
                       </span>
                       {subLine && (
                         <span
-                          className={`mt-0.5 block truncate text-[11px] leading-tight ${
-                            isBotRunning ? 'text-success-text font-medium' : 'text-fg-muted'
-                          }`}
+                          className="block truncate text-[13.5px] leading-normal text-fg-muted"
                         >
                           {subLine}
                         </span>
@@ -2389,7 +2442,7 @@ export const StudioApp: React.FC = () => {
                         ? 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--bg-rail) 92%, var(--fg) 8%) 48%, color-mix(in srgb, var(--bg-rail) 92%, var(--fg) 8%) 100%)'
                         : 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--bg-rail) 90%, var(--fg) 10%) 48%, color-mix(in srgb, var(--bg-rail) 90%, var(--fg) 10%) 100%)',
                     }}
-                    className={`pointer-events-none absolute inset-y-0 right-0 flex items-center rounded-r-xl pl-10 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
+                    className={`pointer-events-none absolute inset-y-0 right-0 flex items-center rounded-r-[13px] pl-12 pr-1.5 transition-opacity duration-150 motion-reduce:transition-none ${
                       botContextMenu?.botId === bot.id
                         ? 'opacity-100'
                         : 'opacity-0 group-hover/bot:opacity-100 group-focus-within/bot:opacity-100'
@@ -2414,7 +2467,7 @@ export const StudioApp: React.FC = () => {
                           y: Math.max(8, Math.min(r.bottom + 4, window.innerHeight - menuH - 8)),
                         });
                       }}
-                      className={`flex h-6 w-6 items-center justify-center rounded-md text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                      className={`flex h-7 w-7 items-center justify-center rounded-lg text-fg-muted transition-colors hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                         botContextMenu?.botId === bot.id
                           ? 'pointer-events-auto bg-hover text-fg'
                           : 'pointer-events-none group-hover/bot:pointer-events-auto group-focus-within/bot:pointer-events-auto'
@@ -2436,31 +2489,34 @@ export const StudioApp: React.FC = () => {
                       e.stopPropagation();
                       setMascotPopoverBotId((cur) => (cur === bot.id ? null : bot.id));
                     }}
-                    className={`absolute ${railExpanded ? 'left-[24px] top-0.5' : 'right-0 top-0'} z-20 flex h-4 w-4 items-center justify-center rounded-full border-[0.8px] shadow-sm transition-[opacity,background-color,color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                    className={`absolute ${railExpanded ? 'left-[6px] top-1.5' : 'right-0 top-0'} z-20 flex h-5 w-5 items-center justify-center rounded-full border-[0.8px] shadow-sm transition-[opacity,background-color,color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                       popoverOpen
                         ? 'opacity-100 border-accent bg-accent text-on-accent'
                         : 'opacity-0 group-hover/bot:opacity-100 group-focus-within/bot:opacity-100 border-hairline bg-surface text-fg hover:border-accent hover:bg-accent hover:text-on-accent focus-visible:border-accent focus-visible:bg-accent focus-visible:text-on-accent'
                     }`}
                   >
-                    <Pencil className="h-2.5 w-2.5 stroke-[1.75]" aria-hidden />
+                    <Pencil className="h-3 w-3 stroke-[1.75]" aria-hidden />
                   </button>
                 )}
 
                 {popoverOpen && (() => {
                   const slot = botSlotRefs.current.get(bot.id);
                   const r = slot?.getBoundingClientRect();
-                  const left = r ? r.right + 12 : 80;
-                  const top = r ? Math.max(8, Math.min(r.top, window.innerHeight - 560)) : 80;
+                  const left = Math.max(8, Math.min(r ? r.right + 12 : 80, window.innerWidth - 348));
+                  const drop = r ? Math.max(0, r.top - 8) : 72;
                   return createPortal(
                     <div
                       ref={mascotPortalRef}
-                      className="nimbus-rollout fixed z-[200]"
-                      style={{ left, top }}
+                      className="nimbus-rollout app-no-drag pointer-events-none fixed inset-y-2 z-[200] flex flex-col"
+                      style={{ left }}
                     >
+                      {/* Level with its row; gives way when the card needs the height, so the card always fits */}
+                      <div aria-hidden style={{ flex: `0 1 ${drop}px` }} />
                       <MascotCustomizer
                         botId={bot.id}
                         bots={state.projects.map((p) => ({ id: p.id, name: p.name }))}
                         showBotPicker={false}
+                        className="pointer-events-auto max-h-full shrink-0 overflow-y-auto"
                         onClose={() => setMascotPopoverBotId(null)}
                       />
                     </div>,
@@ -2471,23 +2527,47 @@ export const StudioApp: React.FC = () => {
             );
           };
 
+          // Groups sit in the same list. Ones at work always show; finished ones make room
+          const groupRows = (railExpanded ? groupThreads(state.threads, state.teamChats) : [])
+            .filter(({ thread, team }, i) => (q ? (team?.name ?? thread.title).toLowerCase().includes(q) : teamLive(team) || i < 4))
+            .map(({ thread, team }) => ({
+              id: thread.id,
+              at: Date.parse(thread.updatedAt || thread.createdAt) || 0,
+              row: (
+                <button
+                  key={thread.id}
+                  type="button"
+                  onClick={() => openThread(thread.id)}
+                  aria-current={groupThread?.id === thread.id ? 'true' : undefined}
+                  className={`nimbus-press-row flex w-full items-center gap-[13px] rounded-[13px] px-2.5 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                    groupThread?.id === thread.id ? 'bg-rail-selected' : 'hover:bg-hover'
+                  }`}
+                >
+                  <TeamCluster team={team} bots={state.projects} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[15px] font-medium leading-[1.35] text-fg">{team?.name ?? thread.title}</span>
+                    {team && <span className="block truncate text-[13.5px] leading-normal text-fg-muted">{teamLine(team)}</span>}
+                  </span>
+                </button>
+              ),
+            }));
+
+          const recentRows = [...visibleRecentBots.map((bot) => ({ id: bot.id, at: lastActivityByBot.get(bot.id) ?? 0, row: renderBotRow(bot) })), ...groupRows]
+            .sort((a, b) => b.at - a.at);
+
           return (
             <nav
+              ref={botListRef}
               aria-label="Bots"
               // overflow-x-hidden: a working bot's pulsing status dot reaches past the edge; without it
               // a sideways scrollbar flickers on and off just above the + button
               className={`flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col w-full ${
-                railExpanded ? 'px-2 pb-2 gap-0.5' : 'items-center px-1 pb-2 gap-1.5'
+                railExpanded ? 'gap-1 px-3 pb-2' : 'items-center px-1 pb-2 gap-1'
               }`}
             >
               {pinnedBots.length > 0 && (
-                <div className={`flex flex-col ${railExpanded ? 'gap-0.5 mb-1.5' : 'items-center gap-1.5'}`}>
-                  {railExpanded && (
-                    <div className="px-1.5 pt-1 pb-0.5 text-[11px] font-medium text-fg-faint">
-                      Pinned
-                    </div>
-                  )}
-                  {pinnedBots.map((bot, idx) => renderBotRow(bot, idx, true))}
+                <div className={`flex flex-col ${railExpanded ? 'gap-1' : 'items-center gap-1.5'}`}>
+                  {pinnedBots.map((bot) => renderBotRow(bot, true))}
                 </div>
               )}
 
@@ -2495,19 +2575,14 @@ export const StudioApp: React.FC = () => {
                 <div role="separator" className="my-0.5 w-5 border-t border-hairline" />
               )}
 
-              {visibleRecentBots.length > 0 && (
-                <div className={`flex flex-col ${railExpanded ? 'gap-0.5' : 'items-center gap-1.5'}`}>
-                  {railExpanded && (
-                    <div className="px-1.5 pt-1 pb-0.5 text-[11px] font-medium text-fg-faint">
-                      Recent
-                    </div>
-                  )}
-                  {visibleRecentBots.map((bot, idx) => renderBotRow(bot, pinnedBots.length + idx))}
+              {visibleRecentBots.length + groupRows.length > 0 && (
+                <div className={`flex flex-col ${railExpanded ? 'gap-1' : 'items-center gap-1.5'}`}>
+                  {recentRows.map((x) => x.row)}
                   {railExpanded && hiddenRecentCount > 0 && (
                     <button
                       type="button"
                       onClick={() => setShowAllRecentBots(true)}
-                      className="mt-0.5 w-full rounded-lg px-2 py-1 text-left text-[12px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                      className="flex h-9 w-full items-center rounded-[13px] pl-[73px] pr-2.5 text-left text-[13px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                     >
                       {hiddenRecentCount} more
                     </button>
@@ -2516,7 +2591,7 @@ export const StudioApp: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setShowAllRecentBots(false)}
-                      className="mt-0.5 w-full rounded-lg px-2 py-1 text-left text-[12px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                      className="flex h-9 w-full items-center rounded-[13px] pl-[73px] pr-2.5 text-left text-[13px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                     >
                       Show less
                     </button>
@@ -2524,11 +2599,16 @@ export const StudioApp: React.FC = () => {
                 </div>
               )}
 
-              {railExpanded && q && pinnedBots.length === 0 && visibleRecentBots.length === 0 && (
+              {railExpanded && q && pinnedBots.length === 0 && visibleRecentBots.length === 0 && groupRows.length === 0 && (
                 <div className="px-2 py-4 text-center text-[12px] text-fg-muted">
-                  No bots match “{botSearch.trim()}”
+                  Nothing matches “{botSearch.trim()}”
                 </div>
               )}
+              <Glide
+                scope={`${q} ${railExpanded} ${showAllRecentBots}`}
+                signal={[...pinnedBots, ...recentRows].map((x) => x.id).join(' ')}
+                items={() => [...(botListRef.current?.querySelectorAll(':scope > div > *') ?? [])]}
+              />
             </nav>
           );
         })()}
@@ -2538,7 +2618,7 @@ export const StudioApp: React.FC = () => {
           role="group"
           aria-label="App controls"
           className={`shrink-0 border-t border-hairline/60 pt-2 flex ${
-            railExpanded ? 'flex-col gap-0.5 px-2' : 'flex-col items-center gap-1'
+            railExpanded ? 'flex-col px-3' : 'flex-col items-center gap-1'
           }`}
         >
           <UpdateNotice expanded={railExpanded} onNote={showToast} />
@@ -2552,12 +2632,12 @@ export const StudioApp: React.FC = () => {
             aria-label="New bot"
             className={`text-fg-muted hover:text-fg hover:bg-hover flex items-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer shrink-0 ${
               railExpanded
-                ? 'w-full h-8 rounded-lg px-2 gap-2 justify-start'
-                : 'w-9 h-9 rounded-full justify-center'
+                ? 'w-full h-10 rounded-[13px] px-2.5 gap-[13px] justify-start'
+                : 'w-10 h-10 rounded-full justify-center'
             }`}
           >
-            <Plus aria-hidden className="w-4 h-4 stroke-[1.75] shrink-0" />
-            {railExpanded && <span className="text-[12.5px] font-medium truncate">New bot</span>}
+            <span className={`flex shrink-0 justify-center ${railExpanded ? 'w-[50px]' : ''}`}><Plus aria-hidden className="h-[18px] w-[18px] stroke-[1.75]" /></span>
+            {railExpanded && <span className="text-[14px] font-medium truncate">New bot</span>}
           </button>
 
           <div className={`flex items-center ${railExpanded ? 'justify-between gap-1' : 'flex-col gap-1'}`}>
@@ -2568,15 +2648,15 @@ export const StudioApp: React.FC = () => {
               aria-label="Settings"
               className={`text-fg-muted hover:text-fg hover:bg-hover flex items-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer shrink-0 ${
                 railExpanded
-                  ? 'flex-1 h-8 rounded-lg px-2 gap-2 justify-start'
-                  : 'w-9 h-9 rounded-full justify-center'
+                  ? 'flex-1 h-10 rounded-[13px] px-2.5 gap-[13px] justify-start'
+                  : 'w-10 h-10 rounded-full justify-center'
               }`}
             >
-              <Settings aria-hidden className="w-4 h-4 stroke-[1.75] shrink-0" />
-              {railExpanded && <span className="text-[12.5px] font-medium truncate">Settings</span>}
+              <span className={`flex shrink-0 justify-center ${railExpanded ? 'w-[50px]' : ''}`}><Settings aria-hidden className="h-[18px] w-[18px] stroke-[1.75]" /></span>
+              {railExpanded && <span className="text-[14px] font-medium truncate">Settings</span>}
             </button>
 
-            <div ref={themePickerRef} className="flex w-8 h-8 items-center justify-center shrink-0">
+            <div ref={themePickerRef} className="flex w-10 h-10 items-center justify-center shrink-0">
               <ThemePicker />
             </div>
           </div>
@@ -2804,19 +2884,25 @@ export const StudioApp: React.FC = () => {
             void window.nimbus?.dismissAwayRecap?.();
           }}
         />
-        {/* Header bot label and Setup */}
-        {/* titleBar:separate */}
-        <div className={`z-30 h-[54px] nimbus-density-transition shrink-0 relative flex items-center justify-between gap-2 pl-3 ${separateTitleBar || isMac || drawerTab ? 'pr-4' : 'pr-36'} ${separateTitleBar ? '' : 'app-drag'}`}>
-          <div className="flex min-w-0 items-center gap-1.5 app-no-drag">
-            <div className="flex shrink-0 items-center gap-0.5">
+
+        {/* Drag-and-drop file overlay */}
+        {isDraggingFile && (
+          <div className="pointer-events-none absolute inset-4 z-40 rounded-3xl border-2 border-dashed border-accent bg-canvas/90 flex items-center justify-center text-[15px] font-medium text-fg">
+            Drop files anywhere to send to {botShortName}
+          </div>
+        )}
+
+        {/* The chat header floats: messages scroll under it (data-chat-header in index.css) */}
+        <div data-chat-header className={`z-30 h-[54px] nimbus-density-transition shrink-0 relative grid grid-cols-[minmax(max-content,1fr)_minmax(0,auto)_minmax(max-content,1fr)] items-center gap-2 pl-3 app-drag ${isMac || drawerTab ? 'pr-4' : 'pr-36'}`}>
+            <div className="flex items-center gap-0.5 justify-self-start app-no-drag">
               <button
                 type="button"
                 aria-label="Toggle bots sidebar"
                 aria-pressed={railExpanded}
                 title={isMac ? 'Bots (⌘B)' : 'Bots (Ctrl+B)'}
                 onClick={toggleRailExpanded}
-                className={`h-8 w-8 rounded-lg inline-flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
-                  railExpanded ? 'bg-subtle text-fg' : 'text-fg-muted hover:bg-hover hover:text-fg'
+                className={`h-9 w-9 rounded-full border border-hairline bg-surface hover:bg-hover inline-flex items-center justify-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                  railExpanded ? 'text-fg' : 'text-fg-muted hover:text-fg'
                 }`}
               >
                 <PanelLeft aria-hidden className="h-4 w-4 stroke-[1.75]" />
@@ -2838,32 +2924,44 @@ export const StudioApp: React.FC = () => {
                 </button>
               )}
             </div>
-            <span aria-hidden className="mx-1 h-4 w-px shrink-0 bg-hairline" />
-            <div
-              tabIndex={0}
-              role="img"
-              aria-label={`${botDisplayName}, ${activeStatus.label}`}
-              className="group relative inline-flex min-w-0 items-center gap-2 rounded-full px-2 py-1 text-[15px] font-semibold text-fg select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          <div className="flex min-w-0 items-center justify-center app-no-drag">
+            {groupThread ? (
+              <TeamTitle
+                key={groupThread.id}
+                name={activeTeam?.name ?? groupThread.title}
+                team={activeTeam}
+                bots={state.projects}
+                nameOf={displayNameOf}
+                onRename={(name) => {
+                  void Promise.resolve(window.nimbus?.renameTeam?.(groupThread.id, name))
+                    .then((ok) => { if (!ok) showToast('Could not rename this group. Try again.'); })
+                    .catch(() => showToast('Could not rename this group. Try again.'));
+                }}
+              />
+            ) : (
+            <button
+              type="button"
+              onClick={() => (drawerTab === 'agents' ? setDrawerTab(null) : openPanel('agents'))}
+              aria-expanded={drawerTab === 'agents'}
+              aria-label={`${botDisplayName}, ${activeStatus.label}. Open this bot's details`}
+              title={activeStatus.label}
+              className="nimbus-name-pill"
             >
-              <span className="nimbus-mascot-idle nimbus-mascot-idle--lively shrink-0">
-                <CloudMascotAvatar size={22} mood={effectiveMascotMood} look={activeLook} accent={accent} bare />
-              </span>
-              <span className="truncate leading-none text-fg">{botDisplayName}</span>
-              <span role="tooltip" className="pointer-events-none absolute left-0 top-full z-50 mt-2 whitespace-nowrap rounded-md border border-hairline bg-surface px-2 py-1 text-xs font-normal text-fg opacity-0 transition-opacity group-hover:opacity-100 group-focus:opacity-100">
-                {activeStatus.label}
-              </span>
-            </div>
+              <CloudMascotAvatar size={28} mood={effectiveMascotMood} look={activeLook} accent={accent} seed={activeBot.id} bare />
+              <span className="truncate">{botDisplayName}</span>
+            </button>
+            )}
           </div>
 
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 app-no-drag">
+          <div className="flex items-center gap-1.5 justify-self-end app-no-drag">
             {singleStreamMode && primaryBotThread && activeThread && activeThread.id !== primaryBotThread.id && (
               <button
                 type="button"
-                onClick={() => void selectChat(primaryBotThread)}
-                title="Return to this bot's live single-stream chat"
+                onClick={() => (activeThread.team ? openThread(backFromTeam) : void selectChat(primaryBotThread))}
+                title={activeThread.team ? undefined : "Return to this bot's live single-stream chat"}
                 className="h-8 inline-flex items-center justify-center gap-1.5 rounded-full border border-accent bg-accent-tint px-3 text-[12.5px] font-medium text-accent-text hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
               >
-                <span>Back to live chat</span>
+                <span>{!activeThread.team ? 'Back to live chat' : groupThread ? 'Back to chat' : 'Back to group'}</span>
               </button>
             )}
             {singleStreamMode && (!primaryBotThread || activeThread?.id === primaryBotThread.id) && messages.some((m) => m.role === 'user' || m.role === 'assistant') && !isRunning && (
@@ -2883,7 +2981,7 @@ export const StudioApp: React.FC = () => {
             {!state.settings.onboardingCompleted && (
               <button
                 type="button"
-                onClick={() => setInstallOpen(true)}
+                onClick={() => openSetup()}
                 title="Setup"
                 aria-label="Setup"
                 className="h-9 min-w-9 inline-flex items-center justify-center gap-1.5 rounded-full border border-hairline bg-surface px-[var(--d-pad-x)] text-[var(--d-ui-text)] font-medium text-fg-muted nimbus-density-transition hover:bg-hover hover:border-fg-faint hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-canvas focus-visible:text-fg active:scale-[0.97] active:bg-subtle cursor-pointer"
@@ -2909,13 +3007,6 @@ export const StudioApp: React.FC = () => {
             </button>
           </div>
         </div>
-
-        {/* Drag-and-drop file overlay */}
-        {isDraggingFile && (
-          <div className="pointer-events-none absolute inset-4 z-40 rounded-3xl border-2 border-dashed border-accent bg-canvas/90 flex items-center justify-center text-[15px] font-medium text-fg">
-            Drop files anywhere to send to {botShortName}
-          </div>
-        )}
 
         {/* Smart Guard Approval (only if user switches out of Full Auto) */}
         {pendingApprovals.length > 0 && (
@@ -2950,6 +3041,8 @@ export const StudioApp: React.FC = () => {
           </div>
         )}
 
+        {groupThread && activeTeam && <TeamBoard key={activeTeam.id} team={activeTeam} bots={state.projects} nameOf={displayNameOf} onOpenThread={openThread} />}
+
         {/* MESSAGE STREAM (hidden on the empty state, where the composer is centred) */}
         <div
           ref={scrollContainerRef}
@@ -2960,14 +3053,7 @@ export const StudioApp: React.FC = () => {
           onKeyDown={noteUserScroll}
           className={isEmptyChat ? 'hidden' : 'relative z-10 flex-1 overflow-y-auto px-6 sm:px-10 py-4'}
         >
-          <div ref={messageListRef} className="nimbus-message-list max-w-[640px] mx-auto w-full">
-
-            <style>{`
-              .nimbus-chat-avatar > [data-avatar-state] { width: 100%; height: 100%; min-height: 0; margin-top: 0; }
-              .nimbus-chat-avatar svg[aria-label] { width: 1em; height: 1em; }
-              .nimbus-chat-avatar [data-avatar-state] > span:nth-child(-n+2) { width: 1.4em; height: 1.4em; top: -.2em; left: -.2em; }
-              .nimbus-chat-avatar .nimbus-rain-container { top: .9em; }
-            `}</style>
+          <div ref={messageListRef} className="nimbus-message-list max-w-[760px] mx-auto w-full">
             {activeThread?.parentThreadId && (
               <div className="mb-3 flex items-center">
                 <button
@@ -2984,13 +3070,26 @@ export const StudioApp: React.FC = () => {
                 </button>
               </div>
             )}
-            {messages.map((msg, idx) => {
+            {groupThread && <TeamMessages team={activeTeam} messages={messages} bots={state.projects} nameOf={displayNameOf} onOpenThread={openThread} entranceFor={entranceFor} />}
+            {!groupThread && messages.map((msg, idx) => {
+              if (idx < messages.length - shownCount) return null;
               const prev = idx > 0 ? messages[idx - 1] : null;
               const showDivider =
                 !prev ||
                 new Date(msg.createdAt).getTime() - new Date(prev.createdAt).getTime() > 60 * 60 * 1000;
 
               if (handoffs.hidden.has(msg.id)) return null;
+              if (msg.team?.event === 'opened') {
+                return (
+                  <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1} className={entranceFor(msg)}>
+                    <TeamOpenedLine team={state.teamChats?.find((t) => t.id === msg.team!.id)} fallback={msg.content} bots={state.projects} nameOf={displayNameOf} onOpen={() => openThread(msg.team!.threadId ?? '')} />
+                  </div>
+                );
+              }
+              // In a bot's own chat for a team job: what it was asked, not the whole brief
+              if (msg.team?.event === 'brief') {
+                return <div key={msg.id} id={`message-${msg.id}`} className={`py-4 text-center text-[13px] text-fg-muted ${entranceFor(msg)}`}>{msg.team.label}</div>;
+              }
               // The card above already says how it was answered
               const asked = msg.role === 'user' && signInOf(prev?.orchestration);
               if (asked && signInOutcome(asked, msg.content)) return null;
@@ -3041,7 +3140,6 @@ export const StudioApp: React.FC = () => {
                 !msg.aside &&
                 (runStartMsgCountRef.current[activeThread!.id] !== undefined &&
                     (activeThread?.messages || []).slice(runStartMsgCountRef.current[activeThread!.id]).some((m) => m.id === msg.id));
-              const isLatestUser = msg.role === 'user' && !messages.slice(idx + 1).some((m) => m.role === 'user');
               let prevUserPrompt = '';
               if (msg.role === 'assistant') {
                 for (let k = idx - 1; k >= 0; k -= 1) {
@@ -3051,11 +3149,10 @@ export const StudioApp: React.FC = () => {
                   }
                 }
               }
-              const relTime = formatRelativeTime(msg.createdAt);
               const rewriteDisabled = !buildReplyRewriteRequest(messages, msg.id, 'shorter', isRunning || modelBusy);
               const pendingReply = messages.at(-1)?.orchestration?.antigravity;
               const userActionsDisabled = !displayContent.trim() || isRunning || modelBusy || Boolean(pendingReply?.pending || pendingReply?.approval || pendingReply?.question);
-              const marginTop = !prev ? 0 : msg.role === 'user' ? 'var(--d-turn-gap, 22px)' : prev.role === 'user' ? 'var(--d-intra-turn-gap, 12px)' : 'calc(var(--d-intra-turn-gap, 12px) * .75)';
+              const marginTop = !prev ? 0 : msg.role === 'user' ? 'var(--d-turn-gap)' : 'var(--d-intra-turn-gap)';
 
               return (
                 <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1} className="nimbus-density-transition" style={{ marginTop }}>
@@ -3087,7 +3184,7 @@ export const StudioApp: React.FC = () => {
                       )}
                     </div>
                   ) : msg.role === 'user' ? (
-                    <div className={`group/msg flex flex-col items-end gap-2 ${entranceFor(msg)}`}>
+                    <div className={`group/msg relative flex flex-col items-end gap-2 ${entranceFor(msg)}`}>
                       {attachedCards.map((f, i) => (
                         <AttachmentCard key={i} file={f} />
                       ))}
@@ -3097,32 +3194,15 @@ export const StudioApp: React.FC = () => {
                         </div>
                       )}
                       {displayContent && (
-                        <div
-                          className="nimbus-density-transition nimbus-bubble-tail min-w-0 max-w-[82%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[18px] px-3.5 py-2"
-                          style={{
-                            background: 'var(--bubble-user-bg)',
-                            color: 'var(--bubble-user-fg)',
-                            fontSize: 'var(--d-text, 15px)',
-                            lineHeight: 'var(--d-leading, 1.52)',
-                          }}
-                        >
-                          {displayContent}
-                        </div>
+                        <SentBubble text={displayContent} />
                       )}
                       <div
                         role="toolbar"
                         aria-label="Message actions"
-                        className={`nimbus-user-actions mt-1 ${
-                          isLatestUser || openMsgMenuId === msg.id
-                            ? 'opacity-100'
-                            : 'opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus-within:opacity-100'
-                        }`}
+                        data-open={openMsgMenuId === msg.id || copiedMsgId === msg.id || undefined}
+                        data-side="left"
+                        className="nimbus-msg-actions"
                       >
-                        {relTime && (
-                          <span className="mr-1 text-[12px] text-fg-muted select-none">
-                            {relTime}
-                          </span>
-                        )}
                         <button
                           type="button"
                           onClick={() => handleCopyMessage(msg.id, displayContent || msg.content)}
@@ -3131,10 +3211,7 @@ export const StudioApp: React.FC = () => {
                           className={`nimbus-reply-action-btn ${copiedMsgId === msg.id ? 'nimbus-reply-action-btn--copied' : ''}`}
                         >
                           {copiedMsgId === msg.id ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
-                              <span>Copied</span>
-                            </>
+                            <Check className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
                           ) : (
                             <Copy className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
                           )}
@@ -3146,7 +3223,7 @@ export const StudioApp: React.FC = () => {
                             title="More actions"
                             aria-haspopup="menu"
                             aria-expanded={openMsgMenuId === msg.id}
-                            onClick={() => setOpenMsgMenuId((cur) => (cur === msg.id ? null : msg.id))}
+                            onClick={(e) => toggleMsgMenu(msg.id, e.currentTarget)}
                             className="nimbus-reply-action-btn"
                           >
                             <MoreHorizontal className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
@@ -3155,8 +3232,10 @@ export const StudioApp: React.FC = () => {
                             <div
                               role="menu"
                               aria-label="More message actions"
-                              className="[--menu-origin:top_right] absolute right-0 top-full z-40 mt-1.5 min-w-[144px] rounded-xl border border-hairline bg-surface p-1 text-fg shadow-lg"
+                              data-up={msgMenuUp || undefined}
+                              className="nimbus-msg-menu"
                             >
+                              <div className="px-2.5 pb-1 pt-1.5 text-[11.5px] text-fg-muted">{formatTimeDivider(msg.createdAt)}</div>
                               <button
                                 type="button"
                                 role="menuitem"
@@ -3204,7 +3283,7 @@ export const StudioApp: React.FC = () => {
                       </div>
                     </div>
                   ) : (
-                    <div className={`group/msg flex flex-col items-start ${entranceFor(msg)}`}>
+                    <div className={`group/msg relative flex flex-col items-start ${entranceFor(msg)}`}>
                       <div
                         className="nimbus-density-transition w-full space-y-2 bg-transparent p-0 text-fg"
                         style={{
@@ -3244,12 +3323,9 @@ export const StudioApp: React.FC = () => {
                           );
                         })()}
                         {!replyStillWorking && outputFiles.length > 0 && (
-                          <div className="flex flex-col gap-4 py-2 empty:hidden">
-                            {outputFiles.map((f) => (
-                              <ReplyFile key={f.path || f.name} file={f} quietIfMissing={!msg.attachments?.length} />
-                            ))}
-                          </div>
+                          <ReplyFiles files={outputFiles} quietIfMissing={!msg.attachments?.length} />
                         )}
+                        {msg.team?.threadId && <div className="pl-4"><TeamLink label={teamLinkLabel(msg.team)} onClick={() => openThread(msg.team!.threadId!)} /></div>}
                         {!replyStillWorking && <SourceList sources={sourcesOf(msg.orchestration)} />}
                         {!replyStillWorking && <FinishedStepsChip trace={msg.orchestration} />}
                         {(() => {
@@ -3305,11 +3381,9 @@ export const StudioApp: React.FC = () => {
                       {!replyStillWorking && <div
                         role="toolbar"
                         aria-label="Reply actions"
-                        className={`nimbus-reply-actions ${
-                          isLatestFinished || openMsgMenuId === msg.id
-                            ? 'opacity-100'
-                            : 'opacity-0 group-hover/msg:opacity-100 group-focus-within/msg:opacity-100 focus-within:opacity-100'
-                        }`}
+                        data-open={openMsgMenuId === msg.id || copiedMsgId === msg.id || undefined}
+                        data-side="right"
+                        className="nimbus-msg-actions"
                       >
                         <button
                           type="button"
@@ -3319,10 +3393,7 @@ export const StudioApp: React.FC = () => {
                           className={`nimbus-reply-action-btn ${copiedMsgId === msg.id ? 'nimbus-reply-action-btn--copied' : ''}`}
                         >
                           {copiedMsgId === msg.id ? (
-                            <>
-                              <Check className="h-4 w-4 stroke-[1.75]" aria-hidden />
-                              <span>Copied</span>
-                            </>
+                            <Check className="h-4 w-4 stroke-[1.75]" aria-hidden />
                           ) : (
                             <Copy className="h-4 w-4 stroke-[1.75]" aria-hidden />
                           )}
@@ -3344,7 +3415,7 @@ export const StudioApp: React.FC = () => {
                             title="More actions"
                             aria-haspopup="menu"
                             aria-expanded={openMsgMenuId === msg.id}
-                            onClick={() => setOpenMsgMenuId((cur) => (cur === msg.id ? null : msg.id))}
+                            onClick={(e) => toggleMsgMenu(msg.id, e.currentTarget)}
                             className="nimbus-reply-action-btn"
                           >
                             <MoreHorizontal className="h-4 w-4 stroke-[1.75]" aria-hidden />
@@ -3353,8 +3424,24 @@ export const StudioApp: React.FC = () => {
                             <div
                               role="menu"
                               aria-label="More reply actions"
-                              className="[--menu-origin:top_left] absolute left-0 top-full z-40 mt-1.5 min-w-[144px] rounded-xl border border-hairline bg-surface p-1 text-fg shadow-lg"
+                              data-up={msgMenuUp || undefined}
+                              className="nimbus-msg-menu"
                             >
+                              <div className="px-2.5 pb-1 pt-1.5 text-[11.5px] text-fg-muted">{[formatTimeDivider(msg.createdAt), ...notes].join(' · ')}</div>
+                              {msg.previousContent !== undefined && activeThread?.id && (
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setOpenMsgMenuId(null);
+                                    void window.nimbus?.undoMessageRewrite?.(activeThread.id, msg.id);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                >
+                                  <Undo2 className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" aria-hidden />
+                                  <span>{msg.rewriteMode === 'detail' ? 'Undo longer' : 'Undo shorter'}</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 role="menuitem"
@@ -3396,24 +3483,6 @@ export const StudioApp: React.FC = () => {
                             </div>
                           )}
                         </div>
-                        {msg.previousContent !== undefined && activeThread?.id && (
-                          <span className="ml-1.5 inline-flex items-center gap-1 text-[12px] text-fg-muted select-none">
-                            <span>{msg.rewriteMode === 'detail' ? 'Longer' : 'Shortened'}</span>
-                            <span aria-hidden>·</span>
-                            <button
-                              type="button"
-                              onClick={() => void window.nimbus?.undoMessageRewrite?.(activeThread.id, msg.id)}
-                              className="underline decoration-hairline underline-offset-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded cursor-pointer"
-                            >
-                              Undo
-                            </button>
-                          </span>
-                        )}
-                        {(relTime || notes.length > 0) && (
-                          <span className="ml-1.5 text-[12px] text-fg-faint select-none">
-                            {[relTime, ...notes].filter(Boolean).join(' · ')}
-                          </span>
-                        )}
                       </div>}
                       {msg.routineSuggestion && activeThread && (
                         <RoutineSuggestionCard
@@ -3512,33 +3581,25 @@ export const StudioApp: React.FC = () => {
                 return null;
               }
               return (
-                <div className="nimbus-density-transition flex flex-col items-end gap-1 nimbus-send-rise" style={{ marginTop: messages.length ? 'var(--d-turn-gap, 22px)' : 0 }}>
+                <div className="nimbus-density-transition flex flex-col items-end gap-1" style={{ marginTop: messages.length ? 'var(--d-turn-gap, 22px)' : 0 }}>
                   {optimisticFiles.map((f, i) => (
                     <AttachmentCard key={i} file={f} />
                   ))}
-                  <div
-                    className="nimbus-density-transition nimbus-bubble-tail min-w-0 max-w-[82%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-[18px] px-3.5 py-2"
-                    style={{
-                      background: 'var(--bubble-user-bg)',
-                      color: 'var(--bubble-user-fg)',
-                      fontSize: 'var(--d-text, 15px)',
-                      lineHeight: 'var(--d-leading, 1.52)',
-                    }}
-                  >
-                    {optimisticUserText}
-                  </div>
+                  <SentBubble text={optimisticUserText} />
                 </div>
               );
             })()}
 
             {/* Live thinking, searching, switching, working, & streaming response */}
-            {isRunning &&
+            {!groupThread &&
               (() => {
                 const threadId = activeThread?.id;
                 const runStartIdx = threadId ? runStartMsgCountRef.current[threadId] : undefined;
                 const turnMsgs = runStartIdx !== undefined ? (activeThread?.messages || []).slice(runStartIdx) : [];
                 const persistedRunAssistant = [...turnMsgs].reverse().find((m) => m.role === 'assistant' && !m.aside);
-                const alreadyRenderedInList = Boolean(persistedRunAssistant);
+                // A background run can follow other replies in the same stretch: only its own words count as shown
+                const lastSaid = (activeThread?.messages || []).findLast((m) => m.role === 'assistant' && !m.aside)?.content.trim();
+                const alreadyRenderedInList = backgroundRun ? Boolean(lastSaid && lastSaid === liveStreamText.trim()) : Boolean(persistedRunAssistant);
                 if (liveStreamText.trim()) liveShownRef.current.assistant = liveStreamText.trim().slice(0, 60);
 
                 const runningStep = liveTrace?.steps.find((s) => s.status === 'running');
@@ -3560,41 +3621,19 @@ export const StudioApp: React.FC = () => {
                       prompt: optimisticUserText || turnMsgs.find((m) => m.role === 'user' && !m.aside)?.content || [...(activeThread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '',
                     });
                 return (
-                  <div className="nimbus-density-transition flex flex-col items-start gap-2 animate-nimbus-msg-in" style={{ marginTop: optimisticUserText || messages.at(-1)?.role === 'user' ? 'var(--d-intra-turn-gap, 12px)' : 'calc(var(--d-intra-turn-gap, 12px) * .75)' }}>
-                    {!alreadyRenderedInList && liveStreamText && (
+                  <div data-live className="nimbus-density-transition flex flex-col items-start gap-2" style={{ marginTop: isLive ? 'var(--d-intra-turn-gap)' : 0 }}>
+                    {isLive && !alreadyRenderedInList && liveStreamText && (
                       <div
-                        className="nimbus-density-transition nimbus-reply-settle relative w-full space-y-1 bg-transparent p-0 text-fg"
+                        className="nimbus-density-transition nimbus-reply-settle w-full space-y-1 text-fg"
                         style={{
                           fontSize: 'var(--d-text, 15px)',
                           lineHeight: 'var(--d-leading, 1.52)',
                         }}
                       >
                         <ReplyBodyWithSteers content={smoothLiveText} steers={[]} streaming />
-                        {smoothLiveText && (
-                          <span className="absolute -right-2 bottom-1 h-3.5 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret" />
-                        )}
                       </div>
                     )}
-                    {!alreadyRenderedInList && !smoothLiveText.trim() && (
-                      <div className="nimbus-typing-bubble nimbus-bubble-tail nimbus-bubble-tail--left" aria-hidden>
-                        <span />
-                        <span />
-                        <span />
-                      </div>
-                    )}
-                    <div className="flex items-center gap-2 text-[13px] text-fg-muted">
-                      <CloudMascotAvatar
-                        size={34}
-                        mood={liveMascotMood}
-                        glance={isSearching}
-                        look={activeLook}
-                        accent={accent}
-                        bare={false}
-                      />
-                      <span key={liveStatusPhrase} className="nimbus-status-swap">
-                        <span className="nimbus-status-shimmer">{liveStatusPhrase}</span>
-                      </span>
-                    </div>
+                    <WorkingRow key={threadId} show={isLive} text={liveStatusPhrase} mood={liveMascotMood} look={activeLook} accent={accent} seed={activeBot.id} since={liveRun?.startedAt} />
                   </div>
                 );
               })()}
@@ -3632,7 +3671,7 @@ export const StudioApp: React.FC = () => {
               </button>
             </div>
           )}
-          <div className="max-w-[764px] mx-auto space-y-2">
+          <div className="max-w-[760px] mx-auto space-y-2">
             {isEmptyChat && (
               <div className="flex flex-col items-center text-center pb-[41px] animate-nimbus-msg-in">
                 <div className="relative">
@@ -3662,11 +3701,7 @@ export const StudioApp: React.FC = () => {
                         hovered={heroDragging}
                         accent={accent}
                         look={activeLook}
-                        onPet={() => {
-                          const msg = petGreetings[petIndex % petGreetings.length];
-                          setPetIndex((i) => i + 1);
-                          showToast(msg);
-                        }}
+                        seed={activeBot.id}
                       />
                     </DraggableMascot>
                   </div>
@@ -3740,11 +3775,17 @@ export const StudioApp: React.FC = () => {
                 }
               }}
             >
+            {cannotAnswer && (
+              <div role="status" className="nimbus-enter-fade mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-3 px-4 text-[13px] text-fg-muted">
+                <span>{antigravity?.signedOut ? 'Sign in with Google so your bots can answer.' : 'One step left before your bots can answer.'}</span>
+                <button type="button" onClick={() => openSetup()} className="shrink-0 cursor-pointer rounded-full bg-fg px-3.5 py-1.5 text-[13px] font-medium text-canvas hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">{antigravity?.signedOut ? 'Sign in' : 'Connect'}</button>
+              </div>
+            )}
             <Composer
               inputRef={composerRef}
               value={promptInput}
               onChange={(v) => setPromptInput(v)}
-              botName={botShortName}
+              botName={groupThread ? 'the group' : botShortName}
               files={pendingFiles}
               onFiles={attachFiles}
               onPasteFiles={(files) => void pasteFiles(files)}
@@ -3752,15 +3793,16 @@ export const StudioApp: React.FC = () => {
               driveConnected={driveConnected}
               onTakeScreenshot={handleTakeScreenshot}
               running={isRunning}
-              canStop={Boolean(activeThread?.id && backgroundThreads.has(activeThread.id))}
+              canStop={activeTeamLive || Boolean(activeThread?.id && backgroundThreads.has(activeThread.id))}
               backgroundStatusText={(() => {
+                if (activeTeamLive) return 'Stop the team';
                 if (!activeThread?.id || !backgroundThreads.has(activeThread.id)) return undefined;
                 const run = backgroundRuns[activeThread.id];
                 const prompt = [...(activeThread.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
                 return `${liveProgressLine({ checklist: run?.trace?.checklist, steps: run?.trace?.steps, prompt })}…`;
               })()}
               onStopBackground={() => {
-                window.nimbus?.cancelRun()
+                window.nimbus?.cancelRun(activeTeamLive ? groupThread?.id : undefined)
                   .then((res) => { if (res?.message) showToast(res.message); })
                   .catch(() => showToast('Could not stop the reply. Try again.'));
               }}
@@ -3815,6 +3857,13 @@ export const StudioApp: React.FC = () => {
             </div>
           </div>
         </div>
+        <Glide
+          scope={activeThread?.id}
+          signal={`${messages.length} ${isRunning} ${Boolean(optimisticUserText)} ${Boolean(liveStreamText)}`}
+          items={chatItems}
+          settle={() => { if (stickToBottomRef.current) scrollToBottom('instant'); }}
+          staggerMs={14}
+        />
       </main>
 
       {/* ON-DEMAND SLIDE-OVER DRAWER (MCP, Files, Routines, Project Brain) */}
@@ -3831,7 +3880,6 @@ export const StudioApp: React.FC = () => {
           onTabChange={setDrawerTab}
           onClose={() => setDrawerTab(null)}
           platform={platform}
-          separateTitleBar={separateTitleBar}
           width={drawerWidth}
           onWidthChange={setDrawerWidth}
           agents={agents}
@@ -3903,7 +3951,7 @@ export const StudioApp: React.FC = () => {
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
         commands={commands}
-        threads={state.threads.filter((thread) => !pendingThreadIds.has(thread.id) && (thread.messages.length || thread.id === activeThread?.id))}
+        threads={state.threads.filter((thread) => thread.team?.role !== 'work' && !pendingThreadIds.has(thread.id) && (thread.messages.length || thread.id === activeThread?.id))}
         projects={state.projects}
         metadata={metadata}
         disabled={creatingThread}
@@ -3948,7 +3996,7 @@ export const StudioApp: React.FC = () => {
           if (!window.nimbus) return;
           setAntigravity(await window.nimbus.getAntigravityStatus());
         }}
-        onOpenOnboarding={() => setInstallOpen(true)}
+        onOpenOnboarding={() => { setConnectOnly(false); setInstallOpen(true); }}
         onInstallApp={async () => {
           if (!window.nimbus) return;
           const res = await window.nimbus.installNativeApp();
@@ -4090,7 +4138,7 @@ export const StudioApp: React.FC = () => {
                 className="grid max-h-[54vh] grid-cols-2 gap-2.5 overflow-y-auto pr-0.5 sm:grid-cols-3"
               >
                 {state.projects.map((bot) => {
-                  const st = botStatus(bot.id, state.threads, runningThreads);
+                  const st = botStatus(bot.id, state.threads, busyThreads);
                   const isBotRunning = st.status === 'working';
                   const isBotWaiting = st.status === 'waiting';
                   const statusDotClass = isBotRunning
@@ -4129,7 +4177,7 @@ export const StudioApp: React.FC = () => {
                       }`}
                     >
                       <div className="flex w-full items-center gap-2.5">
-                        <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={36} idleLoop />
+                        <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={36} />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-sm font-medium text-fg">{displayNameOf(bot)}</div>
                           <div className="mt-0.5 flex items-center gap-1.5 text-[11.5px]">
@@ -4158,7 +4206,7 @@ export const StudioApp: React.FC = () => {
             ) : (
             <ul data-manage-view="list" className="max-h-[54vh] space-y-1.5 overflow-y-auto pr-0.5">
               {state.projects.map((bot) => {
-                const st = botStatus(bot.id, state.threads, runningThreads);
+                const st = botStatus(bot.id, state.threads, busyThreads);
                 const rawJob = (bot.description || bot.instructions || '').replace(/\s+/g, ' ').trim();
                 const shortJob = rawJob ? rawJob.split(' ').slice(0, 5).join(' ') : 'General assistant';
                 const menuOpen = manageMenuBotId === bot.id;
@@ -4167,7 +4215,7 @@ export const StudioApp: React.FC = () => {
                     key={bot.id}
                     className="relative flex items-center gap-3 rounded-2xl border border-hairline bg-raised px-3.5 py-2.5"
                   >
-                    <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={34} idleLoop />
+                    <BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={34} />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-medium text-fg">{displayNameOf(bot)}</div>
                       <div className="truncate text-xs text-fg-muted">{shortJob}</div>
@@ -4419,6 +4467,7 @@ export const StudioApp: React.FC = () => {
       />
       <InstallWizardModal
         open={installOpen}
+        connectOnly={connectOnly}
         onClose={() => setInstallOpen(false)}
         platform={platform}
         settings={state.settings}
@@ -4476,14 +4525,14 @@ export const StudioApp: React.FC = () => {
         }}
         onCompleteOnboarding={async () => {
           await window.nimbus?.updateSettings({ onboardingCompleted: true });
-          showToast('Nimbus is ready!');
+          if (!cannotAnswer) showToast('Nimbus is ready!');
         }}
       />
 
       {railDrag && (() => {
         const draggedBot = orderedProjectsRef.current.find((p) => p.id === railDrag.botId);
         if (!draggedBot) return null;
-        const st = botStatus(draggedBot.id, state.threads, runningThreads);
+        const st = botStatus(draggedBot.id, state.threads, busyThreads);
         const initX = railDragRef.current?.latestX ?? 0;
         const initY = railDragRef.current?.latestY ?? 0;
         return (
@@ -4501,7 +4550,7 @@ export const StudioApp: React.FC = () => {
             }}
             className="flex items-center gap-2 rounded-2xl border border-hairline bg-canvas/95 p-1.5 pr-3 shadow-2xl backdrop-blur-xl"
           >
-            <BotAvatar botId={draggedBot.id} accent={draggedBot.accent} status={st.status} size={36} active ring={false} />
+            <BotAvatar botId={draggedBot.id} accent={draggedBot.accent} status={st.status} size={36} />
             <span className="text-xs font-semibold text-fg">{displayNameOf(draggedBot)}</span>
           </div>
         );

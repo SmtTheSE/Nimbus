@@ -77,6 +77,7 @@ export const DEFAULT_CLOUD_JOB =
 export function plainFailureMessage(detail: unknown, denied = false): string {
   if (denied) return 'I could not do that because permission was not granted.';
   const text = String(detail || '');
+  if (/sign in to antigravity|antigravity.*(sign.?in|authentication)/i.test(text)) return "I can't answer yet: you're signed out of Google. Open Nimbus, choose Sign in, then send that again.";
   if (/sign.?in|unauthenticated|unauthorized|\b401\b/i.test(text)) return 'Please sign in to the app, then try again.';
   if (/permission|access denied|not authorized|EACCES|EPERM/i.test(text)) return 'I could not access that. Check the app’s permissions, then try again.';
   if (/not found|does not exist|ENOENT/i.test(text)) return 'I could not find that. Check the name or location, then try again.';

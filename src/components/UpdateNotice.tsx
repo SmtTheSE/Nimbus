@@ -62,7 +62,7 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
     const label = `Downloading update, ${percent}`;
     if (!expanded) return <span title={label} aria-label={label} className="mb-1 text-[10px] tabular-nums text-fg-muted">{percent}</span>;
     return (
-      <div title={label} className="mb-1.5 px-3">
+      <div title={label} className="mb-1.5 px-2.5">
         <UpdateProgress percent={status.percent ?? 0} label="Downloading update" />
       </div>
     );
@@ -76,9 +76,9 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
         disabled={busy}
         title={title}
         aria-label={title}
-        className="nimbus-update-notice mb-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-tint text-accent-text transition-colors hover:bg-accent/20 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default disabled:opacity-60"
+        className="nimbus-update-notice mb-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent-tint text-accent-text transition-colors hover:bg-accent/20 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default disabled:opacity-60"
       >
-        <RotateCw aria-hidden className={`h-4 w-4 stroke-[1.85] ${busy ? 'animate-spin' : ''}`} />
+        <RotateCw aria-hidden className={`h-[18px] w-[18px] stroke-[1.75] ${busy ? 'animate-spin' : ''}`} />
       </button>
     );
   }
@@ -91,9 +91,9 @@ export function UpdateNotice({ expanded, onNote }: { expanded: boolean; onNote: 
       disabled={busy}
       title={title}
       aria-label={ready ? 'Relaunch to update Nimbus' : 'Update Nimbus'}
-      className="nimbus-update-notice mb-1.5 flex w-full items-center gap-2 rounded-lg bg-accent-tint px-2.5 py-2 text-[12.5px] font-medium text-accent-text transition-colors hover:bg-accent/20 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default disabled:opacity-60"
+      className="nimbus-update-notice mb-1 flex h-10 w-full items-center gap-[13px] rounded-[13px] bg-accent-tint px-2.5 text-[14px] font-medium text-accent-text transition-colors hover:bg-accent/20 active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default disabled:opacity-60"
     >
-      <RotateCw aria-hidden className={`h-3.5 w-3.5 shrink-0 stroke-[1.85] ${busy ? 'animate-spin' : ''}`} />
+      <span className="flex w-[50px] shrink-0 justify-center"><RotateCw aria-hidden className={`h-[18px] w-[18px] stroke-[1.75] ${busy ? 'animate-spin' : ''}`} /></span>
       <span className="min-w-0 flex-1 truncate text-left">{action}</span>
     </button>
   );

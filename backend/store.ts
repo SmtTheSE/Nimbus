@@ -11,8 +11,10 @@ import { GITHUB_MCP_URL, githubMcpUrlFor, isGithubMcpUrl } from './github-token.
 import { DEFAULT_CLOUD_JOB, DEFAULT_CLOUD_PERSONA, dropCuteSounds } from '../shared/voice.ts';
 import type { Schedule } from '../shared/schedule.ts';
 import type { MailCost } from './mail-source.ts';
+import type { SetupField } from '../shared/mcp-setup.ts';
 import type { SteerKind } from '../shared/classify-steer.ts';
 import type { InitiativeSettings, InitiativeState, Offer } from './initiative.ts';
+import type { TeamChat, TeamNote } from '../shared/team-chat.ts';
 import type { Handoff, HandoffNote, HandoffSettings, LeadJob } from './handoffs.ts';
 import type { PrWatch } from './pr-follow-through.ts';
 import type { ThreadUnread } from '../shared/thread-unread.ts';
@@ -97,6 +99,8 @@ export interface McpServerConfig {
    * its own sign-in, so a bot can use several accounts of one app. Empty: the only account.
    */
   account?: string;
+  /** Values the person fills in before it can start (shared/mcp-setup.ts). The values are not kept here. */
+  setup?: SetupField[];
 }
 
 /** Input to upsertMcpServer: everything optional, defaults filled in. */
@@ -174,6 +178,10 @@ export interface Message {
   topicMeta?: TopicDividerMeta;
   /** This message sends, receives or reports a handoff between bots. */
   handoff?: HandoffNote;
+  /** Part of a team job (shared/team-chat.ts). */
+  team?: TeamNote;
+  /** The bot that wrote it, in a group where several do. */
+  by?: string;
   prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
   routineSuggestion?: import('../shared/routine-suggestion.ts').RoutineSuggestion;
   /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
@@ -194,6 +202,8 @@ export interface MessageInput {
   kind?: 'compaction' | 'topic-break';
   topicMeta?: TopicDividerMeta;
   handoff?: HandoffNote;
+  team?: TeamNote;
+  by?: string;
   prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
 }
 
@@ -207,6 +217,8 @@ export interface Thread {
   unread?: ThreadUnread;
   /** Set on a thread another bot handed work to. */
   handoffId?: string;
+  /** A group chat the lead opened, or one bot's own chat for its part in it. Never a bot's main chat. */
+  team?: { id: string; role: 'group' | 'work' };
   parentThreadId?: string;
   forkedFromMessageId?: string;
   /** Per-provider CLI resume session IDs (cli-grok, cli-codex, etc.). */
@@ -312,6 +324,8 @@ export interface AppState {
   accountBots?: AccountBots;
   /** Lead-run sibling groups, newest last (the last 100). */
   jobs?: LeadJob[];
+  /** Team jobs with their group chat, newest last (the last 50). */
+  teamChats?: TeamChat[];
   /** Read-only GitHub CI follow-through jobs, persisted with their originating chat. */
   prWatches?: PrWatch[];
   /** Last time the user used Studio or the mascot; routines pause when the user is away. */
@@ -400,7 +414,7 @@ export function createDefaultState(): AppState {
     projects: [
       {
         id: projMacId,
-        name: 'nimbus',
+        name: 'Nimbus',
         emoji: 'N',
         accent: '#0284c7',
         description: 'Autonomous personal desktop assistant for macOS & Windows.',
@@ -414,10 +428,10 @@ export function createDefaultState(): AppState {
       },
       {
         id: projCodeId,
-        name: 'code',
+        name: 'Code',
         emoji: 'C',
         accent: '#0d9488',
-        description: 'Workspace-free coding & build bot anywhere on disk.',
+        description: 'Builds and fixes code for you',
         instructions:
           'You are a fast, autonomous coding assistant. Inspect, edit, and verify code anywhere on the user machine cleanly and concisely.',
         knowledgeNotes: [],
@@ -429,10 +443,10 @@ export function createDefaultState(): AppState {
       },
       {
         id: projResearchId,
-        name: 'ops',
-        emoji: 'O',
+        name: 'Planner',
+        emoji: 'P',
         accent: '#c02678',
-        description: 'Connected MCP workflows, docs, and daily automation.',
+        description: 'Keeps your files and day in order',
         instructions:
           'You are a sharp personal operations bot connected to all user MCPs. Automate files, docs, and daily tasks smoothly.',
         knowledgeNotes: [],
@@ -447,7 +461,7 @@ export function createDefaultState(): AppState {
       {
         id: threadWelcomeId,
         projectId: projMacId,
-        title: 'nimbus',
+        title: 'Nimbus',
         createdAt: now,
         updatedAt: now,
         messages: [],
@@ -455,7 +469,7 @@ export function createDefaultState(): AppState {
       {
         id: threadDevId,
         projectId: projCodeId,
-        title: 'code',
+        title: 'Code',
         createdAt: now,
         updatedAt: now,
         messages: [],
@@ -463,7 +477,7 @@ export function createDefaultState(): AppState {
       {
         id: threadOpsId,
         projectId: projResearchId,
-        title: 'ops',
+        title: 'Planner',
         createdAt: now,
         updatedAt: now,
         messages: [],
@@ -584,7 +598,7 @@ export class NimbusStore {
         'You are Nimbus, an autonomous human-like personal desktop assistant. Handle tasks directly on the user machine and reply in clear, warm, plain English.',
         "You are Nimbus. Talk like a person: On it, Got it, Yes on it, I'm in. Then do the job and give the result. Short, warm, no corporate filler.",
       ]);
-      const freshNimbusJob = defaults.projects.find((p) => p.name === 'nimbus')?.instructions;
+      const freshNimbusJob = defaults.projects[0]?.instructions;
       if (freshNimbusJob) {
         for (const project of this.state.projects) {
           const job = project.instructions || '';
@@ -594,7 +608,7 @@ export class NimbusStore {
           } else if (dropCuteSounds(job) !== job) {
             // Sentences about the old sound words go; whatever else the user wrote stays
             const kept = dropCuteSounds(job).replace(/\bThen the result\.\s*/i, '').trim();
-            project.instructions = project.name === 'nimbus' || !kept || /^You are Nimbus, a small cloudy mascot\.?$/i.test(kept) ? freshNimbusJob : kept;
+            project.instructions = project.name.toLowerCase() === 'nimbus' || !kept || /^You are Nimbus, a small cloudy mascot\.?$/i.test(kept) ? freshNimbusJob : kept;
             this.scheduleSave();
           }
         }
@@ -720,7 +734,7 @@ export class NimbusStore {
         ? this.state.threads.find((t) => t.id === project.primaryThreadId && t.projectId === project.id)
         : undefined;
       if (existing) continue;
-      const owned = this.state.threads.filter((t) => t.projectId === project.id);
+      const owned = this.state.threads.filter((t) => t.projectId === project.id && !t.team);
       const nonEmpty = owned
         .filter((t) => (t.messages?.length || 0) > 0)
         .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
@@ -741,7 +755,7 @@ export class NimbusStore {
       ? this.state.threads.find((t) => t.id === project.primaryThreadId && t.projectId === pid)
       : undefined;
     if (!thread) {
-      const owned = this.state.threads.filter((t) => t.projectId === pid);
+      const owned = this.state.threads.filter((t) => t.projectId === pid && !t.team);
       const nonEmpty = owned
         .filter((t) => (t.messages?.length || 0) > 0)
         .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
@@ -764,7 +778,7 @@ export class NimbusStore {
     const project = this.state.projects.find((p) => p.id === projectId);
     const primaryId = project?.primaryThreadId;
     return this.state.threads
-      .filter((t) => t.projectId === projectId && t.id !== primaryId && (t.messages?.length || 0) > 0)
+      .filter((t) => t.projectId === projectId && t.id !== primaryId && !t.team && (t.messages?.length || 0) > 0)
       .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   }
 
@@ -851,7 +865,7 @@ export class NimbusStore {
   }
 
   /** `activate: false` leaves what the user is looking at alone (threads the app opens on its own). */
-  createThread(projectId?: string | null, title = 'New Thread', { activate = true }: { activate?: boolean } = {}): Thread {
+  createThread(projectId?: string | null, title = 'New Thread', { activate = true, team }: { activate?: boolean; team?: Thread['team'] } = {}): Thread {
     const now = new Date().toISOString();
     const thread: Thread = {
       id: uid('thr'),
@@ -860,6 +874,7 @@ export class NimbusStore {
       createdAt: now,
       updatedAt: now,
       messages: [],
+      ...(team ? { team } : {}),
     };
     this.state.threads.unshift(thread);
     if (activate) {
@@ -874,7 +889,7 @@ export class NimbusStore {
     const target = this.state.threads.find((t) => t.id === threadId);
     if (!target) return false;
     this.state.threads = this.state.threads.filter((t) => t.id !== threadId);
-    const sameProject = this.state.threads.filter((t) => t.projectId === target.projectId);
+    const sameProject = this.state.threads.filter((t) => t.projectId === target.projectId && !t.team);
     const owner = this.state.projects.find((p) => p.id === target.projectId);
     if (sameProject.length === 0) {
       const fresh = this.createThread(target.projectId, owner?.name || 'New Thread', { activate: this.state.activeThreadId === threadId });
@@ -964,6 +979,8 @@ export class NimbusStore {
       ...(message.kind ? { kind: message.kind } : {}),
       ...(message.topicMeta ? { topicMeta: message.topicMeta } : {}),
       ...(message.handoff ? { handoff: message.handoff } : {}),
+      ...(message.team ? { team: message.team } : {}),
+      ...(message.by ? { by: message.by } : {}),
       ...(message.prWatch ? { prWatch: message.prWatch } : {}),
     };
     thread.messages.push(msg);
@@ -1025,6 +1042,7 @@ export class NimbusStore {
       cwd: serverConfig.cwd || '',
       description: serverConfig.description || '',
       ...(serverConfig.account ? { account: String(serverConfig.account).trim().slice(0, 60) } : {}),
+      ...(serverConfig.setup?.length ? { setup: serverConfig.setup } : {}),
     };
     const idx = this.state.mcpServers.findIndex((s) => s.id === id);
     if (idx >= 0) this.state.mcpServers[idx] = record;

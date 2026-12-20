@@ -34,11 +34,14 @@ import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
 import { tint } from './BotAvatar';
 import { Skeleton } from './Skeleton';
+import { ConnectorLogo } from './ConnectorLogo';
 import { AntigravitySetup } from './AntigravitySetup';
 import type { ConnectorCatalogEntry } from '../types';
 
 interface Props {
   open: boolean;
+  /** Only the connecting step, for someone who finished setup without it. */
+  connectOnly?: boolean;
   onClose: () => void;
   platform: string;
   settings: NimbusSettings;
@@ -72,9 +75,16 @@ type IntroStep = 'connect' | 'name' | 'apps' | 'task';
 const introTitles: Record<IntroStep, string> = {
   connect: 'Connect Antigravity',
   name: 'Name your bot',
-  apps: 'Connect one app',
+  apps: 'Connect your apps',
   task: 'Try one task',
 };
+
+/** The apps most people use, offered first. Everything else is in Settings. */
+const EVERYDAY_APPS = ['agy:gmail', 'agy:gcalendar', 'agy:gdrive', 'agy:gdocs', 'agy:notion', 'agy:trello', 'agy:dropbox', 'agy:canva'];
+
+function introApps(list: ConnectorCatalogEntry[]): ConnectorCatalogEntry[] {
+  return EVERYDAY_APPS.flatMap((id) => list.filter((app) => app.id === id && (app.connectable || app.status === 'connected' || app.status === 'needs-sign-in'))).slice(0, 5);
+}
 
 const STARTER_PROMPTS = [
   {
@@ -117,6 +127,7 @@ function formatShortcutKeys(accelerator: string, isMac: boolean): string[] {
 
 export const InstallWizardModal: React.FC<Props> = ({
   open,
+  connectOnly = false,
   onClose,
   platform,
   settings,
@@ -138,12 +149,15 @@ export const InstallWizardModal: React.FC<Props> = ({
 }) => {
   const ref = useRef<HTMLDialogElement>(null);
   const primaryBtnRef = useRef<HTMLButtonElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
 
   const [simple, setSimple] = useState(true);
   const needsAntigravity = settings.provider === 'antigravity-pro' || settings.provider === 'cli-agy';
   /** The quick setup's steps. Connecting comes first: nothing else works without it. */
-  const introSteps: IntroStep[] = needsAntigravity ? ['connect', 'name', 'apps', 'task'] : ['name', 'apps', 'task'];
-  const [introStep, setIntroStep] = useState(0);
+  const introSteps: IntroStep[] = connectOnly ? ['connect'] : needsAntigravity ? ['connect', 'name', 'apps', 'task'] : ['name', 'apps', 'task'];
+  const [savedStep, setIntroStep] = useState(0);
+  // The list gets shorter when another engine is chosen halfway
+  const introStep = Math.min(savedStep, introSteps.length - 1);
   const introKey = introSteps[introStep] ?? 'task';
   const [botName, setBotName] = useState('Nimbus');
   const [introTarget, setIntroTarget] = useState<AddedBot>();
@@ -151,6 +165,7 @@ export const InstallWizardModal: React.FC<Props> = ({
   const [introBusy, setIntroBusy] = useState(false);
   const [introLoaded, setIntroLoaded] = useState(false);
   const [introError, setIntroError] = useState('');
+  const [connectingApp, setConnectingApp] = useState('');
   const [apps, setApps] = useState<ConnectorCatalogEntry[] | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -160,7 +175,7 @@ export const InstallWizardModal: React.FC<Props> = ({
       if (!live) return;
       const bot = state.projects.find(p => p.id === state.activeProjectId) || state.projects[0];
       if (bot) { setBotName(bot.name); setIntroProjectId(bot.id); }
-      const thread = state.threads.find(t => t.id === state.activeThreadId && t.projectId === bot?.id) || state.threads.find(t => t.projectId === bot?.id);
+      const thread = state.threads.find(t => t.id === state.activeThreadId && t.projectId === bot?.id) || state.threads.find(t => t.projectId === bot?.id && !t.team);
       if (bot && thread) setIntroTarget({ projectId: bot.id, threadId: thread.id });
       setIntroLoaded(true);
     }).catch(() => { if (live) setIntroError('Could not load your bot. Try opening setup again.'); });
@@ -171,8 +186,13 @@ export const InstallWizardModal: React.FC<Props> = ({
     let live = true;
     const api = window.nimbus;
     if (!api?.getConnectorCatalog) { setApps([]); return; }
-    api.getConnectorCatalog().then(list => { if (live) setApps(list); }).catch(() => { if (live) { setApps([]); setIntroError('Apps could not be loaded. You can connect one later in Settings.'); } });
-    return () => { live = false; };
+    const load = () => api.getConnectorCatalog!().then(list => { if (live) setApps(list); });
+    load().catch(() => { if (live) setApps([]); });
+    // Logos and sign-ins come in a moment later
+    const again = () => { void load().catch(() => {}); };
+    const unsub = api.onConnectorsUpdated?.(again);
+    const timer = window.setTimeout(again, 1500);
+    return () => { live = false; unsub?.(); window.clearTimeout(timer); };
   }, [open, simple, introKey]);
   const saveIntroName = async () => {
     const api = window.nimbus;
@@ -187,13 +207,21 @@ export const InstallWizardModal: React.FC<Props> = ({
   };
   const connectIntroApp = async (id: string) => {
     if (!window.nimbus?.connectConnector || introBusy) return;
-    setIntroBusy(true); setIntroError('');
+    setIntroBusy(true); setConnectingApp(id); setIntroError('');
     try {
       const result = await window.nimbus.connectConnector(id);
       if (!result.ok) throw new Error();
-      if (result.needsRestart) setIntroError('Connected. Reopen Nimbus when you are ready to use this app.');
       setApps(await window.nimbus.getConnectorCatalog?.() || []);
     } catch { setIntroError('Could not connect that app. Try again, or connect it later in Settings.'); }
+    finally { setIntroBusy(false); setConnectingApp(''); }
+  };
+  const signInIntroApp = async (id: string) => {
+    if (introBusy) return;
+    setIntroBusy(true); setIntroError('');
+    try {
+      const res = await window.nimbus?.signInConnector?.(id);
+      setIntroError(res?.ok ? 'Finish signing in with your browser, then come back here.' : res?.error || 'Could not open the sign-in. You can do it later in Settings.');
+    } catch { setIntroError('Could not open the sign-in. You can do it later in Settings.'); }
     finally { setIntroBusy(false); }
   };
   const finishIntro = async (prompt?: string) => {
@@ -402,8 +430,11 @@ export const InstallWizardModal: React.FC<Props> = ({
     if (open && !el.open) {
       // Not connected yet: that is what to fix first
       if (needsAntigravity && !agReady) { setIntroStep(0); setStep(0); setSimple(true); }
+      if (connectOnly) { setIntroStep(0); setSimple(true); }
       // Resume where the user left off; a fresh wizard starts at step 1 anyway.
       el.showModal();
+      // Start at the heading, not with the close button lit up
+      titleRef.current?.focus();
     }
     if (!open && el.open) el.close();
   }, [open]);
@@ -613,12 +644,12 @@ export const InstallWizardModal: React.FC<Props> = ({
       onKeyDown={simple ? undefined : handleDialogKeyDown}
       className="nimbus-dialog nimbus-dialog-wizard max-w-[720px]"
     >
-      {simple ? <div className="flex min-h-[560px] flex-col p-7">
-        <div className="flex items-center justify-between gap-4"><p className="text-xs text-fg-muted">Step {introStep + 1} of {introSteps.length}</p><button onClick={closeForNow} aria-label="Close setup (finish later)" title="Finish later" className="rounded-full p-2 hover:bg-hover"><X className="h-4 w-4" /></button></div>
-        <div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={introSteps.length} aria-valuenow={introStep + 1} className="mt-3 h-1 overflow-hidden rounded-full bg-hover"><div className="h-full rounded-full bg-fg transition-[width] motion-reduce:transition-none" style={{ width: `${(introStep + 1) / introSteps.length * 100}%` }} /></div>
-        <div className="flex-1 pb-8 pt-10">
-          <CloudMascotAvatar bare size={72} look={getMascotLook(introProjectId)} mood={introKey === 'task' ? 'success' : 'idle'} className="mb-5" />
-          <h2 className="mb-2 text-2xl font-semibold text-fg">{introTitles[introKey]}</h2>
+      {simple ? <div className="flex h-[min(680px,calc(100dvh-64px))] flex-col p-7">
+        <div className="flex items-center justify-between gap-4"><p className="text-xs text-fg-muted">{connectOnly ? '' : `Step ${introStep + 1} of ${introSteps.length}`}</p><button onClick={closeForNow} aria-label="Close setup (finish later)" title="Finish later" className="rounded-full p-2 hover:bg-hover"><X className="h-4 w-4" /></button></div>
+        {!connectOnly && <div role="progressbar" aria-label="Setup progress" aria-valuemin={0} aria-valuemax={introSteps.length} aria-valuenow={introStep + 1} className="mt-3 h-1 overflow-hidden rounded-full bg-hover"><div className="h-full rounded-full bg-fg transition-[width] motion-reduce:transition-none" style={{ width: `${(introStep + 1) / introSteps.length * 100}%` }} /></div>}
+        <div key={introKey} className="nimbus-enter-fade -mx-2 min-h-0 flex-1 overflow-y-auto px-2 pb-4 pt-8">
+          <CloudMascotAvatar bare size={72} look={getMascotLook(introProjectId)} seed={introProjectId} mood={introKey === 'task' ? 'success' : 'idle'} className="mb-5" />
+          <h2 ref={titleRef} tabIndex={-1} className="mb-2 text-2xl font-semibold text-fg outline-none">{introTitles[introKey]}</h2>
           {introKey === 'connect' && <>
             <p className="mb-5 text-sm text-fg-muted">Google’s AI runs your bots. You set it up once.</p>
             {open && <AntigravitySetup status={antigravity} onRefresh={onRefreshAntigravity} />}
@@ -629,18 +660,32 @@ export const InstallWizardModal: React.FC<Props> = ({
           </div>}
 
           {introKey === 'name' && <><p className="mb-6 text-sm text-fg-muted">You can change it any time.</p><label className="block text-sm text-fg"><span className="sr-only">Bot name</span><input autoFocus disabled={!introLoaded || introBusy} maxLength={80} value={botName} onChange={e => setBotName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void saveIntroName(); } }} className="block w-full rounded-xl bg-hover px-4 py-3 text-base text-fg focus:outline-none focus:ring-2 focus:ring-accent" /></label></>}
-          {introKey === 'apps' && <><p className="mb-5 text-sm text-fg-muted">Optional. Add more later in Settings.</p>{apps === null ? <Skeleton avatar lines={3} label="Loading apps" /> : <div className="max-h-56 overflow-y-auto">{apps.filter(app => app.source !== 'builtin' && !/nimbus-?hub/i.test(app.id)).filter(app => app.connectable || app.status === 'connected' || app.status === 'needs-sign-in').map(app => <div key={app.id} className="flex min-h-[48px] items-center justify-between gap-3"><span className="text-sm text-fg">{app.name}</span><button disabled={introBusy || app.status === 'connected'} onClick={() => void connectIntroApp(app.id)} className="rounded-full bg-hover px-3 py-1.5 text-xs text-fg disabled:opacity-50">{app.status === 'connected' ? 'Connected' : 'Connect'}</button></div>)}{apps.length === 0 && <p className="text-sm text-fg-muted">No apps available yet. You can add one later in Settings.</p>}</div>}</>}
+          {introKey === 'apps' && <>
+            <p className="mb-4 text-sm text-fg-muted">Pick any you use. If one needs a sign-in, your bot asks the first time. You’ll find more in Settings.</p>
+            {apps === null ? <Skeleton avatar lines={3} label="Loading apps" /> : <ul>{introApps(apps).map(app => {
+              const added = app.status === 'connected';
+              const signIn = app.status === 'needs-sign-in' && Boolean(window.nimbus?.signInConnector);
+              return <li key={app.id} className="flex min-h-[52px] items-center gap-3">
+                <ConnectorLogo name={app.name} logo={app.logo} size={32} />
+                <span className="min-w-0 flex-1 truncate text-sm text-fg">{app.name}</span>
+                {added
+                  ? <span className="inline-flex items-center gap-1 px-3 text-xs text-success-text"><Check className="h-3.5 w-3.5" aria-hidden />Added</span>
+                  : <button disabled={introBusy} onClick={() => void (signIn ? signInIntroApp(app.id) : connectIntroApp(app.id))} aria-label={`${signIn ? 'Sign in to' : 'Add'} ${app.name}`} className="rounded-full bg-hover px-3.5 py-1.5 text-xs font-medium text-fg disabled:opacity-50">{connectingApp === app.id ? 'Adding…' : signIn ? 'Sign in' : 'Add'}</button>}
+              </li>;
+            })}</ul>}
+            {apps !== null && introApps(apps).length === 0 && <p className="text-sm text-fg-muted">Apps could not be loaded right now. You can add them later in Settings.</p>}
+          </>}
           {introKey === 'task' && <><p className="mb-5 text-sm text-fg-muted">Pick one to start your first chat.</p><div className="-mx-3">{STARTER_PROMPTS.map(task => <button key={task.title} disabled={introBusy || !onTryPrompt || !canTryTask} onClick={() => void finishIntro(task.prompt)} className="block w-full rounded-xl px-3 py-2.5 text-left text-sm text-fg hover:bg-hover disabled:opacity-50"><span className="block font-medium">{task.title}</span><span className="text-xs text-fg-muted">{task.desc}</span></button>)}</div></>}
           {introError && <p role="status" className="mt-4 text-sm text-fg-muted">{introError}</p>}
         </div>
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3 pt-3">
           <button disabled={introBusy || introStep === 0} onClick={() => { setIntroError(''); setIntroStep(s => s - 1); }} className={`rounded-full px-4 py-2 text-sm text-fg hover:bg-hover ${introStep === 0 ? 'invisible' : ''}`}>Back</button>
           <div className="flex items-center gap-2">
-            {(introKey === 'apps' || (introKey === 'connect' && !agReady)) && <button disabled={introBusy} onClick={() => { setIntroError(''); setIntroStep(s => s + 1); }} className="rounded-full px-4 py-2 text-sm text-fg-muted hover:bg-hover hover:text-fg">{introKey === 'connect' ? 'Set up later' : 'Skip for now'}</button>}
-            <button disabled={introBusy || (introKey === 'connect' && !agReady) || (introKey === 'name' && (!introLoaded || !botName.trim()))} onClick={() => { if (introKey === 'name') void saveIntroName(); else if (introKey === 'task') void finishIntro(); else { setIntroError(''); setIntroStep(s => s + 1); } }} className="rounded-full bg-fg px-5 py-2 text-sm text-canvas disabled:opacity-50">{introBusy ? 'Please wait…' : introKey === 'task' ? (canTryTask ? 'Finish' : 'Finish without connecting') : 'Next'}</button>
+            {!connectOnly && (introKey === 'apps' || (introKey === 'connect' && !agReady)) && <button disabled={introBusy} onClick={() => { setIntroError(''); setIntroStep(s => s + 1); }} className="rounded-full px-4 py-2 text-sm text-fg-muted hover:bg-hover hover:text-fg">{introKey === 'connect' ? 'Set up later' : 'Skip for now'}</button>}
+            <button disabled={introBusy || (introKey === 'connect' && !agReady && !connectOnly) || (introKey === 'name' && (!introLoaded || !botName.trim()))} onClick={() => { if (connectOnly) onClose(); else if (introKey === 'name') void saveIntroName(); else if (introKey === 'task') void finishIntro(); else { setIntroError(''); setIntroStep(s => s + 1); } }} className="rounded-full bg-fg px-5 py-2 text-sm text-canvas disabled:opacity-50">{introBusy ? 'Please wait…' : connectOnly ? (agReady ? 'Done' : 'Close') : introKey === 'task' ? (canTryTask ? 'Finish' : 'Finish without connecting') : 'Next'}</button>
           </div>
         </div>
-        <button onClick={() => setSimple(false)} className="mx-auto mt-4 text-xs text-fg-muted hover:text-fg">More setup</button>
+        {!connectOnly && <button onClick={() => setSimple(false)} className="mx-auto mt-4 text-xs text-fg-muted hover:text-fg">More setup</button>}
       </div> : <><button onClick={() => setSimple(true)} className="m-4 text-sm text-fg-muted underline">Back to quick setup</button>
       <div className="flex min-h-[560px] flex-col overflow-x-hidden">
         {/* Top bar: Step N of 6 · label | 6-segment progress bar | Close (finish later) */}

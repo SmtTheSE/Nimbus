@@ -4,11 +4,9 @@ import {
   ArrowUp,
   Square,
   ExternalLink,
-  Shield,
   Check,
   ChevronDown,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
@@ -29,13 +27,18 @@ import {
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DictateButton, type VoicePhase } from './DictateButton';
 import { matchSlashSuggestions, type SlashSuggestion } from '../../shared/skill-slash.ts';
-import { LiveThinkingStatus, OrchestrationCard, ThinkingDots, humanizeToolAction } from './OrchestrationCard';
+import { humanizeToolAction } from './OrchestrationCard';
+import { Elapsed, LiveLine } from './WorkingRow';
+import { MarkdownLite } from './MarkdownLite';
 import { describeToolStep, isBareCloudAck } from '../../shared/humanize-tool';
 import { liveProgressLine } from '../../shared/progress-line';
 import { useFollowSavedTheme } from '../theme';
 import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
 import { usePinnedBotIds } from '../layoutPrefs';
 import { usePresence } from '../lib/motion';
+import { useSmoothText } from '../lib/useSmoothText';
+import { launchMessage } from '../lib/sendFlight';
+import { SentBubble } from './SentBubble';
 import { HudContextBar, PasteBackRow } from './HudContextBar';
 import { showMePrompt } from '../../shared/show-me.ts';
 import { ALL_PARTS, SELECTION_ACTIONS, buildContextPrompt, hasContext, pastableText, type ContextParts, type DesktopContext, type SelectionActionId } from '../../shared/desktop-context.ts';
@@ -54,6 +57,10 @@ interface HudPlacement {
   left: number;
   top: number;
   tagBelow: boolean;
+  /** Where the cloud's middle is, from the bar's left edge: the bar opens out of it. */
+  originX: number;
+  /** The bar's lower edge, from the window's bottom: what holds still while it grows upwards. */
+  bottom: number;
 }
 
 /** Work area in renderer coordinates, intersected with the transparent native window. */
@@ -83,6 +90,8 @@ const CLOUD_SIZE = 92;
 const POP_GAP = 10;
 const DEFAULT_POP_W = 480;
 const DEFAULT_POP_H = 180;
+/** Room the bar and a short conversation need on one side of the cloud before that side is picked. */
+const ROOM_WANTED = 340;
 
 interface QuickSlashItem extends SlashSuggestion {
   prompt?: string;
@@ -156,14 +165,15 @@ function defaultCloudRect(): { left: number; top: number; right: number; bottom:
  * Which side of the cloud the pop-ups open on so they stay on screen. Only the pop-ups move;
  * the cloud and the window stay put. Prefer rightward and below, then flip to fit.
  */
-function pickAnchorForScreen(cloudRect: DOMRect | null, popW: number, popH: number): MascotAnchor {
+function pickAnchorForScreen(cloudRect: DOMRect | null, popW: number): MascotAnchor {
   const rect = cloudRect || defaultCloudRect();
   const bounds = popupBounds();
   // Anchor names describe the aligned edge: 'right' extends leftward.
   const h: AnchorH = rect.left + popW <= bounds.right ? 'left' : 'right';
   const below = bounds.bottom - rect.bottom - POP_GAP;
   const above = rect.top - POP_GAP - bounds.top;
-  const v: AnchorV = below >= popH || below >= above ? 'top' : 'bottom';
+  // By the room it may need, not by its height now, so a growing reply never flips it to the other side
+  const v: AnchorV = below >= ROOM_WANTED || below >= above ? 'top' : 'bottom';
   return { h, v };
 }
 
@@ -173,7 +183,8 @@ function computePlacement(anchor: MascotAnchor, cloudRect: DOMRect | null, popW:
   const rect = cloudRect || defaultCloudRect();
 
   const side: PlacementSide = anchor.v === 'top' ? 'below' : 'above';
-  let left = anchor.h === 'left' ? rect.left : rect.right - popW;
+  const middle = rect.left + rect.width / 2;
+  let left = middle - popW / 2;
   let top = anchor.v === 'top' ? rect.bottom + POP_GAP : rect.top - POP_GAP - popH;
 
   left = clampPopup(left, bounds.left, bounds.right - popW);
@@ -184,7 +195,17 @@ function computePlacement(anchor: MascotAnchor, cloudRect: DOMRect | null, popW:
     left: Math.round(left),
     top: Math.round(top),
     tagBelow: anchor.v === 'top',
+    bottom: Math.round(window.innerHeight - top - popH),
+    originX: Math.round(clampPopup(middle - left, 28, popW - 28)),
   };
+}
+
+/** The few short facts you decide on: who it goes to, what it is about. Details has everything. */
+function argLines(args: Record<string, unknown> | undefined): [string, string][] {
+  return Object.entries(args ?? {})
+    .filter((e): e is [string, string] => typeof e[1] === 'string' && Boolean(e[1].trim()) && !/^tool/i.test(e[0]))
+    .slice(0, 3)
+    .map(([name, value]) => [name.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase()), value.trim()]);
 }
 
 export const FloatingMascotApp: React.FC = () => {
@@ -225,8 +246,8 @@ export const FloatingMascotApp: React.FC = () => {
 
   const bots = nimbusState?.projects || [];
   const activeBot = bots.find((p) => p.id === nimbusState?.activeProjectId) || bots[0];
-  const activeBotThreads = (nimbusState?.threads || []).filter((t) => t.projectId === activeBot?.id);
-  const activeThread = activeBotThreads.find((t) => t.id === nimbusState?.activeThreadId) || activeBotThreads[0];
+  const activeBotThreads = (nimbusState?.threads || []).filter((t) => t.projectId === activeBot?.id && !t.team);
+  const activeThread = activeBotThreads.find((t) => t.id === nimbusState?.activeThreadId) || activeBotThreads.find((t) => t.id === activeBot?.primaryThreadId) || activeBotThreads[0];
   const activeThreadId = activeThread?.id ?? nimbusState?.activeThreadId;
   const activeDraftKey = draftKeyFor(activeThreadId, activeBot?.id);
   const activeDraft = getDraft(draftsByKey, activeDraftKey);
@@ -246,7 +267,9 @@ export const FloatingMascotApp: React.FC = () => {
   const runStartedAt = activeRun?.startedAt ?? Date.now();
   const liveTrace = activeRun?.trace ?? null;
   const lastPrompt = (activeThreadId && (activeRun?.optimisticUserText || lastPromptByThread[activeThreadId])) || '';
-  const replyText = (activeThreadId && (activeRun?.streamText.slice(-260) || replyTextByThread[activeThreadId])) || '';
+  const replyText = (activeThreadId && (activeRun?.streamText || replyTextByThread[activeThreadId])) || '';
+  const steadyReply = useSmoothText(replyText);
+  const shownReply = activeRun?.streamText ? steadyReply : replyText;
   /** What was in front when ⌘I or the selection hotkey opened the bar (one prompt's worth). */
   const [deskCtx, setDeskCtx] = useState<DesktopContext | null>(null);
   /** Opened with the Show me key: what you type is sent as "show me …", and the bot points on screen. */
@@ -370,7 +393,7 @@ export const FloatingMascotApp: React.FC = () => {
     const popW = hudRef.current?.offsetWidth || DEFAULT_POP_W;
     const popH = hudRef.current?.offsetHeight || DEFAULT_POP_H;
     const next = computePlacement(nextAnchor, rect, popW, popH);
-    setPlacement((cur) => cur.left === next.left && cur.top === next.top && cur.side === next.side ? cur : next);
+    setPlacement((cur) => cur.left === next.left && cur.top === next.top && cur.bottom === next.bottom && cur.side === next.side ? cur : next);
   };
 
   /** Re-pick which side the pop-ups open on for where the cloud is now. Never moves the cloud or the window. */
@@ -380,48 +403,40 @@ export const FloatingMascotApp: React.FC = () => {
     if (hud) {
       // The native window can straddle a display edge: constrain to its visible intersection too.
       hud.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
-      hud.style.maxHeight = `${Math.max(0, bounds.bottom - bounds.top)}px`;
     }
     const rect = cloudRef.current?.getBoundingClientRect() || null;
     const popW = hudRef.current?.offsetWidth || DEFAULT_POP_W;
     const popH = hudRef.current?.offsetHeight || DEFAULT_POP_H;
     const cur = anchorRef.current;
-    const next = pickAnchorForScreen(rect, popW, popH);
+    const next = pickAnchorForScreen(rect, popW);
     if (next.h !== cur.h || next.v !== cur.v) {
       anchorRef.current = next;
       setAnchor(next);
       saveAnchor(next);
     }
-    let placed = computePlacement(next, rect, popW, popH);
+    if (hud && rect) {
+      // Never over the cloud: long replies scroll inside instead. Set once: making the bar taller even for a
+      // moment would send a scrolled reply back to its top
+      const room = next.v === 'top' ? bounds.bottom - rect.bottom - POP_GAP : rect.top - POP_GAP - bounds.top;
+      hud.style.maxHeight = `${Math.max(200, Math.min(room, bounds.bottom - bounds.top))}px`;
+    }
+    const placed = computePlacement(next, rect, popW, hud?.offsetHeight || popH);
     const menu = botMenuRef.current;
     if (menu && hud) {
+      // The bot list opens the way the conversation does, right next to the face that opened it
+      const row = hud.querySelector('form')?.offsetHeight ?? 56;
+      const room = next.v === 'top' ? bounds.bottom - placed.top - row : placed.top + hud.offsetHeight - row - bounds.top;
       menu.style.maxWidth = `${Math.max(0, bounds.right - bounds.left)}px`;
-      const width = menu.offsetWidth;
-      const above = placed.top - bounds.top - 6;
-      const leftRoom = placed.left - bounds.left - 6;
-      const rightRoom = bounds.right - placed.left - popW - 6;
-      const beside = above < Math.min(160, menu.scrollHeight) && (leftRoom >= width || rightRoom >= width);
-      if (beside) {
-        menu.style.maxHeight = `${bounds.bottom - bounds.top}px`;
-        menu.style.left = `${leftRoom >= width ? placed.left - 6 - width : placed.left + popW + 6}px`;
-        menu.style.top = `${clampPopup(placed.top, bounds.top, bounds.bottom - menu.offsetHeight)}px`;
-      } else {
-        // Reserve a scrollable menu above the whole bar, never above just its bottom-aligned pill.
-        const reserve = Math.min(160, Math.max(0, (bounds.bottom - bounds.top) / 2 - 6));
-        if (above < reserve) {
-          hud.style.maxHeight = `${Math.max(0, bounds.bottom - bounds.top - reserve - 6)}px`;
-          placed = computePlacement(next, rect, popW, hud.offsetHeight);
-          placed.top = Math.max(bounds.top + reserve + 6, placed.top);
-        }
-        menu.style.maxHeight = `${Math.max(0, placed.top - bounds.top - 6)}px`;
-        menu.style.left = `${clampPopup(placed.left, bounds.left, bounds.right - width)}px`;
-        menu.style.top = `${placed.top - 6 - menu.offsetHeight}px`;
-      }
+      menu.style.maxHeight = `${Math.max(160, Math.min(380, room))}px`;
+      menu.style.left = `${clampPopup(placed.left + 8, bounds.left, bounds.right - menu.offsetWidth)}px`;
+      menu.style.top = `${clampPopup(next.v === 'top' ? placed.top + row : placed.top + hud.offsetHeight - row - menu.offsetHeight, bounds.top, bounds.bottom - menu.offsetHeight)}px`;
     }
-    setPlacement(cur => cur.left === placed.left && cur.top === placed.top && cur.side === placed.side ? cur : placed);
+    setPlacement(cur => cur.left === placed.left && cur.top === placed.top && cur.bottom === placed.bottom && cur.side === placed.side ? cur : placed);
     if (hud) {
       hud.style.left = `${placed.left}px`;
-      hud.style.top = `${placed.top}px`;
+      hud.style.top = placed.side === 'below' ? `${placed.top}px` : 'auto';
+      hud.style.bottom = placed.side === 'below' ? 'auto' : `${placed.bottom}px`;
+      hud.style.setProperty('--ask-x', `${placed.originX}px`);
     }
   };
 
@@ -453,6 +468,18 @@ export const FloatingMascotApp: React.FC = () => {
         setWhisperText('');
       }, durationMs);
     }
+  };
+
+  /** A short word on what just happened ("Copied."), in the open bar or beside the cloud. */
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    if (!notice) return;
+    const id = window.setTimeout(() => setNotice(''), 4000);
+    return () => window.clearTimeout(id);
+  }, [notice]);
+  const say = (text: string) => {
+    if (hudOpenRef.current) setNotice(text);
+    else flashWhisper(text);
   };
 
   useEffect(() => {
@@ -493,7 +520,7 @@ export const FloatingMascotApp: React.FC = () => {
         if (ev.threadId && (ev.type === 'run_complete' || ev.type === 'run_error')) {
           const content = ev.assistantMsg?.content;
           if (typeof content === 'string' && content.trim()) {
-            setReplyTextByThread((cur) => ({ ...cur, [ev.threadId]: content.slice(-260) }));
+            setReplyTextByThread((cur) => ({ ...cur, [ev.threadId]: content }));
           }
         }
       }),
@@ -634,6 +661,7 @@ export const FloatingMascotApp: React.FC = () => {
     const prompt = `${attachedFilesLine(attached)}${asked || 'Inspect the attached file(s).'}`.trim();
     const actionLabel = action ? SELECTION_ACTIONS.find((a) => a.id === action)?.label : '';
     const label = [actionLabel, wanted].filter(Boolean).join(': ') || attached.map((f) => f.name).join(', ');
+    launchMessage(label, inputRef.current);
     setDeskCtx(null);
     setShowMeMode(false);
     setPasteFor(ctx?.app && ctx.selectedText && ctxParts.selection && targetThreadId ? { threadId: targetThreadId, app: ctx.app, since: Date.now() } : null);
@@ -657,6 +685,11 @@ export const FloatingMascotApp: React.FC = () => {
         if (errThreadId) setReplyTextByThread((cur) => ({ ...cur, [errThreadId]: res.error! }));
         if (attached.length > 0) setFiles((cur) => [...attached, ...cur], targetDraftKey);
       }
+    } catch {
+      // Nothing typed is lost, and it says so
+      setCommand((cur) => cur || trimmed, targetDraftKey);
+      if (attached.length > 0) setFiles((cur) => [...attached, ...cur], targetDraftKey);
+      say('That did not go through. Try again.');
     } finally {
       if (targetThreadId) {
         inFlightThreadsRef.current.delete(targetThreadId);
@@ -889,18 +922,18 @@ export const FloatingMascotApp: React.FC = () => {
     setBotQuery('');
   }, [hudOpen]);
 
-  // Auto-grow spotlight textarea up to ~4 lines (96px).
+  // Auto-grow spotlight textarea up to 5 lines (136px).
   // Keep empty input locked to one line so long placeholders never wrap and stretch the bar.
   useLayoutEffect(() => {
     const el = inputRef.current;
     if (!el) return;
     if (!command) {
-      el.style.height = '32px';
+      el.style.height = '40px';
       el.style.overflowY = 'hidden';
       return;
     }
     el.style.height = 'auto';
-    const maxH = 96;
+    const maxH = 136;
     el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
     el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
   }, [command, hudOpen]);
@@ -1137,7 +1170,6 @@ export const FloatingMascotApp: React.FC = () => {
       ? checklistItems.filter((i) => i.status === 'completed').length / checklistItems.length
       : null;
 
-  const hudOrigin = `${anchor.v === 'top' ? 'top' : 'bottom'} ${anchor.h}`;
   // The cloud is pinned to the window's centre; the whisper sits just above or below it, on the anchor's side.
   const cloudOffset = `calc(50% - ${CLOUD_SIZE / 2}px)`;
   const besideCloud = `calc(50% + ${CLOUD_SIZE / 2 + 6}px)`;
@@ -1145,6 +1177,27 @@ export const FloatingMascotApp: React.FC = () => {
     position: 'absolute',
     ...(anchor.h === 'left' ? { left: cloudOffset } : { right: cloudOffset }),
     ...(anchor.v === 'top' ? { top: besideCloud } : { bottom: besideCloud }),
+  };
+
+  // The conversation follows the reply as it grows, unless you scrolled up to read
+  const talkRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
+  const lastScrollRef = useRef({ top: 0, height: 0 });
+  useLayoutEffect(() => {
+    if (lastPrompt) followRef.current = true;
+  }, [lastPrompt]);
+  useLayoutEffect(() => {
+    const el = talkRef.current;
+    if (el && followRef.current && !slashSuggestions.length) el.scrollTop = el.scrollHeight;
+  });
+
+  const stopRun = () => {
+    window.nimbus?.cancelRun(activeThreadId)
+      .then((res) => { if (res?.message) say(res.message); })
+      .catch(() => say('Could not stop it. Try again.'));
+  };
+  const copyReply = (text: string) => {
+    void window.nimbus?.copyText?.(text).then((ok) => say(ok ? 'Copied.' : 'Could not copy.')).catch(() => say('Could not copy.'));
   };
 
   const hasInputContent = Boolean(command.trim() || files.length > 0);
@@ -1155,7 +1208,7 @@ export const FloatingMascotApp: React.FC = () => {
     Boolean(pasteReply) ||
     slashSuggestions.length > 0 ||
     approvals.length > 0 ||
-    Boolean(lastPrompt || isWorkingMood || replyText);
+    Boolean(notice || lastPrompt || isWorkingMood || replyText);
 
   const renderBotMenuRow = (bot: Project, flatIdx: number) => {
     const st = botStatus(bot.id, nimbusState?.threads || [], runningThreads);
@@ -1174,20 +1227,15 @@ export const FloatingMascotApp: React.FC = () => {
         aria-checked={isCurrent}
         onMouseEnter={() => setBotMenuIndex(flatIdx)}
         onClick={() => triggerBotMenuItem(flatIdx)}
-        className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition motion-reduce:transition-none focus-visible:outline-none cursor-pointer ${
-          isCurrent
-            ? 'bg-subtle font-medium text-fg'
-            : isHighlighted
-              ? 'bg-hover text-fg'
-              : 'text-fg hover:bg-hover'
-        } ${isHighlighted && isCurrent ? 'ring-1 ring-hairline' : ''}`}
+        className={`flex w-full cursor-pointer items-center gap-3 rounded-[14px] px-2.5 py-1.5 text-left text-[13.5px] text-fg focus-visible:outline-none ${isHighlighted ? 'bg-hover' : ''}`}
       >
         <CloudMascotAvatar
-          size={20}
+          size={30}
           bare
           mood={st.status === 'waiting' ? 'approval' : isRunning ? 'thinking' : 'idle'}
           accent={bot.accent}
           look={allMascotLooks[bot.id]}
+          seed={bot.id}
           className="shrink-0"
         />
         <span className="min-w-0 flex-1 truncate">{label}</span>
@@ -1205,29 +1253,32 @@ export const FloatingMascotApp: React.FC = () => {
 
   return (
     <div className="relative h-screen w-screen pointer-events-none">
-      {/* Spotlight Bar Popup (edge-clamped via E1) */}
+      {/* The bar you ask in. It opens out of the cloud, and the conversation unfolds on its far side, so the line
+          you type in always stays next to the cloud. */}
       {!isDragging && hudPresence.mounted && (
         <div
           ref={hudRef}
           data-mascot-hit={hudPresence.closing ? undefined : ''}
           data-state={hudPresence.closing ? 'closing' : 'open'}
+          data-side={placement.side}
           style={{
             position: 'fixed',
             left: placement.left,
-            top: placement.top,
-            transformOrigin: hudOrigin,
-          }}
-          className={`${hudPresence.closing ? 'animate-nimbus-hud-out pointer-events-none' : 'animate-nimbus-hud-in pointer-events-auto'} z-30 w-[480px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-[24px] border border-hairline bg-canvas shadow-2xl text-fg`}
+            ...(placement.side === 'below' ? { top: placement.top } : { bottom: placement.bottom }),
+            '--ask-x': `${placement.originX}px`,
+          } as unknown as React.CSSProperties}
+          className={`nimbus-ask z-30 flex w-[480px] max-w-[calc(100vw-24px)] text-fg ${anchor.v === 'top' ? 'flex-col' : 'flex-col-reverse'} ${
+            hudPresence.closing ? 'pointer-events-none' : 'pointer-events-auto'
+          }`}
         >
-          {/* Single clean spotlight row: [avatar + bot name ▾]  Ask anything…  [mic]  [send ↑] */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               void runQuick(command);
             }}
-            className="flex items-end gap-2 px-2.5 py-2"
+            className="flex shrink-0 items-end gap-1 p-2"
           >
-            {/* Left bot switcher pill + popover menu */}
+            {/* The bot you are talking to: its face opens the list of bots */}
             <div ref={botMenuWrapRef} className="relative shrink-0">
               <button
                 ref={botPillRef}
@@ -1243,25 +1294,12 @@ export const FloatingMascotApp: React.FC = () => {
                     openBotMenu();
                   }
                 }}
-                className="inline-flex h-8 max-w-[176px] items-center gap-1.5 rounded-full border border-hairline bg-raised hover:bg-subtle px-2 text-xs font-medium text-fg transition motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                className="flex h-10 cursor-pointer items-center gap-0.5 rounded-full pl-1 pr-1.5 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                <CloudMascotAvatar
-                  mood={effectiveMood}
-                  size={20}
-                  bare
-                  idleLoop
-                  seed={activeBot?.id}
-                  accent={activeBot?.accent}
-                  look={mascotLook}
-                  className="shrink-0"
-                />
-                <span className="truncate">{botName}</span>
-                <ChevronDown
-                  aria-hidden
-                  className={`h-3.5 w-3.5 shrink-0 text-fg-muted transition-transform duration-150 motion-reduce:transition-none ${
-                    botMenuOpen ? 'rotate-180' : ''
-                  }`}
-                />
+                <span key={activeBot?.id} className="nimbus-ask-face">
+                  <CloudMascotAvatar mood={effectiveMood} size={34} bare seed={activeBot?.id} accent={activeBot?.accent} look={mascotLook} />
+                </span>
+                <ChevronDown aria-hidden className={`h-3 w-3 shrink-0 text-fg-faint transition-transform ${botMenuOpen ? 'rotate-180' : ''}`} />
               </button>
 
               {botMenuOpen && createPortal(
@@ -1271,13 +1309,14 @@ export const FloatingMascotApp: React.FC = () => {
                   role="menu"
                   aria-label="Switch bot"
                   onKeyDown={onBotMenuKeyDown}
-                  className="fixed pointer-events-auto overflow-y-auto z-40 w-[236px] rounded-2xl border border-hairline bg-surface shadow-2xl p-1.5 text-fg"
+                  style={{ transformOrigin: anchor.v === 'top' ? '24px 0' : '24px 100%' }}
+                  className="nimbus-ask-menu fixed pointer-events-auto overflow-y-auto overscroll-contain z-40 w-[248px] p-1.5 text-fg"
                 >
                   {showBotSearch && (
                     <div className="relative mb-1.5 px-0.5">
                       <Search
                         aria-hidden
-                        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-fg-faint"
+                        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-fg-faint"
                       />
                       <input
                         ref={botSearchRef}
@@ -1289,7 +1328,7 @@ export const FloatingMascotApp: React.FC = () => {
                         }}
                         placeholder="Search bots"
                         aria-label="Search bots"
-                        className="w-full rounded-xl border border-hairline bg-input py-1.5 pl-8 pr-2.5 text-xs text-fg placeholder:text-fg-muted focus:border-accent focus:outline-none"
+                        className="w-full rounded-[14px] bg-subtle py-2 pl-9 pr-3 text-[13.5px] text-fg placeholder:text-fg-muted focus:outline-none"
                       />
                     </div>
                   )}
@@ -1298,7 +1337,7 @@ export const FloatingMascotApp: React.FC = () => {
                     {visiblePinnedBots.length > 0 && (
                       <>
                         {visibleRecentBots.length > 0 && (
-                          <div className="px-2.5 pt-1 pb-0.5 text-[10px] font-medium uppercase tracking-wider text-fg-faint">
+                          <div className="px-2.5 pt-1 pb-0.5 text-[12px] text-fg-faint">
                             Pinned
                           </div>
                         )}
@@ -1309,7 +1348,7 @@ export const FloatingMascotApp: React.FC = () => {
                     {visibleRecentBots.length > 0 && (
                       <>
                         {visiblePinnedBots.length > 0 && (
-                          <div className="px-2.5 pt-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-wider text-fg-faint">
+                          <div className="px-2.5 pt-1.5 pb-0.5 text-[12px] text-fg-faint">
                             Recent
                           </div>
                         )}
@@ -1320,13 +1359,13 @@ export const FloatingMascotApp: React.FC = () => {
                     )}
 
                     {visibleMenuBots.length === 0 && (
-                      <div className="px-2.5 py-3 text-center text-xs text-fg-muted">
+                      <div className="px-2.5 py-3 text-center text-[13px] text-fg-muted">
                         No matching bots
                       </div>
                     )}
                   </div>
 
-                  <div className="mt-1.5 border-t border-hairline pt-1.5">
+                  <div className="mt-1">
                     <button
                       ref={(el) => {
                         botItemRefs.current[visibleMenuBots.length] = el;
@@ -1335,19 +1374,18 @@ export const FloatingMascotApp: React.FC = () => {
                       role="menuitem"
                       onMouseEnter={() => setBotMenuIndex(visibleMenuBots.length)}
                       onClick={() => triggerBotMenuItem(visibleMenuBots.length)}
-                      className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs text-fg-muted hover:text-fg transition motion-reduce:transition-none focus-visible:outline-none cursor-pointer ${
-                        botMenuIndex === visibleMenuBots.length ? 'bg-hover text-fg' : 'hover:bg-hover'
+                      className={`flex w-full cursor-pointer items-center gap-3 rounded-[14px] px-2.5 py-2 text-left text-[13.5px] text-fg-muted focus-visible:outline-none ${
+                        botMenuIndex === visibleMenuBots.length ? 'bg-hover text-fg' : ''
                       }`}
                     >
-                      <ExternalLink aria-hidden className="h-3.5 w-3.5 shrink-0" />
-                      <span>Open Studio</span>
+                      <span className="grid w-[30px] shrink-0 place-items-center"><ExternalLink aria-hidden className="h-4 w-4 stroke-[1.75]" /></span>
+                      <span>Open Nimbus</span>
                     </button>
                   </div>
                 </div>, document.body,
               )}
             </div>
 
-            {/* Borderless auto-growing spotlight input */}
             <textarea
               ref={inputRef}
               rows={1}
@@ -1355,63 +1393,70 @@ export const FloatingMascotApp: React.FC = () => {
               readOnly={voicePhase !== 'idle'}
               onChange={(e) => setCommand(e.target.value)}
               onKeyDown={onInputKeyDown}
-              placeholder={voicePhase !== 'idle' ? 'Listening…' : showMeMode ? 'What should I show you? e.g. Night Shift' : deskCtx?.selectedText && ctxParts.selection ? 'Ask about the selected text…' : 'Ask anything…'}
+              placeholder={voicePhase !== 'idle' ? 'Listening…' : showMeMode ? 'What should I show you?' : deskCtx?.selectedText && ctxParts.selection ? 'Ask about the selected text' : busy ? `${botName} is on it` : `Ask ${botName}`}
               aria-label={`Ask ${botName} anything`}
-              className={`min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-5 text-fg placeholder:text-fg-muted focus:outline-none max-h-[96px] overflow-y-auto ${command ? '' : 'whitespace-nowrap'}`}
+              className={`nimbus-ask-input min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] leading-6 text-fg placeholder:text-fg-muted focus:outline-none ${command ? '' : 'whitespace-nowrap'}`}
             />
 
-            {/* Mic + Send / Stop */}
-            <div className="flex items-center gap-1 shrink-0 pb-0.5">
+            <div className="flex h-10 shrink-0 items-center">
               {!busy && (
                 <DictateButton
                   inputRef={inputRef}
                   compact
                   onPhaseChange={setVoicePhase}
                   onText={setCommand}
-                  className="h-7 w-7 rounded-full text-fg-muted hover:text-fg hover:bg-hover flex items-center justify-center transition motion-reduce:transition-none active:scale-95 shrink-0"
+                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg"
                 />
               )}
-              {busy ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    window.nimbus?.cancelRun(activeThreadId).then((res) => { if (res?.message) flashWhisper(res.message); }).catch(() => {});
-                  }}
-                  aria-label="Stop"
-                  className="h-7 w-7 rounded-full bg-danger hover:opacity-90 text-on-accent flex items-center justify-center transition motion-reduce:transition-none active:scale-95 shrink-0 cursor-pointer"
-                >
-                  <Square className="w-3 h-3 fill-current" />
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  aria-label="Send"
-                  className={`h-7 w-7 rounded-full bg-fg text-canvas flex items-center justify-center transition motion-reduce:transition-none active:scale-95 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
-                    hasInputContent ? 'hover:opacity-90' : 'opacity-40'
-                  }`}
-                >
-                  <ArrowUp className="w-3.5 h-3.5 stroke-[2.25]" />
-                </button>
-              )}
+              {/* Send pops in once there is something to send; while the bot works it is the stop button */}
+              <span className="nimbus-ask-send" data-on={busy || hasInputContent ? '' : undefined}>
+                {busy ? (
+                  <button
+                    type="button"
+                    onClick={stopRun}
+                    aria-label="Stop"
+                    className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-full bg-fg text-canvas hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <Square aria-hidden className="h-3 w-3 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    aria-label="Send"
+                    disabled={!hasInputContent}
+                    className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-full bg-accent text-on-accent hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  >
+                    <ArrowUp aria-hidden className="h-[18px] w-[18px] stroke-[2.25]" />
+                  </button>
+                )}
+              </span>
             </div>
           </form>
 
-          {/* Areas below the spotlight bar */}
           {showBelowBar && (
-            <div className="border-t border-hairline px-3 py-2.5 space-y-2.5 rounded-b-[24px]">
+            <div
+              ref={talkRef}
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                const last = lastScrollRef.current;
+                if (el.scrollHeight - el.scrollTop - el.clientHeight < 8) followRef.current = true;
+                // Moved up by hand (scrollbar, keys, wheel), not because the content got shorter
+                else if (el.scrollTop < last.top - 2 && el.scrollHeight >= last.height) followRef.current = false;
+                lastScrollRef.current = { top: el.scrollTop, height: el.scrollHeight };
+              }}
+              onWheel={(e) => { if (e.deltaY < 0) followRef.current = false; }}
+              className={`nimbus-ask-talk min-h-0 space-y-3 overflow-y-auto overscroll-contain px-4 ${anchor.v === 'top' ? 'pb-4 pt-1.5' : 'pb-1.5 pt-4'}`}
+            >
               {/* Opened with the Show me key */}
               {showMeMode && (
-                <div className="nimbus-enter-rise flex items-center gap-2 rounded-xl border border-hairline bg-surface px-2.5 py-1.5 text-[11.5px] text-fg-muted">
-                  <span className="inline-flex h-5 shrink-0 items-center rounded-full bg-fg px-2 text-[10.5px] font-semibold text-canvas">Show me</span>
-                  <span className="min-w-0 flex-1 truncate">{botName} points on your screen; you do the clicking.</span>
+                <div className="nimbus-enter-rise flex items-center gap-2 text-[13px] text-fg-muted">
+                  <span className="min-w-0 flex-1 truncate">{botName} points on your screen. You do the clicking.</span>
                   <button
                     type="button"
                     onClick={() => setShowMeMode(false)}
-                    aria-label="Ask normally instead"
-                    title="Ask normally instead"
-                    className="grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full text-fg-faint transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    className="shrink-0 cursor-pointer rounded-full px-2.5 py-1 text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                   >
-                    <X className="h-3 w-3" />
+                    Ask normally
                   </button>
                 </div>
               )}
@@ -1432,136 +1477,67 @@ export const FloatingMascotApp: React.FC = () => {
               {files.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {files.map((f, i) => (
-                    <span
-                      key={`${f.path || f.name}-${i}`}
-                      className="inline-flex max-w-[180px] items-center gap-1 rounded-full border border-hairline bg-raised px-2 py-0.5 text-[10.5px] text-fg-muted"
-                    >
+                    <span key={`${f.path || f.name}-${i}`} className="nimbus-enter-pop inline-flex max-w-[220px] items-center gap-1 rounded-full bg-subtle py-1 pl-3 pr-1 text-[12.5px] text-fg">
                       <span className="truncate">{f.name}</span>
                       <button
                         type="button"
                         aria-label={`Remove ${f.name}`}
-                        className="cursor-pointer text-fg-faint hover:text-fg"
+                        className="grid h-5 w-5 shrink-0 cursor-pointer place-items-center rounded-full text-fg-muted hover:bg-hover hover:text-fg"
                         onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))}
                       >
-                        ×
+                        <X aria-hidden className="h-3 w-3" />
                       </button>
                     </span>
                   ))}
                 </div>
               )}
 
-              {/* Slash-skill & quick-action list when typing `/` */}
+              {/* Skills and quick actions, when the line starts with / */}
               {slashSuggestions.length > 0 && (
-                <div
-                  role="listbox"
-                  aria-label="Slash skills and quick actions"
-                  className="max-h-48 overflow-y-auto space-y-0.5"
-                >
+                <div role="listbox" aria-label="Slash skills and quick actions" className="-mx-2">
                   {slashSuggestions.map((item, idx) => (
                     <button
                       key={item.command}
                       type="button"
                       role="option"
                       aria-selected={idx === slashIndex}
-                      onMouseEnter={() => setSlashIndex(idx)}
+                      ref={(el) => { if (idx === slashIndex) el?.scrollIntoView({ block: 'nearest' }); }}
+                      onMouseMove={() => setSlashIndex(idx)}
                       onMouseDown={(e) => {
                         e.preventDefault();
                         applySlashItem(item);
                       }}
-                      className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-xs transition motion-reduce:transition-none cursor-pointer ${
-                        idx === slashIndex ? 'bg-subtle text-fg' : 'text-fg hover:bg-hover'
-                      }`}
+                      className={`flex w-full cursor-pointer items-baseline gap-3 rounded-[14px] px-3 py-2 text-left text-[13.5px] ${idx === slashIndex ? 'bg-hover' : ''}`}
                     >
-                      <Sparkles aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" />
-                      <span className="font-mono text-[11.5px] font-medium text-fg shrink-0">{item.command}</span>
-                      <span className="min-w-0 flex-1 truncate text-[11px] text-fg-muted">{item.description}</span>
+                      <span className="shrink-0 text-fg">{item.command}</span>
+                      <span className="min-w-0 flex-1 truncate text-[13px] text-fg-muted">{item.description}</span>
                     </button>
                   ))}
                 </div>
               )}
 
-              {/* Smart Guard Approvals */}
-              {approvals.map((apr) => (
-                <div key={apr.id} className="rounded-2xl border border-warning/60 bg-warning-tint p-3 space-y-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warning-text">
-                    <Shield className="w-3.5 h-3.5 text-warning-text" />
-                    {describeToolStep(apr.toolName, apr.args, true)}. Allow it?
-                  </div>
-                  <details className="text-[10.5px] text-fg-muted">
-                    <summary className="cursor-pointer select-none">Details</summary>
-                    <pre className="mt-1 rounded-xl border border-hairline bg-canvas px-2.5 py-1.5 font-mono text-fg max-h-16 overflow-auto">
-                      {JSON.stringify(apr.args)}
-                    </pre>
-                  </details>
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow')}
-                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-full bg-accent hover:opacity-90 py-1.5 text-[11px] font-semibold text-on-accent transition motion-reduce:transition-none active:scale-95 cursor-pointer"
-                    >
-                      <Check className="w-3 h-3" /> Allow
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow_session')}
-                      className="rounded-full border border-hairline bg-surface hover:bg-hover px-3 py-1.5 text-[11px] font-medium text-fg transition motion-reduce:transition-none cursor-pointer"
-                    >
-                      Always
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => window.nimbus?.resolveApproval(apr.id, 'deny')}
-                      className="rounded-full border border-danger/40 bg-surface hover:bg-danger-tint px-3 py-1.5 text-[11px] font-medium text-danger-text transition motion-reduce:transition-none cursor-pointer"
-                    >
-                      Deny
-                    </button>
-                  </div>
-                </div>
-              ))}
-
-              {/* Reply & Live Progress */}
-              {(lastPrompt || isWorkingMood || replyText) && (
-                <div className="max-h-44 overflow-y-auto overflow-x-hidden space-y-2 pr-0.5">
+              {(lastPrompt || isWorkingMood || replyText) && slashSuggestions.length === 0 && approvals.length === 0 && (
+                <div className="space-y-3">
                   {lastPrompt && (
-                    <div className="flex justify-end">
-                      <div className="min-w-0 max-w-[85%] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-2xl rounded-br-md bg-bubble-user px-3 py-1.5 text-[12px] text-fg leading-snug">
-                        {lastPrompt}
-                      </div>
+                    <div key={lastPrompt} className="nimbus-enter-fade flex justify-end">
+                      <SentBubble text={lastPrompt} />
                     </div>
                   )}
-                  {(isWorkingMood || replyText) && (
-                    <div className="rounded-2xl border border-hairline bg-surface px-3.5 py-2.5 text-xs text-fg leading-relaxed space-y-1.5">
-                      {isWorkingMood && (
-                        <>
-                          <LiveThinkingStatus
-                            trace={liveTrace}
-                            prompt={lastPrompt}
-                            statusText={mascotState.statusText}
-                            mood={mascotState.mood}
-                            startedAt={runStartedAt}
-                            compact
-                          />
-                          {liveTrace && (
-                            <OrchestrationCard
-                              trace={liveTrace}
-                              live
-                              startedAt={runStartedAt}
-                              compact
-                              onStop={() => {
-                                window.nimbus?.cancelRun?.(activeThreadId).then((res) => { if (res?.message) flashWhisper(res.message); }).catch(() => {});
-                              }}
-                            />
-                          )}
-                        </>
-                      )}
-                      {replyText && (
-                        <div className="text-[12.5px] text-fg leading-relaxed whitespace-pre-wrap break-words">
-                          {replyText}
-                          {isWorkingMood && (
-                            <span className="inline-block ml-1 h-3 w-1.5 rounded-full bg-fg-faint align-middle animate-nimbus-caret motion-reduce:animate-none" />
-                          )}
-                        </div>
-                      )}
+                  {shownReply && (
+                    <div className="nimbus-reply-settle nimbus-ask-reply select-text" aria-live="polite">
+                      <MarkdownLite content={shownReply} streaming={busy} whole />
+                    </div>
+                  )}
+                  {isWorkingMood && (
+                    <div className="nimbus-line-in flex items-center gap-2 text-[14px] text-fg-muted">
+                      <LiveLine text={currentStepLabel || 'Looking into it'} />
+                      <Elapsed key={runStartedAt} since={runStartedAt} />
+                    </div>
+                  )}
+                  {!isWorkingMood && replyText && !pasteReply && (
+                    <div className="nimbus-enter-fade -ml-2 flex items-center text-[13px] text-fg-muted">
+                      <button type="button" onClick={() => copyReply(replyText)} className="cursor-pointer rounded-full px-2 py-1 hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">Copy</button>
+                      <button type="button" onClick={() => void window.nimbus?.openStudio()} className="cursor-pointer rounded-full px-2 py-1 hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">Open chat</button>
                     </div>
                   )}
                 </div>
@@ -1576,14 +1552,39 @@ export const FloatingMascotApp: React.FC = () => {
                       if (res?.ok) {
                         setPasteFor(null);
                         setHudOpen(false);
-                      } else if (res?.error) flashWhisper(res.error);
-                    });
+                      } else if (res?.error) say(res.error);
+                    }).catch(() => say(`Could not paste into ${pasteFor.app}. Copy it instead.`));
                   }}
-                  onCopy={() => {
-                    void window.nimbus?.copyText?.(pastableText(pasteReply)).then((ok) => flashWhisper(ok ? 'Copied.' : 'Could not copy.', 2500));
-                  }}
+                  onCopy={() => copyReply(pastableText(pasteReply))}
                 />
               )}
+
+              {/* What needs your yes takes the conversation's place until you have answered */}
+              {approvals.map((apr) => (
+                <div key={apr.id} role="group" aria-label="Needs your yes" className="nimbus-enter-rise space-y-3 rounded-[20px] bg-subtle p-4">
+                  <div className="text-[14px] leading-snug">
+                    <div className="font-medium text-fg">This needs your OK</div>
+                    <div className="mt-0.5 text-fg-muted">{describeToolStep(apr.toolName, apr.args, true)}</div>
+                    {argLines(apr.args).map(([name, value]) => (
+                      <div key={name} className="mt-1.5 flex gap-3 text-[13px]">
+                        <span className="w-16 shrink-0 truncate text-fg-muted">{name}</span>
+                        <span className="line-clamp-2 min-w-0 break-words text-fg">{value}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <details className="text-[12.5px] text-fg-muted">
+                    <summary className="cursor-pointer select-none">Details</summary>
+                    <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap break-all font-mono text-[11.5px]">{JSON.stringify(apr.args, null, 2)}</pre>
+                  </details>
+                  <div className="flex items-center gap-1 text-[13px] font-medium">
+                    <button type="button" onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow')} className="cursor-pointer rounded-full bg-fg px-4 py-2 text-canvas hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">Allow</button>
+                    <button type="button" onClick={() => window.nimbus?.resolveApproval(apr.id, 'allow_session')} className="cursor-pointer rounded-full px-3 py-2 text-fg hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">Always</button>
+                    <button type="button" onClick={() => window.nimbus?.resolveApproval(apr.id, 'deny')} className="cursor-pointer rounded-full px-3 py-2 text-danger-text hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">Don't allow</button>
+                  </div>
+                </div>
+              ))}
+
+              {notice && <p role="status" className="nimbus-enter-fade text-[13px] text-fg-muted">{notice}</p>}
             </div>
           )}
         </div>
@@ -1600,25 +1601,9 @@ export const FloatingMascotApp: React.FC = () => {
             window.setTimeout(() => inputRef.current?.focus(), 60);
           }}
           style={whisperStyle}
-          className={`animate-nimbus-hud-in pointer-events-auto w-max max-w-[260px] rounded-2xl border border-hairline bg-surface px-3.5 py-2 text-left shadow-lg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer ${
-            anchor.h === 'left' ? 'rounded-tl-md' : 'rounded-br-md'
-          }`}
+          className="nimbus-ask-whisper animate-nimbus-hud-in pointer-events-auto w-max max-w-[280px] cursor-pointer px-4 py-2.5 text-left text-[13px] leading-snug text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-          {isWorkingMood ? (
-            <div className="flex items-center gap-2">
-              <span className="nimbus-shimmer-text text-[11.5px] font-medium truncate">
-                {currentStepLabel || 'Looking into it'}
-              </span>
-              {checklistItems.length > 0 && (
-                <span className="text-[10px] font-mono tabular-nums text-fg-faint shrink-0">
-                  {checklistItems.filter((i) => i.status === 'completed').length}/{checklistItems.length}
-                </span>
-              )}
-              <ThinkingDots />
-            </div>
-          ) : (
-            <div className="text-[11.5px] text-fg-muted line-clamp-2 leading-snug">{whisperText}</div>
-          )}
+          {isWorkingMood ? <LiveLine text={currentStepLabel || 'Looking into it'} /> : <span className="line-clamp-2">{whisperText}</span>}
         </button>
       )}
 
@@ -1723,6 +1708,8 @@ export const FloatingMascotApp: React.FC = () => {
             interactive
             hovered={cloudHovered || isDragging}
             look={mascotLook}
+            accent={activeBot?.accent}
+            seed={activeBot?.id}
             className={isDragging ? '!cursor-grabbing' : '!cursor-grab'}
           />
           {approvals.length > 0 && (

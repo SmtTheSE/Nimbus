@@ -147,3 +147,18 @@ export function applyOrchestratorEventToRuns(
 
   return runs;
 }
+
+/**
+ * Runs of lead bots, which leave the chat free to type in while they work (lead_ack … lead_done). The chat
+ * still shows them: their words, their step and the time, like any other run.
+ */
+export function applyBackgroundEvent(
+  runs: Record<string, ThreadRunState>,
+  ev: Parameters<typeof applyOrchestratorEventToRuns>[1],
+  now = Date.now(),
+): Record<string, ThreadRunState> {
+  if (!ev.threadId) return runs;
+  if (ev.type === 'lead_ack') return applyOrchestratorEventToRuns(finishThreadRun(runs, ev.threadId), { ...ev, type: 'run_start' }, now);
+  if (ev.type === 'lead_done') return finishThreadRun(runs, ev.threadId);
+  return applyOrchestratorEventToRuns(runs, ev, now);
+}

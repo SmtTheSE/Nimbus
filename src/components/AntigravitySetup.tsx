@@ -111,7 +111,7 @@ export const AntigravitySetup: React.FC<{
   const rows = [
     {
       title: 'Install Antigravity’s engine',
-      now: 'From Google, up to 300 MB. Nimbus checks the download first.',
+      now: 'Free, up to 350 MB. Nimbus checks the download first.',
       done: 'Installed',
       button: <button type="button" disabled={busy !== null} onClick={() => void install()} className={primary}><Download className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />Install engine</button>,
     },

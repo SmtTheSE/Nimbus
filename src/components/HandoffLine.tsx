@@ -15,7 +15,7 @@ function BotName({ bot, mood }: { bot: LineBot; mood: CloudMascotMood }) {
   const content = (
     <>
       <span aria-hidden className="inline-flex">
-        <CloudMascotAvatar mood={mood} size={22} accent={bot.accent} look={look} bare seed={bot.id ?? bot.name} decorations={false} />
+        <CloudMascotAvatar mood={mood} size={22} accent={bot.accent} look={look} bare seed={bot.id ?? bot.name} />
       </span>
       {bot.name}
     </>

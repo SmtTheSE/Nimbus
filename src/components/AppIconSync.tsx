@@ -33,7 +33,7 @@ export function AppIconSync({ look }: { look?: MascotLook }) {
   if (!look) return null;
   return (
     <div ref={holder} aria-hidden style={{ position: 'fixed', left: -10000, top: 0, width: 120, height: 120, pointerEvents: 'none' }}>
-      <CloudMascotAvatar look={look} mood="idle" size={120} bare decorations={false} />
+      <CloudMascotAvatar look={look} mood="idle" size={120} />
     </div>
   );
 }

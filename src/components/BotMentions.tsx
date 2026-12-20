@@ -21,7 +21,7 @@ function Mention({ bot }: { bot: LineBot }) {
       style={color ? { color: `color-mix(in oklab, ${color} 68%, var(--color-fg))` } : undefined}
     >
       <span aria-hidden className="mr-1 inline-flex align-[-0.2em]">
-        <CloudMascotAvatar size={18} accent={bot.accent} look={look} bare seed={bot.id ?? bot.name} decorations={false} noBlink />
+        <CloudMascotAvatar size={18} accent={bot.accent} look={look} bare seed={bot.id ?? bot.name} noBlink />
       </span>
       {bot.name}
     </button>

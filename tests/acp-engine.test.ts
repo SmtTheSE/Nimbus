@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { engineModels, heldStepFor, httpPortFromLog, isSignInError, optionFor, pluginPlatformKey, pluginsToSeed, splitLines } from '../backend/antigravity-bot/acp-protocol.ts';
+import { engineModels, heldStepFor, httpPortFromLog, isSignInError, lsTokenFrom, optionFor, pluginPlatformKey, pluginsToSeed, splitLines } from '../backend/antigravity-bot/acp-protocol.ts';
 import { fromHeadlessEngine, hookReplyText } from '../backend/antigravity-bot/hook-reply.ts';
 import { findPendingApproval } from '../backend/antigravity-bot/approvals.ts';
 import { AcpEngine, restartDelay, seedPluginBinaries } from '../backend/antigravity-bot/acp-engine.ts';
@@ -244,6 +244,27 @@ test('account reads go to the engine\'s own language server', async () => {
   await engine.ping();
   const status = await engine.getUserStatus(); // no conversation yet: the engine brings its language server up
   assert.equal(status.userStatus.name, 'Fake User');
+});
+
+test('engines from 1.6.1 on ask local programs for a token: Nimbus sends the one its own engine wrote', async () => {
+  const status = await makeEngine({ FAKE_AGY_TOKEN: 'tok-1' }).getUserStatus();
+  assert.equal(status.userStatus.name, 'Fake User');
+  const file = JSON.stringify({ pid: 7, httpPort: 4000, csrfToken: 'tok' });
+  assert.equal(lsTokenFrom(file, 7, 4000), 'tok');
+  assert.equal(lsTokenFrom(file, 8, 4000), null, 'another engine');
+  assert.equal(lsTokenFrom(file, 7, 4001), null, 'another port');
+  assert.equal(lsTokenFrom('{"pid":', 7, 4000), null, 'half written');
+});
+
+test('an engine that refuses Nimbus is not a signed-out user: bots stay ready', async () => {
+  const { AntigravityBot } = await import('../backend/antigravity-bot/bot.ts');
+  const bot = new AntigravityBot({ dataDir: tmp('agy-bot-'), makeEngine: async () => makeEngine({ FAKE_AGY_TOKEN: 'tok-1', FAKE_AGY_HIDE_TOKEN: '1' }) });
+  try {
+    const check = await bot.engineCheck();
+    assert.deepEqual([check.ready, check.signedOut], [true, false]);
+  } finally {
+    await bot.stopAll();
+  }
 });
 
 test('signed out: starting a conversation says to sign in', async () => {

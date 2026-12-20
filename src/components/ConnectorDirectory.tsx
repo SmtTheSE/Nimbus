@@ -22,6 +22,7 @@ import type {
 } from '../types';
 import { ConnectorLogo } from './ConnectorLogo';
 import { McpServerSignIn } from './McpServerSignIn';
+import { McpServerSetup } from './McpServerSetup';
 import { isGithubServer } from './GithubConnect';
 import { PaneHeader, controlClass } from './settings/ui';
 import { GoogleAppAccounts, WebAppAccounts } from './ConnectorAccounts';
@@ -399,6 +400,10 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
         } else {
           if (res.reloaded === false) showToast({ text: `Bots can use ${entry.name} once the current job ends` });
           await fetchCatalog();
+          // It needs an address or a key first: open its sheet, where those are filled in
+          const snap = await window.nimbus?.getMcpSnapshot?.().catch(() => null);
+          const name = norm(entry.name);
+          if (snap?.servers.some((s) => s.needsSetup && norm(s.name) === name)) setOpenPopover({ id: entry.id, mode: 'details' });
         }
         return;
       }
@@ -520,7 +525,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
     const isDetailsMode = isOpen && openPopover?.mode === 'details';
     const alignRight = index % 2 === 1;
 
-    const subtitle = offForBot ? 'Off for this bot' : entry.status === 'needs-sign-in' ? 'Needs a sign-in' : entry.status === 'error' ? 'Not working right now' : entry.description.replace(/\bMCP\b/gi, 'apps');
+    const subtitle = offForBot ? 'Off for this bot' : srv?.needsSetup ? 'Needs your details' : entry.status === 'needs-sign-in' ? 'Needs a sign-in' : entry.status === 'error' ? 'Not working right now' : entry.description.replace(/\bMCP\b/gi, 'apps');
 
     // 6px status dot shown before the name on Connected rows (P2)
     const statusDotClass =
@@ -546,7 +551,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
           </div>
         )}
 
-        {srv && !(inSheet && srv.transport === 'http' && !srv.builtin) && <McpServerSignIn server={srv} dense />}
+        {srv && !(inSheet && (srv.setup?.length || (srv.transport === 'http' && !srv.builtin))) && <McpServerSignIn server={srv} dense />}
 
         {!srv && entry.source === 'antigravity' && entry.status === 'needs-sign-in' && bridge?.signInConnector && (
           <button
@@ -743,9 +748,13 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
               aria-label={`${entry.name} needs attention`}
               aria-haspopup="menu"
               aria-expanded={isOpen}
-              title={entry.status === 'needs-sign-in' ? 'Sign in required' : 'Connection issue'}
+              title={srv?.needsSetup ? 'Needs your details' : entry.status === 'needs-sign-in' ? 'Sign in required' : 'Connection issue'}
               onClick={(e) => {
                 e.stopPropagation();
+                if (srv?.needsSetup) {
+                  setOpenPopover({ id: entry.id, mode: 'details' });
+                  return;
+                }
                 setOpenPopover((cur) =>
                   cur?.id === entry.id && cur.mode === 'menu' ? null : { id: entry.id, mode: 'menu' },
                 );
@@ -812,7 +821,8 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                 </div>
                 <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-6 pb-5 pt-2">
                   {entry.source !== 'builtin' && <GoogleAppAccounts appId={entry.id.replace(/^(agy:|plugin:)/, '')} label={entry.name} bots={bots} />}
-                  {srv && srv.transport === 'http' && !srv.builtin && <WebAppAccounts server={srv} servers={mcp.servers} bots={bots} />}
+                  {srv?.setup?.length && !isAvailable ? <McpServerSetup key={srv.id} server={srv} /> : null}
+                  {srv && srv.transport === 'http' && !srv.builtin && !srv.needsSetup && <WebAppAccounts server={srv} servers={mcp.servers} bots={bots} />}
                   {(() => {
                     const app = giveable.find((a) => a.id === entry.id);
                     if (!app || !bots.length) return null;

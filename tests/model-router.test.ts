@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  availableModel,
   classify,
   routeTurn,
   escalateFrom,
@@ -70,7 +71,7 @@ const EVAL: Array<[string, Route]> = [
   ['viết email xin nghỉ phép 2 ngày', 'write'],
 ];
 
-const ORDER: Record<Route, number> = { fast: 0, task: 1, write: 2, deep: 2, long: 3 };
+const ORDER: Record<Route, number> = { fast: 0, task: 1, write: 2, deep: 2, long: 3, worker: 2 };
 
 test('routing eval: accuracy and under-routing stay within bounds', () => {
   let correct = 0;
@@ -114,12 +115,12 @@ test('a live thread never downgrades and keeps its conversation', () => {
 });
 
 test('a live thread upgrades when the turn needs a stronger model', () => {
-  const d = routeTurn({ prompt: 'why is my build failing with this stack trace?', now: NOW, thread: live('gemini-4-hydrogen-low') });
+  const d = routeTurn({ prompt: 'why is my build failing with this stack trace?', now: NOW, thread: live('gemini-helium-low') });
   assert.equal(d.model, DEFAULT_ROUTE_MODELS.deep);
   assert.equal(d.newConversation, true);
   assert.match(d.reason, /upgraded/);
 
-  const rep = routeTurn({ prompt: 'generate report again for me', now: NOW, thread: live('gemini-4-hydrogen-medium') });
+  const rep = routeTurn({ prompt: 'generate report again for me', now: NOW, thread: live('gemini-helium-medium') });
   assert.equal(rep.route, 'deep');
   assert.equal(rep.model, DEFAULT_ROUTE_MODELS.deep);
   assert.equal(rep.newConversation, true);
@@ -133,18 +134,18 @@ test('a stale thread is routed fresh, even downward', () => {
 });
 
 test('a correction escalates one rung, capped at two escalations', () => {
-  const first = routeTurn({ prompt: "that's wrong, the file is in Documents", now: NOW, thread: live('gemini-4-hydrogen-low') });
+  const first = routeTurn({ prompt: "that's wrong, the file is in Documents", now: NOW, thread: live('gemini-helium-low') });
   assert.equal(first.escalated, true);
-  assert.equal(first.model, 'gemini-4-hydrogen-medium');
+  assert.equal(first.model, 'gemini-helium-medium');
   assert.equal(first.newConversation, true);
 
-  const capped = routeTurn({ prompt: 'still wrong', now: NOW, thread: live('gemini-4-hydrogen-high', { escalations: 2 }) });
+  const capped = routeTurn({ prompt: 'still wrong', now: NOW, thread: live('gemini-helium-high', { escalations: 2 }) });
   assert.equal(capped.escalated, false);
-  assert.equal(capped.model, 'gemini-4-hydrogen-high');
+  assert.equal(capped.model, 'gemini-helium-high');
 });
 
 test('escalation ladder tops out', () => {
-  assert.equal(escalateFrom('flash_lite'), 'gemini-4-hydrogen-low');
+  assert.equal(escalateFrom('flash_lite'), 'gemini-helium-low');
   assert.equal(escalateFrom('gemini-4-neon-high'), 'gemini-4-neon-xhigh');
   assert.equal(escalateFrom('gemini-4-neon-xhigh'), 'gemini-4-neon-xhigh');
 });
@@ -182,7 +183,7 @@ test('exhaustedModels reads GetUserStatus quota fractions', () => {
       cascadeModelConfigData: {
         clientModelConfigs: [
           { modelId: 'gemini-4-neon-high', quotaInfo: { remainingFraction: 0.01 } },
-          { modelId: 'gemini-4-hydrogen-low', quotaInfo: { remainingFraction: 0.8 } },
+          { modelId: 'gemini-helium-low', quotaInfo: { remainingFraction: 0.8 } },
           { modelId: 'x' },
         ],
       },
@@ -190,4 +191,43 @@ test('exhaustedModels reads GetUserStatus quota fractions', () => {
   };
   assert.deepEqual(exhaustedModels(raw), ['gemini-4-neon-high']);
   assert.deepEqual(exhaustedModels(null), []);
+});
+
+const OLD_ENGINE = ['gemini-4-hydrogen-low', 'gemini-4-hydrogen-medium', 'gemini-4-hydrogen-high', 'gemini-4-neon-high', 'gemini-4-neon-medium'];
+
+test('an Antigravity without Helium gets the Hydrogen model in its place, never a missing one', () => {
+  assert.equal(routeTurn({ prompt: 'open Spotify', now: NOW, available: OLD_ENGINE }).model, 'gemini-4-hydrogen-medium');
+  assert.equal(routeTurn({ prompt: 'hi', now: NOW, available: OLD_ENGINE }).model, 'gemini-4-hydrogen-low');
+  const job = routeTurn({ prompt: 'build me a website for my coffee shop with a menu and contact form', now: NOW, available: OLD_ENGINE });
+  assert.ok(OLD_ENGINE.includes(job.model), job.model);
+  // A correction and a used-up model land on something it has, too
+  const fixed = routeTurn({ prompt: "that's wrong, try again", now: NOW, available: OLD_ENGINE, thread: live('gemini-4-hydrogen-medium') });
+  assert.equal(fixed.model, 'gemini-4-hydrogen-high');
+  const spent = routeTurn({ prompt: 'compare two job offers', now: NOW, available: OLD_ENGINE, exhausted: ['gemini-4-neon-high'] });
+  assert.ok(OLD_ENGINE.includes(spent.model) && spent.model !== 'gemini-4-neon-high', spent.model);
+});
+
+test('nothing known about the engine keeps the defaults', () => {
+  assert.equal(availableModel('gemini-helium-high'), 'gemini-helium-high');
+  assert.equal(availableModel('gemini-helium-high', []), 'gemini-helium-high');
+});
+
+test('a chat on Hydrogen moves to the Helium model that replaced it', () => {
+  const d = routeTurn({ prompt: 'open Spotify', now: NOW, thread: live('gemini-4-hydrogen-medium') });
+  assert.equal(d.model, 'gemini-helium-medium');
+});
+
+test('a question of fact gets more thought than a greeting', () => {
+  assert.equal(routeTurn({ prompt: 'hi', now: NOW }).model, 'gemini-helium-low');
+  assert.equal(routeTurn({ prompt: 'Who wrote Dune?', now: NOW }).model, 'gemini-helium-medium');
+  assert.equal(routeTurn({ prompt: 'Who wrote Dune?', now: NOW, models: { fast: 'gemini-4-neon-low' } }).model, 'gemini-4-neon-low', 'a model the user chose stays');
+});
+
+test('a known kind of work is not guessed from the words', () => {
+  const d = routeTurn({ prompt: "that's wrong, try again", now: NOW, route: 'worker' });
+  assert.equal(d.route, 'worker');
+  assert.equal(d.model, 'gemini-helium-high');
+  assert.equal(routeTurn({ prompt: 'x', now: NOW, route: 'worker', mode: 'fast' }).route, 'task');
+  assert.equal(routeTurn({ prompt: 'x', now: NOW, route: 'worker', mode: 'max' }).route, 'deep');
+  for (const [prompt] of EVAL) assert.notEqual(classify(prompt).route, 'worker');
 });

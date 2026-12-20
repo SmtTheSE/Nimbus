@@ -23,9 +23,12 @@
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- Loads beside the page: waiting for it held up the first paint by half a second -->
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
     <link
       rel="icon"
@@ -37,7 +40,7 @@
       // floating mascot share it; the public landing page (no Electron bridge) stays light.
       (function () {
         try {
-          if (!window.nimbus) return;
+          if (!window.nimbusBridge) return;
           var t = localStorage.getItem('nimbus.theme');
           if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
         } catch (e) {}
@@ -47,7 +50,7 @@
     <script>
       (function () {
         try {
-          if (window.nimbus || location.protocol !== 'https:') return;
+          if (window.nimbusBridge || location.protocol !== 'https:') return;
           var s = document.createElement('script');
           s.defer = true;
           s.src = 'https://static.cloudflareinsights.com/beacon.min.js';

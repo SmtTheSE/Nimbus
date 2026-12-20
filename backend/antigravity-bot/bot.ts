@@ -21,7 +21,7 @@ import { AcpEngine } from './acp-engine.ts';
 import { toolEnv } from '../command-path.ts';
 import { splitConnectCards } from '../../shared/connect-offer.ts';
 import { parsePluginAuth, pluginAuthState, pluginSummary, pluginAuthUrl, signInTarget, splitPluginCards, type PluginAuthProvider } from '../../shared/plugin-auth.ts';
-import { isSignInError } from './acp-protocol.ts';
+import { isRefusedProgram, isSignInError } from './acp-protocol.ts';
 import type {
   BotClient,
   AskedQuestion,
@@ -165,6 +165,8 @@ export interface BotSession {
   pendingQuestion?: PendingQuestion | null;
   /** Transcript mtime the inbox last handled. */
   inboxMtime?: number;
+  /** The user was told "I'll message you here": 'answer' until words arrive, 'asked' once the bot was asked for them again. */
+  owed?: 'answer' | 'asked';
   /** Checklist for the job in progress, so a later wake-up can update it by id. */
   checklist?: ChecklistItem[];
   /** Hash of the shared "about me" memory this conversation last saw. */
@@ -255,10 +257,13 @@ export interface TurnOptions {
   title?: string;
   /** Exact Antigravity model id for this turn (skips routing). */
   model?: string;
+  /** The kind of work, when it is already known (a turn in a team job). */
+  route?: Route;
   /** How the router picks a model when `model` is not given. */
   routing?: RoutingMode;
   turnTimeoutMs?: number;
-  onText?: (text: string) => void;
+  /** `update`: said while still working, not the answer (shared/updates.ts). */
+  onText?: (text: string, update?: boolean) => void;
   onToolCall?: (call: TranscriptToolCall) => void;
   onToolResult?: (result: TranscriptToolResult) => void;
   /** The job checklist, each time it changes. This is the progress the user sees. */
@@ -340,7 +345,8 @@ interface FollowOptions {
   conversationId: string;
   afterStep: number;
   timeoutMs: number;
-  onText?: (text: string) => void;
+  /** `update`: said while still working, not the answer (shared/updates.ts). */
+  onText?: (text: string, update?: boolean) => void;
   onToolCall?: (call: TranscriptToolCall) => void;
   onToolResult?: (result: TranscriptToolResult) => void;
   onChecklist?: (items: ChecklistItem[]) => void;
@@ -352,6 +358,7 @@ interface FollowOptions {
 interface FollowResult {
   reply: string;
   replyStep: number;
+  update: string;
   maxStep: number;
   tokens: TokenCounts;
   /** Conversation size at the latest model call this turn (0 when none ran). */
@@ -441,7 +448,7 @@ export const FRIENDLY: Record<BotErrorKind, string> = {
   model: 'I could not finish that. Please try again.',
   not_running: 'Antigravity is not answering. Please try again in a moment.',
   engine_down: 'Nimbus could not start Antigravity. It will keep trying; you can also restart Nimbus.',
-  not_installed: "Antigravity's engine is not installed, so I can't answer yet. Open Settings > General and choose Install engine.",
+  not_installed: "I can't answer yet: Antigravity's engine is not installed. Open Nimbus and choose Connect to set it up.",
   no_reply: 'No answer came back. Please try again.',
   timeout: "Still working on it. I'll message you here when it's done.",
   dispatch_unknown: 'I could not confirm whether the routine started. Check for any changes before running it again.',
@@ -720,6 +727,11 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       return { installed: true, ready: true, signedOut: false, error: null, version: engine.lsVersion };
     } catch (err) {
       const error = (err as Error).message;
+      if (isRefusedProgram(error)) {
+        // The engine is up and runs bots; only account details are out of reach. If the user is signed out, the first message says so
+        this.log.warn('account details refused by the engine', { error: error.slice(0, 200), version: engine.lsVersion });
+        return { installed: true, ready: true, signedOut: false, error: null, version: engine.lsVersion };
+      }
       return { installed: true, ready: false, signedOut: isSignInError(error), error, version: engine.lsVersion };
     }
   }
@@ -971,6 +983,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     userWaiting = false,
     title = '',
     model,
+    route,
     routing,
     turnTimeoutMs,
     onText,
@@ -1007,12 +1020,15 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       if (session && (requiredConversationId || session.pendingApproval || session.pendingQuestion)) modelTier = session.model;
       else if (model) modelTier = model;
       else {
+        const exhausted = await this._exhaustedModels(client); // asking also makes a new engine list its models
         decision = routeTurn({
           prompt,
+          route,
+          available: client.listedModels?.(),
           mode: routing || 'auto',
           pinnedModel: settings.antigravityBotModel || null,
           thread: session ? { model: session.model, updatedAt: session.updatedAt || session.createdAt, escalations: session.escalations } : undefined,
-          exhausted: await this._exhaustedModels(client),
+          exhausted,
         });
         modelTier = decision.model;
       }
@@ -1240,6 +1256,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       sess.updatedAt = new Date().toISOString();
       // Everything up to here has been shown to the user; the inbox delivers anything newer
       sess.deliveredStep = result.pending ? Math.max(afterStep, result.replyStep) : result.maxStep;
+      sess.owed = result.pending && userWaiting && !routineRunId ? 'answer' : undefined;
       this._recordUsage(threadKey, tokens);
       if (result.contextTokens) sess.contextTokens = result.contextTokens;
       this.log.info('turn finished', {
@@ -1314,7 +1331,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         const steps = result.checklist?.length ? result.checklist : looseChecklist(result.reply || '');
         const progress = progressReport(steps);
         const still = progress ? `${progress} I'll message you here when it's all done.` : FRIENDLY.timeout;
-        const interim = spoken ? `${spoken}\n\n${still}` : still;
+        const said = spoken || plainReply(result.update);
+        const interim = said ? `${said}\n\n${still}` : still;
         return { ...base, text: interim, pending: true };
       }
       if (!signIn && (spoken || result.silent)) sess.routineRunId = undefined;
@@ -1626,11 +1644,12 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         lastChecklistKey = key;
         onChecklist?.(checklist);
       }
-      const spoken = plainReply(splitConnectCards(stripChecklist(t.reply, checklist)).text);
-      if (spoken && spoken !== lastText && !isSilentReply(t.reply)) {
+      const working = t.updateStep > t.replyStep;
+      const spoken = plainReply(working ? t.update : splitConnectCards(stripChecklist(t.reply, checklist)).text);
+      if (spoken && spoken !== lastText && (working || !isSilentReply(t.reply))) {
         lastText = spoken;
         idleStreak = 0;
-        onText?.(spoken);
+        onText?.(spoken, working);
       }
 
       if (t.pendingQuestion) break; // Antigravity is waiting on the user
@@ -1671,6 +1690,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     return {
       reply: isSilentReply(t.reply) ? '' : t.reply,
       replyStep: t.replyStep,
+      update: t.update,
       maxStep: t.maxStep,
       tokens: t.tokens,
       contextTokens: t.contextTokens,
@@ -1800,9 +1820,24 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           text = plainReply(reply.text) || filesOnly(reply.text);
         }
         if (this._active.has(threadKey) || this._chains.has(threadKey)) continue;
+        // The user was promised word of this job and it stopped without any: ask for it once, then say so
+        if (!text && sess.owed && !sess.routineRunId) {
+          if (sess.owed === 'answer' && client) {
+            sess.owed = 'asked';
+            sess.inboxMtime = mtime;
+            this._save();
+            this.log.warn('late work ended with no answer; asking once more', { threadKey });
+            const sent = await client.sendFollowUp(sess.conversationId, NO_ANSWER_NUDGE, { model: sess.model }).then(() => true, () => false);
+            if (sent) continue;
+          } else if (sess.owed === 'asked' && t.maxStep <= t.lastUserStep && Date.now() - mtime < this.timings.inboxQuietMs) {
+            continue; // asked a moment ago, not started yet
+          }
+          text = FRIENDLY.no_reply;
+        }
         if (text || (sess.routineRunId && (silent || failed || signIn))) {
           await this.deliverInboxResult(sess, { threadKey, text, tokens: t.tokens, checklist, question, failed, silent, signIn, work: workOf(t) }, t.maxStep);
           if (!question && !signIn) sess.routineRunId = undefined;
+          sess.owed = undefined;
           this.log.info('work landed', { threadKey, conversationId: sess.conversationId, step: t.maxStep });
         }
         sess.pendingQuestion = t.pendingQuestion;

@@ -9,6 +9,7 @@ import {
   setAntigravityGlobalMcpConnected, setAntigravityPluginConnected,
   type AntigravityMcpRoots,
 } from './antigravity-mcp.ts';
+import { refreshPluginLists } from './plugin-list.ts';
 import { pickLogoField, resolveConnectorLogo } from './connector-logo.ts';
 import { pluginAuthState, type PluginAuthProvider } from '../shared/plugin-auth.ts';
 
@@ -31,7 +32,7 @@ function sectionFor(marketplace: string, name: string, keywords: string[]): stri
 
 function liveStatus(server: McpServerSnapshot): ConnectorCatalogEntry['status'] {
   if (!server.enabled) return 'off';
-  if (server.needsSignIn) return 'needs-sign-in';
+  if (server.needsSignIn || server.needsSetup) return 'needs-sign-in';
   if (server.status === 'error') return 'error';
   return server.status === 'connected' ? 'connected' : 'off';
 }
@@ -82,6 +83,7 @@ export class ConnectorCatalog {
   }
 
   async get(): Promise<ConnectorCatalogEntry[]> {
+    await this.freshList();
     const [catalog, config, dirs, globals, auth] = await Promise.all([
       readCatalog(this.roots), json(path.join(this.roots.configDir, 'config.json')),
       fs.readdir(path.join(this.roots.configDir, 'plugins'), { withFileTypes: true }).catch(() => []),
@@ -111,9 +113,11 @@ export class ConnectorCatalog {
         // Nimbus's own copy decides only when bots use it: Antigravity's engine runs its own copy (with its
         // own sign-in and PATH) unless Nimbus holds this server's sign-in (McpHub.bridgeTools)
         const server = live.get(hubId);
-        const hubDecides = Boolean(server?.signIn);
+        const hubDecides = Boolean(server?.signIn || server?.setup?.length);
         const url = raw.url || raw.serverUrl || raw.httpUrl || '';
-        if (enabled && server?.needsSignIn && hubDecides) status = 'needs-sign-in';
+        // It cannot start anywhere until the person fills in its address or key
+        if (enabled && server?.needsSetup) status = 'needs-sign-in';
+        else if (enabled && server?.needsSignIn && hubDecides) status = 'needs-sign-in';
         else if (enabled && server?.status === 'error' && status !== 'needs-sign-in' && (hubDecides || (!server.needsSignIn && !server.missingProgram))) status = 'error';
         else if (enabled && (!server || !hubDecides) && url && signInBlocked(url, raw.headers, name)) status = 'needs-sign-in';
       }
@@ -150,6 +154,14 @@ export class ConnectorCatalog {
     result.push({ id: 'builtin:nimbus-os-control', name: 'Nimbus OS Control', description: 'Control your computer, apps and files',
       keywords: ['computer', 'files', 'desktop'], source: 'builtin', status, connectable: false, section: status === 'connected' ? 'Connected' : 'Developer tools' });
     return result.sort((a, b) => Number(b.status === 'connected') - Number(a.status === 'connected') || a.name.localeCompare(b.name));
+  }
+
+  /** Looks for a newer plugin list behind the open screen; waits for it only when there is no list yet. */
+  private async freshList(): Promise<void> {
+    if (!this.roots.ownListDir) return;
+    const look = refreshPluginLists(this.roots.ownListDir, { fetchImpl: this.roots.fetchImpl }).catch(() => ({ ok: false, changed: false }));
+    if (!(await readCatalog(this.roots)).length) { await look; return; }
+    void look.then(({ changed }) => { if (changed) this.updated(); });
   }
 
   /**

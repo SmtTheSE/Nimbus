@@ -11,7 +11,7 @@ function subscribe(channel: string, handler: (payload: Payload) => void): Unsubs
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
-contextBridge.exposeInMainWorld('nimbus', {
+contextBridge.exposeInMainWorld('nimbusBridge', {
   platform: process.platform,
 
   // Bootstrap & state
@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   getPrimaryThread: (projectId: string) => ipcRenderer.invoke('nimbus:thread:primary', projectId),
   startNewTopic: (projectId: string, topicTitle?: string) => ipcRenderer.invoke('nimbus:thread:newTopic', { projectId, topicTitle }),
   compactThread: (threadId: string) => ipcRenderer.invoke('nimbus:thread:compact', threadId),
+  renameTeam: (threadId: string, name: string) => ipcRenderer.invoke('nimbus:team:rename', threadId, name),
   listBotTopics: (projectId: string) => ipcRenderer.invoke('nimbus:topics:list', projectId),
   listBotMemories: (projectId: string) => ipcRenderer.invoke('nimbus:memoryBank:list', projectId),
   addBotMemory: (projectId: string, text: string, opts?: { inclusion?: 'essential' | 'searchable'; site?: string | null }) =>
@@ -162,6 +163,7 @@ contextBridge.exposeInMainWorld('nimbus', {
   reconnectMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:reconnect', serverId),
   signInMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:signIn', serverId),
   setMcpServerToken: (serverId: string, token: string) => ipcRenderer.invoke('nimbus:mcp:setToken', { serverId, token }),
+  setMcpServerValues: (serverId: string, values: Record<string, string>) => ipcRenderer.invoke('nimbus:mcp:setValues', { serverId, values }),
   signOutMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:signOut', serverId),
   chatgptStatus: () => ipcRenderer.invoke('nimbus:chatgpt:status'),
   chatgptSignIn: () => ipcRenderer.invoke('nimbus:chatgpt:signIn'),
@@ -237,7 +239,9 @@ contextBridge.exposeInMainWorld('nimbus', {
 
   // Live Event Streams
   onBootstrapExtras: (cb: (payload: Payload) => void) => subscribe('nimbus:bootstrap:extras', cb),
-  onStateUpdate: (cb: (payload: Payload) => void) => subscribe('nimbus:state:updated', cb),
+  // src/lib/nimbusBridge.ts turns these into whole-state updates
+  onStatePatch: (cb: (payload: Payload) => void) => subscribe('nimbus:state:patch', cb),
+  getWholeState: () => ipcRenderer.invoke('nimbus:state:whole'),
   onMcpStatus: (cb: (payload: Payload) => void) => subscribe('nimbus:mcp:status', cb),
   onMcpDeviceCode: (cb: (payload: Payload) => void) => subscribe('nimbus:mcp:deviceCode', cb),
   onOrchestratorEvent: (cb: (payload: Payload) => void) => subscribe('nimbus:orchestrator:event', cb),

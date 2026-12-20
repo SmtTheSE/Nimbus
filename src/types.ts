@@ -1,3 +1,4 @@
+import type { SetupField } from '../shared/mcp-setup.ts';
 import type { StandingKind, StandingOrders, StandingUse } from '../shared/standing.ts';
 import type { VaultDraft, VaultResult } from '../shared/vault.ts';
 import type { SignInRequest } from '../shared/sign-in.ts';
@@ -331,6 +332,9 @@ export interface ThreadMessage {
   proactive?: boolean;
   /** This message sends, receives or reports a handoff between bots. */
   handoff?: HandoffNote;
+  /** Part of a team job, and the bot that wrote it. */
+  team?: import('../shared/team-chat.ts').TeamNote;
+  by?: string;
   /** Sent or answered while a job was running. */
   aside?: boolean;
   /** Inline divider for compaction checkpoints or topic/project boundaries. */
@@ -451,6 +455,8 @@ export interface Thread {
   createdAt: string;
   updatedAt: string;
   messages: ThreadMessage[];
+  /** A group chat the lead opened, or one bot's own chat for its part in it. */
+  team?: { id: string; role: 'group' | 'work' };
   unread?: import('../shared/thread-unread.ts').ThreadUnread;
   parentThreadId?: string;
   forkedFromMessageId?: string;
@@ -498,6 +504,10 @@ export interface McpServerStatus {
   signIn?: 'token' | 'oauth' | null;
   /** Who it is signed in as (GitHub: the login and avatar), once connected. */
   signedInAs?: { name: string; avatar?: string } | null;
+  /** Values it needs from the person (an address, a key), and which ones are saved. */
+  setup?: SetupField[];
+  setupSaved?: string[];
+  needsSetup?: boolean;
 }
 
 export interface PendingApproval {
@@ -734,6 +744,7 @@ export interface NimbusState {
   routines?: Routine[];
   prWatches?: import('../shared/pr-watch.ts').PrWatch[];
   jobs?: LeadJob[];
+  teamChats?: import('../shared/team-chat.ts').TeamChat[];
   handoffs?: Handoff[];
   activeProjectId: string;
   activeThreadId: string;
@@ -799,6 +810,8 @@ export interface NimbusBridge {
   createThread: (projectId?: string, title?: string) => Promise<Thread>;
   getPrimaryThread?: (projectId: string) => Promise<Thread>;
   startNewTopic?: (projectId: string, topicTitle?: string) => Promise<{ compacted: boolean; card?: TopicCard | null; compactedMessages?: number }>;
+  /** Gives a group chat the name the user wants. */
+  renameTeam?: (threadId: string, name: string) => Promise<boolean>;
   compactThread?: (threadId: string) => Promise<{ compacted: boolean; card?: TopicCard | null; compactedMessages?: number }>;
   listBotTopics?: (projectId: string) => Promise<TopicCard[]>;
   listBotMemories?: (projectId: string) => Promise<{ entries: MemoryBankEntry[]; selection: MemorySelectionState }>;
@@ -891,6 +904,7 @@ export interface NimbusBridge {
   reconnectMcpServer: (serverId: string) => Promise<McpSnapshot>;
   signInMcpServer: (serverId: string) => Promise<{ ok: boolean; error?: string; pasteToken?: boolean; snapshot: McpSnapshot }>;
   setMcpServerToken: (serverId: string, token: string) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
+  setMcpServerValues?: (serverId: string, values: Record<string, string>) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
   signOutMcpServer: (serverId: string) => Promise<McpSnapshot>;
   chatgptStatus?: () => Promise<ChatgptAccount>;
   chatgptSignIn?: () => Promise<{ ok: boolean; error?: string; account: ChatgptAccount | null }>;

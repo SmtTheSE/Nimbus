@@ -416,7 +416,7 @@ export function Composer({
   const hasText = Boolean(value.trim());
   const canSend = !modelBusy && (hasText || files.length > 0);
   return (
-    <div className="mx-auto w-full max-w-[640px] space-y-1.5">
+    <div className="mx-auto w-full max-w-[760px] space-y-1.5">
       {(teachStatus?.state === 'recording' || teachStatus?.state === 'paused') && (
         <div
           role="status"
@@ -597,6 +597,7 @@ export function Composer({
           <textarea
             ref={inputRef}
             rows={1}
+            data-sent={sendPop || undefined}
             value={value}
             readOnly={isVoiceActive}
             onChange={(event) => onChange(event.target.value)}
@@ -690,7 +691,7 @@ export function Composer({
                     onClick={onStop}
                     aria-label="Stop"
                     title="Stop"
-                    className={`nimbus-stop-btn flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full nimbus-density-transition transition active:scale-95 cursor-pointer ${focus}`}
+                    className={`nimbus-stop-btn nimbus-enter-pop flex h-[var(--d-row-h)] w-[var(--d-row-h)] shrink-0 items-center justify-center rounded-full nimbus-density-transition transition active:scale-95 cursor-pointer ${focus}`}
                   >
                     <svg className="nimbus-stop-ring" viewBox="0 0 36 36" aria-hidden>
                       <circle className="nimbus-stop-ring-arc" cx="18" cy="18" r="16.5" />

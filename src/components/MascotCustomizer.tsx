@@ -3,6 +3,7 @@ import { ImagePlus, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import type { MascotMood, Project } from '../types';
 import { BotMascot } from './BotAvatar';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { ColorMixer } from './ColorMixer';
 import { MASCOT_SHAPES, type MascotShapeId } from '../mascot/shapes';
 import {
   MASCOT_COLORS,
@@ -10,6 +11,7 @@ import {
   resetMascotLook,
   setMascotLook,
   useMascotLook,
+  characterOf,
 } from '../mascot/looks';
 
 type BotRef = Pick<Project, 'id' | 'name'>;
@@ -132,7 +134,7 @@ export const MascotCustomizer: React.FC<Props> = ({
   const botName = bot?.name || 'Nimbus';
 
   const look = useMascotLook(currentBotId);
-  const shape: MascotShapeId = look?.shape ?? 'classic';
+  const shape: MascotShapeId = look?.shape ?? characterOf(currentBotId);
   const color = look?.color;
 
   const [tab, setTab] = useState<Tab>('bot');
@@ -140,7 +142,7 @@ export const MascotCustomizer: React.FC<Props> = ({
   const [uploadError, setUploadError] = useState('');
   const [saveError, setSaveError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
-  const colorInputRef = useRef<HTMLInputElement>(null);
+  const [mixing, setMixing] = useState(false);
   const shapeRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -209,11 +211,11 @@ export const MascotCustomizer: React.FC<Props> = ({
     ...(SHOW_GENERATE_TAB ? [{ id: 'generate' as const, label: 'Generate' }] : []),
     { id: 'upload', label: 'Upload' },
   ];
-  const hasCustomLook = Boolean(look && (look.shape !== 'classic' || look.color || look.imageDataUrl));
+  const hasCustomLook = Boolean(look && (look.shape !== characterOf(currentBotId) || look.color || look.imageDataUrl));
   const resetLookOnly = () => {
     if (!currentBotId) return;
     if (look?.name) {
-      save({ shape: 'classic', color: undefined, imageDataUrl: undefined });
+      save({ shape: characterOf(currentBotId), color: undefined, imageDataUrl: undefined });
     } else {
       resetMascotLook(currentBotId);
     }
@@ -368,7 +370,7 @@ export const MascotCustomizer: React.FC<Props> = ({
                     <CloudMascotAvatar
                       size={tileAvatarSize}
                       bare
-                      look={{ shape: s.id, color: color ?? (s.id === 'classic' ? undefined : '#3186FF') }}
+                      look={{ shape: s.id, color }}
                     />
                   </button>
                 );
@@ -408,7 +410,8 @@ export const MascotCustomizer: React.FC<Props> = ({
               })}
               <button
                 type="button"
-                onClick={() => colorInputRef.current?.click()}
+                onClick={() => setMixing((on) => !on)}
+                aria-expanded={mixing}
                 aria-label="Custom colour"
                 title="Custom colour"
                 className={`relative ${isWide ? 'h-8 px-2.5 gap-1' : 'w-8 h-8'} rounded-full inline-flex items-center justify-center border-[0.8px] border-dashed border-fg-faint text-xs font-medium text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
@@ -418,22 +421,9 @@ export const MascotCustomizer: React.FC<Props> = ({
               >
                 {!isCustomColor && <Plus className="w-3.5 h-3.5 stroke-[1.75]" />}
                 {isWide && <span>custom</span>}
-                <input
-                  ref={colorInputRef}
-                  type="color"
-                  tabIndex={-1}
-                  aria-hidden
-                  value={color ?? '#3186ff'}
-                  onChange={(e) => save({ color: e.target.value })}
-                  className="absolute inset-0 opacity-0 pointer-events-none"
-                />
               </button>
             </div>
-            {shape === 'classic' && !color && (
-              <p className={`mt-2 text-[12px] text-fg-faint ${isWide ? '' : 'text-center'}`}>
-                Pick a colour to tint the classic cloud.
-              </p>
-            )}
+            {mixing && <ColorMixer value={color ?? '#3186FF'} onChange={(hex) => save({ color: hex })} />}
           </div>
         </>
       )}
@@ -542,7 +532,7 @@ export const MascotCustomizer: React.FC<Props> = ({
         )}
         {/* Left column (sticky): bot list -> 160px preview + mood chips -> name field */}
         <div className="flex flex-col items-center gap-4 min-[700px]:sticky min-[700px]:top-0">
-          <CloudMascotAvatar mood={previewMood} size={160} look={look} decorations={false} />
+          <CloudMascotAvatar mood={previewMood} size={160} look={look} seed={currentBotId} />
           {nameField}
         </div>
 
@@ -604,7 +594,7 @@ export const MascotCustomizer: React.FC<Props> = ({
           title={`Preview: ${previewMood}`}
           className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
         >
-          <CloudMascotAvatar mood={previewMood} size={112} look={look} decorations={false} />
+          <CloudMascotAvatar mood={previewMood} size={112} look={look} seed={currentBotId} />
         </button>
         <div className="text-[12px] text-fg-faint capitalize" aria-live="polite">
           {previewMood}

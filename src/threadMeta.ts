@@ -51,6 +51,7 @@ export function useThreadMeta() { return useSyncExternalStore(subscribe, readThr
 
 export function threadTitle(thread: Thread, meta: ThreadMeta = {}): string {
   if (meta.title?.trim()) return meta.title.trim();
+  if (thread.team) return thread.title;
   if (thread.messages.length === 0) return 'New chat';
   const first = thread.messages.find((message) => message.role === 'user');
   const text = first?.content.replace(/^\[Attached files:[\s\S]*?\]\s*/, '').replace(/\s+/g, ' ').trim()

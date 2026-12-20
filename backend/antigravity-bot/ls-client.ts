@@ -1,3 +1,4 @@
+import { splitUpdates } from '../../shared/updates.ts';
 import { mergeSources, sourcesInToolCall, sourcesInToolOutput, type WebSource } from '../../shared/sources.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -52,6 +53,8 @@ export interface BotClient {
   getConversation(conversationId: string): Promise<LsConversation>;
   updateConversation(conversationId: string, annotations: unknown): Promise<LsJson>;
   canSetModel(model: string): Promise<boolean>;
+  /** Model ids this Antigravity lists; empty until it has said. */
+  listedModels?(): string[];
   sendFollowUp(conversationId: string, text: string, opts?: { permissions?: unknown; model?: string }): Promise<LsJson>;
   getSteps(conversationId: string): Promise<LsJson[]>;
   respondToPermission(response: PermissionResponse): Promise<LsJson>;
@@ -110,6 +113,9 @@ export interface TranscriptSummary {
   maxStep: number;
   reply: string;
   replyStep: number;
+  /** The newest thing the bot said while still working (shared/updates.ts); never the answer. */
+  update: string;
+  updateStep: number;
   finalDone: boolean;
   toolCalls: TranscriptToolCall[];
   toolResults: TranscriptToolResult[];
@@ -292,6 +298,8 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
     maxStep: -1,
     reply: '',
     replyStep: -1,
+    update: '',
+    updateStep: -1,
     finalDone: false,
     toolCalls: [],
     toolResults: [],
@@ -340,6 +348,14 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
 
     let content = typeof e.content === 'string' ? e.content : '';
     if (whole && e.type === 'PLANNER_RESPONSE' && cutShort(e)) content = whole.get(step) ?? content;
+    if (e.source === 'MODEL' && e.type === 'PLANNER_RESPONSE') {
+      const said = splitUpdates(content);
+      content = said.text;
+      if (said.update) {
+        out.update = said.update;
+        out.updateStep = step;
+      }
+    }
     if (e.source === 'USER_EXPLICIT') out.lastUserStep = Math.max(out.lastUserStep, step);
     if (e.source === 'SYSTEM' && (e.type === 'SYSTEM_MESSAGE' || e.type === 'SUBAGENT_RESULT')) lastWakeStep = Math.max(lastWakeStep, step);
     if (e.type === 'SUBAGENT_RESULT' || content.includes('<SYSTEM_MESSAGE>')) lastWakeStep = Math.max(lastWakeStep, step);

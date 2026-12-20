@@ -50,6 +50,8 @@ test('run by Nimbus itself, tools loaded lazily, no updater', () => {
 
 test('installed when missing, left alone when current, refreshed when Nimbus moves', async (t) => {
   const { root, dir } = await tmpPlugins(t);
+  // A new computer: Antigravity has not made its plugins folder yet
+  await fs.rm(path.dirname(path.dirname(dir)), { recursive: true });
   assert.equal(await ensureAgyFast({ enabled: true, runtime: RT, pluginDir: dir }), 'installed');
   for (const f of ['plugin.json', 'assets/logo.svg', 'mcp_config.json', 'hooks.json', 'rules/AGENTS.md', 'dist/mcp-server.mjs', 'dist/session-start.mjs', 'LICENSE']) await fs.access(path.join(dir, f));
   await assert.rejects(fs.access(path.join(dir, 'dist', 'updater.mjs')));

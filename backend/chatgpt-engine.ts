@@ -95,6 +95,7 @@ const PLAN: Record<Route, { model: keyof ChatgptRouteModels; effort: string }> =
   write: { model: 'main', effort: 'medium' },
   deep: { model: 'main', effort: 'high' },
   long: { model: 'main', effort: 'high' },
+  worker: { model: 'main', effort: 'medium' },
 };
 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
@@ -109,6 +110,8 @@ export interface ChatgptRouteInput {
   models?: ChatgptModel[];
   /** The bot has other bots to hand work to. */
   team?: boolean;
+  /** The kind of work, when it is already known (a turn in a team job). */
+  route?: Route;
 }
 
 export interface ChatgptRouteDecision {
@@ -126,15 +129,15 @@ function clampEffort(effort: string, model: ChatgptModel | undefined): string {
 }
 
 /** Picks the model and reasoning effort for one ChatGPT turn. Pure, so it is tested like Antigravity's. */
-export function routeChatgpt({ prompt, setting = 'auto', models = chatgptModels(), team = false }: ChatgptRouteInput): ChatgptRouteDecision {
+export function routeChatgpt({ prompt, setting = 'auto', models = chatgptModels(), team = false, route: known }: ChatgptRouteInput): ChatgptRouteDecision {
   const byslug = (slug: string) => models.find((m) => m.slug === slug);
   const pinned = setting && !['auto', 'fast', 'max', 'default'].includes(setting) ? byslug(setting) : undefined;
   if (pinned) return { route: 'task', model: pinned.slug, effort: clampEffort('medium', pinned), reason: pinned.label };
 
   const mode: RoutingMode = setting === 'fast' || setting === 'max' ? setting : 'auto';
   const pick = routeModelsFor(models);
-  const correction = CORRECTION.test(prompt.trim());
-  const c = correction ? { route: 'deep' as Route, signals: ['correction'] } : classify(prompt);
+  const correction = !known && CORRECTION.test(prompt.trim());
+  const c = correction ? { route: 'deep' as Route, signals: ['correction'] } : known ? { route: known, signals: [] as string[] } : classify(prompt);
   let route = c.route;
   if (mode === 'fast' && route !== 'fast') route = 'task';
   if (mode === 'max' && (route === 'fast' || route === 'task')) route = 'deep';

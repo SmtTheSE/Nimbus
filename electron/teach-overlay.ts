@@ -54,9 +54,9 @@ const fmt = (ms) => {
   const s = Math.max(0, Math.floor((ms || 0) / 1000));
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 };
-document.getElementById('pauseBtn').addEventListener('click', () => window.nimbus?.teachPauseToggle?.());
-document.getElementById('stopBtn').addEventListener('click', () => window.nimbus?.teachStop?.({ fromHud: true }));
-document.getElementById('cancelBtn').addEventListener('click', () => window.nimbus?.teachCancel?.());
+document.getElementById('pauseBtn').addEventListener('click', () => window.nimbusBridge?.teachPauseToggle?.());
+document.getElementById('stopBtn').addEventListener('click', () => window.nimbusBridge?.teachStop?.({ fromHud: true }));
+document.getElementById('cancelBtn').addEventListener('click', () => window.nimbusBridge?.teachCancel?.());
 window.setTeachHud = (st) => {
   const paused = st.state === 'paused';
   const dot = document.getElementById('dot');

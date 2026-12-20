@@ -120,6 +120,8 @@ export async function ensureAgyFast(opts: { enabled: boolean; runtime: AgyFastRu
   // Swap in: the old copy is moved aside first, so a failed rename can be undone
   const old = path.join(parent, '.agy-fast.nimbus-old');
   await fs.rm(old, { recursive: true, force: true });
+  // On a new computer Antigravity has not made its plugins folder yet
+  await fs.mkdir(path.dirname(dir), { recursive: true });
   const had = await fs.rename(dir, old).then(() => true, () => false);
   if (!had && (await fs.access(dir).then(() => true, () => false))) {
     // Windows will not move a folder Antigravity has open (a plugin server runs from it): copy over it instead

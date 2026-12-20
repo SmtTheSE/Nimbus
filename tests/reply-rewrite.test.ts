@@ -82,6 +82,7 @@ test('actual orchestrator bypasses executable routing for quoted bot mentions an
     emit: () => true, setMascotState: () => {},
     mcpHub: { getAllTools: () => assert.fail('must not discover tools'), callTool: () => assert.fail('must not call tools') },
     ...({ leadThreads: new Set(), leadGoals: new Map(), answers: new Map() } as Record<string, unknown>),
+    teams: { fromOrigin: () => undefined, noteFor: () => '' },
     handoffs: { fromUser: () => assert.fail('must not hand off quoted mention'), fromReply: () => assert.fail('must not execute quoted handoff'), landed: () => assert.fail('must not forward rewrite') },
     _connectedNames: () => assert.fail('must not route quoted app names'),
     _prepNote: async () => '',
@@ -108,6 +109,7 @@ test('normal user bot mentions still reach handoff routing', async () => {
     },
     emit: () => true, setMascotState: () => {},
     ...({ leadThreads: new Set(), leadGoals: new Map(), answers: new Map() } as Record<string, unknown>),
+    teams: { fromOrigin: () => undefined, noteFor: () => '' },
     handoffs: { fromUser: ({ prompt }: { prompt: string }) => { routed = prompt; return { status: 'running' }; } },
   });
   const savedDir = process.env.NIMBUS_DATA_DIR;
@@ -143,6 +145,7 @@ test('delayed rewritten text stays inert after reload, later turns and repeated 
       },
     },
     emit: () => true, setMascotState: () => {},
+    teams: { fromOrigin: () => undefined, noteFor: () => '' },
     handoffs: { fromReply: () => assert.fail('quoted late output must not hand off'), landed: () => assert.fail('late rewrite must not forward to a waiting bot') },
   }) as NimbusOrchestrator;
   for (const suffix of ['first', 'second']) {

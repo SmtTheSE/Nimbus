@@ -31,7 +31,7 @@ import type { PlanUsage } from '../../shared/plan-usage.ts';
 import type { Schedule } from '../../shared/schedule.ts';
 import { useTheme } from '../theme';
 import { usePresence } from '../lib/motion';
-import { useDensity, useTitleBarMode } from '../layoutPrefs';
+import { useDensity } from '../layoutPrefs';
 import { PermissionsPane } from './settings/PermissionsPane';
 import { VaultPane } from './settings/VaultPane';
 import { RoutinesPane } from './settings/RoutinesPane';
@@ -96,7 +96,6 @@ const SETTING_ROWS: { section: SettingsSection; label: string; words?: string }[
   { section: 'routines', label: 'New routine', words: 'schedule daily weekdays every hour folder' },
   { section: 'routines', label: 'Keep working when Nimbus is closed', words: 'background runner' },
   { section: 'appearance', label: 'Theme', words: 'light dark system' },
-  { section: 'appearance', label: 'Separate title bar', words: 'window controls' },
   { section: 'appearance', label: 'Seasonal effects', words: 'snow petals leaves' },
   { section: 'appearance', label: 'Layout', words: 'compact comfortable spacing' },
   { section: 'appearance', label: 'Personality', words: 'persona voice tone' },
@@ -225,7 +224,6 @@ export const SettingsPage: React.FC<Props> = ({
   const presence = usePresence(open);
   const { theme, setTheme } = useTheme();
   const { density, setDensity } = useDensity();
-  const { titleBar, setTitleBar } = useTitleBarMode();
 
   useEffect(() => {
     if (!open) return;
@@ -581,8 +579,6 @@ export const SettingsPage: React.FC<Props> = ({
                 onThemeChange={setTheme}
                 density={density}
                 onDensityChange={setDensity}
-                titleBar={titleBar}
-                onTitleBarChange={setTitleBar}
                 mascotPersona={mascotPersona}
                 savedPersona={settings.mascotPersona}
                 onPersonaChange={setMascotPersona}

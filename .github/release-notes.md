@@ -1,15 +1,13 @@
 ## What's new
 
-- **Seamless bot-to-bot hand-offs in single-stream chats.** Existing bots automatically learn about newly added or renamed teammates mid-conversation, helper bots display incoming hand-off work and live tool steps directly inside their chat, and approving MCP tools or replying to questions on a hand-off preserves full task context.
-- **Cleaner floating mascot bar, sidebar, and MCP controls.** Long bot names no longer wrap the floating spotlight bar, the full width of sidebar bot rows and MCP cards is clickable, `Skills` aligns flush right in the Inspector, and MCP detail popups show full descriptions with all control actions.
-- **One continuous chat per bot.** Each bot now keeps a single ongoing chat instead of scattering separate threads, with automatic context compaction, topic-shift isolation, and a **New topic** button.
-- **Tiered, self-updating memory.** Bots automatically learn durable preferences and project facts live, separate **Essential** (always-on, capped) from **Searchable** (on-demand BM25) memory, update changed facts, and recall past projects when you mention them.
-- **Custom-named bots skip the naming prompt.** Creating a bot from scratch with your own name greets you directly without asking for a name again.
-- **Nimbus always opens.** Your bots load right away, even on a new or slow PC, and the engine is checked in the background. No more "Nimbus could not open your bots".
-- **Setup shows up on Windows.** The first time you open Nimbus, the setup panel appears by itself. You never need the Antigravity app: only its free engine and your Google account.
-- **Updates reopen Nimbus.** After an update, Nimbus opens again by itself. If a bot is still working, Nimbus asks once; press again to update anyway, and the chat says what was stopped.
-- **The Chief of Staff never gets stuck on "working".** A bot that stops answering is stopped after a while and says so, and answers from other bots always reach it.
-- **Delete several chats or bots at once,** and confirm a chat delete right in the list.
+- **Bots work as a team.** Give Nimbus something big and the lead bot opens a group chat, names it, and gives each piece to one bot. They talk the plan through, work at the same time, check each other's work, and bring you one answer. Rename the group whenever you like, and write in it any time.
+- **A new look for every bot.** Twelve soft cloud characters with lively eyes, a calmer chat, and any colour you like.
+- **A better floating cloud.** Click the cloud or press the shortcut and one clean bar opens. The full answer appears right there, with live progress, Stop, Copy, and a clear question when something needs your OK.
+- **Smoother everywhere.** Long chats open and scroll faster, messages lift off as you send them, and the app does far less work while your bots are busy.
+- **Easier to start.** Setup offers the apps people use most, and if your bots cannot answer yet, one button above the text box fixes it.
+- **Apps connect reliably.** Connectors install straight from Google's current list, and one that needs an address or a key asks for it first.
+- **The newest fast model.** Quick tasks and team work run on Gemini Helium when your Antigravity plan has it.
+- **Fixed:** the Chief of Staff going quiet after a job, Settings showing "Not connected" when it was connected, and the old app icon showing for a moment at launch.
 
 ## Download
 
@@ -19,16 +17,16 @@
 | macOS, Intel | `Nimbus-mac-x64.dmg` |
 | Windows 10 / 11 (64-bit) | `Nimbus-win-x64.exe` |
 
-You need Antigravity installed and signed in with your Google account. Nimbus runs on that plan, so there is no API key, no extra bill and no terminal. The Antigravity window does not need to be open.
+You need a Google account. Nimbus installs Antigravity's free engine for you and runs on your Antigravity plan, so there is no API key, no extra bill and no terminal. You do not need the Antigravity app.
 
 ### First launch
 
 These builds are not yet notarized by Apple or signed for Windows SmartScreen, so each system asks once:
 
-- **macOS:** open the dmg and drag Nimbus to Applications. The first time, right-click Nimbus and choose **Open**, or open it, then go to System Settings > Privacy & Security and click **Open Anyway**.
+- **macOS:** open the dmg and drag Nimbus to Applications. Open it once, then go to System Settings > Privacy & Security, scroll down and click **Open Anyway**. On older macOS, right-click Nimbus and choose **Open** instead.
 - **Windows:** if SmartScreen appears, click **More info**, then **Run anyway**.
 
-A six-step setup then connects Antigravity, asks for the permissions your bots need, and lets you pick your first bot. Checksums for every file are in `SHA256SUMS.txt`.
+A short setup then connects Google's engine, names your first bot and adds the apps you use. Checksums for every file are in `SHA256SUMS.txt`.
 
 ## Nimbus 1
 

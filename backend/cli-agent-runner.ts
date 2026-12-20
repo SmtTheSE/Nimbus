@@ -78,6 +78,8 @@ export interface CliRunOptions {
   model?: string;
   /** Reasoning effort, for engines that take one (ChatGPT). */
   effort?: string;
+  /** The kind of work, when it is already known (a turn in a team job). */
+  route?: Route;
   onPartialText?: (text: string) => void;
   onToolStart?: (tool: CliToolStart) => void;
   onToolEnd?: (tool: CliToolEnd) => void;
@@ -103,6 +105,7 @@ interface CliInvocationOptions {
   mcpConfigPath?: string | null;
   model?: string;
   effort?: string;
+  route?: Route;
 }
 
 interface CliInvocation {
@@ -371,17 +374,18 @@ const ROUTING_MODES = ['auto', 'fast', 'max', 'default'];
  * ChatGPT are: Auto reads the message, Fast keeps it light, Max always goes deep. A model picked by
  * hand is passed as is; a routing mode is never passed as a model name.
  */
-export function routeCliTurn(prompt: string, setting: string | undefined): { model: string | null; route: Route; effort: 'low' | 'medium' | 'high' | 'xhigh'; maxTurns: number } {
+export function routeCliTurn(prompt: string, setting: string | undefined, known?: Route): { model: string | null; route: Route; effort: 'low' | 'medium' | 'high' | 'xhigh'; maxTurns: number } {
   const pinned = setting && !ROUTING_MODES.includes(setting) ? setting : null;
-  let route = classify(prompt).route;
+  let route = known ?? classify(prompt).route;
   if (setting === 'fast' && route !== 'fast') route = 'task';
-  if (setting === 'max' && (route === 'fast' || route === 'task')) route = 'deep';
+  if (setting === 'max' && (route === 'fast' || route === 'task' || route === 'worker')) route = 'deep';
   const plan: Record<Route, { effort: 'low' | 'medium' | 'high'; maxTurns: number }> = {
     fast: { effort: 'low', maxTurns: 8 },
     task: { effort: 'low', maxTurns: 20 },
     write: { effort: 'medium', maxTurns: 12 },
     deep: { effort: 'high', maxTurns: 30 },
     long: { effort: 'high', maxTurns: 60 },
+    worker: { effort: 'medium', maxTurns: 40 },
   };
   const { effort, maxTurns } = plan[route];
   return { model: pinned, route, effort: setting === 'max' && effort === 'high' ? 'xhigh' : effort, maxTurns };
@@ -398,6 +402,7 @@ async function buildCliInvocation({
   mcpConfigPath,
   model,
   effort,
+  route,
 }: CliInvocationOptions): Promise<CliInvocation> {
   // Never pass ~ as cwd (prevents CLI agents from indexing the entire home folder!)
   const cwd = await getLightweightCwd();
@@ -406,7 +411,7 @@ async function buildCliInvocation({
   if (engineId === 'cli-codex') {
     await writeNimbusProfile((['strict', 'smart', 'auto'].includes(String(safetyMode)) ? safetyMode : 'smart') as CodexSafety, await codexServersFrom(mcpConfigPath));
     // A routing mode (Auto / Fast / Max) or no model: route this message here
-    const routed = effort && model && !['auto', 'fast', 'max', 'default'].includes(model) ? { model, effort } : routeChatgpt({ prompt, setting: model });
+    const routed = effort && model && !['auto', 'fast', 'max', 'default'].includes(model) ? { model, effort } : routeChatgpt({ prompt, setting: model, route });
     // "-": the message comes on stdin
     const args = codexArgs({ prompt: '-', instructions: '', model: routed.model, effort: routed.effort, sessionId, cwd });
     return { cmd: binPath, args, cwd, stdin: `[Instructions: ${mergedRules}]\n\n${prompt}` };
@@ -414,7 +419,7 @@ async function buildCliInvocation({
 
   if (engineId === 'cli-grok') {
     const perm = safetyMode === 'strict' ? 'default' : safetyMode === 'smart' ? 'acceptEdits' : 'bypassPermissions';
-    const turn = routeCliTurn(prompt, model);
+    const turn = routeCliTurn(prompt, model, route);
     const resolvedModel = turn.model ?? 'grok-4.7-build-fast';
     const args = [
       '-p',
@@ -457,7 +462,7 @@ async function buildCliInvocation({
     ];
     if (mcpConfigPath) args.push('--mcp-config', mcpConfigPath);
     if (sessionId) args.push('--resume', sessionId);
-    const claudeModel = routeCliTurn(prompt, model).model;
+    const claudeModel = routeCliTurn(prompt, model, route).model;
     if (claudeModel) args.push('--model', claudeModel);
     return { cmd: binPath, args, cwd, stdin: prompt };
   }
@@ -467,7 +472,7 @@ async function buildCliInvocation({
     const fullPrompt = `[Instructions: ${mergedRules}]\n\n${prompt}`;
     const args = ['-p', fullPrompt, '-o', 'stream-json', '--approval-mode', approval];
     if (sessionId) args.push('--resume', sessionId);
-    const geminiModel = routeCliTurn(prompt, model).model;
+    const geminiModel = routeCliTurn(prompt, model, route).model;
     if (geminiModel) args.push('-m', geminiModel);
     return { cmd: binPath, args, cwd };
   }
@@ -475,7 +480,7 @@ async function buildCliInvocation({
   const fullPrompt = `[Instructions: ${mergedRules}]\n\n${prompt}`;
   const args = ['-p', fullPrompt, '--output-format', 'stream-json'];
   if (safetyMode !== 'strict') args.push('--dangerously-skip-permissions');
-  const otherModel = routeCliTurn(prompt, model).model;
+  const otherModel = routeCliTurn(prompt, model, route).model;
   if (otherModel) args.push('--model', otherModel);
   return { cmd: binPath, args, cwd };
 }
@@ -632,6 +637,7 @@ export async function runNativeCliAgent({
   mcpConfigPath = null,
   model = 'default',
   effort,
+  route,
   onPartialText,
   onToolStart,
   onToolEnd,
@@ -656,6 +662,7 @@ export async function runNativeCliAgent({
     mcpConfigPath,
     model,
     effort,
+    route,
   });
 
   return new Promise<CliRunResult>((resolve, reject) => {

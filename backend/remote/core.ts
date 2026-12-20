@@ -33,6 +33,7 @@ export interface RemoteThread {
   id: string;
   projectId: string;
   updatedAt?: string;
+  team?: unknown;
   messages: { role: string; content: string; createdAt?: string; attachments?: readonly unknown[] }[];
 }
 
@@ -275,7 +276,7 @@ export class RemoteCore extends EventEmitter {
   thread(session: RemoteSession): RemoteThread | null {
     const bot = this.currentBot(session);
     if (!bot || session.fresh) return null;
-    const threads = this.deps.store.getState().threads.filter((t) => t.projectId === bot.id);
+    const threads = this.deps.store.getState().threads.filter((t) => t.projectId === bot.id && !t.team);
     return threads.find((t) => t.id === session.threadId) || threads.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))[0] || null;
   }
 

@@ -24,7 +24,7 @@ export function PhoneMascotSync({ bots }: { bots: { id: string; accent?: string 
       const faces: Record<string, MascotFace> = {};
       for (const bot of bots) {
         const draw = (mood: 'idle' | 'thinking', size: number) =>
-          renderToStaticMarkup(<CloudMascotAvatar mood={mood} size={size} accent={bot.accent} look={looks[bot.id]} decorations={false} staticBody noBlink />);
+          renderToStaticMarkup(<CloudMascotAvatar mood={mood} size={size} accent={bot.accent} look={looks[bot.id]} seed={bot.id} noBlink />);
         const id = bot.id.replace(/[^a-z0-9-]/gi, '');
         try {
           faces[bot.id] = {

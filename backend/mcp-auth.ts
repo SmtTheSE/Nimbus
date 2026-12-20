@@ -40,6 +40,8 @@ export interface McpCredential {
 interface VaultFile {
   version: 1;
   servers: Record<string, McpCredential>;
+  /** Setup values the person filled in, by server id: addresses, ids and keys. */
+  values?: Record<string, Record<string, string>>;
 }
 
 /**
@@ -86,7 +88,7 @@ export class McpCredentialVault {
     if (this.cache) return this.cache;
     try {
       const json = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<VaultFile>;
-      this.cache = { version: 1, servers: json && typeof json.servers === 'object' && json.servers ? json.servers : {} };
+      this.cache = { version: 1, servers: json && typeof json.servers === 'object' && json.servers ? json.servers : {}, ...(json?.values && typeof json.values === 'object' ? { values: json.values } : {}) };
     } catch {
       this.cache = { version: 1, servers: {} };
     }
@@ -124,6 +126,22 @@ export class McpCredentialVault {
   setBearer(url: string, token: string): void {
     const t = token.trim();
     this.update(url, { bearer: t || undefined, savedAt: t ? new Date().toISOString() : undefined });
+  }
+
+  /** What the person filled in for one server. */
+  valuesOf(serverId: string): Record<string, string> {
+    return this.load().values?.[serverId] || {};
+  }
+
+  /** Saves setup values ({} clears them). */
+  setValues(serverId: string, values: Record<string, string>): void {
+    this.reload();
+    const data = this.load();
+    const kept = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.trim()]).filter(([, v]) => v));
+    data.values = { ...(data.values || {}) };
+    if (Object.keys(kept).length) data.values[serverId] = kept;
+    else delete data.values[serverId];
+    this.save();
   }
 
   forget(url: string): void {

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { McpServerStatus } from '../types';
+import { McpServerSetup } from './McpServerSetup';
 
 /** What to tell the person while GitHub's one-click sign-in waits: the code, already on the clipboard. */
 export function deviceCodeText(code: string): string {
@@ -76,6 +77,7 @@ export const McpServerSignIn: React.FC<{ server: McpServerStatus; dense?: boolea
   useDeviceCodeMessage([server.id], setMessage);
   const github = /(^|\.)githubcopilot\.com$/i.test((() => { try { return new URL(server.url || '').hostname; } catch { return ''; } })());
 
+  if (server.needsSetup) return <McpServerSetup server={server} />;
   if (server.transport !== 'http' || !server.url) return null;
   if (!server.needsSignIn && !server.signIn) return null;
 

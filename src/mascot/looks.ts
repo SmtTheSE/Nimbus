@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { isShapeId, type MascotShapeId } from './shapes';
+import { MASCOT_SHAPES, isShapeId, type MascotShapeId } from './shapes';
 
 /**
  * Per-bot mascot look, saved per machine in localStorage['nimbus.mascot'] as { [botId]: MascotLook }.
@@ -8,7 +8,7 @@ import { isShapeId, type MascotShapeId } from './shapes';
  */
 export interface MascotLook {
   shape: MascotShapeId;
-  /** Body colour (#rrggbb). Absent on 'classic' = today's white cloud. */
+  /** Body colour (#rrggbb). Absent: the bot's own colour. */
   color?: string;
   /** Mascot name shown in the floating cloud; falls back to the bot name. */
   name?: string;
@@ -37,15 +37,17 @@ export const MASCOT_COLORS: { hex: string; label: string }[] = [
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 
+/** Shapes people picked before the cloud characters, as the character closest to each. */
 const LEGACY_SHAPES: Record<string, MascotShapeId> = {
-  round: 'puff',
-  egg: 'drop',
+  classic: 'cumulus', round: 'puff', egg: 'drizzle', cloud: 'flurry', diamond: 'dusk', star: 'squall',
+  flower: 'sunny', square: 'dew', drop: 'drizzle', triangle: 'gust', pill: 'fog', gear: 'thunder',
 };
 
-function sanitize(v: unknown): MascotLook | undefined {
+function sanitize(v: unknown, botId: string): MascotLook | undefined {
   if (!v || typeof v !== 'object') return undefined;
   const o = v as Record<string, unknown>;
-  const rawShape = typeof o.shape === 'string' && o.shape in LEGACY_SHAPES ? LEGACY_SHAPES[o.shape] : o.shape;
+  // 'classic' was also what a bot got when only its name was changed: nobody picked it
+  const rawShape = o.shape === 'classic' && !o.color ? characterOf(botId) : typeof o.shape === 'string' && o.shape in LEGACY_SHAPES ? LEGACY_SHAPES[o.shape] : o.shape;
   if (!isShapeId(rawShape)) return undefined;
   const look: MascotLook = { shape: rawShape };
   if (typeof o.color === 'string' && HEX.test(o.color)) look.color = o.color;
@@ -61,7 +63,7 @@ function readAll(): Record<string, MascotLook> {
     const out: Record<string, MascotLook> = {};
     if (parsed && typeof parsed === 'object') {
       for (const [id, v] of Object.entries(parsed)) {
-        const look = sanitize(v);
+        const look = sanitize(v, id);
         if (look) out[id] = look;
       }
     }
@@ -81,14 +83,72 @@ function writeAll(all: Record<string, MascotLook>): boolean {
   }
 }
 
+const CHARACTER_KEY = 'nimbus.mascot.characters';
+let characterCache: { raw: string | null; map: Record<string, MascotShapeId> } = { raw: null, map: {} };
+
+function characters(): Record<string, MascotShapeId> {
+  try {
+    const raw = window.localStorage.getItem(CHARACTER_KEY);
+    if (raw !== characterCache.raw) {
+      const map: Record<string, MascotShapeId> = {};
+      for (const [id, v] of Object.entries(raw ? JSON.parse(raw) : {})) if (isShapeId(v)) map[id] = v;
+      characterCache = { raw, map };
+    }
+    return characterCache.map;
+  } catch {
+    return {};
+  }
+}
+
+/** Characters that suit a job, by built-in bot or template. Any other bot gets one from its id. */
+const HOME: Record<string, MascotShapeId> = {
+  nimbus: 'cumulus', 'chief-of-staff': 'cumulus', 'inbox-manager': 'puff', 'research-analyst': 'drizzle', 'docs-writer': 'gust',
+  'meeting-prep': 'sunny', 'bug-reproducer': 'thunder', 'brand-builder': 'squall', 'files-keeper': 'fog',
+  // The bots a new Nimbus starts with
+  proj_os_control: 'cumulus', proj_code_lab: 'thunder', proj_mcp_hub: 'sunny',
+};
+
+/** The character a bot has until the person picks one. Nothing to go by: Cumulus, Nimbus's own. */
+export function characterOf(botId: string | undefined): MascotShapeId {
+  if (!botId) return 'cumulus';
+  const given = characters()[botId] ?? HOME[botId];
+  if (given) return given;
+  let h = 2166136261;
+  for (let i = 0; i < botId.length; i++) h = Math.imul(h ^ botId.charCodeAt(i), 16777619);
+  return MASCOT_SHAPES[(h >>> 0) % MASCOT_SHAPES.length].id;
+}
+
+/**
+ * Gives every bot a character and keeps it: the one that suits it, or the one fewest bots have when that is
+ * taken. Once given it never changes by itself, whatever bots come and go.
+ */
+export function assignCharacters(bots: { id: string; templateId?: string }[]): void {
+  const map = { ...characters() };
+  const here = bots.filter((b) => map[b.id]).map((b) => map[b.id]);
+  const count = (id: MascotShapeId) => here.filter((x) => x === id).length;
+  const fresh = bots.filter((b) => !map[b.id]);
+  if (!fresh.length) return;
+  for (const bot of fresh) {
+    const suits = characterOf(bot.templateId ?? bot.id);
+    const pick = count(suits) ? MASCOT_SHAPES.map((s) => s.id).reduce((best, id) => (count(id) < count(best) ? id : best)) : suits;
+    map[bot.id] = pick;
+    here.push(pick);
+  }
+  try {
+    window.localStorage.setItem(CHARACTER_KEY, JSON.stringify(map));
+  } catch {
+    // storage unavailable: characterOf still gives each bot a steady one
+  }
+}
+
 export function getMascotLook(botId: string | undefined): MascotLook | undefined {
   return botId ? readAll()[botId] : undefined;
 }
 
-/** Merges into the bot's look (creating a classic one if missing). Returns false if it couldn't be saved. */
+/** Merges into the bot's look (starting from the character it has now). Returns false if it couldn't be saved. */
 export function setMascotLook(botId: string, patch: Partial<MascotLook>): boolean {
   const all = readAll();
-  const merged = sanitize({ ...(all[botId] || { shape: 'classic' }), ...patch });
+  const merged = sanitize({ ...(all[botId] || { shape: characterOf(botId) }), ...patch }, botId);
   if (!merged) return false;
   all[botId] = merged;
   return writeAll(all);
@@ -149,12 +209,10 @@ function toHex([r, g, b]: number[]): string {
   return '#' + [r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
 }
 
-/** Mix towards white (amt > 0) or black (amt < 0). */
-export function shade(hex: string, amt: number): string {
-  const c = rgb(hex);
-  const target = amt >= 0 ? 255 : 0;
-  const a = Math.abs(amt);
-  return toHex(c.map((v) => v + (target - v) * a));
+/** Mix towards white (amt > 0) or towards `dark`, black by default (amt < 0). */
+export function shade(hex: string, amt: number, dark = '#000000'): string {
+  const target = rgb(amt >= 0 ? '#ffffff' : dark);
+  return toHex(rgb(hex).map((v, i) => v + (target[i] - v) * Math.abs(amt)));
 }
 
 /** Relative luminance 0..1 (WCAG). */

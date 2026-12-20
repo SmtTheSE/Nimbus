@@ -7,15 +7,12 @@ const KEYS = {
   drawerWidth: 'nimbus.layout.drawerWidth',
   lastThreadByBot: 'nimbus.layout.lastThreadByBot',
   density: 'nimbus.density',
-  titleBar: 'nimbus.layout.titleBar',
   railExpanded: 'nimbus.layout.railExpanded',
   pinnedBots: 'nimbus.layout.pinnedBots',
   seasonalEffects: 'nimbus.seasonalEffects',
 } as const;
 
 export type DensityMode = 'comfortable' | 'compact';
-export type TitleBarMode = 'separate' | 'merged';
-const TITLEBAR_EVENT = 'nimbus-titlebar-change';
 const PINNED_BOTS_EVENT = 'nimbus-pinned-bots-change';
 const SEASONAL_EVENT = 'nimbus-seasonal-effects-change';
 
@@ -239,42 +236,4 @@ export function useDensity() {
   };
 
   return { density, setDensity };
-}
-
-export function loadTitleBarMode(): TitleBarMode {
-  try {
-    return localStorage.getItem(KEYS.titleBar) === 'merged' ? 'merged' : 'separate';
-  } catch {
-    return 'separate';
-  }
-}
-
-export function saveTitleBarMode(mode: TitleBarMode): void {
-  try {
-    localStorage.setItem(KEYS.titleBar, mode);
-    window.dispatchEvent(new Event(TITLEBAR_EVENT));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function useTitleBarMode() {
-  const [titleBar, setTitleBarState] = useState<TitleBarMode>(() => loadTitleBarMode());
-
-  useEffect(() => {
-    const sync = () => setTitleBarState(loadTitleBarMode());
-    window.addEventListener(TITLEBAR_EVENT, sync);
-    window.addEventListener('storage', sync);
-    return () => {
-      window.removeEventListener(TITLEBAR_EVENT, sync);
-      window.removeEventListener('storage', sync);
-    };
-  }, []);
-
-  const setTitleBar = (next: TitleBarMode) => {
-    setTitleBarState(next);
-    saveTitleBarMode(next);
-  };
-
-  return { titleBar, setTitleBar };
 }

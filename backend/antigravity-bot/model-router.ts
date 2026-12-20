@@ -5,10 +5,12 @@
  *  - Deterministic and explainable. Cheap signals first: an explicit request from the user,
  *    then what kind of work the message is, then thread state (corrections escalate).
  *    Every decision carries a human-readable reason that is shown under the reply.
- *  - Roles, not models: each route is a role (fast / task / deep / long / write) mapped to an
- *    Antigravity model id the user can change. Defaults follow Antigravity's own descriptions:
- *    Hydrogen "for speed and efficiency in execution tasks", Neon "for most deep reasoning",
- *    Orchestrator "Neon that may offload routine steps to Hydrogen", Neon Medium for prose.
+ *  - Roles, not models: each route is a role (fast / task / deep / long / write / worker) mapped to an
+ *    Antigravity model id the user can change. Defaults follow Google's own guide: Helium for fast,
+ *    high-volume work and for helpers working in parallel, Neon for planning, checking and deep
+ *    reasoning, Orchestrator for long jobs, Neon Medium for prose. Helium makes facts up more often than
+ *    Neon, most of all at low effort, so a question of fact gets Helium Medium and analysis stays on Neon.
+ *  - Never a model this Antigravity does not have: an older one without Helium gets Hydrogen instead.
  *    Only Gemini models rotate; a user can still pin any model (Claude included) by hand.
  *  - Antigravity cannot switch a conversation's model, so switching means a new conversation.
  *    The router therefore only moves a thread UP mid-task (a better answer is worth the lost
@@ -18,25 +20,35 @@
  *    and fails CI when under-routing (sending hard work to a weak model) rises above the bar.
  */
 
-export type Route = 'fast' | 'task' | 'deep' | 'long' | 'write';
+/** `worker` is one bot's own piece of a team job: never picked from the words, only asked for. */
+export type Route = 'fast' | 'task' | 'deep' | 'long' | 'write' | 'worker';
 export type RoutingMode = 'auto' | 'fast' | 'max';
 
 /** Route -> Antigravity model id (as CreateConversation accepts it). */
 export type RouteModels = Record<Route, string>;
 
 export const DEFAULT_ROUTE_MODELS: RouteModels = {
-  fast: 'gemini-4-hydrogen-low',
-  task: 'gemini-4-hydrogen-medium',
+  fast: 'gemini-helium-low',
+  task: 'gemini-helium-medium',
   deep: 'gemini-4-neon-high',
   long: 'gemini-pro-orchestrator-neon',
   write: 'gemini-4-neon-medium',
+  worker: 'gemini-helium-high',
+};
+
+/** What stands in for a model an older Antigravity does not list. */
+const OLDER: Record<string, string> = {
+  'gemini-helium-low': 'gemini-4-hydrogen-low',
+  'gemini-helium-medium': 'gemini-4-hydrogen-medium',
+  'gemini-helium-high': 'gemini-4-hydrogen-high',
+  'gemini-helium-xhigh': 'gemini-4-hydrogen-xhigh',
 };
 
 /** Escalation ladder (weakest first). Corrections move one rung up from the model last used. */
 export const LADDER: string[] = [
-  'gemini-4-hydrogen-low',
-  'gemini-4-hydrogen-medium',
-  'gemini-4-hydrogen-high',
+  'gemini-helium-low',
+  'gemini-helium-medium',
+  'gemini-helium-high',
   'gemini-4-neon-high',
   'gemini-4-neon-xhigh',
 ];
@@ -45,9 +57,14 @@ export const LADDER: string[] = [
 const STRENGTH: Record<string, number> = {
   flash_lite: 0,
   'gemini-4-hydrogen-low': 1,
+  'gemini-helium-low': 1,
   flash: 2,
   'gemini-4-hydrogen-medium': 2,
+  'gemini-helium-medium': 2,
   'gemini-4-hydrogen-high': 3,
+  'gemini-helium-high': 3,
+  'gemini-4-hydrogen-xhigh': 4,
+  'gemini-helium-xhigh': 4,
   'claude-sonnet-5-5-low': 3,
   'gemini-4-neon-low': 3,
   'claude-sonnet-5-5-medium': 4,
@@ -75,6 +92,7 @@ export const ROUTE_LABEL: Record<Route, string> = {
   deep: 'Deep',
   long: 'Long job',
   write: 'Writing',
+  worker: 'Team work',
 };
 
 export interface ThreadRoutingState {
@@ -98,6 +116,10 @@ export interface RouteInput {
   /** Clock for tests (ms since epoch). */
   now?: number;
   hasAttachments?: boolean;
+  /** The kind of work is already known (a turn in a team job): the words are not read for it. */
+  route?: Route;
+  /** Model ids this Antigravity lists; empty or missing means not known yet. */
+  available?: string[];
 }
 
 export interface RouteDecision {
@@ -186,22 +208,36 @@ export function escalateFrom(model: string): string {
 
 /** Applies mode caps/floors: fast never goes above `task`; max never below `deep`. */
 function applyMode(route: Route, mode: RoutingMode): Route {
-  if (mode === 'fast' && (route === 'deep' || route === 'long' || route === 'write')) return 'task';
-  if (mode === 'max' && (route === 'fast' || route === 'task')) return 'deep';
+  if (mode === 'fast' && route !== 'fast') return 'task';
+  if (mode === 'max' && (route === 'fast' || route === 'task' || route === 'worker')) return 'deep';
   return route;
 }
 
-/** Falls back down the ladder when a model's quota is used up. */
-function withQuota(model: string, exhausted: string[]): { model: string; note: string } {
+/** The same model, or the nearest one this Antigravity really has. */
+export function availableModel(model: string, available: readonly string[] = []): string {
+  if (!available.length || available.includes(model)) return model;
+  const older = OLDER[model];
+  if (older && available.includes(older)) return older;
+  const near = available
+    .filter((m) => /^gemini-/.test(m) && m in STRENGTH)
+    .sort((a, b) => Math.abs(strengthOf(a) - strengthOf(model)) - Math.abs(strengthOf(b) - strengthOf(model)) || strengthOf(b) - strengthOf(a));
+  return near[0] ?? model;
+}
+
+/** Falls back down the ladder (the models this engine has) when a model's quota is used up. */
+function withQuota(model: string, exhausted: string[], ladder: string[]): { model: string; note: string } {
   if (!exhausted.includes(model)) return { model, note: '' };
-  const below = [...LADDER].reverse().find((m) => strengthOf(m) < strengthOf(model) && !exhausted.includes(m));
-  const above = LADDER.find((m) => strengthOf(m) > strengthOf(model) && !exhausted.includes(m));
+  const below = [...ladder].reverse().find((m) => strengthOf(m) < strengthOf(model) && !exhausted.includes(m));
+  const above = ladder.find((m) => strengthOf(m) > strengthOf(model) && !exhausted.includes(m));
   const pick = below || above;
   return pick ? { model: pick, note: ' · quota fallback' } : { model, note: '' };
 }
 
 /** Decides the model for one turn. */
 export function routeTurn(input: RouteInput): RouteDecision {
+  const has = (model: string): string => availableModel(model, input.available);
+  const ladder = [...new Set(LADDER.map(has))];
+  const used = input.exhausted || [];
   const models: RouteModels = { ...DEFAULT_ROUTE_MODELS, ...(input.models || {}) };
   const now = input.now ?? Date.now();
   const thread = input.thread || {};
@@ -219,8 +255,8 @@ export function routeTurn(input: RouteInput): RouteDecision {
   }
 
   // A correction in a live thread: same kind of work, one rung stronger (bounded)
-  if (live && CORRECTION(input.prompt) && (thread.escalations || 0) < MAX_ESCALATIONS) {
-    const up = withQuota(escalateFrom(thread.model as string), input.exhausted || []);
+  if (live && !input.route && CORRECTION(input.prompt) && (thread.escalations || 0) < MAX_ESCALATIONS) {
+    const up = withQuota(has(escalateFrom(thread.model as string)), used, ladder);
     if (strengthOf(up.model) > strengthOf(thread.model as string)) {
       return {
         route: 'deep',
@@ -233,9 +269,11 @@ export function routeTurn(input: RouteInput): RouteDecision {
     }
   }
 
-  const c = classify(input.prompt);
+  const c = input.route ? { route: input.route, signals: [] as string[] } : classify(input.prompt);
   const route = applyMode(c.route, input.mode || 'auto');
-  const q = withQuota(models[route], input.exhausted || []);
+  // "Who wrote Dune?" is quick but it is a fact: one step more thought, still the quick model
+  const role: Route = route === 'fast' && c.signals.includes('short-question') && !input.models?.fast ? 'task' : route;
+  const q = withQuota(has(models[role]), used, ladder);
   const label = `${ROUTE_LABEL[route]}${c.signals[0] ? ` · ${c.signals[0]}` : ''}${q.note}`;
 
   if (!live) return { route, model: q.model, newConversation: true, reason: label, escalated: false, signals: c.signals };
@@ -245,6 +283,8 @@ export function routeTurn(input: RouteInput): RouteDecision {
   if (strengthOf(q.model) > strengthOf(current)) {
     return { route, model: q.model, newConversation: true, reason: `${label} · upgraded`, escalated: false, signals: c.signals };
   }
+  // A chat still on the model this one replaced moves over: same strength, newer
+  if (OLDER[q.model] === current) return { route, model: q.model, newConversation: true, reason: label, escalated: false, signals: c.signals };
   return { route, model: current, newConversation: false, reason: `${label}`, escalated: false, signals: [...c.signals, 'kept-thread-model'] };
 }
 

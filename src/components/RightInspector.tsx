@@ -114,8 +114,6 @@ interface Props {
   /** Resizable drawer width (300–560px). */
   width?: number;
   onWidthChange?: (width: number) => void;
-  /** titleBar:separate — when true, the inspector sits below TitleStrip and needs no window-button clearance. */
-  separateTitleBar?: boolean;
   /** Optional shortcut to open the full Connect Apps directory in Settings. */
   onOpenConnectorsDirectory?: () => void;
   /** Optional deep-link target for the Bot tab (auto-expands matching row). */
@@ -163,7 +161,6 @@ export const RightInspector: React.FC<Props> = ({
   platform,
   width = 372,
   onWidthChange,
-  separateTitleBar = false,
   onOpenConnectorsDirectory,
   panelTarget,
   onOpenSettings,
@@ -411,44 +408,28 @@ export const RightInspector: React.FC<Props> = ({
           />
         )}
 
-        {/* titleBar:separate */}
-        {separateTitleBar ? (
-          <div className="relative z-10 shrink-0 flex h-10 items-center justify-between gap-2 bg-surface px-4">
-            <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
-            <button
-              type="button"
-              onClick={onClose}
-              title="Close drawer"
-              aria-label="Close drawer"
-              className="shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        ) : (
-          /* Title strip: the same height as the window buttons. On Windows/Linux the right padding is the buttons'
-             real width (Window Controls Overlay env vars), never less than 150px, so nothing slides under them. */
-          <div
-            style={{
-              height: 'env(titlebar-area-height, 44px)',
-              paddingRight: isMac
-                ? undefined
-                : 'max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px))',
-            }}
-            className={`relative z-10 shrink-0 flex items-center justify-between gap-2 bg-surface pl-4 app-drag ${isMac ? 'pr-3' : ''}`}
+        {/* Title strip: the same height as the window buttons. On Windows/Linux the right padding is the buttons'
+           real width (Window Controls Overlay env vars), never less than 150px, so nothing slides under them. */}
+        <div
+          style={{
+            height: isMac ? '54px' : 'env(titlebar-area-height, 44px)',
+            paddingRight: isMac
+              ? undefined
+              : 'max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px))',
+          }}
+          className={`relative z-10 shrink-0 flex items-center justify-between gap-2 bg-surface pl-4 app-drag ${isMac ? 'pr-3' : ''}`}
+        >
+          <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Close drawer"
+            aria-label="Close drawer"
+            className="app-no-drag shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
           >
-            <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
-            <button
-              type="button"
-              onClick={onClose}
-              title="Close drawer"
-              aria-label="Close drawer"
-              className="app-no-drag shrink-0 p-1.5 rounded-full text-fg-muted hover:text-fg hover:bg-hover transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
 
         {/* One soft segmented bar: Apps · Bot · Work · Files */}
         <div className="relative z-10 shrink-0 bg-surface px-3 pb-3">
@@ -514,6 +495,8 @@ export const RightInspector: React.FC<Props> = ({
                   size={40}
                   look={projectLook}
                   accent={project?.accent}
+                  seed={project?.id}
+                  bare
                   className="shrink-0"
                 />
                 <div className="min-w-0 flex-1">

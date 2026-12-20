@@ -100,7 +100,7 @@ export function ConnectorLogo({ name, logo, builtin, size = 28 }: Props) {
   if (builtin) {
     return (
       <span className={tileBase} style={box} aria-hidden>
-        <CloudMascotAvatar bare staticBody size={Math.round(size * 0.72)} />
+        <CloudMascotAvatar bare size={Math.round(size * 0.72)} />
       </span>
     );
   }

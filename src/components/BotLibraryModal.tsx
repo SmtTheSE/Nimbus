@@ -474,7 +474,7 @@ export function BotLibraryModal({
                                 className="flex h-10 w-10 items-center justify-center rounded-2xl"
                                 style={{ backgroundColor: tint(lead.accent, 0.16) }}
                               >
-                                <CloudMascotAvatar size={34} accent={lead.accent} idleLoop seed={`${team.id}-${lead.id}`} bare />
+                                <CloudMascotAvatar size={34} accent={lead.accent} seed={lead.id} bare />
                               </span>
                               <span className="mt-1 text-[12px] font-medium text-fg">{lead.name}</span>
                             </div>
@@ -505,7 +505,7 @@ export function BotLibraryModal({
                                         className="flex h-8 w-8 items-center justify-center rounded-xl"
                                         style={{ backgroundColor: tint(m.accent, 0.14) }}
                                       >
-                                        <CloudMascotAvatar size={26} accent={m.accent} idleLoop seed={`${team.id}-${m.id}`} bare />
+                                        <CloudMascotAvatar size={26} accent={m.accent} seed={m.id} bare />
                                       </span>
                                       <span className="mt-1 max-w-full truncate text-[12px] text-fg-muted">
                                         {m.name}
@@ -612,7 +612,7 @@ export function BotLibraryModal({
                             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
                             style={{ backgroundColor: tint(t.accent, 0.14) }}
                           >
-                            <CloudMascotAvatar size={36} accent={t.accent} idleLoop seed={t.id} bare />
+                            <CloudMascotAvatar size={36} accent={t.accent} seed={t.id} bare />
                           </span>
 
                           <div className="min-w-0 flex-1">
@@ -723,8 +723,6 @@ export function BotLibraryModal({
                 <CloudMascotAvatar
                   size={56}
                   accent={selectedBot.accent}
-                  idleLoop
-                  lively
                   seed={selectedBot.id}
                   bare
                 />
