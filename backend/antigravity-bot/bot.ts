@@ -39,7 +39,7 @@ import { buildPrep, formatPrepReminder } from './prep.ts';
 import { BotLogger } from './logger.ts';
 import { SkillStore, buildSkillCaptureMessage, extractSkillFromReply } from './skills.ts';
 import type { Skill } from './skills.ts';
-import { applyScope, approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, draftOf, draftMatches, draftUnchanged, editedDraftInstruction, rewriteDraft, compareToEdit, editedCommandInstruction, APPROVAL_TTL_MS } from './approvals.ts';
+import { applyScope, approvalDetails, approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, draftOf, draftMatches, draftUnchanged, editedDraftInstruction, rewriteDraft, compareToEdit, editedCommandInstruction, APPROVAL_TTL_MS } from './approvals.ts';
 import type { Approval, ApprovalDecision, ApprovalRules, EditedCommand, PendingApproval, PermissionsConfig } from './approvals.ts';
 import { routeTurn, exhaustedModels } from './model-router.ts';
 import { loadPolicy, audit } from '../../mcp-server/permissions.mjs';
@@ -1508,7 +1508,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private async _answerByRule(conversationId: string, found: PendingApproval): Promise<boolean> {
     const policy = loadPolicy(this.dataDir);
     const [ownerKey, owner] = Object.entries(this.state.sessions).find(([, x]) => x.conversationId === conversationId) ?? ['', undefined];
-    const noAccess = this.accessCheck?.(ownerKey, found);
+    const noAccess = this.accessCheck?.(ownerKey, found) || (found.via ? this.accessCheck?.(ownerKey, { ...found, action: 'mcp', target: found.via }) : null);
     if (noAccess && this.client) {
       audit(this.dataDir, { source: 'bot', conversationId, tool: `${found.action}:${found.target}`, decision: 'deny', code: 'bot-access', key: 'bot-access' });
       // Not answered: the step stays held for the user, never let through
@@ -1564,6 +1564,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       requestedAt: new Date(now).toISOString(),
       expiresAt: new Date(now + this.timings.approvalTtlMs).toISOString(),
       draft: draftOf(found.target),
+      ...(approvalDetails(found) ? { details: approvalDetails(found) } : {}),
     };
     if (session.expectedDraft && (!session.expectedDraftPattern || session.expectedDraftPattern === approval.pattern)) {
       // The user rewrote the last draft: say plainly whether this one carries their text

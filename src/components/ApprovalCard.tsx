@@ -91,6 +91,7 @@ export function ApprovalCard({ approval, active, disabled, onDecide }: Props) {
           </div>
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-hairline bg-canvas px-3 py-2 font-mono text-xs text-fg">
             {approval.target}
+            {approval.details ? `\n${approval.details}` : ''}
           </pre>
         </div>
       )}

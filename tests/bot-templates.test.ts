@@ -154,6 +154,22 @@ test('a bot added before the playbooks gets them, unless its instructions were e
   assert.deepEqual(giveBotsTheirPlaybooks(store as any), [], 'only once');
 });
 
+test('a software bot added before its job grew can do what it needs now, unless its job was changed', () => {
+  const t = botTemplate('frontend-engineer')!;
+  const added = /^command\((?:git merge|node|python3|npm -v|npm --version|(?:npm|pnpm|yarn) (?:run )?start)\)$/;
+  const before = [...t.scope.filter((x) => !added.test(x)), 'command(node --test)', 'command(node -v)', 'command(python3 -m pytest)'];
+  const projects: any[] = [
+    { id: 'a', name: 'Frontend', templateId: t.id, instructions: t.instructions, scope: before },
+    { id: 'b', name: 'Narrow', templateId: t.id, instructions: t.instructions, scope: ['files.read'] },
+    { id: 'c', name: 'New', templateId: t.id, instructions: t.instructions, scope: [...t.scope] },
+  ];
+  const store = { getState: () => ({ projects }), updateProject: (id: string, patch: any) => Object.assign(projects.find((p) => p.id === id), patch) };
+  assert.deepEqual(giveBotsTheirPlaybooks(store as any), ['Frontend']);
+  assert.deepEqual(projects[0].scope, t.scope);
+  assert.deepEqual(projects[1].scope, ['files.read']);
+  assert.deepEqual(giveBotsTheirPlaybooks(store as any), [], 'only once');
+});
+
 const DEV_BOTS = BOT_TEMPLATES.filter((t) => t.profile.categories[0] === 'engineering');
 
 test('a software bot works freely on its own branch, and asks before anything leaves or is lost', () => {

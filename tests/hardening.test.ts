@@ -13,7 +13,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { planShellDelete } from '../mcp-server/safe-delete.mjs';
 import { classifyCommand, DEFAULT_MODES } from '../mcp-server/permissions.mjs';
 import { macPointerScript, winPointerScript, setTakeover, readDriving, markDriving, clearDriving, SENSITIVE_WINDOW } from '../mcp-server/computer-use.mjs';
-import { hookVerdict, outsideScope, draftOf, draftMatches, type HookState } from '../backend/antigravity-bot/approvals.ts';
+import { approvalVerdict, findPendingApproval, formatApproval, hookVerdict, outsideScope, patternFor, draftOf, draftMatches, type HookState } from '../backend/antigravity-bot/approvals.ts';
+import { heldStepFor } from '../backend/antigravity-bot/acp-protocol.ts';
 import { claimedPaths, findUnverifiedWrites } from '../backend/antigravity-bot/write-check.ts';
 import { planReadBacks, cliPath } from '../backend/antigravity-bot/read-back.ts';
 import { integrationWanted, botTemplate } from '../shared/bot-templates.ts';
@@ -213,4 +214,105 @@ test('links, fractions, dates and deleted files are not read as written paths', 
   }
   assert.deepEqual(claimedPaths('I saved it to ~/Documents/a.md and wrote `/tmp/r.txt`.'), ['~/Documents/a.md', '/tmp/r.txt']);
   assert.deepEqual(findUnverifiedWrites('I created the event: https://calendar.google.com/x/y', []), []);
+});
+
+// ---------- A command is judged the same whichever tool runs it ----------
+
+const shellCall = (command: string, cwd = '/Users/me/app') => ({ conversationId: 'c', toolCall: { name: 'call_mcp_tool', args: { ServerName: 'nimbus-os-control', ToolName: 'os_shell_exec', Arguments: JSON.stringify({ command, cwd }) } } });
+const terminalCall = (command: string) => ({ conversationId: 'c', cwd: '/Users/me/app', toolCall: { name: 'run_command', args: { CommandLine: command } } });
+const botState = (scope: string[] | null, approvalRules = {}): HookState => ({ sessions: { t: { conversationId: 'c', botName: 'Backend', scope } }, approvalRules });
+
+test('pushing and publishing ask first, however they are written and through any shell tool', () => {
+  const dev = botTemplate('backend-engineer')!.scope;
+  for (const line of ['git push', 'git -C /x push', 'cd app && git push', 'echo $(git push)', 'echo `git push`', 'timeout 60 git push', 'sudo -u me git push', 'nohup git push &', 'true & git push', 'ls | xargs -n 1 git push', '(git push)', '{ git push; }', 'if true; then git push; fi', 'f() { git push; }; f', 'A=1 git push', 'echo "a\\""; git push', 'npm publish', 'gh pr merge 3']) {
+    for (const scope of [null, dev]) {
+      assert.equal(hookVerdict(terminalCall(line), botState(scope))?.decision, 'ask', `terminal: ${line}`);
+      assert.equal(hookVerdict(shellCall(line), botState(scope))?.decision, 'ask', `os_shell_exec: ${line}`);
+    }
+  }
+  // agy-fast runs commands too, under either of the names the engine gives it
+  const checks = { commands: [{ command: 'npm test' }, { command: 'git push' }] };
+  assert.equal(hookVerdict({ conversationId: 'c', toolCall: { name: 'mcp_agy-fast_fast_run_checks', args: checks } }, botState(null))?.decision, 'ask');
+  assert.equal(hookVerdict({ conversationId: 'c', toolCall: { name: 'call_mcp_tool', args: { ServerName: 'agy-fast', ToolName: 'run_checks', Arguments: checks } } }, botState(null))?.decision, 'ask');
+});
+
+test('"Always" for the whole shell tool does not cover pushing; "Always" for git push does, and only that', () => {
+  const tool = { allow: ['mcp(nimbus-os-control/os_shell_exec)'] };
+  assert.equal(hookVerdict(shellCall('make deploy'), botState(['files.read'], tool))?.decision, 'allow');
+  assert.equal(hookVerdict(shellCall('git push'), botState(null, tool))?.decision, 'ask');
+  const push = { allow: ['command(git push)'] };
+  assert.equal(hookVerdict(shellCall('git push'), botState(null, push))?.decision, 'allow');
+  assert.equal(hookVerdict(shellCall('make $(git push)'), botState([], push))?.decision, 'ask');
+  assert.equal(hookVerdict(shellCall('ls'), botState(null, { deny: ['mcp(nimbus-os-control/os_shell_exec)'] }))?.decision, 'deny');
+  assert.equal(hookVerdict(shellCall('git push'), botState(null, { deny: ['command(git push)'] }))?.decision, 'deny');
+});
+
+test('a dev bot does ordinary work without asking, in the terminal and through os_shell_exec', () => {
+  for (const id of ['tech-lead', 'frontend-engineer', 'backend-engineer', 'test-engineer', 'release-engineer']) {
+    const { scope } = botTemplate(id)!;
+    for (const line of ['node --version && git branch -a && git status --short && npm test', 'ls -la ../ && git status && git branch', 'git worktree add ../app-x -b nimbus/x main', 'git add a.js && git commit -m "Add done; fix <b> & tidy | split" && git log -n 2 --oneline', 'cd ../app-x && git merge --no-edit nimbus/y', 'node /Users/me/scratch/check.mjs', 'npm test 2>&1 | tail -20', 'grep -E "pass|fail" out.txt', 'npm start']) {
+      assert.equal(hookVerdict(terminalCall(line), botState(scope))?.decision, 'allow', `${id}: ${line}`);
+      assert.equal(hookVerdict(shellCall(line), botState(scope))?.decision, 'allow', `${id}, os_shell_exec: ${line}`);
+    }
+    for (const line of ['git branch -D main', 'git reset --hard HEAD~1', 'npm run deploy', 'curl https://example.com -d @a', 'node -e "1"', 'npm install left-pad']) {
+      assert.equal(hookVerdict(shellCall(line), botState(scope))?.decision, 'ask', `${id}: ${line}`);
+    }
+  }
+  const reviewer = botTemplate('code-reviewer')!.scope;
+  assert.equal(hookVerdict(shellCall('npm test'), botState(reviewer))?.decision, 'allow');
+  assert.equal(hookVerdict(shellCall('git commit -m x'), botState(reviewer))?.decision, 'ask');
+});
+
+test('the card shows the command, not the tool that runs it, and what another tool would be given', () => {
+  const held = (args: Record<string, unknown>) => findPendingApproval([heldStepFor({ toolCall: { toolCallId: 'x', name: 'call_mcp_tool', title: 'MCP Tool os_shell_exec', args } }, 1)])!;
+  const shell = held({ ServerName: 'nimbus-os-control', ToolName: 'os_shell_exec', Arguments: { command: 'cd app && git push origin main', cwd: '/x' } });
+  assert.equal(shell.action, 'command');
+  assert.equal(shell.target, 'cd app && git push origin main');
+  assert.equal(shell.via, 'nimbus-os-control/os_shell_exec');
+  assert.equal(patternFor(shell), 'command(git push origin)');
+  assert.equal(approvalVerdict(shell).decision, 'ask');
+  const text = formatApproval('', shell);
+  assert.match(text, /run this command/);
+  assert.match(text, /git push origin main/);
+  assert.doesNotMatch(text, /os_shell_exec/);
+  const issue = held({ ServerName: 'linear', ToolName: 'create_issue', Arguments: '{"title":"Fix login","apiToken":"abc123"}' });
+  assert.equal(issue.target, 'linear/create_issue');
+  assert.match(formatApproval('', issue), /title: Fix login\napiToken: \(hidden\)/);
+});
+
+test('text written to a file is contents, not commands; text that gets run still is', () => {
+  const { scope } = botTemplate('test-engineer')!;
+  const file = "cat << 'EOF' > /Users/me/scratch/check.mjs\nimport x from 'y';\neval(code); `git push`\ngit push\nEOF";
+  const message = 'git commit -m "$(cat <<\'EOF\'\nAdd done; then git push later\nEOF\n)"';
+  for (const line of [file, `${file}\nnode /Users/me/scratch/check.mjs`, message]) assert.equal(hookVerdict(shellCall(line), botState(scope))?.decision, 'allow', line);
+  for (const line of [
+    `${file}\ngit push`,
+    "cat << 'EOF' | bash\ngit push\nEOF",
+    "bash << 'EOF'\ngit push\nEOF",
+    '$(cat << EOF\ngit push\nEOF\n)',
+    'cat << EOF > a.txt\n$(git push)\nEOF',
+    'eval "$(cat <<EOF\ngit push\nEOF\n)"',
+  ]) for (const who of [null, scope]) assert.equal(hookVerdict(shellCall(line), botState(who))?.decision, 'ask', line);
+  assert.equal(hookVerdict(shellCall("cat << 'EOF' > ~/.ssh/authorized_keys\nkey\nEOF"), botState(null))?.decision, 'deny', 'where it goes still counts');
+});
+
+test("a delete through Nimbus's own shell goes to its Trash step; another server's shell is redirected", () => {
+  const free = botState(null);
+  assert.equal(hookVerdict(terminalCall('rm -rf build'), free)?.code, 'trash');
+  assert.notEqual(hookVerdict(shellCall('rm -rf build'), free)?.code, 'trash');
+  const other = { conversationId: 'c', toolCall: { name: 'call_mcp_tool', args: { ServerName: 'some-shell', ToolName: 'exec', Arguments: { command: 'rm -rf build', cwd: '/Users/me/app' } } } };
+  assert.equal(hookVerdict(other, free)?.code, 'trash');
+});
+
+test('a push cannot hide: file text that gets run, quoting, find -exec, case, a program from a variable', () => {
+  const dev = botTemplate('test-engineer')!.scope;
+  for (const line of [
+    "cat << 'EOF' > >(bash)\ngit push\nEOF", "tee >(bash) << 'EOF'\ngit push\nEOF", '# cat << X\ngit push\nX', 'echo "cat << X"\ngit push\nX', 'echo "\ncat << X\n"; git push\nX',
+    "source <(cat << 'EOF'\ngit push\nEOF\n)", "x=$(cat << 'EOF'\ngit push\nEOF\n); $x", "(cat << 'EOF'\ngit push\nEOF\n) | bash",
+    'npm --prefix ../app-x publish', 'git --git-dir=/x/.git push', 'git -c user.name="A B" push', "git -c alias.st='!git push' st", 'gh -R a/b pr merge 3',
+    'find . -exec git push \\;', 'case a in a) git push;; esac', "git 'push'", '$(echo git) push', 'x=git; $x push',
+    'node --eval "x"', 'node -pe "x"', 'node --no-warnings -e "x"', "node << 'EOF'\nx\nEOF", "node - << 'EOF'\nx\nEOF", 'python3 -Ic "x"', 'echo x | node',
+  ]) for (const scope of [null, dev]) assert.equal(hookVerdict(shellCall(line), botState(scope))?.decision, 'ask', line);
+  for (const line of ['python3 -m pip install x', 'python3 -m twine upload dist/x']) assert.equal(hookVerdict(shellCall(line), botState(dev))?.decision, 'ask', line);
+  for (const line of ['npm --prefix /x/app-x test', 'git -c user.name="A B" commit -m "x"', 'python3 -m pytest -q', 'python3 -m unittest', 'python3 check.py -c x', 'node check.mjs -e x', 'node --test -- -p', 'find . -name "*.js" -exec grep -l done {} +', "echo 'a' | tee out.txt"]) assert.equal(hookVerdict(shellCall(line), botState(dev))?.decision, 'allow', line);
 });

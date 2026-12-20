@@ -381,22 +381,47 @@ export function shellWords(segment, { windows = process.platform === 'win32' } =
   return out;
 }
 
+/**
+ * The line without text that is only written somewhere: `cat << 'EOF' > file` followed by the file. Those
+ * lines are contents, not commands. Kept whole when the text goes on to something that could run it (a pipe,
+ * a shell, or a command made of its output); without quotes around EOF, what `$(...)` in it runs is kept.
+ */
+export function withoutFileText(line) {
+  const text = String(line || '');
+  if (!text.includes('<<')) return text;
+  return text.replace(/\b(cat|tee)\b([^\n|;&<]*)<<-?[ \t]*(['"]?)(\w+)\3([^\n|]*)\n(?:([\s\S]*?)\n)??[ \t]*\4(?=\s*(?:\n|\)|$))/g, (whole, program, before, quote, _end, after, body = '', at) => {
+    const ahead = text.slice(0, at);
+    if (/(?:^|[;&|\n({])\s*(?:\$\(|`)\s*$/.test(ahead)) return whole; // $(cat <<EOF ...) as the command itself
+    if (/[<>]\(/.test(before + after)) return whole; // handed to another program: > >(bash)
+    // Only a cat the shell would really run: not the word in a comment, or inside quotes
+    if (!/(?:^|[;&|\n({`])[ \t]*$/.test(ahead)) return whole;
+    if (!/(?:\$\(|`)\s*$/.test(ahead) && shellWords(ahead.replace(/\n/g, ' '), { windows: false }) === null) return whole;
+    const runs = quote ? [] : substitutions(body).map((x) => `\n${x}`);
+    return `${program}${before}${after}${runs.join('')}`;
+  });
+}
+
 /** Pulls the bodies of $(...) and `...` out so they are classified too. */
 function substitutions(line) {
   const found = [];
-  const re = /\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|<\(([^()]*)\)/g;
+  const re = /\$\(([^()]*(?:\([^()]*\)[^()]*)*)\)|`([^`]*)`|[<>]\(([^()]*)\)/g;
   let m;
   while ((m = re.exec(line))) found.push(m[1] ?? m[2] ?? m[3] ?? '');
   return found;
 }
 
 /** Splits on control operators outside quotes: && || ; | & newlines. */
-function splitSegments(line) {
+function splitSegments(line, windows = process.platform === 'win32') {
   const segs = [];
   let cur = '';
   let q = null;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
+    // \" does not open or close a quote, and \; does not end a command
+    if (ch === '\\' && !windows && q !== "'" && i + 1 < line.length && /["'\\`$;|&]/.test(line[i + 1])) {
+      cur += ch + line[++i];
+      continue;
+    }
     if (q) {
       if (ch === q) q = null;
       cur += ch;
@@ -423,6 +448,48 @@ function splitSegments(line) {
   segs.push({ text: cur, pipedFrom: false });
   // segs[i].pipedFrom means segs[i] pipes INTO segs[i+1]
   return segs.map((s, i) => ({ text: s.text.trim(), pipedInto: i > 0 && segs[i - 1].pipedFrom })).filter((s) => s.text);
+}
+
+/** Words of the shell itself before a command, and a function's opening. */
+const SHELL_WORD = /^(?:(?:if|then|elif|else|while|until|do|time|!)(?:\s+|$)|[\w-]+\s*\(\)\s*\{?\s*|[({]+\s*)/;
+/** What only closes or opens a block: no command of its own. */
+const SHELL_ONLY = /^(?:fi|done|esac|then|else|do|[)}]+|#.*|for\s+\w+\s+in\b[^`]*)$/;
+/** `case x in a) git push;;`: what stands before the command of one choice. */
+const CASE_WORD = /^case\s+\S+\s+in\s+|^[\w*?.|"'-]+\)\s+/;
+const LEADING_VAR = /^[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|[^\s'"]*)(?:\s+|$)/;
+
+/**
+ * Every command a line would run, each on its own and as written: split outside quotes (&& || ; | & and
+ * new lines), with what `$(...)` and backticks run, and without what only stands in front of a command
+ * (VAR=value, `then`, `(`, sudo, timeout 60, xargs -n 1...). `wrapped` marks one that had such a program
+ * in front, whose options may still hide where the command starts.
+ */
+export function simpleCommands(whole, depth = 0) {
+  const line = withoutFileText(whole).replace(/\\\r?\n/g, ' '); // a line that goes on after \
+  const out = [];
+  for (const { text } of splitSegments(line)) {
+    let s = text.trim();
+    let wrapped = false;
+    for (let guard = 0; guard < 24 && s; guard++) {
+      const before = s;
+      s = s.replace(CASE_WORD, '').replace(SHELL_WORD, '').replace(LEADING_VAR, '');
+      const first = /^(\S+)\s+/.exec(s);
+      if (first && WRAPPERS.has(base(first[1]))) {
+        wrapped = true;
+        s = s.slice(first[0].length).replace(/^(?:(?:-\S+|\d[\w.]*|\{\})\s+)+/, '');
+      }
+      if (s === before) break;
+    }
+    // "(git push)": the bracket that closes the group is not part of the command
+    const count = (c) => s.split(c).length - 1;
+    while (/[)}]$/.test(s) && (count(')') > count('(') || count('}') > count('{'))) s = s.slice(0, -1).trimEnd();
+    if (s && !SHELL_ONLY.test(s)) out.push({ text: s, wrapped });
+    // find -exec runs a command of its own
+    const runs = /^(?:\S*\/)?(?:find|fd)\s/.test(s) ? s.split(/\s(?:-exec(?:dir)?|-ok(?:dir)?|-x|-X|--exec(?:-batch)?)\s+/).slice(1) : [];
+    for (const r of runs) out.push({ text: r.replace(/\s*(?:\\;|[+]|';'|";")\s*$/, ''), wrapped: true });
+  }
+  if (depth < 4) for (const inner of substitutions(line)) out.push(...simpleCommands(inner, depth + 1));
+  return out;
 }
 
 const base = (w) => String(w || '').split(/[\\/]/).pop().toLowerCase();
@@ -474,14 +541,25 @@ export function classifyAppleScript(script) {
  * Classifies a shell command line. Always includes shell.run; adds files/mail/messages/computer
  * actions for what the command touches. `opaque` marks code we cannot read ahead of time.
  */
+function codeInArgs(bin, args) {
+  for (const a of args) {
+    if (a === '--') return false;
+    if (a === '-' || /^<</.test(a)) return true; // read from what follows
+    if (!a.startsWith('-')) return false; // the script; the rest is for it
+    if (/^--(?:eval|print)\b/.test(a) || /^-(?:c|e|E|r|p|pe|ep)$/.test(a) || (/^python/.test(bin) && /^-[A-Za-z]*c/.test(a))) return true;
+    if (a === '-m' && /^python/.test(bin)) return false; // a module, with its own options
+  }
+  return false;
+}
+
 export function classifyCommand(line, ctx = {}) {
-  const text = String(line || '');
+  const text = withoutFileText(line);
   const actions = [{ key: 'shell.run', target: text.trim().slice(0, 300) }];
   const pieces = [text, ...substitutions(text)];
   if (pieces.length > 1) actions[0].opaqueHint = 'substitution';
 
   for (const piece of pieces) {
-    const segs = splitSegments(piece);
+    const segs = splitSegments(piece, ctx.windows);
     for (const seg of segs) {
       const raw = shellWords(seg.text, ctx.windows === undefined ? {} : { windows: ctx.windows });
       if (!raw) {
@@ -510,6 +588,10 @@ export function classifyCommand(line, ctx = {}) {
       const argText = args.join(' ');
 
       // Code we cannot read ahead of time
+      // `$(echo git) push`, `$x`: the program itself is only known when it runs
+      if (/^(?:\$\(|`|\$\{?\w+\}?$)/.test(w[0])) actions.push({ key: 'shell.run', target: seg.text.slice(0, 200), opaque: 'a program named by a variable' });
+      // git -c alias.x='!...' and the like run a program of their own
+      if (bin === 'git' && args.some((a, i) => args[i - 1] === '-c' && /^(?:alias\.|core\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass)|credential|diff\.|pager\.|filter\.|sequence\.)/i.test(a))) actions.push({ key: 'shell.run', target: seg.text.slice(0, 200), opaque: 'git -c' });
       if (bin === 'eval' || bin === 'source' || bin === '.') actions.push({ key: 'shell.run', target: seg.text.slice(0, 200), opaque: bin });
       if (SHELLS.has(bin) && (args.includes('-c') || seg.pipedInto || args.some((a) => /^-\w*c\w*$/.test(a)))) {
         const ci = args.findIndex((a) => /^-\w*c\w*$/.test(a));
@@ -525,7 +607,7 @@ export function classifyCommand(line, ctx = {}) {
           const as = classifyAppleScript(script);
           actions.push(...as);
           if (!script || seg.pipedInto) actions.push({ key: 'shell.run', target: seg.text.slice(0, 200), opaque: 'osascript from a file or pipe' });
-        } else if (seg.pipedInto || args.some((a) => /^-(c|e|E|r|p)$/.test(a)) || !args.length) {
+        } else if (seg.pipedInto || codeInArgs(bin, args) || !args.length) {
           actions.push({ key: 'shell.run', target: seg.text.slice(0, 200), opaque: `${bin} code` });
         }
       }
@@ -709,6 +791,28 @@ const OS_TOOLS = {
     return [{ key: 'shell.run', target: script.slice(0, 200), opaque: as.length ? undefined : 'automation script' }, ...as];
   },
 };
+
+/**
+ * The command lines a tool call would run when the tool is a shell by another name (Nimbus's own
+ * os_shell_exec, agy-fast's run_checks, another server's `exec`): they are judged as commands, the same as
+ * the ones typed in the terminal. '' for every other tool.
+ */
+export function mcpCommandLine(server, tool, args = {}) {
+  let a = args;
+  if (typeof a === 'string') {
+    try {
+      a = JSON.parse(a);
+    } catch {
+      return '';
+    }
+  }
+  if (!a || typeof a !== 'object') return '';
+  const t = String(tool || '').toLowerCase();
+  if (String(server || '').toLowerCase().includes('agy-fast')) {
+    return /run_checks$/.test(t) && Array.isArray(a.commands) ? a.commands.map((c) => c?.command).filter((c) => typeof c === 'string' && c.trim()).join('\n') : '';
+  }
+  return /(shell|exec|terminal|bash|command)/.test(t) && typeof a.command === 'string' ? a.command : '';
+}
 
 /** Classifies an MCP tool call: exact rules for Nimbus's OS server, name hints for others. */
 function roadmapTarget(args, ctx) {

@@ -206,6 +206,8 @@ export interface AntigravityApproval {
   expiresAt: string;
   /** The part the user can rewrite before it goes out (a message body, else the whole action). */
   draft?: string;
+  /** What the tool would be called with, when that is not the command itself. */
+  details?: string;
   /** Set when this action follows the user's edit: whether it carries their text. */
   draftCheck?: { expected: string; matches: boolean };
 }

@@ -17,7 +17,8 @@
  * category settings (Files, Shell, Mail, Messages, Computer use: Always / Ask / Never), locked
  * credential and control files, and the user's own allow / ask / deny rules on top.
  */
-import { classifyCommand, classifyMcpCall, classifyToolCall, decide, shellWords, unsafeToRemember, DEFAULT_MODES } from '../../mcp-server/permissions.mjs';
+import os from 'node:os';
+import { classifyCommand, classifyMcpCall, classifyToolCall, decide, mcpCommandLine, shellWords, simpleCommands, unsafeToRemember, withoutFileText, DEFAULT_MODES, expandPath } from '../../mcp-server/permissions.mjs';
 import { isAutonomous } from '../../mcp-server/autonomous.mjs';
 import { readSignInPause } from '../../mcp-server/sign-in-pause.mjs';
 import type { PermissionAction, PermissionDecision, PermissionModes } from '../../mcp-server/permissions.mjs';
@@ -56,6 +57,8 @@ export interface PendingApproval {
   suggestedPattern: string;
   /** What the tool would be called with, when the engine says (object or JSON text). */
   args?: unknown;
+  /** The tool ("server/tool") a command goes through, when it is not the engine's own terminal. */
+  via?: string;
 }
 
 /** A pending approval the bot is holding for the user (persisted on the session). */
@@ -66,6 +69,8 @@ export interface Approval extends PendingApproval {
   expiresAt: string;
   /** The part the user can rewrite before it goes out (a message body, else the whole action). */
   draft?: string;
+  /** What the tool would be called with, when that is not the command itself. */
+  details?: string;
   /** Set when this action follows an edit: whether it carries the user's text. */
   draftCheck?: { expected: string; matches: boolean };
 }
@@ -159,6 +164,8 @@ export function mcpMatches(target: unknown, pattern: unknown): boolean {
 export interface RuleTarget {
   kind: 'command' | 'mcp' | 'other';
   target: string;
+  /** A command that goes through another tool: rules for that tool ("server/tool") count as well. */
+  via?: string;
 }
 
 /** Which of the user's rules (and the built-in ask-first list) match a call. */
@@ -166,8 +173,9 @@ export function matchRules(call: RuleTarget, rules: ApprovalRules = {}): { rule:
   if (call.kind === 'other' || !call.target) return { rule: null, builtinAsk: null };
   const eff = buildPermissionsConfig(rules);
   const userAsk = unique(rules.ask || []);
+  const viaTool = (list: string[]): string | undefined => (call.via ? list.find((p) => mcpMatches(call.via, p)) : undefined);
   const any = (list: string[]): string | undefined =>
-    list.find((p) => (call.kind === 'mcp' ? mcpMatches(call.target, p) : commandMatches(call.target, p)));
+    list.find((p) => (call.kind === 'mcp' ? mcpMatches(call.target, p) : commandMatches(call.target, p))) ?? viaTool(list);
   const denied = any(eff.deny);
   if (denied) return { rule: 'deny', ruleName: describeRule(denied), builtinAsk: null };
   // An allow rule must cover every command in the line: `git push` does not allow `git push && rm -rf ~`
@@ -176,6 +184,9 @@ export function matchRules(call: RuleTarget, rules: ApprovalRules = {}): { rule:
   const asked = any(userAsk.filter((p) => !eff.allow.includes(p)));
   if (asked) return { rule: 'ask', ruleName: describeRule(asked), builtinAsk: null };
   const builtin = any(eff.ask);
+  // "Always" for a whole tool was given without seeing this command: it does not cover pushing or publishing
+  const tool = builtin ? undefined : viaTool(eff.allow);
+  if (tool) return { rule: 'allow', ruleName: describeRule(tool), builtinAsk: null };
   return { rule: null, builtinAsk: builtin ? describeRule(builtin) : null };
 }
 
@@ -191,8 +202,8 @@ export function evaluateCall(actions: PermissionAction[], call: RuleTarget, rule
  * What to do with a step Antigravity is holding: 'allow' or 'deny' by settings and rules, or 'ask'
  * the user. The bot never approves on its own judgment.
  */
-export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'target'>, rules: ApprovalRules = {}, modes: PermissionModes = DEFAULT_MODES, extra: { autonomous?: boolean } = {}): CallVerdict {
-  const call: RuleTarget = { kind: approval.action === 'mcp' ? 'mcp' : approval.action === 'command' ? 'command' : 'other', target: approval.target };
+export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'target' | 'via'>, rules: ApprovalRules = {}, modes: PermissionModes = DEFAULT_MODES, extra: { autonomous?: boolean } = {}): CallVerdict {
+  const call: RuleTarget = { kind: approval.action === 'mcp' ? 'mcp' : approval.action === 'command' ? 'command' : 'other', target: approval.target, ...(approval.via ? { via: approval.via } : {}) };
   let actions: PermissionAction[] = [];
   if (call.kind === 'mcp') {
     const [server, tool = ''] = approval.target.split('/');
@@ -219,6 +230,12 @@ export function isHarmlessNimbusTool(target: string): boolean {
 
 /** Finds a step Antigravity is holding for a permission decision, from GetCascadeTrajectorySteps. */
 // Steps are raw language-server JSON, so they stay loosely typed here.
+/** The command an MCP call ("server/tool") would run; '' when the tool is not a shell. */
+function viaCommand(target: string, args: unknown): string {
+  const at = target.indexOf('/');
+  return mcpCommandLine(target.slice(0, Math.max(0, at)), target.slice(at + 1), args).trim();
+}
+
 export function findPendingApproval(steps: any[] = []): PendingApproval | null {
   for (let i = steps.length - 1; i >= 0; i--) {
     const s = steps[i];
@@ -227,6 +244,21 @@ export function findPendingApproval(steps: any[] = []): PendingApproval | null {
     const info = s.metadata?.sourceTrajectoryStepInfo || {};
     const command = commandOf(s);
     const resource = spec?.resource || {};
+    // A shell by another name: it is held, judged and shown as the command it would run
+    const line = resource.action === 'mcp' ? viaCommand(String(resource.target || ''), resource.args) : '';
+    if (line) {
+      return {
+        stepIndex: Number(info.stepIndex ?? i),
+        trajectoryId: info.trajectoryId || s.metadata?.trajectoryId || '',
+        action: 'command',
+        target: line,
+        description: '',
+        reason: spec?.reason || '',
+        suggestedPattern: '',
+        args: resource.args,
+        via: String(resource.target),
+      };
+    }
     return {
       stepIndex: Number(info.stepIndex ?? i),
       trajectoryId: info.trajectoryId || s.metadata?.trajectoryId || '',
@@ -263,10 +295,9 @@ export function patternFor(approval: Pick<PendingApproval, 'action' | 'target' |
   if (approval.suggestedPattern) return approval.suggestedPattern;
   if (approval.action === 'mcp' && approval.target) return `mcp(${approval.target})`;
   if (approval.action === 'command' && approval.target) {
-    const words = approval.target
-      .replace(/^(\s*[A-Z_][A-Z0-9_]*=\S+\s+)+/, '') // drop leading VAR=value
-      .trim()
-      .split(/\s+/);
+    // `cd app && npm test` is about npm test
+    const each = simpleCommands(approval.target).map((c) => c.text);
+    const words = (each.find((c) => !HARMLESS.test(c)) ?? each[0] ?? approval.target).trim().split(/\s+/);
     const bin = (words[0] || '').split('/').pop();
     const subs = words.slice(1).filter((w) => /^[a-z][\w-]*$/.test(w)).slice(0, 2);
     return `command(${[bin, ...subs].join(' ')})`;
@@ -275,12 +306,33 @@ export function patternFor(approval: Pick<PendingApproval, 'action' | 'target' |
 }
 
 /** Card text for chat surfaces that cannot render buttons. */
-export function formatApproval(lead: string, approval: Pick<PendingApproval, 'action' | 'target' | 'description' | 'reason'> & Pick<Approval, 'draftCheck'>): string {
-  const what = approval.description || (approval.action === 'command' ? 'run this command' : approval.action);
+const SECRET_NAME = /pass(?:word|code|phrase)?$|secret|token|api_?key|authorization|cookie/i;
+/** What a tool would be called with, for the person who has to say yes: one "name: value" a line. */
+export function approvalDetails(approval: Pick<PendingApproval, 'action' | 'args'>): string {
+  if (approval.action !== 'mcp') return '';
+  let a = approval.args;
+  if (typeof a === 'string') {
+    try {
+      a = JSON.parse(a);
+    } catch {
+      return (a as string).slice(0, 800);
+    }
+  }
+  if (!a || typeof a !== 'object') return '';
+  const text = Object.entries(a as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined && v !== null && v !== '')
+    .map(([k, v]) => `${k}: ${SECRET_NAME.test(k) ? '(hidden)' : typeof v === 'string' ? v : JSON.stringify(v, (key, x) => (key && SECRET_NAME.test(key) ? '(hidden)' : x))}`)
+    .join('\n');
+  return text.length > 800 ? `${text.slice(0, 800)}…` : text;
+}
+
+export function formatApproval(lead: string, approval: Pick<PendingApproval, 'action' | 'target' | 'description' | 'reason' | 'args' | 'via'> & Pick<Approval, 'draftCheck'>): string {
+  const what = (approval.via ? '' : approval.description) || (approval.action === 'command' ? 'run this command' : approval.action);
   const lines: string[] = [];
   if (lead) lines.push(lead.trim(), '');
   lines.push(`Needs your OK: ${what}. Go ahead?`);
-  if (approval.target) lines.push('```', approval.target.slice(0, 800), '```');
+  const details = approvalDetails(approval);
+  if (approval.target) lines.push('```', approval.target.slice(0, 800), ...(details ? [details] : []), '```');
   if (approval.reason) lines.push(`_${approval.reason}_`);
   if (approval.draftCheck && !approval.draftCheck.matches) lines.push('', '**This is not the text you wrote.** Check it before you allow it, or edit it again.');
   lines.push('', 'Reply **yes** for this time, **always** for this action from now on, or **no** to stop. You can also edit it.');
@@ -502,7 +554,7 @@ export function decisionFromText(text: string = ''): DecisionFromText {
 
 /** Splits a shell line into simple commands (&&, ||, ;, |, newlines), each without leading VAR=value. */
 export function commandSegments(line: unknown = ''): string[] {
-  return String(line)
+  return withoutFileText(String(line))
     .split(/&&|\|\||;|\||\n/)
     .map((seg) => seg.trim().replace(/^\(+\s*/, '').replace(/^(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S*)\s+)+/, '').replace(/^(?:sudo|exec|command|env)\s+/, ''))
     .filter(Boolean);
@@ -511,35 +563,61 @@ export function commandSegments(line: unknown = ''): string[] {
 /** Words of a simple command, with the binary reduced to its basename (/x/y/gmail -> gmail). */
 function words(segment: string): string[] {
   // `git -C <folder> push` is a push: the folder and pager options before the subcommand say nothing about it
-  const plain = segment.replace(/^([^\s"']*\bgit)((?:\s+(?:--no-pager|-P|-C\s+(?:"[^"]*"|'[^']*'|\S+)))+)(?=\s)/, '$1');
+  const plain = segment.replace(/^([^\s"']*\bgit)((?:\s+(?:--no-pager|-P|(?:-C|--git-dir|--work-tree|-c(?=\s+["']?(?:user|commit|color|init|advice|merge|push)\.))[\s=]+(?:"[^"]*"|'[^']*'|[^\s"']+(?:"[^"]*"|'[^']*')?)))+)(?=\s)/, '$1')
+    // npm --prefix <folder> test, yarn --cwd <folder> test, gh -R <repo> pr merge
+    .replace(/^([^\s"']*\b(?:npm|pnpm|yarn|gh))((?:\s+(?:-s|--silent|(?:--prefix|--cwd|--dir|-C|-R|--repo)[\s=]+(?:"[^"]*"|'[^']*'|\S+)))+)(?=\s)/, '$1');
   const ws = plain.split(/\s+/);
   if (ws[0]) ws[0] = ws[0].replace(/^["']|["']$/g, '').split('/').pop() as string; // split() always yields at least one part
+  // `git branch`, `git branch -a`, `-vv`: it only lists them
+  if (ws[0] === 'git' && ws[1] === 'branch' && ws.slice(2).every((w) => /^(?:-[arvl]+|--all|--remotes|--verbose)$/.test(w))) ws.splice(2, 0, '--list');
   return ws;
+}
+
+/** The words of command(...), or null when the pattern is not one. */
+const patternWords = (pattern: unknown): string[] | null => /^command\((.+)\)$/.exec(String(pattern).trim())?.[1].trim().split(/\s+/) ?? null;
+const startsWith = (have: string[], want: string[], at = 0): boolean => want.every((w, i) => have[at + i] === w);
+/** One simple command against one pattern. */
+function segmentMatches(segment: string, pattern: unknown): boolean {
+  const want = patternWords(pattern);
+  if (!want) return false;
+  // `python3 -m pip install x` is pip installing, not python3 running the bot's own check
+  const module = /^\s*\S*\bpython3?\s+-m\s+(?!pytest\b|unittest\b|json\.tool\b|py_compile\b|http\.server\b)(.+)$/s.exec(segment)?.[1];
+  if (module && startsWith(words(module), want)) return true;
+  if (module && want.length === 1 && /^python3?$/.test(want[0])) return false;
+  if ((want.length === 1 && want[0] === '*') || startsWith(words(segment), want)) return true;
+  // git 'push' and g\it push are git push
+  const plain = /["'\\]/.test(segment) ? shellWords(segment) : null;
+  return !!plain && startsWith(words(plain.map((w) => w.replace(/\s+/g, '_')).join(' ')), want);
 }
 
 /** True when every simple command in `line` is matched by one of the allow patterns. Returns the first pattern used. */
 export function commandCovered(line: unknown, patterns: string[]): string | undefined {
-  const segs = commandSegments(line);
+  // Split both ways (by every separator, and as the shell reads it, with what $(...) runs): all must be covered
+  const segs = [...new Set([...commandSegments(line), ...simpleCommands(String(line ?? '')).map((c) => c.text)])];
   if (!segs.length) return undefined;
   let first: string | undefined;
   for (const seg of segs) {
-    const p = patterns.find((x) => commandMatches(seg, x));
+    const p = patterns.find((x) => segmentMatches(seg, x));
     if (!p) return undefined;
     first ??= p;
   }
   return first;
 }
 
-/** True when any simple command in `line` starts with the pattern's words: command(gmail mutate send). */
+/**
+ * True when any command in `line` starts with the pattern's words: command(gmail mutate send). It looks
+ * inside $(...), groups and behind programs that run another one (timeout, xargs), so an ask-first rule holds
+ * however the command is written.
+ */
 export function commandMatches(line: unknown, pattern: unknown): boolean {
-  const m = /^command\((.+)\)$/.exec(String(pattern).trim());
-  if (!m) return false;
-  const want = m[1].trim();
-  if (want === '*') return true;
-  const wantWords = want.split(/\s+/);
-  return commandSegments(line).some((seg) => {
-    const have = words(seg);
-    return wantWords.every((w, i) => have[i] === w);
+  const want = patternWords(pattern);
+  if (!want) return false;
+  if (commandSegments(line).some((seg) => segmentMatches(seg, pattern))) return true;
+  return simpleCommands(String(line ?? '')).some(({ text, wrapped }) => {
+    if (segmentMatches(text, pattern)) return true;
+    if (!wrapped) return false;
+    const have = words(text); // `sudo -u me git push`: an option's value may stand before the command
+    return have.some((_w, at) => startsWith(words(have.slice(at).join(' ')), want));
   });
 }
 
@@ -551,11 +629,11 @@ export function ownsConversation(state: HookState, conversationId: string | unde
 /** Shell redirections (`< file`, `2>&1`, `>> log`), removed to see what the program alone does. */
 const REDIRECT = /\d*(?:<<?|>>?|&>)&?\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)?/g;
 
-/** The quoted words of a search: `grep -E "pass|fail"` is one command, not two. */
-const SEARCH_WORDS = /(\b(?:[ef]?grep|rg)\b[^|;&\n"']*)(["'])([^"'`$\n]*)\2/g;
-
 /** Changes folder, prints words, looks if something is there or waits, with nothing hidden inside: part of any job. */
-const HARMLESS = /^(?:cd|pwd|echo|true|test|which|sleep)(?:\s[^`$]*)?$/;
+const HARMLESS = /^(?:cd|pwd|echo|printf|date|true|false|test|which|sleep|exit)(?:\s|$)/;
+/** Something hidden that could not be pulled out and judged on its own. */
+const HIDDEN = /`|\$\(/;
+const SUBSTITUTION = /\$\([^()]*(?:\([^()]*\)[^()]*)*\)|`[^`]*`/g;
 
 /**
  * Why a call falls outside a bot's scope, or null when the job covers it.
@@ -573,15 +651,17 @@ export function outsideScope(actions: PermissionAction[], scope: readonly string
     return out ? { key: out.key, target: out.target } : null;
   }
   const patterns = scope.filter((x) => x.startsWith('command('));
-  for (const seg of commandSegments(line.replace(SEARCH_WORDS, (_m, before: string, quote: string, what: string) => before + quote + what.replace(/[|;&]/g, '.') + quote))) {
+  // As the shell reads it; a line whose quotes don't close is split at every separator instead
+  const segments = shellWords(withoutFileText(line).replace(/\n/g, ' ')) ? simpleCommands(line).map((c) => c.text) : commandSegments(line);
+  for (const seg of segments) {
     const specific = classifyCommand(seg).filter((a) => a.key !== 'shell.run');
     const out = specific.find((a) => !keys.has(a.key));
     if (out) return { key: out.key, target: out.target };
     // The program itself must be one Nimbus can name, or match a pattern: a redirect (`nc host < file`)
     // makes the line read a file, but says nothing about what the program does with it
     const program = classifyCommand(seg.replace(REDIRECT, ' ')).filter((a) => a.key !== 'shell.run');
-    if (!program.length && HARMLESS.test(seg)) continue;
-    if (!program.length && !keys.has('shell.run') && !patterns.some((p) => commandMatches(seg, p))) return { key: 'shell.run', target: seg.slice(0, 200) };
+    if (!program.length && HARMLESS.test(seg) && !HIDDEN.test(seg.replace(SUBSTITUTION, ''))) continue;
+    if (!program.length && !keys.has('shell.run') && !patterns.some((p) => segmentMatches(seg, p))) return { key: 'shell.run', target: seg.slice(0, 200) };
   }
   return null;
 }
@@ -694,6 +774,30 @@ export function standingLift(
 }
 
 /** Decides a tool call as Antigravity's PreToolUse hook sees it (any tool, not just run_command). */
+/** The MCP tool a hook call is for, by either of the names the engine uses; null for its own tools. */
+function mcpToolOf(name: string, args: Record<string, unknown>): { server: string; tool: string; args: unknown } | null {
+  const lower = name.toLowerCase();
+  if (lower === 'mcp_tool' || lower === 'call_mcp_tool') {
+    return { server: String(args.ServerName || args.serverName || ''), tool: String(args.ToolName || args.toolName || ''), args: args.Arguments ?? args.arguments ?? args.args ?? args.Input ?? {} };
+  }
+  const direct = /^mcp_(.+?)_((?:os|fast)_\w+)$/.exec(lower);
+  return direct ? { server: direct[1].replace(/_/g, '-'), tool: direct[2], args } : null;
+}
+
+/** The folder a tool call says it runs in ('' when it does not). */
+function folderOf(args: unknown): string {
+  let a = args;
+  if (typeof a === 'string') {
+    try {
+      a = JSON.parse(a);
+    } catch {
+      return '';
+    }
+  }
+  const cwd = (a as { cwd?: unknown } | null)?.cwd;
+  return typeof cwd === 'string' ? cwd.trim() : '';
+}
+
 export function hookVerdict(
   payload: HookPayload,
   state: HookState,
@@ -704,13 +808,12 @@ export function hookVerdict(
   const args = (payload.toolCall?.args || {}) as Record<string, unknown>;
   const actions = classifyToolCall(name, args, { ...ctx, cwd: payload.cwd });
   if (!actions.length) return null;
-  const line = String(args.CommandLine || args.commandLine || '');
-  const lower = name.toLowerCase();
-  const call: RuleTarget = line
-    ? { kind: 'command', target: line }
-    : lower === 'mcp_tool' || lower === 'call_mcp_tool'
-      ? { kind: 'mcp', target: `${String(args.ServerName || args.serverName || '')}/${String(args.ToolName || args.toolName || '')}` }
-      : { kind: 'other', target: '' };
+  const tool = mcpToolOf(name, args);
+  // A shell by another name (os_shell_exec, run_checks) is judged by the command, like the terminal
+  const via = tool ? mcpCommandLine(tool.server, tool.tool, tool.args).trim() : '';
+  const line = String(args.CommandLine || args.commandLine || '') || via;
+  const target = tool ? `${tool.server}/${tool.tool}` : '';
+  const call: RuleTarget = line ? { kind: 'command', target: line, ...(via ? { via: target } : {}) } : tool ? { kind: 'mcp', target } : { kind: 'other', target: '' };
   const { scope, botName } = scopeOf(state, payload.conversationId);
   const autonomous = Boolean(ctx.autonomous) || (ctx.dataDir ? isAutonomous(ctx.dataDir) : false);
   const base = evaluateCall(actions, call, state.approvalRules || {}, modes, { autonomous, signInPause: ctx.dataDir ? readSignInPause(ctx.dataDir) : null });
@@ -728,8 +831,11 @@ export function hookVerdict(
   }
   const v = autonomous ? base : withStanding(base, call, state.approvalRules || {}, modes, botName, ctx.dataDir, (x) => applyScope(x, scope, botName, line));
   // The folder the command runs in: run_command's own Cwd first, then the workspace; null when neither is known
-  const cwd = String(args.Cwd || args.cwd || payload.cwd || '') || null;
-  return controlVerdict(trashInstead(v, line, { platform: ctx.platform, cwd, home: ctx.home }), actions, ctx);
+  const at = String(args.Cwd || args.cwd || folderOf(tool?.args) || '');
+  const cwd = via ? (at ? expandPath(at, { home: ctx.home }) : ctx.home || os.homedir()) : at || payload.cwd || null;
+  // Nimbus's own shell moves deletes to the Trash itself (mcp-server/os-control-mcp.mjs), so nothing to redo there
+  const safe = /nimbus[^/]*\/os_shell_exec$/i.test(call.via ?? '') ? v : trashInstead(v, line, { platform: ctx.platform, cwd, home: ctx.home });
+  return controlVerdict(safe, actions, ctx);
 }
 
 /** A verdict with the bot's standing permission applied; each use is logged under a lock. */

@@ -90,6 +90,12 @@ export function classifyPath(rawPath: string, kind: 'read' | 'change', ctx?: Cla
 export function shellWords(segment: string, opts?: { windows?: boolean }): string[] | null;
 export function classifyAppleScript(script: string): PermissionAction[];
 export function classifyCommand(line: string, ctx?: ClassifyContext): PermissionAction[];
+/** Every command a line would run, split outside quotes, with what $(...) runs. */
+export function simpleCommands(line: string): { text: string; wrapped: boolean }[];
+/** The line without the contents of files it writes (`cat << 'EOF' > file`). */
+export function withoutFileText(line: string): string;
+/** The command lines an MCP call would run when its tool is a shell by another name; '' otherwise. */
+export function mcpCommandLine(server: string, tool: string, args?: unknown): string;
 export function pathArgs(args: unknown): string[];
 export function classifyToolCall(name: string, args?: Record<string, unknown>, ctx?: ClassifyContext): PermissionAction[];
 export function classifyMcpCall(server: string, tool: string, args?: Record<string, unknown>, ctx?: ClassifyContext): PermissionAction[];

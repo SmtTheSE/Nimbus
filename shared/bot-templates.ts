@@ -93,11 +93,14 @@ const cmds = (...lines: string[]) => lines.map((l) => `command(${l})`);
 /** Looking at code and at what GitHub says about it. */
 const READ_CODE = cmds('git status', 'git diff', 'git log', 'git show', 'git blame', 'git grep', 'git ls-files', 'git fetch', 'git worktree list', 'git branch --show-current', 'git branch --list', 'git rev-parse', 'git merge-base', 'git remote -v', 'gh issue view', 'gh issue list', 'gh pr view', 'gh pr diff', 'gh pr list', 'gh pr checks', 'gh run view', 'gh run list');
 /** A branch of its own, and commits on it. Pushing, resetting and cleaning are left out, so they ask. */
-const WRITE_CODE = cmds('git worktree add', 'git switch', 'git add', 'git commit');
-/** Checking it. Other scripts (deploy, publish) are left out, so they ask. */
+const WRITE_CODE = cmds('git worktree add', 'git switch', 'git add', 'git commit', 'git merge');
+/**
+ * Checking it. `node` and `python3` run a check the bot wrote in a file; code typed into the command
+ * (`node -e`) still asks. Other scripts (deploy, publish) are left out, so they ask.
+ */
 const CHECK_CODE = [
-  ...['npm', 'pnpm', 'yarn'].flatMap((x) => cmds(`${x} test`, `${x} run test`, `${x} run build`, `${x} run lint`, `${x} run typecheck`, `${x} run dev`)),
-  ...cmds('npm ci', 'npx tsc', 'npx vitest', 'npx jest', 'npx eslint', 'node --test', 'node -v', 'pytest', 'python3 -m pytest', 'go test', 'go build', 'go vet', 'cargo test', 'cargo build', 'cargo clippy', 'make test', 'swift test'),
+  ...['npm', 'pnpm', 'yarn'].flatMap((x) => cmds(`${x} test`, `${x} run test`, `${x} run build`, `${x} run lint`, `${x} run typecheck`, `${x} run dev`, `${x} start`, `${x} run start`)),
+  ...cmds('npm ci', 'npx tsc', 'npx vitest', 'npx jest', 'npx eslint', 'node', 'python3', 'npm -v', 'npm --version', 'pytest', 'go test', 'go build', 'go vet', 'cargo test', 'cargo build', 'cargo clippy', 'make test', 'swift test'),
 ];
 
 const JOBS: readonly Omit<BotTemplate, 'profile'>[] = [
@@ -598,7 +601,7 @@ const JOBS: readonly Omit<BotTemplate, 'profile'>[] = [
       ENGINEERING,
       NEVER,
     ].join('\n'),
-    scope: ['files.read', 'files.change', 'computer.see', ...READ_CODE, ...WRITE_CODE, ...cmds('git merge'), ...CHECK_CODE],
+    scope: ['files.read', 'files.change', 'computer.see', ...READ_CODE, ...WRITE_CODE, ...CHECK_CODE],
     integrations: ['github', 'linear', 'jira', 'docs', 'slack', 'os'],
     routines: [
       {
@@ -797,6 +800,18 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze(
 export function currentInstructions(templateId: string | undefined, instructions: string | undefined): string | null {
   const job = JOBS.find((j) => j.id === templateId);
   return job && instructions === job.instructions ? withPlaybooks(job.instructions, BOT_PROFILES[job.id]) : null;
+}
+
+/** Commands that joined the engineering bots' jobs after they were first released. */
+const ADDED_LATER = new Set([...cmds('git merge', 'node', 'python3', 'npm -v', 'npm --version'), ...['npm', 'pnpm', 'yarn'].flatMap((x) => cmds(`${x} start`, `${x} run start`))]);
+
+/** The job list for a bot added before it grew: the new one when the old one was never changed, otherwise null. */
+export function currentScope(templateId: string | undefined, scope: readonly string[] | null | undefined): string[] | null {
+  const now = JOBS.find((j) => j.id === templateId)?.scope;
+  if (!now || !scope?.length) return null;
+  const missing = now.filter((x) => !scope.includes(x));
+  const old = ['node --test', 'node -v', 'python3 -m pytest'].map((x) => `command(${x})`); // covered by `node` and `python3` now
+  return missing.length && missing.every((x) => ADDED_LATER.has(x)) && scope.every((x) => now.includes(x) || old.includes(x)) ? [...now] : null;
 }
 
 export function botTemplate(id: string): BotTemplate | undefined {
