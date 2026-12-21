@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handoffLines, splitMentions, resolveUnifiedBotStream } from '../src/lib/handoffLines.ts';
+import { handoffLines, handoffStatus, splitMentions, resolveUnifiedBotStream } from '../src/lib/handoffLines.ts';
 import { withoutHandoffs } from '../backend/orchestrator.ts';
+import type { Handoff } from '../src/types.ts';
 
 const m = (id: string, to: string, event: string, extra = {}, content = '') => ({ id, role: 'assistant', content, handoff: { id: to, event, from: 'A', to, otherThreadId: 't', ...extra } }) as never;
 const say = (id: string, role = 'assistant') => ({ id, role, content: 'hi' }) as never;
@@ -25,6 +26,28 @@ test('an answer nobody passed on stays whole, and a message you sent yourself ha
   const r = handoffLines([say('u', 'user'), m('1', 'J', 'sent'), m('2', 'J', 'reply')]);
   assert.ok(r.alone.has('1'));
   assert.ok(!r.hidden.has('2') && !r.alone.has('2'));
+});
+
+test('a unified chat groups receipts only within the thread that sent them', () => {
+  const threadIds = new Map([['other-reply', 'b'], ['sent1', 'a'], ['sent2', 'b']]);
+  const r = handoffLines([say('other-reply'), m('sent1', 'J', 'sent'), m('sent2', 'J', 'sent')], threadIds);
+  assert.ok(r.alone.has('sent1') && r.alone.has('sent2'));
+  assert.equal(r.lines.has('other-reply'), false);
+});
+
+test('a handoff status distinguishes background work, approval, and a real result', () => {
+  const createdAt = new Date().toISOString();
+  const handoff: Handoff = {
+    id: 'h', initiator: 'user', fromProjectId: 'a', toProjectId: 'b', fromThreadId: 'ta', toThreadId: 'tb',
+    task: 'Check the draft', chain: ['a', 'b'], status: 'waiting', waitingOn: 'background', reason: null,
+    result: null, jobId: null, createdAt, finishedAt: null,
+  };
+  assert.equal(handoffStatus(handoff)?.label, 'Working in background');
+  assert.equal(handoffStatus(handoff, undefined, false, Date.parse(createdAt) + 7 * 60 * 60 * 1000)?.label, 'Awaiting an update');
+  assert.equal(handoffStatus({ ...handoff, waitingOn: 'approval' })?.label, 'Needs your approval');
+  assert.equal(handoffStatus({ ...handoff, waitingOn: 'approval' }, undefined, true)?.label, 'Working');
+  assert.equal(handoffStatus({ ...handoff, status: 'done' }), undefined);
+  assert.equal(handoffStatus({ ...handoff, status: 'done', result: 'Draft checked.' })?.label, 'Replied');
 });
 
 test('names become bots: with @ always, bare only where the message is about that bot', () => {

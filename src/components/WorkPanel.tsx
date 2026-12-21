@@ -5,6 +5,8 @@ import { isOpenRoutineRun, mailNeedsReconnect, routineNeedsAttention } from '../
 import { watchStatus, type PrWatch } from '../../shared/pr-watch.ts';
 import { signInOf } from '../../shared/sign-in.ts';
 import { RoutineStatusBadge } from './RoutineCard';
+import { handoffStatus } from '../lib/handoffLines';
+import { lastTurnMessage, replyNeedsUser } from '../lib/botStatus';
 
 const recentRunTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -235,7 +237,7 @@ function delegatedWork(threads: Thread[], jobs: LeadJob[], handoffs: Handoff[]):
     const waiting = handoffs.find((handoff) => handoff.jobId === job.id && handoff.status === 'waiting' && handoff.waitingOn !== 'background');
     const receipt = thread.messages.findLast((message) => message.orchestration?.leadJobId === job.id);
     const pending = receipt?.orchestration?.antigravity;
-    const needsUser = Boolean(waiting || pending?.approval || pending?.question || pending?.signIn);
+    const needsUser = Boolean(waiting || replyNeedsUser(receipt));
     const stage = needsUser || receipt?.orchestration?.qc.status === 'error' ? 'attention'
       : job.status === 'in_progress' || pending?.pending ? 'running' : 'finished';
     rows.push({
@@ -250,15 +252,20 @@ function delegatedWork(threads: Thread[], jobs: LeadJob[], handoffs: Handoff[]):
     if (grouped.has(handoff.id)) continue;
     const thread = byId.get(handoff.fromThreadId);
     if (!thread) continue;
-    const receipt = thread.messages.findLast((message) => message.handoff?.id === handoff.id && message.handoff.event === 'reply');
-    const waiting = handoff.status === 'waiting' && handoff.waitingOn !== 'background';
-    const stage = waiting || handoff.status === 'failed' || handoff.status === 'refused' ? 'attention'
-      : handoff.status === 'running' || handoff.status === 'waiting' ? 'running' : 'finished';
+    const worker = handoff.toThreadId ? byId.get(handoff.toThreadId) : undefined;
+    const status = handoffStatus(handoff, worker && lastTurnMessage(worker));
+    const stage = handoff.status === 'refused' || status?.tone === 'attention' ? 'attention'
+      : status?.tone === 'working' ? 'running' : 'finished';
+    const receipt = thread.messages.findLast((message) =>
+      (message.handoff?.id === handoff.id || (handoff.joinedTo && message.handoff?.id === handoff.joinedTo)) &&
+      (message.handoff?.event === 'reply' || message.handoff?.event === 'refused' || message.handoff?.event === 'failed') &&
+      !message.handoff.relay);
+    const showWorker = worker && (stage === 'running' || handoff.status === 'waiting');
     rows.push({
       id: handoff.id, title: handoff.task, stage,
-      summary: handoff.reason || (waiting ? 'A bot needs your input.' : stage === 'running' ? 'A bot is working on this.' : 'The bot replied.'),
-      threadId: waiting && handoff.toThreadId ? handoff.toThreadId : thread.id,
-      messageId: receipt?.id,
+      summary: handoff.reason || status?.label || 'Handoff closed.',
+      threadId: showWorker ? worker.id : thread.id,
+      messageId: showWorker ? undefined : receipt?.id,
       at: handoff.finishedAt ?? handoff.createdAt,
     });
   }

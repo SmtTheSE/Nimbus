@@ -40,8 +40,8 @@ import { WorkingRow } from './WorkingRow';
 import { isFlying, launchMessage } from '../lib/sendFlight';
 import { TeamBoard, TeamCluster, TeamLink, TeamMessages, TeamOpenedLine, TeamTitle } from './TeamChatView';
 import { groupThreads, teamLine, teamLinkLabel, teamLive } from '../lib/teamView';
-import { handoffLines, handoffWords, resolveUnifiedBotStream } from '../lib/handoffLines';
-import { botStatus } from '../lib/botStatus';
+import { handoffLines, handoffStatus, handoffWords, resolveUnifiedBotStream } from '../lib/handoffLines';
+import { botStatus, lastTurnMessage } from '../lib/botStatus';
 import { clearSent, showSent, useLiveText, useQuietLiveRuns, useWorkingThreads } from '../lib/useLiveRuns';
 import {
   draftKeyFor,
@@ -1097,7 +1097,7 @@ export const StudioApp: React.FC = () => {
     return [...real, ...stubThreads.filter((t) => !realIds.has(t.id))];
   }, [state?.threads, stubThreads]);
   // Team chats have a place of their own; they are never a bot's ordinary chat
-  const botThreads = allThreads.filter((t) => t.projectId === activeBot?.id && !t.team);
+  const botThreads = useMemo(() => allThreads.filter((t) => t.projectId === activeBot?.id && !t.team), [allThreads, activeBot?.id]);
   const singleStreamMode = state?.settings.singleStreamMode !== false;
   const primaryBotThread = activeBot?.primaryThreadId
     ? botThreads.find((t) => t.id === activeBot.primaryThreadId)
@@ -1161,13 +1161,19 @@ export const StudioApp: React.FC = () => {
           runsByThread[threadId]?.running ||
           runningThreadsRef.current.has(threadId)),
     );
-  const unifiedStream = resolveUnifiedBotStream({
+  const unifiedStream = useMemo(() => resolveUnifiedBotStream({
     singleStreamMode,
     activeThread,
     primaryThreadId: primaryBotThread?.id,
     botThreads,
-    isThreadRunning,
-  });
+    isThreadRunning: (id) => Boolean(id && runningThreads.has(id)),
+  }), [singleStreamMode, activeThread, primaryBotThread?.id, botThreads, runningThreads]);
+  const messages = useMemo(() => unifiedStream.messages.filter(
+    (m) => !(m.role === 'user' && isReplyRewritePrompt(m.content || '')) && m.kind !== 'compaction',
+  ), [unifiedStream.messages]);
+  const handoffs = useMemo(() => handoffLines(messages, unifiedStream.messageThreadIds), [messages, unifiedStream.messageThreadIds]);
+  const handoffsById = useMemo(() => new Map(state?.handoffs?.map((handoff) => [handoff.id, handoff])), [state?.handoffs]);
+  const threadsById = useMemo(() => new Map(allThreads.map((thread) => [thread.id, thread])), [allThreads]);
   const liveRunThreadId = unifiedStream.liveThreadId;
   const activeRunState = liveRunThreadId ? runsByThread[liveRunThreadId] : undefined;
   /** What a working bot is doing right now, for the bot list ("Reading recorder.ts"); '' when unknown. */
@@ -1175,8 +1181,10 @@ export const StudioApp: React.FC = () => {
     if (!threadId) return '';
     const run = runsByThread[threadId] ?? backgroundRuns[threadId];
     if (!run?.running) return '';
-    const thread = state?.threads.find((t) => t.id === threadId);
-    const prompt = run.optimisticUserText || [...(thread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
+    const request = threadsById.get(threadId)?.messages.findLast((m) => m.role === 'user');
+    const prompt = request?.handoff?.event === 'received'
+      ? handoffWords(request.content, request.handoff)
+      : run.optimisticUserText || request?.content || '';
     return liveProgressLine({ checklist: run.trace?.checklist, steps: run.trace?.steps, prompt });
   };
   const isRunning = Boolean(
@@ -1296,13 +1304,13 @@ export const StudioApp: React.FC = () => {
   const switchBot = async (id: string) => {
     if (creatingThread || !window.nimbus) throw new Error('Bot switching is unavailable');
     setActiveStubThreadId(null);
-    if (singleStreamMode) {
-      const targetBot = state?.projects.find((p) => p.id === id);
-      setState(await window.nimbus.setActive(id, targetBot?.primaryThreadId));
-      return;
-    }
     const status = botStatus(id, state?.threads ?? [], busyThreads);
     const waitingThreadId = status.status === 'waiting' ? status.threadId : null;
+    if (singleStreamMode) {
+      const targetBot = state?.projects.find((p) => p.id === id);
+      setState(await window.nimbus.setActive(id, waitingThreadId ?? targetBot?.primaryThreadId));
+      return;
+    }
     const nextThreadId = waitingThreadId ?? unreadByBot.get(id)?.id ?? loadLastThreadsByBot()[id];
     setState(await window.nimbus.setActive(id, nextThreadId));
   };
@@ -2034,14 +2042,10 @@ export const StudioApp: React.FC = () => {
   };
   const pendingApprovals: PendingApproval[] = mcp.pendingApprovals || [];
   const isMac = platform === 'darwin';
-  const messages = unifiedStream.messages.filter(
-    // Tidying up older messages is the app's business, not something to read in the chat
-    (m) => !(m.role === 'user' && isReplyRewritePrompt(m.content || '')) && m.kind !== 'compaction',
-  );
-  const handoffs = handoffLines(messages);
   const lineBot = (name: string, threadId: string | null): LineBot => {
-    const p = state?.projects.find((x) => x.name === name);
-    return { id: p?.id, name, accent: p?.accent, threadId };
+    const thread = threadId ? threadsById.get(threadId) : undefined;
+    const p = state.projects.find((x) => thread ? x.id === thread.projectId : x.name === name);
+    return { id: p?.id, name: p?.name || name, accent: p?.accent, threadId: thread?.id ?? null };
   };
   const mentionBots = (state?.projects ?? []).filter((p) => p.id !== activeThread?.projectId).map((p) =>
     lineBot(p.name, messages.findLast((m) => m.handoff?.to === p.name && m.handoff.event !== 'received')?.handoff?.otherThreadId ?? null));
@@ -2246,15 +2250,9 @@ export const StudioApp: React.FC = () => {
             const latestReply = latestBotReplyPreview(bot.id, state.threads);
             const runningElapsed = formatRunningElapsed(botRunStartedAt[bot.id], runNowTick);
             const subLine = isBotRunning
-              ? runningElapsed
-              : latestReply || job;
-            const tooltip = [
-              displayNameOf(bot),
-              isBotRunning ? subLine : latestReply || job,
-              !isBotRunning && st.status === 'waiting' ? st.label : '',
-            ]
-              .filter(Boolean)
-              .join(' · ');
+              ? botLiveLine(st.threadId) || runningElapsed
+              : st.status === 'waiting' ? st.label : latestReply || job;
+            const tooltip = [displayNameOf(bot), subLine].filter(Boolean).join(' · ');
             const isDragTarget = isPinnedRow && dragOverPinnedId === bot.id && draggingPinnedId && draggingPinnedId !== bot.id;
 
             return (
@@ -3086,8 +3084,16 @@ export const StudioApp: React.FC = () => {
               // The card above already says how it was answered
               const asked = msg.role === 'user' && signInOf(prev?.orchestration);
               if (asked && signInOutcome(asked, msg.content)) return null;
-              const above = (handoffs.lines.get(msg.id) ?? []).map((line, i) => (
-                <HandoffLine key={i} before={line.kind === 'sent' ? 'Messaged' : 'Message from'} bots={line.notes.map((n) => lineBot(n.to, n.otherThreadId))} />
+              const above = (handoffs.lines.get(msg.id) ?? []).map((line) => (
+                <HandoffLine key={line.notes[0].id} before={line.kind === 'sent' ? 'Messaged' : 'Message from'} onOpen={openThread} bots={line.notes.map((n) => {
+                  const handoff = line.kind === 'sent' ? handoffsById.get(n.id) : undefined;
+                  const worker = handoff?.toThreadId ? threadsById.get(handoff.toThreadId) : undefined;
+                  return {
+                    ...lineBot(n.to, n.otherThreadId),
+                    handoffId: n.id,
+                    status: handoff ? handoffStatus(handoff, worker && lastTurnMessage(worker), Boolean(worker && busyThreads.has(worker.id))) : undefined,
+                  };
+                })} />
               ));
               if (handoffs.alone.has(msg.id)) {
                 return (
@@ -3164,7 +3170,7 @@ export const StudioApp: React.FC = () => {
                       ))}
                       {note && (
                         <div className="self-center">
-                          <HandoffLine before="Message from" bots={[lineBot(note.from, note.otherThreadId)]} />
+                          <HandoffLine before="Message from" bots={[lineBot(note.from, note.otherThreadId)]} onOpen={openThread} />
                         </div>
                       )}
                       {displayContent && (
@@ -3268,6 +3274,7 @@ export const StudioApp: React.FC = () => {
                         {above}
                         {note && (
                           <HandoffLine
+                            onOpen={openThread}
                             before={note.event === 'reply' ? 'Message from' : ''}
                             bots={[lineBot(note.to, note.otherThreadId)]}
                             after={note.event === 'reply' ? '' : note.event === 'waiting' ? 'needs you' : note.event === 'failed' ? 'couldn’t finish' : note.event === 'refused' ? 'wasn’t asked' : ''}
@@ -4117,7 +4124,7 @@ export const StudioApp: React.FC = () => {
                 const template = bot.templateId ? botTemplate(bot.templateId) : undefined;
                 const own = bot.description?.replace(/\s+/g, ' ').trim();
                 const about = template && (!own || own === template.tagline) ? template.profile.summary : own || plainJob(bot) || 'Helps with whatever you ask.';
-                const status = st.status === 'working' ? botLiveLine(st.threadId) || 'Working…' : st.status === 'waiting' ? 'Needs your OK' : '';
+                const status = st.status === 'working' ? botLiveLine(st.threadId) || 'Working…' : st.status === 'waiting' ? st.label : '';
                 const menuOpen = manageMenuBotId === bot.id;
                 const openChat = async () => {
                   setManageMenuBotId(null);

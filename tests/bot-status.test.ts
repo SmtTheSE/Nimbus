@@ -26,7 +26,7 @@ test('five bots, each with its own threads, each shows its own status', () => {
   ];
   const running = new Set(['docs-1']);
   const s = (id: string) => botStatus(id, threads, running);
-  assert.deepEqual(s('inbox'), { status: 'waiting', label: 'Waiting for you', threadId: 'inbox-1', waiting: 1 });
+  assert.deepEqual(s('inbox'), { status: 'waiting', label: 'Needs your approval', threadId: 'inbox-1', waiting: 1 });
   assert.equal(s('docs').status, 'working', 'a turn is running');
   assert.equal(s('files').status, 'working', 'background work still going');
   assert.equal(s('desktop').status, 'waiting', 'a question counts as waiting');
@@ -38,6 +38,18 @@ test('an approval stops counting once the user has answered it', () => {
   const t = thread('t', 'p', [reply('Needs your OK', { approval }), user('yes')]);
   assert.equal(threadStatus(t, false), 'idle');
   assert.equal(threadStatus(t, true), 'working', 'the answer is being acted on');
+});
+
+test('sign-in stays visible after a handoff receipt and clears after the user responds', () => {
+  const signIn = reply('Sign in to continue', { signIn: { site: 'Example' } });
+  const receipt: ThreadMessage = {
+    ...reply('Another bot replied'),
+    handoff: { id: 'h', event: 'reply', from: 'A', to: 'B', otherThreadId: 'b' },
+  };
+  const t = thread('worker', 'p', [signIn, receipt]);
+  assert.equal(botStatus('p', [t], new Set()).label, 'Needs you to sign in');
+  t.messages.push(user('I signed in'));
+  assert.equal(threadStatus(t, false), 'idle');
 });
 
 test('waiting beats working, and several waiting threads are counted', () => {

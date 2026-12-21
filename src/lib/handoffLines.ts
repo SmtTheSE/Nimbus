@@ -1,4 +1,5 @@
-import type { HandoffNote, ThreadMessage } from '../types.ts';
+import type { Handoff, HandoffNote, ThreadMessage } from '../types.ts';
+import { replyNeedsUser, STALE_PENDING_MS } from './botStatus.ts';
 
 /** One small line between messages: who was messaged, or whose message just came in. */
 export interface HandoffLineData {
@@ -12,7 +13,7 @@ export interface HandoffLineData {
  *   lines  drawn above a message (`alone`: instead of it)
  *   names  bots a message talks about, so their names can be shown with their mascot
  */
-export function handoffLines(messages: ThreadMessage[]): { lines: Map<string, HandoffLineData[]>; alone: Set<string>; hidden: Set<string>; names: Map<string, Set<string>> } {
+export function handoffLines(messages: ThreadMessage[], messageThreadIds?: ReadonlyMap<string, string>): { lines: Map<string, HandoffLineData[]>; alone: Set<string>; hidden: Set<string>; names: Map<string, Set<string>> } {
   const lines = new Map<string, HandoffLineData[]>();
   const alone = new Set<string>();
   const hidden = new Set<string>();
@@ -20,39 +21,44 @@ export function handoffLines(messages: ThreadMessage[]): { lines: Map<string, Ha
   const last = new Map<string, number>(); // hand-off id to where its last word is
   messages.forEach((m, i) => m.handoff && last.set(m.handoff.id, i));
   const sent = new Set<string>();
-  let open: { line: HandoffLineData; at: number } | null = null;
-  let heard: string[] = [];
+  let open: { line: HandoffLineData; at: number; threadId: string | undefined } | null = null;
+  const heard = new Map<string | undefined, Set<string>>();
   const draw = (m: ThreadMessage, i: number, kind: HandoffLineData['kind'], note: HandoffNote): void => {
-    if (open?.line.kind === kind && open.at === i - 1) {
-      if (!open.line.notes.some((n) => n.to === note.to)) open.line.notes.push(note);
+    const threadId = messageThreadIds?.get(m.id);
+    if (open?.line.kind === kind && open.threadId === threadId && open.at === i - 1) {
+      if (!open.line.notes.some((n) => n.id === note.id)) open.line.notes.push(note);
       open.at = i;
       hidden.add(m.id);
       return;
     }
     const before = messages[i - 1];
-    const asker = kind === 'sent' && before?.role === 'assistant' && !before.handoff ? before : null;
+    const asker = kind === 'sent' && before?.role === 'assistant' && !before.handoff &&
+      messageThreadIds?.get(before.id) === threadId ? before : null;
     const line = { kind, notes: [note] };
     const home = asker ?? m;
     lines.set(home.id, [...(lines.get(home.id) ?? []), line]);
     if (asker) hidden.add(m.id);
     else alone.add(m.id);
-    open = { line, at: i };
+    open = { line, at: i, threadId };
   };
   messages.forEach((m, i) => {
     const n = m.handoff;
+    const threadId = messageThreadIds?.get(m.id);
     if (n?.event === 'sent') {
       sent.add(n.id);
       draw(m, i, 'sent', n);
     } else if (n?.relay) {
-      heard.push(n.to);
+      const bots = heard.get(threadId) ?? new Set<string>();
+      bots.add(n.to);
+      heard.set(threadId, bots);
       draw(m, i, 'from', n);
     } else if (n?.event === 'waiting' && sent.has(n.id) && (last.get(n.id) !== i || /is still working on it in the background\./.test(m.content))) {
       // "Still working" needs no line of its own; an old "waiting" is settled by the reply after it
       hidden.add(m.id);
-      if (open) open.at = i;
+      if (open && open.at === i - 1 && open.threadId === threadId) open.at = i;
     } else if (m.role === 'assistant' && !n) {
-      names.set(m.id, new Set(heard));
-      heard = [];
+      names.set(m.id, heard.get(threadId) ?? new Set<string>());
+      heard.delete(threadId);
     }
   });
   for (const [id, above] of lines) {
@@ -61,6 +67,23 @@ export function handoffLines(messages: ThreadMessage[]): { lines: Map<string, Ha
     names.set(id, known);
   }
   return { lines, alone, hidden, names };
+}
+
+/** The state of a sent handoff, with the worker's exact request for input when available. */
+export function handoffStatus(handoff: Handoff, workerMessage?: ThreadMessage, running = false, now = Date.now()): { label: string; tone: 'working' | 'attention' | 'finished' } | undefined {
+  switch (handoff.status) {
+    case 'running': return { label: 'Working', tone: 'working' };
+    case 'waiting':
+      if (running) return { label: 'Working', tone: 'working' };
+      if (handoff.waitingOn === 'background') {
+        return now - Date.parse(handoff.createdAt) < STALE_PENDING_MS
+          ? { label: 'Working in background', tone: 'working' }
+          : { label: 'Awaiting an update', tone: 'attention' };
+      }
+      return { label: replyNeedsUser(workerMessage) ?? (handoff.waitingOn === 'approval' ? 'Needs your approval' : 'Needs your reply'), tone: 'attention' };
+    case 'done': return handoff.result !== null ? { label: 'Replied', tone: 'finished' } : undefined;
+    case 'failed': return { label: handoff.reason === 'Stopped.' ? 'Stopped' : 'Couldn’t finish', tone: 'attention' };
+  }
 }
 
 /** The words themselves, without the "Deal replied:" the saved text opens with: the name is drawn above. */
@@ -113,7 +136,7 @@ export interface UnifiedBotStream {
 function isAwaitingUserAction(msg?: ThreadMessage): boolean {
   const ag = msg?.orchestration?.antigravity;
   if (!ag) return false;
-  return Boolean(ag.approval || ag.question || ag.signIn || ag.connect?.length || ag.plugins?.length);
+  return Boolean(replyNeedsUser(msg) || ag.connect?.length || ag.plugins?.length);
 }
 
 /**
