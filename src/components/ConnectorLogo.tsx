@@ -26,7 +26,15 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
-import { brandMark } from './brand-marks';
+
+const PALETTE = ['#3186FF', '#00B95C', '#FBBC04', '#FC413D', '#749BFF'];
+
+/** Same name → same colour, every time. */
+export function tileColor(name: string): string {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
 
 const KNOWN_ICONS: Array<[RegExp, LucideIcon]> = [
   [/\bfigma\b/i, Figma],
@@ -81,19 +89,6 @@ export function ConnectorLogo({ name, logo, builtin, size = 28 }: Props) {
   const radius = size >= 34 ? 'rounded-[10px]' : 'rounded-lg';
   const tileBase = `inline-flex shrink-0 items-center justify-center overflow-hidden ${radius} border border-hairline bg-raised`;
 
-  // A known app shows its own mark, the same on every screen, whatever logo its plugin ships
-  const brand = builtin ? null : brandMark(name);
-  if (brand) {
-    const px = Math.round(size * 0.5);
-    return (
-      <span className={tileBase} style={{ ...box, color: brand.color ?? undefined }} aria-hidden>
-        <svg viewBox="0 0 24 24" width={px} height={px} fill="currentColor" className={brand.color ? undefined : 'text-fg'}>
-          <path d={brand.path} />
-        </svg>
-      </span>
-    );
-  }
-
   if (logo && logo.startsWith('data:image/')) {
     return (
       <span className={`${tileBase} ${size >= 34 ? 'p-[6px]' : 'p-1'}`} style={box}>
@@ -110,12 +105,12 @@ export function ConnectorLogo({ name, logo, builtin, size = 28 }: Props) {
     );
   }
 
-  // Not a known brand: a quiet icon, so it sits calmly next to real logos instead of a random colour
+  const color = tileColor(name);
   const MatchedIcon = matchIcon(name);
   if (MatchedIcon) {
     const iconPx = Math.round(size * 0.48);
     return (
-      <span className={`${tileBase} text-fg-muted`} style={box} aria-hidden>
+      <span className={tileBase} style={{ ...box, color }} aria-hidden>
         <MatchedIcon style={{ width: iconPx, height: iconPx }} className="stroke-[1.75]" />
       </span>
     );
@@ -124,8 +119,8 @@ export function ConnectorLogo({ name, logo, builtin, size = 28 }: Props) {
   const letter = (name.trim().match(/[\p{L}\p{N}]/u)?.[0] || '?').toUpperCase();
   return (
     <span
-      className={`${tileBase} ${size >= 34 ? 'text-sm' : 'text-xs'} font-semibold text-fg-muted`}
-      style={box}
+      className={`${tileBase} ${size >= 34 ? 'text-sm' : 'text-xs'} font-semibold`}
+      style={{ ...box, color }}
       aria-hidden
     >
       {letter}

@@ -1,6 +1,6 @@
 {
   "name": "nimbus-orchestrator",
-  "version": "1.23.0",
+  "version": "1.23.1",
   "license": "MIT",
   "description": "Open-source Antigravity-compatible macOS & Windows Whole-Control MCP, Workspace-Free Project Threads IDE, Multi-Agent Orchestrator & Floating Cloud Mascot",
   "keywords": [
@@ -50,7 +50,6 @@
     "pdfjs-dist": "6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "simple-icons": "^16.41.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {

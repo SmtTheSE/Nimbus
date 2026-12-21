@@ -1,17 +1,5 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { brandMark } from '../src/components/brand-marks.ts';
-
-test('known apps get their own mark; black or white marks follow the text colour', () => {
-  assert.equal(brandMark('Figma')?.title, 'Figma');
-  assert.equal(brandMark('Supabase (HaxoBuild)')?.title, 'Supabase');
-  assert.equal(brandMark('Google Docs')?.title, 'Google Docs');
-  assert.equal(brandMark('Dart and Flutter')?.title, 'Flutter');
-  assert.equal(brandMark('GitHub')?.color, null, 'a black mark is drawn in the text colour, so it shows in dark mode');
-  assert.match(brandMark('Figma')?.color || '', /^#[0-9A-F]{6}$/i);
-  for (const n of ['Structural Biology', 'agy-fast', 'Nimbus OS Control', 'Docs']) assert.equal(brandMark(n), null, n);
-});
-
 import { connectGuide, tokenHint } from '../shared/connect-guides.ts';
 
 test('connect guides: Figma goes straight to token steps, others sign in first, pasted text is checked', () => {
