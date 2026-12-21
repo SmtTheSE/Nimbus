@@ -44,6 +44,8 @@ type ToolAnnotations = Tool['annotations'];
 const classifyToolRisk: (toolName: string, annotations?: ToolAnnotations) => ToolRisk = classifyToolRiskJs;
 const requiresApproval: (safetyMode: SafetyMode, toolName: string, annotations?: ToolAnnotations) => boolean = requiresApprovalJs;
 
+import { FIGMA_DESKTOP_URL, FIGMA_TOKEN_MCP_PATH, FIGMA_TOKEN_PAGE, FIGMA_TOKEN_STEPS, figmaDesktopUp, figmaLoginOf, isFigmaMcpUrl, registrationRefused } from './figma.ts';
+
 const BUILTIN_OS_MCP_PATH = path.join(projectRoot(), 'mcp-server', 'os-control-mcp.mjs');
 
 /** An MCP tool as listed by its server, tagged with where it lives and how risky it is. */
@@ -301,7 +303,7 @@ export class McpHub extends EventEmitter {
       this.emit('status', this.getSnapshot());
       return { ok: false, error };
     }
-    const serverConfig = this.filled(saved);
+    const serverConfig = await this.figmaRoute(this.filled(saved));
     this.connections.set(serverConfig.id, {
       client: null,
       transport: null,
@@ -400,6 +402,21 @@ export class McpHub extends EventEmitter {
           })
           .catch(() => {});
       }
+      // Figma with a token: which account it is, for the card
+      if (serverConfig.args?.[0] === FIGMA_TOKEN_MCP_PATH) {
+        void client
+          .callTool({ name: 'whoami', arguments: {} })
+          .then((res) => {
+            const text = ((res.content as Array<{ type: string; text?: string }>) || []).find((c) => c.type === 'text')?.text || '{}';
+            const me = JSON.parse(text) as { handle?: unknown };
+            const conn = this.connections.get(serverConfig.id);
+            if (conn?.client === client && typeof me.handle === 'string') {
+              conn.account = { name: me.handle };
+              this.emit('status', this.getSnapshot());
+            }
+          })
+          .catch(() => {});
+      }
       return { ok: true, toolCount: enrichedTools.length };
     } catch (err) {
       const message = (err as Error | undefined)?.message || String(err);
@@ -486,8 +503,18 @@ export class McpHub extends EventEmitter {
       await openBrowser(new URL(GITHUB_TOKEN_PAGE));
       return { ok: false, error: GITHUB_TOKEN_STEPS, pasteToken: true };
     }
+    // Figma: its desktop server needs no sign-in; its online one refuses apps not on Figma's list
+    const figmaServer = this.isFigma(server.url);
+    if (figmaServer && !server.account?.trim() && (await this.figmaDesktop())) {
+      const connected = await this.connectServer(saved!.enabled ? saved! : this.store.upsertMcpServer({ ...saved!, enabled: true }));
+      if (connected.ok) return { ok: true };
+    }
     const res = await signInWithBrowser(this.vault, server.url, openBrowser, { serverName: server.name, vaultUrl: accountUrl(server) });
-    if (!res.ok) return res;
+    if (!res.ok && figmaServer && registrationRefused(res.error)) {
+      await openBrowser(new URL(FIGMA_TOKEN_PAGE));
+      return { ok: false, error: FIGMA_TOKEN_STEPS, pasteToken: true };
+    }
+    if (!res.ok) return { ...res, error: registrationRefused(res.error, server.name) ?? res.error, ...(registrationRefused(res.error) ? { pasteToken: true } : {}) };
     if (server.enabled) {
       const connected = await this.connectServer(saved!);
       if (!connected.ok) return { ok: false, error: connected.error || 'Signed in, but the server still refused.' };
@@ -507,11 +534,43 @@ export class McpHub extends EventEmitter {
       const who = await this.githubLogin(token);
       if (!who.ok) return who;
     }
+    // A Figma token is checked with Figma first, and then used by Nimbus's own Figma server
+    if (token.trim() && this.isFigma(server.url)) {
+      token = token.trim().replace(/^(bearer|token)\s+/i, '');
+      const who = await this.figmaLogin(token);
+      if (!who.ok) return who;
+    }
     this.vault.setBearer(accountUrl(server), token);
     if (!token.trim()) return server.enabled ? this.connectServer(saved!) : { ok: true };
     // Signing in means "use it": a server that was off is turned on
     const on = saved!.enabled ? saved! : this.store.upsertMcpServer({ ...saved!, enabled: true });
     return this.connectServer(on);
+  }
+
+  /** Where the Figma app's desktop server listens (replaced in tests). */
+  figmaDesktopUrl = FIGMA_DESKTOP_URL;
+
+  /** Whether a server is Figma's online one (replaced in tests). */
+  isFigma: (url: string | undefined) => boolean = isFigmaMcpUrl;
+
+  /** Whose Figma token this is (replaced in tests). */
+  figmaLogin: (token: string) => ReturnType<typeof figmaLoginOf> = (token) => figmaLoginOf(token);
+
+  /** Whether the Figma app's desktop server is on (replaced in tests). */
+  figmaDesktop: () => Promise<boolean> = () => figmaDesktopUp();
+
+  /**
+   * How to reach Figma: with a pasted personal token, Nimbus's own Figma server; with no sign-in of any
+   * kind and the Figma app's desktop server on, that server; otherwise the online one as saved.
+   */
+  private async figmaRoute<T extends McpServerInput & { id: string }>(server: T): Promise<T> {
+    if (server.transport !== 'http' || !this.isFigma(server.url) || hasAuthHeader(server.headers)) return server;
+    const saved = this.vault.get(accountUrl(server));
+    if (saved?.bearer) {
+      return { ...server, transport: 'stdio', builtin: true, command: 'node', args: [FIGMA_TOKEN_MCP_PATH], env: { ...(server.env || {}), FIGMA_TOKEN: saved.bearer } };
+    }
+    if (!saved?.tokens?.access_token && !server.account?.trim() && (await this.figmaDesktop())) return { ...server, url: this.figmaDesktopUrl };
+    return server;
   }
 
   /** Nimbus's GitHub app, for one-click sign-in ('' falls back to the token page; replaced in tests). */

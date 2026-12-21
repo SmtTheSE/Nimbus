@@ -26,6 +26,7 @@ const requiredFiles = [
   'electron/tray-icon.js',
   'mcp-server/tool-risk.mjs',
   'mcp-server/os-control-mcp.mjs',
+  'mcp-server/figma-token-mcp.mjs',
   'scripts/nimbus-runner.js',
   'scripts/approval-hook.js',
   'scripts/approval-gate.js',

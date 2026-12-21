@@ -5,6 +5,7 @@ import { accountOpenTo, googleKey, serverKey, type AccountBots } from '../../sha
 import { BotMascot } from './BotAvatar';
 import { TokenPaste, useDeviceCodeMessage } from './McpServerSignIn';
 import { GithubConnect, isGithubServer } from './GithubConnect';
+import { ConnectGuide } from './ConnectGuide';
 
 /**
  * The Accounts part of a connector's sheet in Settings → Connected apps. Google plugins sign in in Nimbus
@@ -257,6 +258,11 @@ export function WebAppAccounts({ server, servers, bots }: { server: McpServerSta
 
   const github = isGithubServer(server);
   const main = family.find((s) => !s.account) || server;
+
+  // Nothing connected yet: the guided connect flow instead of an empty account list
+  if (!github && !family.some((s) => s.signIn && !s.needsSignIn) && !(main.status === 'connected' && !main.needsSignIn)) {
+    return <ConnectGuide key={main.id} server={main} />;
+  }
 
   return (
     <Frame message={failed ? 'Could not save that. Try again.' : message}>

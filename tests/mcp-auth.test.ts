@@ -44,7 +44,7 @@ function httpServer(id: string, url: string, extra: Partial<McpServerConfig> = {
  * A remote MCP server that needs a sign-in, like Figma or Supabase: protected-resource metadata,
  * an authorization server with dynamic client registration and PKCE, and one tool behind a bearer check.
  */
-async function startProtectedServer(opts: { staticToken?: string } = {}) {
+async function startProtectedServer(opts: { staticToken?: string; refuseRegistration?: boolean } = {}) {
   const codes = new Map<string, { challenge: string; clientId: string; redirect: string }>();
   const accessTokens = new Set<string>(opts.staticToken ? [opts.staticToken] : []);
   const clients = new Map<string, string[]>();
@@ -73,6 +73,10 @@ async function startProtectedServer(opts: { staticToken?: string } = {}) {
         code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: ['none'],
       });
+    }
+    if (url.pathname === '/register' && req.method === 'POST' && opts.refuseRegistration) {
+      res.writeHead(403, { 'Content-Type': 'text/plain' }).end('Forbidden');
+      return;
     }
     if (url.pathname === '/register' && req.method === 'POST') {
       const meta = JSON.parse(await readBody());
@@ -437,5 +441,77 @@ test('hub: with Nimbus\'s GitHub app, Sign in signs in in one go and keeps the t
     assert.equal(hub.httpCredentials(GITHUB_MCP_URL, {}).headers.Authorization, 'Bearer gho_friend');
   } finally {
     await hub.shutdown();
+  }
+});
+
+// ---------- Figma: its online server refuses apps not on Figma's list ----------
+
+test('a server that refuses to register Nimbus says so in words, and offers a token', async () => {
+  const remote = await startProtectedServer({ refuseRegistration: true });
+  const dir = await tempDir('nimbus-hub-refused-');
+  const hub = new McpHub(fakeStore(dir, [httpServer('Linear', remote.url)]));
+  try {
+    let opened = 0;
+    const res = await hub.signInServer('Linear', () => { opened += 1; });
+    assert.equal(res.ok, false);
+    assert.equal(opened, 0);
+    assert.equal((res as { pasteToken?: boolean }).pasteToken, true);
+    assert.doesNotMatch((res as { error: string }).error, /SyntaxError|Raw body|JSON/);
+    assert.match((res as { error: string }).error, /^Linear only lets apps on its own list sign in/);
+  } finally {
+    await hub.shutdown();
+    await remote.close();
+  }
+});
+
+test("Figma: a refused sign-in opens Figma's token page, and a checked token connects Nimbus's own Figma server", async () => {
+  const remote = await startProtectedServer({ refuseRegistration: true });
+  const dir = await tempDir('nimbus-hub-figma-');
+  const store = fakeStore(dir, [httpServer('figma', remote.url)]);
+  const hub = new McpHub(store);
+  hub.isFigma = (url) => url === remote.url;
+  hub.figmaDesktop = async () => false;
+  hub.figmaLogin = async (token) => (token === 'figd_good' ? { ok: true, handle: 'Ada' } : { ok: false, error: 'Figma did not accept that token.' });
+  try {
+    const opened: string[] = [];
+    const res = await hub.signInServer('figma', (url) => { opened.push(String(url)); });
+    assert.deepEqual(opened, ['https://www.figma.com/settings']);
+    assert.equal(res.ok, false);
+    assert.equal((res as { pasteToken?: boolean }).pasteToken, true);
+    assert.match((res as { error: string }).error, /personal token/);
+
+    const wrong = await hub.setServerToken('figma', 'figd_bad');
+    assert.deepEqual(wrong, { ok: false, error: 'Figma did not accept that token.' });
+    assert.equal(hub.vault.get(remote.url)?.bearer, undefined, 'a wrong token is never saved');
+
+    const good = await hub.setServerToken('figma', 'Bearer figd_good');
+    assert.equal(good.ok, true, (good as { error?: string }).error);
+    const snap = hub.getSnapshot().servers[0];
+    assert.equal(snap.status, 'connected');
+    assert.equal(snap.signIn, 'token');
+    assert.deepEqual(snap.tools.map((t) => t.name).sort(), ['get_comments', 'get_file', 'get_images', 'get_nodes', 'get_versions', 'list_files', 'list_projects', 'post_comment', 'whoami']);
+    assert.equal(JSON.stringify(store.getState().mcpServers).includes('figd_good'), false, 'the token stays out of the server list');
+  } finally {
+    await hub.shutdown();
+    await remote.close();
+  }
+});
+
+test("Figma: with the Figma app's desktop server on, Sign in goes there and opens no browser", async () => {
+  let hits = 0;
+  const desktop = http.createServer((_req, res) => { hits += 1; res.writeHead(404).end(); });
+  await new Promise<void>((r) => desktop.listen(0, '127.0.0.1', () => r()));
+  const dir = await tempDir('nimbus-hub-figma-desktop-');
+  const hub = new McpHub(fakeStore(dir, [httpServer('figma', 'https://mcp.figma.com/mcp')]));
+  hub.figmaDesktop = async () => true;
+  hub.figmaDesktopUrl = `http://127.0.0.1:${(desktop.address() as AddressInfo).port}/mcp`;
+  const realSignIn = hub.isFigma;
+  hub.isFigma = (url) => realSignIn(url);
+  try {
+    await hub.connectServer(httpServer('figma', 'https://mcp.figma.com/mcp'));
+    assert.ok(hits > 0, 'connected to the desktop server, not mcp.figma.com');
+  } finally {
+    await hub.shutdown();
+    await new Promise<void>((r) => { desktop.closeAllConnections(); desktop.close(() => r()); });
   }
 });

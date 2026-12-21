@@ -92,6 +92,7 @@ for (const appRoot of targets) {
   const sample = await readPdfText(path.join(repoRoot, 'tests/fixtures/invoice-text.pdf'));
   assert.match(sample.pages[0]?.text || '', /INV-1001/, `packaged PDF text extraction failed in ${appRoot}`);
 
+  assert.ok(fs.existsSync(path.join(appRoot, 'mcp-server/figma-token-mcp.mjs')), `missing mcp-server/figma-token-mcp.mjs in ${appRoot}`);
   const roadmap = path.join(appRoot, 'mcp-server/roadmap-file.mjs');
   assert.ok(fs.existsSync(roadmap), `missing mcp-server/roadmap-file.mjs in ${appRoot}`);
   const roadmapMod = await import(pathToFileURL(roadmap).href);

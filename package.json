@@ -50,6 +50,7 @@
     "pdfjs-dist": "6.5.438",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "simple-icons": "^16.41.0",
     "zod": "^3.25.0"
   },
   "devDependencies": {
