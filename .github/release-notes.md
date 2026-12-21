@@ -1,13 +1,8 @@
 ## What's new
 
-- **Safer approvals.** The last version said every way of pushing code asks first. That was not true: some bots could push, publish or merge a pull request without asking when they used Nimbus's own command tool. Now a command gets the same check whichever tool runs it, so these ask first unless you turn on Autonomous mode.
-- **You see the real command.** An approval shows the exact command, not the name of a tool, and "always" covers that kind of command only.
-- **Fewer needless questions.** Software bots run tests, list branches and merge on their own branch without stopping to ask.
-- **A new home for your bots.** Browse every bot by what it does, search, and open a page that says what it does, what it leaves to others, what happens on the first day and what to ask it.
-- **Software teams.** Add a team led by a Tech Lead, with bots for frontend, backend, review, testing, security and releases. Each works on its own branch, whoever writes the code never checks it, and pushing, releasing or deploying waits for your yes unless you turn on Autonomous mode.
-- **Better playbooks.** Every bot in the library now has written ways of doing its main jobs. Bots you already added get them too, unless you changed their instructions.
-- **Teams that work together better.** Bots share what they learn, the lead checks the whole result before you see it, and a piece that gets stuck goes to another bot that fits.
-- **Smoother.** Replies flow in without redrawing the window, and long chats open faster.
+- **Follow a handoff in chat.** See when another bot is working, needs your approval or sign-in, or has replied. Select its name to open the exact conversation.
+- **Get one result for related follow-ups.** Follow-ups added to a running handoff stay open until the worker reports back. Nimbus shows the worker's shared result once.
+- **Find work that needs you.** The bot list shows live progress and points you to conversations that need your input.
 
 ## Download
 

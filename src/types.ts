@@ -180,6 +180,8 @@ export interface AntigravityTurnInfo {
   approval?: AntigravityApproval | null;
   /** The bot checked and had nothing worth reporting ([silent]). */
   silent?: boolean;
+  cancelled?: boolean;
+  failed?: boolean;
   /** Things the bot offers to do next, shown as buttons under its latest answer (shared/next-steps.ts). */
   next?: string[];
   /** Web pages its tools really used for the answer (shared/sources.ts). */
@@ -369,6 +371,7 @@ export interface Handoff {
   chain: string[];
   status: 'running' | 'waiting' | 'done' | 'failed' | 'refused';
   waitingOn?: 'background' | 'approval' | 'question';
+  joinedTo?: string;
   reason: string | null;
   result: string | null;
   jobId: string | null;

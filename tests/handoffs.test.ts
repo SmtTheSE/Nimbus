@@ -310,19 +310,33 @@ test('asking the same bot again goes on in the same chat, and settles what it wa
 
 test('a bot that is still working takes a new message in; one waiting for your OK is never answered by a bot', async () => {
   const t = await setup();
-  t.answer(() => new Promise(() => {}));
+  let finishWorker!: (outcome: HandoffRunResult) => void;
+  t.answer(() => new Promise((resolve) => { finishWorker = resolve; }));
   const ask = (task: string) => t.handoffs.fromReply({ threadId: t.files.thread.id, projectId: t.files.project.id, requests: [{ to: 'Inbox Bot', task }], messageId: task })[0];
-  ask('Email Ann.');
+  const first = ask('Email Ann.');
   await t.settle();
   t.host.join = true;
-  assert.equal(ask('Add the price.').status, 'done');
+  const followUp = ask('Add the price.');
+  const secondFollowUp = ask('Include the date.');
+  assert.equal(followUp.status, 'running');
+  assert.equal(secondFollowUp.joinedTo, first.id);
+  assert.equal(followUp.finishedAt, null);
   assert.equal(t.runs.length, 1);
   assert.match(t.host.joined[0], /Add the price/);
+  finishWorker({ kind: 'waiting', on: 'approval', text: 'Draft ready.' });
+  await t.settle();
+  assert.equal(followUp.status, 'waiting');
+  assert.equal(followUp.waitingOn, 'approval');
+  assert.equal(cancelSummary({ jobs: [], handoffs: [first, followUp, secondFollowUp], threadIds: [] }), 'Stopped 1 helper bot.');
   t.host.held = true;
   const refused = ask('Yes, send it.');
   assert.equal(refused.status, 'refused');
-  assert.equal(t.host.joined.length, 1);
+  assert.equal(t.host.joined.length, 2);
   assert.match(refused.reason!, /waiting for you/);
+  t.handoffs.landed(first.toThreadId!, 'Sent with the price and date.');
+  assert.equal(followUp.status, 'done');
+  assert.equal(secondFollowUp.result, 'Sent with the price and date.');
+  assert.equal(t.messages(first.fromThreadId).filter((m) => m.handoff?.event === 'reply').length, 1);
 });
 
 test('bots do not go back and forth for ever without you', async () => {

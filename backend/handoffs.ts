@@ -71,6 +71,8 @@ export interface Handoff {
   chain: string[];
   status: HandoffStatus;
   waitingOn?: 'background' | 'approval' | 'question';
+  /** A follow-up incorporated into an existing turn, which will post the shared result. */
+  joinedTo?: string;
   reason: string | null;
   /** The worker's reply text, kept so a lead can collect it without scraping the thread. */
   result: string | null;
@@ -103,7 +105,7 @@ export interface CancelReport {
 
 /** A short line for the UI, e.g. "Stopped 3 helper bots." Empty when no helpers were running. */
 export function cancelSummary(report: CancelReport): string {
-  const n = report.handoffs.length;
+  const n = new Set(report.handoffs.map((h) => h.toThreadId ?? h.id)).size;
   if (!n) return '';
   return n === 1 ? 'Stopped 1 helper bot.' : `Stopped ${n} helper bots.`;
 }
@@ -244,7 +246,7 @@ export interface HandoffDeps {
   /** The chat waits for the user's own OK or sign-in. Another bot's words must never be read as that answer. */
   held?(threadId: string): boolean;
   /** Adds a message to the job already running in that chat. False when it can't take one now. */
-  join?(threadId: string, prompt: string, note: HandoffNote): boolean;
+  join?(threadId: string, prompt: string, note: HandoffNote, parentId: string): boolean;
   /** When true, the receiving prompt does not say sends still need the user's OK. */
   unattended?(): boolean;
   now?: () => number;
@@ -603,13 +605,13 @@ export class Handoffs {
 
     const prompt = handoffPrompt({ initiator: h.initiator, from, task: input.task, context: input.context, unattended: this.deps.unattended?.() === true });
     const received: HandoffNote = { id: h.id, event: 'received', from, to, otherThreadId: h.fromThreadId };
-    if (before?.status === 'running' && this.deps.join?.(threadId, prompt, received)) {
-      // It is still on the last one and takes this in; one answer covers both
-      h.status = 'done';
-      h.finishedAt = nowIso;
+    const parentId = before?.joinedTo ?? before?.id;
+    if (before?.status === 'running' && parentId && this.deps.join?.(threadId, prompt, received, parentId)) {
+      h.joinedTo = parentId;
+      this.store.scheduleSave();
       return h;
     }
-    this._thread(threadId)!.handoffId = h.id;
+    if (before?.status !== 'running' && before?.status !== 'waiting') this._thread(threadId)!.handoffId = h.id;
     const dispatch = async () => {
       try {
         if (this.store.saveNow) await this.store.saveNow();
@@ -627,18 +629,25 @@ export class Handoffs {
   private _finish(h: Handoff, res: HandoffRunResult, relay = true): void {
     // Canceled or already closed: a late run resolution must not overwrite or collect again.
     if (h.status === 'done' || (h.status === 'failed' && h.finishedAt)) return;
+    if (h.status === 'waiting' && h.waitingOn === 'background' && res.kind === 'waiting' && res.on === 'background') return;
     const from = this._name(h.fromProjectId);
     const to = this._name(h.toProjectId);
     const note = (event: HandoffEvent): HandoffNote => ({ id: h.id, event, from, to, otherThreadId: h.toThreadId });
     const job = h.jobId ? this.listJobs().find((j) => j.id === h.jobId) : undefined;
     const brief = Boolean(job);
+    const affectedJobs = new Set<LeadJob>();
+    if (job) affectedJobs.add(job);
+    const records = this.list();
     // Asked again since: the newer hand-off stands for both
-    for (const x of this.list()) {
-      if (x.id === h.id || x.toThreadId !== h.toThreadId || x.status !== 'waiting') continue;
+    for (const x of records) {
+      if (x.id === h.id || res.kind === 'failed') break;
+      if (x.toThreadId !== h.toThreadId || x.status !== 'waiting') continue;
       x.status = 'done';
+      x.result = null;
+      x.waitingOn = undefined;
       x.finishedAt = new Date(this.now()).toISOString();
-      const old = x.jobId && x.jobId !== h.jobId ? this.listJobs().find((j) => j.id === x.jobId) : undefined;
-      if (old) this._advanceJob(old);
+      const old = this.listJobs().find((j) => j.id === x.jobId);
+      if (old) affectedJobs.add(old);
     }
     const tell = (kind: HandoffAnswer['kind'], event: HandoffEvent, text: string, line: string, files: unknown[] = []): void => {
       const told = note(event);
@@ -651,7 +660,6 @@ export class Handoffs {
       }
     };
     if (res.kind === 'waiting') {
-      if (h.status === 'waiting' && h.waitingOn === 'background' && res.on === 'background') return;
       h.status = 'waiting';
       h.waitingOn = res.on;
       h.result = res.text.trim() || null;
@@ -673,8 +681,18 @@ export class Handoffs {
       h.finishedAt = new Date(this.now()).toISOString();
       tell('failed', 'failed', res.error, `${to} couldn't finish this: ${res.error}`);
     }
+    for (const followUp of records) {
+      if (followUp.joinedTo !== h.id || (followUp.status !== 'running' && followUp.status !== 'waiting')) continue;
+      followUp.status = h.status;
+      followUp.waitingOn = h.waitingOn;
+      followUp.reason = h.reason;
+      followUp.result = h.result;
+      followUp.finishedAt = h.finishedAt;
+      const followUpJob = this.listJobs().find((j) => j.id === followUp.jobId);
+      if (followUpJob) affectedJobs.add(followUpJob);
+    }
     this.store.scheduleSave();
-    if (job && job.status !== 'canceled') this._advanceJob(job);
+    for (const affected of affectedJobs) this._advanceJob(affected);
     this.deps.changed?.();
   }
 

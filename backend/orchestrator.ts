@@ -267,6 +267,7 @@ export interface BotNotification {
 
 interface SteeredRun {
   trace: OrchestrationTrace;
+  handoffId?: string;
   message: Message | null;
   pending: SteerNote[];
   text: string;
@@ -516,16 +517,16 @@ export class NimbusOrchestrator extends EventEmitter {
           });
         }
         if (cancelled()) return { kind: 'failed', error: 'Stopped.' };
-        if (this._held(threadId)) return { kind: 'waiting', on: 'approval', text: '' };
+        if (this._held(threadId)) return { kind: 'failed', error: 'That bot paused for your input on an earlier request. Open its chat to respond, then try again.' };
         return this._outcome(threadId, handoffOutcome(await this.runPrompt({ prompt, projectId, threadId, source: 'handoff', handoff: note })));
       },
       posted: (threadId, assistantMsg) => this.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg }),
       changed: () => this.emit('work:updated'),
       relay: (answer) => this._passOn(answer),
       held: (threadId) => this._held(threadId),
-      join: (threadId, prompt, note) => {
+      join: (threadId, prompt, note, parentId) => {
         const turn = this._steersMap().get(threadId);
-        if (!turn?.accepting || !turn.supported || turn.stopped || this._runsMap().get(threadId) !== turn.trace) return false;
+        if (!turn?.accepting || turn.handoffId !== parentId || !turn.supported || turn.stopped || this._runsMap().get(threadId) !== turn.trace) return false;
         const message = this.store.appendMessage(threadId, { role: 'user', content: prompt, aside: true, handoff: note });
         if (!message) return false;
         this._noteForRun(turn, threadId, message, 'add');
@@ -979,6 +980,7 @@ export class NimbusOrchestrator extends EventEmitter {
       if (!rewriteOnly && !sentMessageId && (USER_SOURCES.has(source) || source === 'remote')) return this._followUp(prompt, thread, project, source);
       throw new Error('A reply is already running in this chat. Wait for it to finish.');
     }
+    if (source === 'handoff' && handoff) thread.handoffId = handoff.id;
     const openRoutine = (state.routines ?? []).map((routine) => routine.history?.[0])
       .find((run) => run?.threadId === thread.id && isOpenRoutineRun(run.status) && run.id !== routineRunId);
     const userTurn = USER_SOURCES.has(source) || source === 'remote';
@@ -1050,6 +1052,7 @@ export class NimbusOrchestrator extends EventEmitter {
     this._runsMap().set(thread.id, trace);
     if (USER_SOURCES.has(source) || source === 'remote') this.runLedger?.start({ threadId: thread.id, prompt, source, ...(resumes ? { resumes } : {}) });
     const steered: SteeredRun = {
+      handoffId: handoff?.id,
       trace, message: null, pending: [], text: '', accepting: !rewriteOnly, stopped: false, interrupted: false, prefix: '', suppressOutput: false, request: asked, source,
       supported: settings.provider === 'antigravity-pro' || String(settings.provider).startsWith('cli-') || settings.provider === 'ollama' || (settings.provider !== 'local' && Boolean(settings.apiKeys?.[settings.provider as keyof typeof settings.apiKeys])),
     };
@@ -2140,6 +2143,7 @@ export class NimbusOrchestrator extends EventEmitter {
       this._finishRun(thread.id, trace);
       // A team job that waited for the user and then broke down: the team hears of it and tries again
       if (thread.team && source !== 'team') this.teams.landed(thread.id, { outcome: handoffOutcome(result), raw: '' });
+      if (!rewriteOnly && source !== 'handoff' && !thread.team) this.handoffs.landed(thread.id, handoffOutcome(result));
       this.setMascotState({
         mood: 'error',
         statusText: 'Could not finish',
@@ -3224,9 +3228,10 @@ export function handoffOutcome(res: RunPromptResult): HandoffRunResult {
   if (!res.ok) return { kind: 'failed', error: res.assistantMsg?.content || res.error };
   const text = res.assistantMsg?.content ?? '';
   const ag = res.trace.antigravity;
+  if (res.trace.cancelled || ag?.cancelled) return { kind: 'failed', error: 'Stopped.' };
+  if (ag?.failed) return { kind: 'failed', error: text || 'The worker could not finish.' };
   if (ag?.approval) return { kind: 'waiting', on: 'approval', text };
   if (ag?.question || ag?.signIn) return { kind: 'waiting', on: 'question', text };
   if (ag?.pending) return { kind: 'waiting', on: 'background', text };
-  if (res.trace.cancelled || ag?.cancelled || ag?.failed) return { kind: 'failed', error: text || 'The worker could not finish.' };
   return { kind: 'reply', text, files: res.assistantMsg?.attachments };
 }
