@@ -1,8 +1,8 @@
 ## What's new
 
-- **Follow a handoff in chat.** See when another bot is working, needs your approval or sign-in, or has replied. Select its name to open the exact conversation.
-- **Get one result for related follow-ups.** Follow-ups added to a running handoff stay open until the worker reports back. Nimbus shows the worker's shared result once.
-- **Find work that needs you.** The bot list shows live progress and points you to conversations that need your input.
+- **Figma connects.** Figma only lets apps on its own list use its online sign-in, so Nimbus now connects with a personal Figma token, or to the Figma desktop app's server when it is on. Bots can read files, frames, images, comments and versions, and leave comments.
+- **Guided sign-in for every app.** An app that is not connected yet shows one **Continue** button. If it takes a token instead, numbered steps open the right settings page, say what to click, and check what you paste before saving it.
+- **Real app logos.** Connected apps show each app's own logo, in light and dark.
 
 ## Download
 
