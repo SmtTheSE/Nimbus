@@ -4,6 +4,11 @@
 .ht-line { animation: ht-in 420ms var(--spring) both; }
 .ht-stage { position: relative; display: flex; flex: 0 1 270px; min-width: 120px; height: 66px; align-items: flex-start; }
 .ht-group { display: inline-flex; }
+/* Next to the floating cloud there is less room */
+.ht-small { padding: 4px 0 0; gap: 4px; }
+.ht-small .ht-stage { flex-basis: 178px; }
+.ht-small .ht-bot { width: 58px; }
+.ht-small .ht-bubble { padding: 7px 11px; font-size: 12.5px; }
 
 /* The bots: whoever talks bounces, the other one listens and nods */
 .ht-bot { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; flex: none; width: 68px; }

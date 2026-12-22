@@ -32,7 +32,7 @@ import { SeasonalBackdrop } from './SeasonalEffects';
 import { SettingsPage, type SettingsSection } from './SettingsPage';
 import { BotAvatar } from './BotAvatar';
 import { HandoffLine, type LineBot } from './HandoffLine';
-import { HandoffTalk } from './HandoffTalk';
+import { HandoffTalk, talkBots } from './HandoffTalk';
 import { BotMentions } from './BotMentions';
 import { Glide } from './Glide';
 import { withoutUncheckedNote } from '../../shared/old-notes.ts';
@@ -3090,19 +3090,7 @@ export const StudioApp: React.FC = () => {
               const above = (handoffs.lines.get(msg.id) ?? []).map((line) => {
                 const key = line.notes[0].id;
                 if (line.kind !== 'sent') return <HandoffLine key={key} before="Message from" onOpen={openThread} bots={line.notes.map((n) => ({ ...lineBot(n.to, n.otherThreadId), handoffId: n.id }))} />;
-                return <HandoffTalk key={key} from={lineBot(line.notes[0].from, null)} onOpen={openThread} bots={line.notes.map((n) => {
-                  const handoff = handoffsById.get(n.id);
-                  const worker = handoff?.toThreadId ? threadsById.get(handoff.toThreadId) : undefined;
-                  return {
-                    ...lineBot(n.to, n.otherThreadId),
-                    handoffId: n.id,
-                    status: handoff ? handoffStatus(handoff, worker && lastTurnMessage(worker), Boolean(worker && busyThreads.has(worker.id))) : undefined,
-                    task: handoff?.task,
-                    doing: worker ? botLiveLine(worker.id) : '',
-                    answer: handoff?.result ?? undefined,
-                    askedAt: handoff ? Date.parse(handoff.createdAt) : undefined,
-                  };
-                })} />;
+                return <HandoffTalk key={key} from={lineBot(line.notes[0].from, null)} onOpen={openThread} bots={talkBots(line.notes, { handoffs: handoffsById, threads: threadsById, isBusy: (id) => busyThreads.has(id), bot: (n) => lineBot(n.to, n.otherThreadId), doing: botLiveLine })} />;
               });
               if (handoffs.alone.has(msg.id)) {
                 return (

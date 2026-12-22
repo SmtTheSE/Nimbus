@@ -164,6 +164,7 @@ export interface FakeAntigravityOptions {
  */
 export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 }: FakeAntigravityOptions = {}): Promise<FakeAntigravity> {
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'fake-antigravity-'));
+  let closed = false;
   const csrfToken = crypto.randomBytes(8).toString('hex');
   const convs = new Map<string, FakeConversation>();
   const calls: RecordedCall[] = [];
@@ -175,6 +176,7 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 }: Fake
 
   async function append(conv: FakeConversation, entry: Record<string, unknown>): Promise<void> {
     const line = { step_index: conv.nextStep++, created_at: new Date().toISOString(), status: 'DONE', ...entry };
+    if (closed) return; // a turn still playing must not write into the folder being removed
     await fs.appendFile(transcriptFile(conv.id), JSON.stringify(line) + '\n');
   }
 
@@ -382,9 +384,10 @@ export async function startFakeAntigravity({ scenarios = {}, stepMs = 15 }: Fake
     ran,
     callsTo: (method: string) => calls.filter((c) => c.method === method),
     async close() {
+      closed = true;
       for (const c of convs.values()) c.token = null;
       await new Promise<void>((r) => server.close(() => r()));
-      await fs.rm(home, { recursive: true, force: true });
+      await fs.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     },
   };
 }

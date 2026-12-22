@@ -26,6 +26,10 @@ import { DictateButton, type VoicePhase } from './DictateButton';
 import { matchSlashSuggestions, type SlashSuggestion } from '../../shared/skill-slash.ts';
 import { humanizeToolAction } from './OrchestrationCard';
 import { Elapsed, LiveLine } from './WorkingRow';
+import { eyesOn, isProud, useScenes, WorkProp } from './WorkBuddy';
+import { HandoffScene, talkBots, useHandoffTalk } from './HandoffTalk';
+import { handoffLines } from '../lib/handoffLines';
+import { workScene } from '../../shared/work-scene';
 import { MarkdownLite } from './MarkdownLite';
 import { describeToolStep } from '../../shared/humanize-tool';
 import { liveProgressLine } from '../../shared/progress-line';
@@ -1125,7 +1129,33 @@ export const FloatingMascotApp: React.FC = () => {
   };
 
   const isWorkingMood = busy;
-  const showWhisper = !isDragging && !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(whisperText));
+  // The last hand-off of this chat, while the other bots are on it
+  const handed = useMemo(() => [...handoffLines(activeThread?.messages ?? []).lines.values()].flat().findLast((l) => l.kind === 'sent')?.notes ?? [], [activeThread?.messages]);
+  const helpers = talkBots(handed, {
+    handoffs: new Map(nimbusState?.handoffs?.map((h) => [h.id, h])),
+    threads: new Map(nimbusState?.threads.map((t) => [t.id, t])),
+    isBusy: (id) => runningThreads.has(id),
+    bot: (n) => {
+      const thread = nimbusState?.threads.find((t) => t.id === n.otherThreadId);
+      const p = bots.find((b) => (thread ? b.id === thread.projectId : b.name === n.to));
+      return { id: p?.id, name: p?.name ?? n.to, accent: p?.accent, threadId: null };
+    },
+    doing: (id) => {
+      const trace = (live.runs[id] ?? live.background[id])?.trace;
+      return trace ? liveProgressLine({ checklist: trace.checklist, steps: trace.steps, prompt: '' }) : '';
+    },
+  });
+  const talk = useHandoffTalk(helpers);
+  const talkScene = talk && <HandoffScene small talk={talk} from={{ id: activeBot?.id, name: botName, accent: activeBot?.accent, threadId: null }} bots={helpers} />;
+  // The cloud acts out the work itself, with the thing on the side that has room
+  const cloudHopRef = useRef<HTMLDivElement>(null);
+  const propSide = anchor.h === 'left' ? 'right' : 'left';
+  const waitsForYou = approvals.length > 0 || waitingForYou;
+  const acted = useScenes(
+    waitsForYou || talk ? null : busy ? workScene({ steps: liveTrace?.steps, prompt: lastPrompt, talking: Boolean(activeRun?.streamText?.trim()) }) : null,
+    cloudHopRef,
+  );
+  const showWhisper = !isDragging && !hudOpen && approvals.length === 0 && !hoverTagVisible && (isWorkingMood || Boolean(talk) || Boolean(whisperText));
 
   // K2: re-measure and report cloud rect after anchor or whisper layout changes commit
   useEffect(() => {
@@ -1185,7 +1215,7 @@ export const FloatingMascotApp: React.FC = () => {
     Boolean(pasteReply) ||
     slashSuggestions.length > 0 ||
     approvals.length > 0 ||
-    Boolean(notice || lastPrompt || isWorkingMood || replyText);
+    Boolean(notice || lastPrompt || isWorkingMood || replyText || talk);
 
   const renderBotMenuRow = (bot: Project, flatIdx: number) => {
     const st = botStatus(bot.id, nimbusState?.threads || [], runningThreads);
@@ -1493,7 +1523,7 @@ export const FloatingMascotApp: React.FC = () => {
                 </div>
               )}
 
-              {(lastPrompt || isWorkingMood || replyText) && slashSuggestions.length === 0 && approvals.length === 0 && (
+              {(lastPrompt || isWorkingMood || replyText || talk) && slashSuggestions.length === 0 && approvals.length === 0 && (
                 <div className="space-y-3">
                   {lastPrompt && (
                     <div key={lastPrompt} className="nimbus-enter-fade flex justify-end">
@@ -1505,7 +1535,8 @@ export const FloatingMascotApp: React.FC = () => {
                       <SteadyReply text={replyText} live={Boolean(activeRun?.streamText)} streaming={busy} />
                     </div>
                   )}
-                  {isWorkingMood && (
+                  {talkScene}
+                  {isWorkingMood && !talkScene && (
                     <div className="nimbus-line-in flex items-center gap-2 text-[14px] text-fg-muted">
                       <LiveLine text={currentStepLabel || 'Looking into it'} />
                       <Elapsed key={runStartedAt} since={runStartedAt} />
@@ -1578,9 +1609,9 @@ export const FloatingMascotApp: React.FC = () => {
             window.setTimeout(() => inputRef.current?.focus(), 60);
           }}
           style={whisperStyle}
-          className="nimbus-ask-whisper animate-nimbus-hud-in pointer-events-auto w-max max-w-[280px] cursor-pointer px-4 py-2.5 text-left text-[13px] leading-snug text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          className={`nimbus-ask-whisper overflow-hidden animate-nimbus-hud-in pointer-events-auto w-max cursor-pointer px-4 py-2.5 text-left text-[13px] leading-snug text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${talkScene ? 'max-w-[404px]' : 'max-w-[280px]'}`}
         >
-          {isWorkingMood ? <LiveLine text={currentStepLabel || 'Looking into it'} /> : <span className="line-clamp-2">{whisperText}</span>}
+          {talkScene ? talkScene : isWorkingMood ? <LiveLine text={currentStepLabel || 'Looking into it'} /> : <span className="line-clamp-2">{whisperText}</span>}
         </button>
       )}
 
@@ -1680,9 +1711,11 @@ export const FloatingMascotApp: React.FC = () => {
             </svg>
           )}
 
+          <div ref={cloudHopRef} style={{ transformOrigin: '50% 92%' }}>
           <CloudMascotAvatar
-            mood={effectiveMood}
+            mood={isProud(acted.shown) ? 'success' : effectiveMood}
             size={92}
+            eyeOffset={cloudHovered || isDragging ? undefined : eyesOn(acted.shown, propSide)}
             interactive
             hovered={cloudHovered || isDragging}
             look={mascotLook}
@@ -1690,6 +1723,10 @@ export const FloatingMascotApp: React.FC = () => {
             seed={activeBot?.id}
             className={isDragging ? '!cursor-grabbing' : '!cursor-grab'}
           />
+          </div>
+          <span className={`pointer-events-none absolute bottom-1 ${propSide === 'left' ? 'right-full -mr-2.5' : 'left-full -ml-2.5'}`}>
+            <WorkProp shown={acted.shown} leaving={acted.leaving} look={mascotLook} seed={activeBot?.id ?? ''} size={66} side={propSide} />
+          </span>
           {approvals.length > 0 && (
             <span className="absolute top-1.5 right-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-warning text-[10px] font-bold text-on-warning shadow ring-2 ring-surface">
               {approvals.length}

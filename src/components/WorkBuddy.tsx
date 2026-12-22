@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { CloudMascotAvatar, type CloudMascotMood } from './CloudMascotAvatar';
 import { characterOf, shade, type MascotLook } from '../mascot/looks';
 import { SHAPES_BY_ID } from '../mascot/shapes';
@@ -13,7 +13,7 @@ const FLIGHT = 'M17 27C25 37 41 34 44 20C46 8 32 5 31 15C30 27 54 23 68 9S96 -12
 /** The old prop is gone after this. */
 const OUT_MS = 260;
 /** Scenes that happen once, when something has truly gone out. */
-const flies = (scene: WorkScene) => scene === 'sent' || scene === 'shipped';
+const flies = (scene: WorkScene | null) => scene === 'sent' || scene === 'shipped';
 /** These bring their own ground, or have none. */
 const NO_SHADOW = new Set<WorkScene>(['think', 'sent', 'shipped', 'push', 'music']);
 
@@ -76,11 +76,13 @@ const PROPS: Record<WorkScene, ReactNode> = {
   write: <Page />,
   sent: (
     <>
-      <path className="wb-trail" pathLength={1} d={FLIGHT} />
-      <g className="wb-plane">
-        <g className="wb-plane-tilt">
-          <path className="wb-tint-soft" d="M-15 1.5L15 -11 5 13 -1.5 5z" />
-          <path className="wb-tint" d="M-1.5 5L15 -11 1.2 7.4 0 13z" />
+      <g className="wb-flight">
+        <path className="wb-trail" pathLength={1} d={FLIGHT} />
+        <g className="wb-plane">
+          <g className="wb-plane-tilt">
+            <path className="wb-tint-soft" d="M-15 1.5L15 -11 5 13 -1.5 5z" />
+            <path className="wb-tint" d="M-1.5 5L15 -11 1.2 7.4 0 13z" />
+          </g>
         </g>
       </g>
       <Done />
@@ -315,20 +317,11 @@ const PROPS: Record<WorkScene, ReactNode> = {
   ),
 };
 
-interface Props {
-  scene: WorkScene;
-  mood: CloudMascotMood;
-  look?: MascotLook;
-  accent?: string;
-  seed: string;
-}
-
-/** The bot's own mascot, small, with what it is working on in front of it. */
-export function WorkBuddy({ scene, mood, look, accent, seed }: Props) {
+/** Plays scenes one after another on `hop`, the element that jumps. Null: nothing to act out. */
+export function useScenes(scene: WorkScene | null, hop: RefObject<HTMLElement | null>, jump = 8): { shown: WorkScene | null; leaving: WorkScene | null } {
   // A flight is always seen to its end, even when the next step has already begun
   const [shown, setShown] = useState(scene);
   const flownAt = useRef(0);
-  const hop = useRef<HTMLSpanElement>(null);
   const [leaving, setLeaving] = useState<WorkScene | null>(null);
   useEffect(() => {
     const left = flies(shown) && scene !== shown ? flownAt.current + FLIGHT_MS - Date.now() : 0;
@@ -345,8 +338,8 @@ export function WorkBuddy({ scene, mood, look, accent, seed }: Props) {
   useEffect(() => {
     const id = window.setTimeout(() => setLeaving(null), OUT_MS);
     if (first.current) first.current = false;
-    else if (!prefersReducedMotion()) {
-      const up = flies(shown) ? 17 : 8;
+    else if (shown && !prefersReducedMotion()) {
+      const up = flies(shown) ? jump * 2 : jump;
       hop.current?.animate(
         [
           { transform: 'none', easing: 'ease-out' },
@@ -360,23 +353,57 @@ export function WorkBuddy({ scene, mood, look, accent, seed }: Props) {
       );
     }
     return () => window.clearTimeout(id);
-  }, [shown]);
-  const tint = look?.color ?? SHAPES_BY_ID[look?.shape ?? characterOf(seed)].color;
-  const eyes = shown === 'think' ? undefined : flies(shown) ? { x: 2.4, y: -1.6 } : { x: 2.4, y: 1.3 };
+  }, [shown, hop, jump]);
+  return { shown, leaving };
+}
+
+/** Where the mascot looks while it works: down at the thing, or up after what it sent. */
+export function eyesOn(shown: WorkScene | null, side: 'left' | 'right' = 'right'): { x: number; y: number } | undefined {
+  if (!shown || shown === 'think') return undefined;
+  return { x: side === 'left' ? -2.4 : 2.4, y: flies(shown) ? -1.6 : 1.3 };
+}
+export const isProud = (shown: WorkScene | null) => flies(shown);
+
+const tintOf = (look: MascotLook | undefined, seed: string) => look?.color ?? SHAPES_BY_ID[look?.shape ?? characterOf(seed)].color;
+
+/** The thing it works on, in the bot's colour. On its `left` a plane flies off to the left. */
+export function WorkProp({ shown, leaving, look, seed, size = 46, side = 'right' }: { shown: WorkScene | null; leaving: WorkScene | null; look?: MascotLook; seed: string; size?: number; side?: 'left' | 'right' }) {
+  const tint = tintOf(look, seed);
+  const out = leaving && leaving !== shown ? leaving : null;
+  const box = { width: size, height: size, viewBox: '0 0 46 46', fill: 'none' };
   return (
-    <span className="wb" data-scene={shown} style={{ '--wb-tint': tint, '--wb-tint-soft': shade(tint, 0.45) } as CSSProperties}>
-      <span className="wb-body">
-        <span ref={hop} className="wb-hop">
-          <CloudMascotAvatar size={56} mood={flies(shown) ? 'success' : mood} look={look} accent={accent} seed={seed} eyeOffset={eyes} bare />
-        </span>
-      </span>
-      <span className="wb-stage" aria-hidden>
-        {leaving && leaving !== shown && <svg key={`${leaving}-out`} className="wb-prop wb-out" width="46" height="46" viewBox="0 0 46 46" fill="none">{PROPS[leaving]}</svg>}
-        <svg key={shown} className="wb-prop" width="46" height="46" viewBox="0 0 46 46" fill="none">
+    <span className="wb-stage" aria-hidden data-scene={shown ?? undefined} data-side={side} style={{ width: size, height: size, '--wb-tint': tint, '--wb-tint-soft': shade(tint, 0.45) } as CSSProperties}>
+      {out && <svg key={`${out}-out`} className="wb-prop wb-out" {...box}>{PROPS[out]}</svg>}
+      {shown && (
+        <svg key={shown} className="wb-prop" {...box}>
           {!NO_SHADOW.has(shown) && <ellipse className="wb-ground" cx="23" cy="45" rx="15" ry="1.8" />}
           <g className="wb-float">{PROPS[shown]}</g>
         </svg>
+      )}
+    </span>
+  );
+}
+
+interface Props {
+  scene: WorkScene;
+  mood: CloudMascotMood;
+  look?: MascotLook;
+  accent?: string;
+  seed: string;
+}
+
+/** The bot's own mascot, small, with what it is working on in front of it. */
+export function WorkBuddy({ scene, mood, look, accent, seed }: Props) {
+  const hop = useRef<HTMLSpanElement>(null);
+  const { shown, leaving } = useScenes(scene, hop);
+  return (
+    <span className="wb" data-scene={shown ?? undefined}>
+      <span className="wb-body">
+        <span ref={hop} className="wb-hop">
+          <CloudMascotAvatar size={56} mood={isProud(shown) ? 'success' : mood} look={look} accent={accent} seed={seed} eyeOffset={eyesOn(shown)} bare />
+        </span>
       </span>
+      <WorkProp shown={shown} leaving={leaving} look={look} seed={seed} />
     </span>
   );
 }

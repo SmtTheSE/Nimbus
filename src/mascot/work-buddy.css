@@ -11,6 +11,9 @@
 .wb-float { animation: wb-float 2.6s ease-in-out infinite; }
 @keyframes wb-float { 0%, 100% { transform: none; } 50% { transform: translateY(-1.6px); } }
 [data-scene='sent'] .wb-float { animation: none; }
+/* On the mascot's left everything comes from, and flies, the other way */
+[data-side='left'] { --wb-from: 16px; }
+[data-side='left'] .wb-flight { transform: scaleX(-1); transform-origin: 23px 0; }
 .wb-prop { overflow: visible; stroke-linecap: round; stroke-linejoin: round; transform-origin: 20% 90%; animation: wb-pop 760ms both; }
 .wb-prop * { transform-box: view-box; }
 
@@ -23,7 +26,7 @@
 
 /* Tossed in from the mascot, lands with a squash and settles */
 @keyframes wb-pop {
-  0% { opacity: 0; transform: translate(-16px, 6px) scale(0.2) rotate(-30deg); animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
+  0% { opacity: 0; transform: translate(var(--wb-from, -16px), 6px) scale(0.2) rotate(-30deg); animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
   38% { opacity: 1; transform: translate(0, -9px) scale(1.06, 1.12) rotate(7deg); animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.5); }
   60% { transform: scale(1.12, 0.86) rotate(0deg); animation-timing-function: ease-out; }
   78% { transform: translateY(-2.5px) scale(0.97, 1.05) rotate(-2deg); animation-timing-function: ease-in-out; }
