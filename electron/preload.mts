@@ -184,6 +184,7 @@ contextBridge.exposeInMainWorld('nimbusBridge', {
   installAntigravityEngine: () => ipcRenderer.invoke('nimbus:antigravity:installEngine'),
   onEngineInstallProgress: (cb: (payload: Payload) => void) => subscribe('nimbus:antigravity:installProgress', cb),
   switchAntigravityAccount: () => ipcRenderer.invoke('nimbus:antigravity:switchAccount'),
+  signOutAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:signOut'),
   onAntigravityAccount: (cb: () => void) => subscribe('nimbus:antigravity:account', cb),
   onAntigravityStatus: (cb: (payload: Payload) => void) => subscribe('nimbus:antigravity:status', cb),
   launchAntigravity: () => ipcRenderer.invoke('nimbus:antigravity:launch'),

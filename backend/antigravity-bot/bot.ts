@@ -840,6 +840,26 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     return { ok: true };
   }
 
+  /** Signs out of the Google account bots run on. */
+  async signOut(): Promise<{ ok: boolean; error?: string }> {
+    const engine = await this.ensureEngine();
+    if (!engine) return { ok: false, error: FRIENDLY.not_installed };
+    if (this._switching) return { ok: false, error: 'Finish signing in in your browser.' };
+    if (this._active.size) return { ok: false, error: 'Your bots are working. Sign out when they’re done.' };
+    this._switching = true;
+    try {
+      await engine.signOut();
+      await this._freshEngine(engine).catch((err: Error) => this.log.warn('engine restart failed', { error: err.message }));
+    } catch (err) {
+      this.log.warn('not signed out', { error: (err as Error).message });
+      return { ok: false, error: 'Antigravity couldn’t sign out. Try again.' };
+    } finally {
+      this._switching = false;
+    }
+    this.log.info('signed out');
+    return { ok: true };
+  }
+
   /**
    * Follows the user to another Google account they signed in with in Antigravity outside Nimbus. Waits
    * until no bot is working: call again later. True when it switched.

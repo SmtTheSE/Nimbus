@@ -20,7 +20,8 @@ let nextId = 0;
 const kept = path.join(home, 'account');
 const atStart = fs.existsSync(kept) ? fs.readFileSync(kept, 'utf8') : 'fake@example.com';
 const account = () => atStart;
-let signedOut = Boolean(process.env.FAKE_AGY_SIGNED_OUT);
+const out = path.join(home, 'signed-out'); // a sign-out lasts through a restart
+let signedOut = Boolean(process.env.FAKE_AGY_SIGNED_OUT) || fs.existsSync(out);
 
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -121,10 +122,12 @@ async function handle(m) {
     }
     case 'logout':
       signedOut = true;
+      fs.writeFileSync(out, '');
       return ok({});
     case 'authenticate':
       if (process.env.FAKE_AGY_CANCEL) return fail('sign-in cancelled');
       if (process.env.FAKE_AGY_NEXT) fs.writeFileSync(kept, process.env.FAKE_AGY_NEXT);
+      fs.rmSync(out, { force: true });
       signedOut = false; // the user signed in in the browser
       return ok({});
     case 'session/load': {

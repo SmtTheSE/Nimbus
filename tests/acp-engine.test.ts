@@ -421,6 +421,24 @@ test('switching accounts: signed out, in to the new one, and everything read aga
   }
 });
 
+test('signing out: refused while a bot works, then the engine has no account', async () => {
+  const { AntigravityBot } = await import('../backend/antigravity-bot/bot.ts');
+  const cli = tmp('agy-signout-');
+  const e = new AcpEngine({ command: process.execPath, args: [FAKE_AGY], cliHome: cli, env: { ...process.env, FAKE_AGY_HOME: cli }, startTimeoutMs: 5000 });
+  engines.push(e);
+  const bot = new AntigravityBot({ dataDir: tmp('agy-bot-'), makeEngine: async () => e });
+  try {
+    await bot.warm();
+    (bot as any)._active.add('t');
+    assert.match((await bot.signOut()).error!, /working/);
+    (bot as any)._active.clear();
+    assert.deepEqual(await bot.signOut(), { ok: true });
+    assert.equal((await bot.engineCheck()).signedOut, true);
+  } finally {
+    await bot.stopAll();
+  }
+});
+
 test('an account switched outside Nimbus is followed, once no bot is working', async () => {
   const { AntigravityBot } = await import('../backend/antigravity-bot/bot.ts');
   const cli = tmp('agy-follow-');

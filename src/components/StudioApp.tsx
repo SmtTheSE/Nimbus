@@ -8,6 +8,8 @@ import { ConnectCard } from './ConnectCard';
 import { PLUGIN_ID_RE } from '../../shared/plugin-auth.ts';
 import { signInOf, signInOutcome } from '../../shared/sign-in.ts';
 import { ThemePicker } from './ThemePicker';
+import { AccountMenu } from './AccountMenu';
+import { engineAccounts } from '../lib/engineAccounts';
 import { ThreadHistory } from './ThreadHistory';
 import { CommandPalette, type PaletteCommand } from './CommandPalette';
 import { Composer } from './Composer';
@@ -112,6 +114,7 @@ import type {
   PendingApproval,
   PermissionsStatus,
   Project,
+  ChatgptAccount,
   ProviderId,
   TeachPermissionsStatus,
   TeachSessionStatus,
@@ -426,7 +429,8 @@ export const StudioApp: React.FC = () => {
   const [mascotState, setMascotState] = useState<MascotState | null>(null);
   const [antigravity, setAntigravity] = useState<AntigravityStatus | null>(null);
   // Signed in to ChatGPT: with Antigravity too, the user can switch which one bots run on
-  const [chatgptReady, setChatgptReady] = useState(false);
+  const [chatgptAccount, setChatgptAccount] = useState<ChatgptAccount | null>(null);
+  const chatgptReady = Boolean(chatgptAccount?.signedIn);
   // On ChatGPT, the plan meter shows ChatGPT's session and weekly limits instead of Antigravity's
   const [chatgptUsage, setChatgptUsage] = useState<PlanUsage | null>(null);
   const onChatgpt = state?.settings.provider === 'cli-codex';
@@ -440,7 +444,7 @@ export const StudioApp: React.FC = () => {
     return () => { cancel = true; window.clearInterval(id); window.removeEventListener('focus', pull); };
   }, [onChatgpt]);
   useEffect(() => {
-    const check = () => void window.nimbus?.chatgptStatus?.().then((s) => setChatgptReady(Boolean(s?.signedIn))).catch(() => {});
+    const check = () => void window.nimbus?.chatgptStatus?.().then((s) => setChatgptAccount(s ?? null)).catch(() => {});
     check();
     // Signing in happens in the browser: look again when the user comes back
     window.addEventListener('focus', check);
@@ -854,6 +858,36 @@ export const StudioApp: React.FC = () => {
       return;
     }
     pushToast({ text: msg, tone: 'danger', durationMs: 6000 });
+  };
+
+  const useEngine = async (id: ProviderId) => {
+    if (!window.nimbus || !state) return;
+    setModelBusy(true);
+    try {
+      const settings = await window.nimbus.updateSettings(switchEngine(id, state.settings.model));
+      setState((current) => current ? { ...current, settings } : current);
+      showToast(`Bots run on ${id === 'cli-codex' ? 'ChatGPT' : 'Antigravity'}`);
+    } catch { showToast('Could not switch. Try again.'); }
+    finally { setModelBusy(false); }
+  };
+
+  const refreshAccounts = async () => {
+    const api = window.nimbus;
+    if (!api) return;
+    const [agy, bot, gpt, gptUsage] = await Promise.all([
+      api.getAntigravityStatus().catch(() => null),
+      api.getAntigravityBotStatus().catch(() => null),
+      api.chatgptStatus?.().catch(() => null),
+      api.chatgptUsage?.().catch(() => null),
+    ]);
+    if (agy) setAntigravity(agy);
+    if (bot) {
+      setPlanConnected(Boolean(bot.connected));
+      setPlanUsage(bot.planUsage ?? null);
+      setAccountEmail(typeof bot.account?.email === 'string' ? bot.account.email : '');
+    }
+    if (gpt) setChatgptAccount(gpt);
+    setChatgptUsage(gptUsage ?? null);
   };
 
   const openSettings = (sec: SettingsSection = 'account') => {
@@ -2111,6 +2145,7 @@ export const StudioApp: React.FC = () => {
     { id: 'skills', label: 'Open Skills', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('skills'); } },
     { id: 'routines', label: 'Open Routines', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('routines'); } },
     { id: 'work', label: 'Open Work', detail: 'Panel', run: () => openPanel('work') },
+    { id: 'history', label: 'Open bot history', detail: botDisplayName, run: () => openPanel('history') },
     { id: 'mcp', label: 'Connected apps', detail: 'Panel', run: () => openPanel('mcp') },
     { id: 'settings', label: 'Open Settings', detail: 'Panel', run: () => setSettingsOpen(true) },
   ];
@@ -2607,7 +2642,7 @@ export const StudioApp: React.FC = () => {
           );
         })()}
 
-        {/* Bottom pinned controls: New bot, Settings, Theme */}
+        {/* Bottom pinned controls: New bot, account menu (with Settings), Theme */}
         <div
           role="group"
           aria-label="App controls"
@@ -2635,20 +2670,20 @@ export const StudioApp: React.FC = () => {
           </button>
 
           <div className={`flex items-center ${railExpanded ? 'justify-between gap-1' : 'flex-col gap-1'}`}>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              title="Settings"
-              aria-label="Settings"
-              className={`text-fg-muted hover:text-fg hover:bg-hover flex items-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer shrink-0 ${
-                railExpanded
-                  ? 'flex-1 h-10 rounded-[13px] px-2.5 gap-[13px] justify-start'
-                  : 'w-10 h-10 rounded-full justify-center'
-              }`}
-            >
-              <span className={`flex shrink-0 justify-center ${railExpanded ? 'w-[50px]' : ''}`}><Settings aria-hidden className="h-[18px] w-[18px] stroke-[1.75]" /></span>
-              {railExpanded && <span className="text-[14px] font-medium truncate">Settings</span>}
-            </button>
+            <AccountMenu
+              expanded={railExpanded}
+              accounts={engineAccounts({
+                provider: state.settings.provider,
+                antigravityReady: antigravity ? Boolean(antigravity.ready) : null,
+                antigravityEmail: accountEmail,
+                chatgpt: chatgptAccount,
+              })}
+              usage={shownUsage}
+              onUse={useEngine}
+              onRefresh={refreshAccounts}
+              onOpenSettings={openSettings}
+              onNote={showToast}
+            />
 
             <div ref={themePickerRef} className="flex w-10 h-10 items-center justify-center shrink-0">
               <ThemePicker />
@@ -3788,16 +3823,7 @@ export const StudioApp: React.FC = () => {
               model={state.settings.model}
               engine={engineOf(state.settings.provider) || undefined}
               engines={engineOf(state.settings.provider) ? engineChoices({ antigravity: Boolean(antigravity?.ready), chatgpt: chatgptReady }) : []}
-              onEngineChange={async (id) => {
-                if (!window.nimbus) return;
-                setModelBusy(true);
-                try {
-                  const settings = await window.nimbus.updateSettings(switchEngine(id as ProviderId, state.settings.model));
-                  setState((current) => current ? { ...current, settings } : current);
-                  showToast(`Bots run on ${id === 'cli-codex' ? 'ChatGPT' : 'Antigravity'}`);
-                } catch { showToast('Could not switch. Try again.'); }
-                finally { setModelBusy(false); }
-              }}
+              onEngineChange={(id) => useEngine(id as ProviderId)}
               models={state.settings.provider === 'antigravity-pro' ? [
                 { id: 'auto', label: 'Auto' },
                 { id: 'fast', label: 'Fast' },

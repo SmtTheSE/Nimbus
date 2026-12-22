@@ -935,6 +935,8 @@ export interface NimbusBridge {
   installAntigravityEngine?: () => Promise<{ ok: boolean; error?: string }>;
   onEngineInstallProgress?: (cb: (p: { phase: 'downloading' | 'checking'; percent: number | null }) => void) => () => void;
   switchAntigravityAccount?: () => Promise<{ ok: boolean; error?: string }>;
+  /** Signs bots out of their Google account; they need a new sign-in before they run on Antigravity again. */
+  signOutAntigravity?: () => Promise<{ ok: boolean; error?: string }>;
   onAntigravityAccount?: (cb: () => void) => () => void;
   /** The engine's real status, when it answered after Nimbus opened. */
   onAntigravityStatus?: (cb: (status: AntigravityStatus) => void) => () => void;
