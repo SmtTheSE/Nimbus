@@ -15,6 +15,10 @@ import {
   macPointerScript,
   winPointerScript,
   DRIVING_FRESH_MS,
+  GRAB_DISTANCE,
+  USER_MOVED,
+  glidePath,
+  strayDistance,
 } from '../mcp-server/computer-use.mjs';
 import { classifyMcpCall } from '../mcp-server/permissions.mjs';
 // @ts-ignore -- mcp-server/tool-risk.mjs stays plain JS without declarations (TS7016).
@@ -66,6 +70,40 @@ test('pointer scripts: screenshot pixels are scaled to points, and only known ac
   assert.match(win, /SetCursorPos\(10, 21\)/);
   assert.match(win, /mouse_event\(0x8,/);
   assert.match(winPointerScript({ action: 'scroll', x: 0, y: 0, dy: 2 }), /mouse_event\(0x800, 0, 0, -240,/);
+});
+
+test('the pointer glides: slow at both ends, never backwards, and exactly on the target', () => {
+  const path = glidePath({ x: 0, y: 0 }, { x: 800, y: 400 }, 10);
+  assert.deepEqual(path.at(-1), { x: 800, y: 400 });
+  const xs = [0, ...path.map((p) => p.x)];
+  const gaps = xs.slice(1).map((x, i) => x - xs[i]);
+  assert.ok(gaps.every((g) => g >= 0), 'never backwards');
+  const middle = gaps[Math.floor(gaps.length / 2)];
+  assert.ok(gaps[0] < middle / 5 && gaps.at(-1)! < middle / 5, 'eases in and out');
+  assert.ok(glidePath({ x: 0, y: 0 }, { x: 9000, y: 0 }, 10).length <= 45, 'a long way still takes under half a second');
+  assert.deepEqual(glidePath({ x: 5, y: 5 }, { x: 5, y: 5 }, 10), [{ x: 5, y: 5 }], 'already there');
+});
+
+test('a pointer that lags on its path is not the user; one pulled off it is', () => {
+  const a = { x: 0, y: 0 };
+  const b = { x: 100, y: 0 };
+  assert.equal(strayDistance({ x: 0, y: 0 }, a, b), 0, 'not moved yet');
+  assert.equal(strayDistance({ x: 40, y: 0 }, a, b), 0, 'half way');
+  assert.equal(strayDistance({ x: 40, y: 30 }, a, b), 30);
+  assert.equal(strayDistance({ x: 130, y: 0 }, a, b), 30, 'pushed past the step');
+  assert.equal(strayDistance({ x: 3, y: 4 }, a, a), 5, 'a step with no length');
+});
+
+test('both pointer scripts stop when the user moves the mouse, and let go of a drag', () => {
+  const mac = macPointerScript({ action: 'drag', x: 0, y: 0, toX: 50, toY: 60 });
+  const win = winPointerScript({ action: 'drag', x: 0, y: 0, toX: 50, toY: 60 });
+  for (const s of [mac, win]) {
+    assert.ok(s.includes(USER_MOVED));
+    assert.ok(s.includes(String(GRAB_DISTANCE)));
+  }
+  assert.match(mac, /if \(type === 6\) post\(2,/);
+  assert.match(win, /if \(\$held\) \{ \[Nimbus\.Mouse\]::mouse_event\(0x4,/);
+  assert.match(win, /Glide 50 60 \$true/);
 });
 
 test('os_pointer is a computer.control action and AX tools classify as safe/guarded', () => {

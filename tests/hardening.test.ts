@@ -92,7 +92,7 @@ test("Antigravity's own shell cannot type into a password app, and allowed typin
 
 test('the pointer checks the window under each point before any event is posted (macOS and Windows)', () => {
   const m = macPointerScript({ action: 'drag', x: 10, y: 10, toX: 50, toY: 60 });
-  assert.ok(m.indexOf('guard(at)') < m.indexOf('post('.concat('5')), 'guard runs before the first event');
+  assert.ok(m.includes('glide(5, at)') && m.indexOf('guard(at)') < m.indexOf('glide(5, at)'), 'guard runs before the first event');
   assert.match(m, /guard\(pt\(50, 60\)\)/, 'the drag target is checked too');
   assert.match(m, /NSScreen\.screens\.objectAtIndex\(0\)\.backingScaleFactor/, 'scale of the primary display, which os_screenshot captures');
   const w = winPointerScript({ action: 'click', x: 5, y: 6 });

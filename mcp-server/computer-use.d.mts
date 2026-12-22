@@ -22,6 +22,14 @@ export function macPointerScript(a: PointerAction): string;
 export function winPointerScript(a: PointerAction): string;
 
 export const SENSITIVE_WINDOW: string;
+export const USER_MOVED: string;
+export const GRAB_DISTANCE: number;
+export interface ScreenPoint {
+  x: number;
+  y: number;
+}
+export function glidePath(from: ScreenPoint, to: ScreenPoint, stepMs: number): ScreenPoint[];
+export function strayDistance(p: ScreenPoint, a: ScreenPoint, b: ScreenPoint): number;
 export function frontAppNameSync(platform?: NodeJS.Platform, run?: (file: string, args: string[], opts: object) => string | Buffer): string;
 export function clearDriving(dataDir: string): void;
 export const SHOT_MAX: number;

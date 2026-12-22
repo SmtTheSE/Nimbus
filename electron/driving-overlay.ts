@@ -4,7 +4,8 @@
  * every control action (mcp-server/computer-use.mjs); this watches that mark.
  *
  * The take-over key is registered only while the bot is driving, so it never steals a shortcut
- * from other apps the rest of the time. Pressing it sets the take-over flag (every later control
+ * from other apps the rest of the time. Moving the mouse while the pointer glides does the same (the
+ * tool server sets the flag, this notices). Pressing the key sets the take-over flag (every later control
  * action is refused) and cancels the running turn. The flag clears when the user next messages
  * the bot.
  */
@@ -42,7 +43,7 @@ font:600 12px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif
 @keyframes p{50%{opacity:.35}}
 </style></head><body><div class="frame"></div>
 <div class="pill"><span class="dot"></span><span class="what" id="what">Nimbus is driving</span>
-<span class="take" id="take" hidden><span id="press">Press</span><span class="keys" id="keys"></span><span id="after">to take over</span></span></div>
+<span class="take" id="take" hidden><span id="press">Move the mouse or press</span><span class="keys" id="keys"></span><span id="after">to take over</span></span></div>
 <script>
 window.setInfo = (what, key, bottom) => {
   document.body.style.setProperty('--bottom', (bottom || 28) + 'px');
@@ -75,6 +76,7 @@ export function startDrivingOverlay(opts: DrivingOverlayOptions): () => void {
   let win: BrowserWindow | null = null;
   let key: string | null = null;
   let shown = false;
+  let userHasControls = readTakeover(opts.dataDir).active;
 
   /** The display the pointer is on: the bot's clicks move the pointer, so that is where it is working. */
   const activeDisplay = () => screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
@@ -110,6 +112,7 @@ export function startDrivingOverlay(opts: DrivingOverlayOptions): () => void {
   };
 
   const takeOver = (): void => {
+    userHasControls = true;
     setTakeover(opts.dataDir, true);
     clearDriving(opts.dataDir); // the last mark is up to 4 s fresh: drop it so the overlay does not come back
     opts.cancelRun();
@@ -145,7 +148,13 @@ export function startDrivingOverlay(opts: DrivingOverlayOptions): () => void {
 
   const tick = (): void => {
     // While the user has the controls, nothing the bot does can show the overlay or re-arm the key
-    const d = readTakeover(opts.dataDir).active ? null : readDriving(opts.dataDir);
+    const active = readTakeover(opts.dataDir).active;
+    if (active && !userHasControls) {
+      takeOver(); // they moved the mouse during a glide
+      return;
+    }
+    userHasControls = active;
+    const d = active ? null : readDriving(opts.dataDir);
     if (!d) {
       if (shown) hide();
       return;

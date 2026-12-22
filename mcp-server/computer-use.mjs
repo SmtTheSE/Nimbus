@@ -7,6 +7,9 @@
  *   2. is refused while a password manager or the keychain is the front app,
  *   3. leaves a "driving" mark the app watches to show the "Nimbus is driving" overlay.
  *
+ * The pointer glides to its target instead of jumping, so the user can follow it. Moving the mouse
+ * during a glide takes over, the same as the take-over key.
+ *
  * Pointer events: macOS posts CoreGraphics events through JXA (no extra install), Windows calls
  * user32 through PowerShell. Coordinates are in screenshot pixels by default and are converted to
  * screen points with the display scale, so the model can click what it saw in os_screenshot.
@@ -133,6 +136,43 @@ const num = (v, name) => {
 /** Marks the error a pointer script throws when the window under the pointer belongs to a password app. */
 export const SENSITIVE_WINDOW = 'NIMBUS_SENSITIVE_WINDOW:';
 
+/** Marks the error a pointer script throws when the user moved the mouse while it was gliding. */
+export const USER_MOVED = 'NIMBUS_USER_MOVED';
+
+/** How far (in points) the user has to pull the pointer off its path to take over: more than a bump of the desk. */
+export const GRAB_DISTANCE = 24;
+
+/**
+ * The points a glide passes through, ending exactly on the target: slow at both ends, quick in the
+ * middle, and longer for a longer way (120 to 450 ms at `stepMs` a step).
+ * Its source is also run inside the macOS script, so it must not use anything outside itself.
+ */
+export function glidePath(from, to, stepMs) {
+  const dist = Math.hypot(to.x - from.x, to.y - from.y);
+  if (dist < 1) return [{ x: to.x, y: to.y }];
+  const steps = Math.round(Math.min(450, 120 + dist * 0.3) / stepMs);
+  const path = [];
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const k = t * t * t * (10 + t * (6 * t - 15));
+    path.push({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k });
+  }
+  path.push({ x: to.x, y: to.y });
+  return path;
+}
+
+/**
+ * How far `p` is from the line between two steps of a glide. A pointer still catching up is on that
+ * line, so only the user's own hand counts. Also run inside the macOS script.
+ */
+export function strayDistance(p, a, b) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = dx * dx + dy * dy;
+  const t = len ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len)) : 0;
+  return Math.hypot(p.x - (a.x + dx * t), p.y - (a.y + dy * t));
+}
+
 /**
  * JXA source for one pointer action on macOS (run with `osascript -l JavaScript`).
  * action: move | click | double_click | right_click | drag | scroll
@@ -180,14 +220,51 @@ const at = pt(${X}, ${Y});
 const action = ${JSON.stringify(a)};
 guard(at);
 if (action === 'drag') guard(pt(${TX}, ${TY}));
-post(5, at, 0, 0);
+const glidePath = ${glidePath};
+const strayDistance = ${strayDistance};
+const where = () => { const p = $.CGEventGetLocation($.CGEventCreate(null)); return { x: p.x, y: p.y }; };
+// Cocoa frames count up from the bottom of the primary display, pointer positions down from its top
+const screens = ObjC.unwrap($.NSScreen.screens).map((s) => s.frame);
+const onScreen = (p) => screens.some((f) => {
+  const top = screens[0].size.height - f.origin.y - f.size.height;
+  return p.x >= f.origin.x && p.x < f.origin.x + f.size.width && p.y >= top && p.y < top + f.size.height;
+});
+const glide = (type, to) => {
+  const start = where();
+  let prev = start;
+  let last = start;
+  let stray = 0;
+  let moved = false;
+  for (const p of glidePath(prev, to, 10)) {
+    const e = $.CGEventCreateMouseEvent(null, type, $.CGPointMake(p.x, p.y), 0);
+    $.CGEventPost(0, e);
+    delay(0.01);
+    const now = where();
+    const still = now.x === last.x && now.y === last.y;
+    if (!still) moved = true;
+    // a pointer that stands still is not being pulled, and between displays the system holds it at an edge
+    if (!still && onScreen(prev) && onScreen(p)) {
+      const off = strayDistance(now, prev, p);
+      if (off > 2) stray += off;
+    }
+    last = now;
+    if (stray > ${GRAB_DISTANCE}) {
+      if (type === 6) post(2, $.CGPointMake(where().x, where().y), 0, 1); // never leave the button held down
+      throw new Error(${JSON.stringify(USER_MOVED)});
+    }
+    prev = p;
+  }
+  // without Accessibility access macOS drops the events and says nothing
+  if (!moved && onScreen(to) && Math.hypot(to.x - start.x, to.y - start.y) > 2) throw new Error('Accessibility access is off: the pointer did not move');
+};
+glide(5, at);
 if (action === 'click') { post(1, at, 0, 1); post(2, at, 0, 1); }
 if (action === 'double_click') { post(1, at, 0, 1); post(2, at, 0, 1); post(1, at, 0, 2); post(2, at, 0, 2); }
 if (action === 'right_click') { post(3, at, 1, 1); post(4, at, 1, 1); }
 if (action === 'drag') {
   const to = pt(${TX}, ${TY});
   post(1, at, 0, 1);
-  for (let i = 1; i <= 12; i++) post(6, $.CGPointMake(at.x + (to.x - at.x) * i / 12, at.y + (to.y - at.y) * i / 12), 0, 0);
+  glide(6, to);
   post(2, to, 0, 1);
 }
 if (action === 'scroll') { const e = $.CGEventCreateScrollWheelEvent2(null, 1, 2, ${-DY}, ${-DX}, 0); $.CGEventPost(0, e); }
@@ -206,11 +283,37 @@ export function winPointerScript({ action, x, y, toX, toY, dx = 0, dy = 0 }) {
     `$h = [Nimbus.Mouse]::GetAncestor([Nimbus.Mouse]::WindowFromPoint([long](${gy}) * 4294967296 + ${gx}), 2); $p = 0; [Nimbus.Mouse]::GetWindowThreadProcessId($h, [ref]$p) | Out-Null; ` +
     `$n = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName; if ($n) { $l = $n.ToLower(); foreach ($s in @(${sensitive})) { if ($l -eq $s -or $l.StartsWith("$s ") -or $l.EndsWith(" $s")) { throw "${SENSITIVE_WINDOW}$n" } } }`;
   const lines = [
-    `Add-Type -Namespace Nimbus -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, int data, System.UIntPtr extra); [DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(long p); [DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr h, uint f); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(System.IntPtr h, out int p);'`,
+    `Add-Type -Namespace Nimbus -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); public struct POINT { public int X; public int Y; } [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p); [DllImport("user32.dll")] public static extern System.IntPtr MonitorFromPoint(long p, uint f); [DllImport("user32.dll")] public static extern void mouse_event(uint f, int dx, int dy, int data, System.UIntPtr extra); [DllImport("user32.dll")] public static extern System.IntPtr WindowFromPoint(long p); [DllImport("user32.dll")] public static extern System.IntPtr GetAncestor(System.IntPtr h, uint f); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(System.IntPtr h, out int p);'`,
     guard(X, Y),
   ];
   if (a === 'drag') lines.push(guard(Math.round(num(toX, 'toX')), Math.round(num(toY, 'toY'))));
-  lines.push(`[Nimbus.Mouse]::SetCursorPos(${X}, ${Y}) | Out-Null`);
+  // The same glide as on macOS (glidePath, strayDistance), written out because the start is only known here
+  lines.push(`function Glide([int]$tx, [int]$ty, [bool]$held) {
+  $c = New-Object Nimbus.Mouse+POINT
+  [Nimbus.Mouse]::GetCursorPos([ref]$c) | Out-Null
+  $fx = $c.X; $fy = $c.Y; $stray = 0.0
+  $dist = [Math]::Sqrt([Math]::Pow($tx - $fx, 2) + [Math]::Pow($ty - $fy, 2))
+  if ($dist -lt 1) { return }
+  $steps = [int][Math]::Round([Math]::Min(450, 120 + $dist * 0.3) / 15)
+  for ($i = 1; $i -le $steps; $i++) {
+    $t = $i / $steps
+    $k = $t * $t * $t * (10 + $t * (6 * $t - 15))
+    $nx = [int][Math]::Round($fx + ($tx - $fx) * $k); $ny = [int][Math]::Round($fy + ($ty - $fy) * $k)
+    [Nimbus.Mouse]::SetCursorPos($nx, $ny) | Out-Null
+    Start-Sleep -Milliseconds 15
+    [Nimbus.Mouse]::GetCursorPos([ref]$c) | Out-Null
+    $seen = [Nimbus.Mouse]::MonitorFromPoint([long]$ny * 4294967296 + $nx, 0) -ne [System.IntPtr]::Zero
+    if ($seen) {
+      $off = [Math]::Sqrt([Math]::Pow($c.X - $nx, 2) + [Math]::Pow($c.Y - $ny, 2))
+      if ($off -gt 2) { $stray += $off }
+    }
+    if ($stray -gt ${GRAB_DISTANCE}) {
+      if ($held) { [Nimbus.Mouse]::mouse_event(0x4, 0, 0, 0, [System.UIntPtr]::Zero) }
+      throw "${USER_MOVED}"
+    }
+  }
+}`);
+  lines.push(`Glide ${X} ${Y} $false`, `[Nimbus.Mouse]::SetCursorPos(${X}, ${Y}) | Out-Null`);
   const ev = (flag, data = 0) => `[Nimbus.Mouse]::mouse_event(${flag}, 0, 0, ${data}, [System.UIntPtr]::Zero)`;
   if (a === 'click') lines.push(ev('0x2'), ev('0x4'));
   if (a === 'double_click') lines.push(ev('0x2'), ev('0x4'), ev('0x2'), ev('0x4'));
@@ -219,7 +322,7 @@ export function winPointerScript({ action, x, y, toX, toY, dx = 0, dy = 0 }) {
     const TX = Math.round(num(toX, 'toX'));
     const TY = Math.round(num(toY, 'toY'));
     lines.push(ev('0x2'));
-    for (let i = 1; i <= 12; i++) lines.push(`[Nimbus.Mouse]::SetCursorPos(${Math.round(X + ((TX - X) * i) / 12)}, ${Math.round(Y + ((TY - Y) * i) / 12)}) | Out-Null; Start-Sleep -Milliseconds 15`);
+    lines.push(`Glide ${TX} ${TY} $true`);
     lines.push(ev('0x4'));
   }
   if (a === 'scroll') {

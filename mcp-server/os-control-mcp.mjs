@@ -23,7 +23,7 @@ import { readPdfText, PDF_MAX_PAGES_PER_READ } from './pdf-text.mjs';
 import { makeReviewCsv } from './csv-file.mjs';
 import { MEMORY_LIMITS, memoryKind, readMemoryFile, writeMemoryFile } from './memory-file.mjs';
 import { ROADMAP_LIMIT, readRoadmapFile, writeRoadmapFile, stringifyRoadmap } from './roadmap-file.mjs';
-import { controlRefusal, markDriving, macPointerScript, winPointerScript, SENSITIVE_WINDOW, SHOT_MAX, shotRatio, MAC_AFTER_STATE, WIN_AFTER_STATE, parseAfterState } from './computer-use.mjs';
+import { controlRefusal, markDriving, setTakeover, macPointerScript, winPointerScript, SENSITIVE_WINDOW, USER_MOVED, SHOT_MAX, shotRatio, MAC_AFTER_STATE, WIN_AFTER_STATE, parseAfterState } from './computer-use.mjs';
 
 const AFTER_NOTE = 'after is what is in front now. Check it shows the step worked before the next one; take os_screenshot only when it does not tell you enough.';
 
@@ -1522,6 +1522,17 @@ server.tool(
   }
 );
 
+/** What a pointer script said went wrong. The error's message also quotes the whole script, markers included. */
+function pointerError(e) {
+  return String(e?.stderr || e?.message || e);
+}
+
+/** The user moved the mouse while the pointer was gliding: they have the controls now. */
+function userTookOver() {
+  setTakeover(DATA_DIR, true);
+  return { content: [{ type: 'text', text: `Not done: ${controlRefusal(DATA_DIR, '')}` }], isError: true };
+}
+
 // os_pointer (guarded): clicks and scrolls for apps with no API
 server.tool(
   'os_pointer',
@@ -1551,7 +1562,8 @@ server.tool(
       }
       return errText(new Error(`Pointer control is not supported on ${process.platform}`));
     } catch (e) {
-      const msg = String(e?.message || e);
+      const msg = pointerError(e);
+      if (msg.includes(USER_MOVED)) return userTookOver();
       const sensitive = msg.indexOf(SENSITIVE_WINDOW);
       if (sensitive >= 0) {
         const app = msg.slice(sensitive + SENSITIVE_WINDOW.length).split(/[\r\n"]/)[0].trim();
@@ -1624,7 +1636,8 @@ server.tool(
       }
       return okText({ ...res, after: await afterState(), check: AFTER_NOTE });
     } catch (e) {
-      const msg = String(e?.message || e);
+      const msg = pointerError(e);
+      if (msg.includes(USER_MOVED)) return userTookOver();
       const sensitive = msg.indexOf(SENSITIVE_WINDOW);
       if (sensitive >= 0) {
         const app = msg.slice(sensitive + SENSITIVE_WINDOW.length).split(/[\r\n"]/)[0].trim();
