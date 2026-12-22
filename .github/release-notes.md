@@ -1,7 +1,11 @@
 ## What's new
 
-- **Figma connects.** Figma only lets apps on its own list use its online sign-in, so Nimbus now connects with a personal Figma token, or to the Figma desktop app's server when it is on. Bots can read files, frames, images, comments and versions, and leave comments.
-- **Guided sign-in for every app.** An app that is not connected yet shows one **Continue** button. If it takes a token instead, numbered steps open the right settings page, say what to click, and check what you paste before saving it.
+- **Text Nimbus from your iPhone.** Turn on iMessage in Settings > Phone, scan the code, and message your bots like a person: they show as read, type, and reply in short texts. Works on any Mac signed in to iMessage, with your own Apple Account.
+- **A mascot that acts out the work.** Next to the live line it writes letters, searches, chases bugs, ticks off tests, stacks a build and more. The paper plane flies only when an email was really sent, the rocket only after a push that worked. The floating cloud on your desktop does the same.
+- **Watch bots hand work over.** Both bots appear with their own mascots: the request, what the helper is doing, and its answer. You see it in the chat and above the floating cloud.
+- **One last look before an email leaves.** An unfinished email (missing attachment, "[Name]" left in, no subject) or the same one twice goes back to the bot first.
+- **Learns and follows up.** Correct a bot and it saves the lesson and shows you what it learned. Once a day it can offer to finish work that was cut off.
+- **Steps that tell the truth.** Results now always land on the right step, and a command moved to the background is no longer shown as finished too early.
 
 ## Download
 
@@ -37,7 +41,7 @@ Nimbus is a personal assistant that lives on your desktop as a small cloud. You 
 - **Works in your browser.** Bots can open sites in your own Chrome and do the job there, signed in as you. Turn on remote debugging once at `chrome://inspect/#remote-debugging` and allow the connection when Chrome asks. This needs Node.js installed.
 - **Talk to it.** Click the mic in the prompt box or the floating cloud, or press Ctrl+M, and your words appear in the box as you speak. Press Enter to keep them, Esc to undo. Speech is recognized on your computer; macOS asks once for Microphone and Speech Recognition.
 - **Reports you can share.** Ask for research and get a hand-drawn report page with real sources, shareable with a private link.
-- **On your phone too.** Chat from your phone's browser on the same Wi-Fi, or through Telegram.
+- **On your phone too.** Chat through iMessage (Mac), Telegram, or your phone's browser on the same Wi-Fi.
 - **Private by default.** Everything stays on your computer until you share it. Permissions for files, shell, mail, messages and computer control are each set to Always, Ask or Never.
 - **Updates itself.** When a new version is out, an **Update** button appears at the bottom of the sidebar. Click it once: Nimbus downloads it with a progress bar and restarts into it. No installer to open and no dragging to Applications. On a Mac, Accessibility and Screen Recording stay granted from one release to the next.
 
