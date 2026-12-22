@@ -148,7 +148,7 @@ export function useSeasonalEffects() {
 export function loadSavedDrawerTab(): InspectorTab | null {
   try {
     const raw = localStorage.getItem(KEYS.drawerTab);
-    if (raw === 'mcp' || raw === 'explorer' || raw === 'agents' || raw === 'brain') return raw;
+    if (raw === 'mcp' || raw === 'explorer' || raw === 'agents' || raw === 'brain' || raw === 'history') return raw;
     return null;
   } catch {
     return null;

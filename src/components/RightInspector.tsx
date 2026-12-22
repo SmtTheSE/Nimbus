@@ -48,10 +48,11 @@ import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
 import { TeamworkPanel, BotActivityPanel } from './TeamworkPanel';
 import { MemoryPanel } from './MemoryPanel';
 import { WorkPanel } from './WorkPanel';
+import { BotHistoryPanel } from './BotHistoryPanel';
 import type { PrWatch } from '../../shared/pr-watch.ts';
 import { controlClass } from './settings/ui';
 
-export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain' | 'work';
+export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain' | 'work' | 'history';
 
 type VisibleTab = Exclude<InspectorTab, 'brain'>;
 type BotRowId = 'skills' | 'teamwork' | 'memory' | 'activity' | 'routines' | 'safety' | 'gateway';
@@ -70,6 +71,7 @@ const VISIBLE_TABS: { id: VisibleTab; label: string }[] = [
   { id: 'mcp', label: 'Apps' },
   { id: 'agents', label: 'Bot' },
   { id: 'work', label: 'Work' },
+  { id: 'history', label: 'History' },
   { id: 'explorer', label: 'Files' },
 ];
 
@@ -175,6 +177,7 @@ export const RightInspector: React.FC<Props> = ({
     agents: null,
     explorer: null,
     work: null,
+    history: null,
   });
 
   const visibleTab: VisibleTab = activeTab === 'brain' ? 'explorer' : activeTab;
@@ -431,7 +434,7 @@ export const RightInspector: React.FC<Props> = ({
           </button>
         </div>
 
-        {/* One soft segmented bar: Apps · Bot · Work · Files */}
+        {/* One soft segmented bar: Apps · Bot · Work · History · Files */}
         <div className="relative z-10 shrink-0 bg-surface px-3 pb-3">
           <div className="min-w-0">
             <div className="flex w-full items-center gap-0.5 rounded-full bg-subtle p-0.5" role="tablist" aria-label="Inspector sections">
@@ -449,7 +452,7 @@ export const RightInspector: React.FC<Props> = ({
                     aria-selected={isSelected}
                     onClick={() => onTabChange(t.id)}
                     onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                    className={`min-w-0 flex-1 whitespace-nowrap rounded-full px-2 py-1.5 text-[12.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
+                    className={`min-w-0 flex-1 whitespace-nowrap rounded-full px-1 py-1.5 text-[12.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                       isSelected
                         ? 'bg-surface text-fg shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
                         : 'text-fg-muted hover:text-fg'
@@ -465,6 +468,7 @@ export const RightInspector: React.FC<Props> = ({
 
         <div className={`flex-1 min-h-0 overflow-y-auto ${activeTab === 'mcp' ? 'px-4 py-4' : 'px-4 py-3.5'}`}>
           {activeTab === 'work' && <WorkPanel routines={routines} watches={prWatches} threads={workThreads} jobs={workJobs} handoffs={workHandoffs} onOpenChat={onOpenWorkChat} onOpenConnections={onOpenConnectorsDirectory} onWatchPullRequest={onWatchPullRequest} />}
+          {activeTab === 'history' && <BotHistoryPanel key={project.id} botId={project.id} botName={project.name} threads={workThreads} onOpenChat={onOpenWorkChat} />}
           {activeTab === 'mcp' && (
             <InspectorMcpView
               mcp={mcp}

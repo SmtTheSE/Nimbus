@@ -7,7 +7,7 @@ import { showToast } from './Toast';
 
 export const bytes = (n: number): string => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 
-function iconOf(name: string, info?: FilePreview) {
+export function iconOf(name: string, info?: FilePreview) {
   if (info?.folder) return Folder;
   if (['xlsx', 'xls', 'csv', 'tsv', 'numbers'].includes(extOf(name))) return FileSpreadsheet;
   const byKind = { image: FileImage, video: FileVideo, audio: FileMusic, archive: FileArchive, text: FileText, document: FileText, other: File };

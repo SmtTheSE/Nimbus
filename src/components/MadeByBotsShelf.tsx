@@ -12,7 +12,7 @@ type Report = {
   createdAt: string;
   projectId: string | null;
 };
-function age(date: string) {
+export function age(date: string) {
   const minutes = Math.max(
     0,
     Math.floor((Date.now() - Date.parse(date)) / 60000),
