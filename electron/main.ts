@@ -1003,6 +1003,12 @@ function studioChrome(dark: boolean) {
   return { bg, overlay: { color: bg, symbolColor: dark ? '#e6e5e3' : '#1e1d1d', height: 44 } };
 }
 
+/**
+ * False until the app can answer its windows. Starting can wait seconds for the background runner to stop, and
+ * macOS may bring Nimbus forward meanwhile: a window opened then found nobody to load its bots from.
+ */
+let canOpenStudio = false;
+
 function createStudioWindow(): BrowserWindow {
   if (studioWindow && !studioWindow.isDestroyed()) {
     studioWindow.show();
@@ -2267,6 +2273,13 @@ function registerIpc(): void {
     return res;
   });
 
+  ipcMain.handle('nimbus:antigravity:signOut', async (event: IpcMainInvokeEvent) => {
+    requireStudio(event);
+    const res = await orchestrator.agBot.signOut().catch((err: Error) => ({ ok: false, error: err.message }));
+    accountChanged();
+    return res;
+  });
+
   ipcMain.handle('nimbus:settings:update', (_e: IpcMainInvokeEvent, patch: any) => {
     const next = store.updateSettings(patch);
     if (patch && typeof patch === 'object' && 'silentAntigravity' in patch) {
@@ -2703,6 +2716,7 @@ function registerIpc(): void {
     const bin = await findCodexBinary();
     if (!bin) return { ok: false, error: 'Get the ChatGPT app first.', account: null };
     const res = await chatgptSignIn(bin);
+    chatgptUsageCache = null; // it may be another account now
     const account = await chatgptStatus(bin);
     const ok = res.ok && account.signedIn;
     if (ok) {
@@ -2725,6 +2739,7 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:chatgpt:signOut', async () => {
     const bin = await findCodexBinary();
     if (bin) await chatgptSignOut(bin);
+    chatgptUsageCache = null;
     return chatgptStatus(bin);
   });
 
@@ -3136,6 +3151,7 @@ app.whenReady().then(async () => {
   }
   noteAutonomousDefault('ready');
   registerIpc();
+  canOpenStudio = true;
   // A chat run cut off when Nimbus last stopped (crash, force quit, restart): its thread says so, and the job goes on once everything is up
   orchestrator.reportInterruptedRuns(Boolean(runnerLock?.ok));
   const studio = createStudioWindow();
@@ -3249,7 +3265,7 @@ app.whenReady().then(async () => {
 });
 
 app.on('activate', () => {
-  createStudioWindow();
+  if (canOpenStudio) createStudioWindow();
 });
 
 // Cmd+Tab (or Spotlight, or the app switcher) to Nimbus: bring Studio forward, opening it if it is closed.
@@ -3258,7 +3274,7 @@ app.on('activate', () => {
 // (shared/app-activation.ts). A click on the floating cloud, or its open prompt, keeps the focus there.
 app.on('did-become-active', () => {
   setTimeout(() => {
-    if (isQuitting) return;
+    if (isQuitting || !canOpenStudio) return;
     const w = studioWindow && !studioWindow.isDestroyed() ? studioWindow : null;
     const studio: StudioState = !w ? 'none' : w.isMinimized() ? 'minimized' : w.isVisible() ? 'shown' : 'hidden';
     const action = activationAction({
