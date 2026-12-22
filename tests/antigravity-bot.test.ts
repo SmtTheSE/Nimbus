@@ -223,7 +223,7 @@ const SCENARIOS: Record<string, Scenario> = {
       steps: [
         { system: 'report ready' },
         {
-          command: 'gmail mutate send --to team@example.com --subject "Weekly report"',
+          command: 'gmail mutate send --to team@example.com --subject "Weekly report" --body "All on track."',
           allowed: [{ planner: { content: 'Weekly report sent to the team.' } }, { idle: true }],
           denied: [{ planner: { content: 'I held the weekly report; it is waiting as a draft.' } }, { idle: true }],
         },
@@ -684,7 +684,7 @@ test('saves that overlap all land, and the file holds the latest state', async (
 test('the real hook gates the bot\'s own conversations and leaves every other conversation alone', async () => {
   const bot = makeBot();
   const res = await turn(bot, 'a0', 'hello #scenario:reply');
-  const send = { name: 'run_command', args: { CommandLine: 'AGY_ACCOUNT=me@x.com /Users/me/.gemini/config/plugins/gmail/skills/gmail/scripts/gmail mutate send --to b@x.com' } };
+  const send = { name: 'run_command', args: { CommandLine: 'AGY_ACCOUNT=me@x.com /Users/me/.gemini/config/plugins/gmail/skills/gmail/scripts/gmail mutate send --to b@x.com --subject "Hi" --body "Hello"' } };
   assert.equal((await runHook({ conversationId: res.conversationId, toolCall: send }, dataDir)).decision, 'force_ask');
   assert.deepEqual(await runHook({ conversationId: 'someone-elses-conversation', toolCall: send }, dataDir), {}, 'user conversations untouched');
   const read = { name: 'run_command', args: { CommandLine: 'gmail search "is:unread" --max 5' } };

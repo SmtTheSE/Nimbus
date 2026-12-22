@@ -12,6 +12,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { EVERY_DAY, isClockDue, parseClock, type Clock } from '../shared/schedule.ts';
+import { unfinishedJob, type UnfinishedThread } from '../shared/unfinished.ts';
 import { firstJsonObject, type Ask } from './ask.ts';
 import type { AppState, Project, Thread } from './store.ts';
 
@@ -107,7 +108,7 @@ const text = (v: unknown, max: number): string | null => {
 };
 
 /** The bot's reply as findings, or why it was rejected. Every field is checked; one bad finding rejects the reply. */
-export function parseOffers(reply: string): { ok: true; findings: Finding[] } | { ok: false; reason: string } {
+export function parseOffers(reply: string): { ok: true; findings: Finding[]; unread: string[] } | { ok: false; reason: string } {
   const json = firstJsonObject(reply) as { offers?: unknown } | null;
   if (!json || !Array.isArray(json.offers)) return { ok: false, reason: 'The reply was not JSON with an "offers" list.' };
   if (json.offers.length > 20) return { ok: false, reason: `The reply had ${json.offers.length} offers; at most 20 are read.` };
@@ -121,10 +122,22 @@ export function parseOffers(reply: string): { ok: true; findings: Finding[] } | 
     if (!KEY.test(key) || !title || !action || !why) return { ok: false, reason: `Offer ${i + 1} is missing a valid key, title, action or why.` };
     findings.push({ key, title, action, why });
   }
-  return { ok: true, findings };
+  const unread = (Array.isArray((json as { unread?: unknown }).unread) ? (json as { unread: unknown[] }).unread : []).map((u) => text(u, 40)).filter((u): u is string => Boolean(u && /^[\p{L}\p{N}][\p{L}\p{N} ._&+-]*$/u.test(u)));
+  return { ok: true, findings, unread: [...new Set(unread)].slice(0, 5) };
 }
 
 const DAY_MS = 86_400_000;
+
+/** Apps a check could not open: said out loud once a month each, because "nothing new" would be wrong. */
+export function unreadFinding(apps: readonly string[], nowMs: number): Finding[] {
+  const month = new Date(nowMs).toISOString().slice(0, 7);
+  return apps.slice(0, 1).map((app) => ({
+    key: `unread:${app.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'app'}:${month}`,
+    title: `Help you reconnect ${app}?`,
+    action: `You could not read ${app} in your last check. Try it once more. If it still fails, tell me in plain words what is wrong and show me how to reconnect it.`,
+    why: `I couldn't open ${app}, so I may be missing things there.`,
+  }));
+}
 const sameLocalDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString();
 
 /** The findings that become new offers for `projectId`, oldest-first order kept, within the daily cap. */
@@ -176,6 +189,7 @@ export function scanPrompt(max: number, opts: { apps?: readonly string[]; since?
     `Reply with only this JSON, at most ${max} offers, most useful first:`,
     '{"offers":[{"key":"<stable id for this finding, lower-case, e.g. renewal:example-com-domain>","title":"<a short yes/no question: Start the security audit for the Asterisk store?>","action":"<what to do if I say yes, as an instruction to you>","why":"<one line: what you found>"}]}',
     'Use the same key for the same finding on later days. Reply {"offers":[]} when nothing needs me.',
+    'If you could not open mail, the calendar or an app you were asked to check (signed out, an error), add its plain name: {"offers":[],"unread":["Gmail"]}. Never let a failed check look like nothing new.',
   ].join('\n');
 }
 
@@ -225,6 +239,8 @@ export interface InitiativeDeps {
   startRun: StartRun;
   /** Names of the connected apps, for the scan to check. */
   connectedApps?: () => string[];
+  /** Google apps the user signed in to. One that was never set up is not "broken". */
+  googleApps?: () => string[];
   /** The bot that checks for updates between daily scans; null = the first bot that isn't muted. */
   watcher?: () => string | null;
   now?: () => number;
@@ -236,18 +252,20 @@ export class Initiative extends EventEmitter {
   private ask: Ask;
   private startRun: StartRun;
   private connectedApps: () => string[];
+  private googleApps: () => string[];
   private watcher: () => string | null;
   private now: () => number;
   private log: (msg: string) => void;
   private _scanning = false;
   private _timer: ReturnType<typeof setInterval> | null = null;
 
-  constructor({ store, ask, startRun, connectedApps = () => [], watcher = () => null, now = () => Date.now(), log = (m) => console.log(`[initiative] ${m}`) }: InitiativeDeps) {
+  constructor({ store, ask, startRun, connectedApps = () => [], googleApps = () => [], watcher = () => null, now = () => Date.now(), log = (m) => console.log(`[initiative] ${m}`) }: InitiativeDeps) {
     super();
     this.store = store;
     this.ask = ask;
     this.startRun = startRun;
     this.connectedApps = connectedApps;
+    this.googleApps = googleApps;
     this.watcher = watcher;
     this.now = now;
     this.log = log;
@@ -349,29 +367,43 @@ export class Initiative extends EventEmitter {
   private async _scanBot(projectId: string, since: string | null = null): Promise<ScanResult> {
     const s = this.settings();
     const at = new Date(this.now()).toISOString();
+    // The daily check also looks at work that never got finished here; it needs no model, so it is offered either way
+    const job = since ? null : unfinishedJob((this.store.getState() as { threads?: UnfinishedThread[] }).threads ?? [], projectId, this.now());
     let reply: { text: string; tokens: number };
     try {
       reply = await this.ask({ projectId, threadKey: `initiative:${projectId}`, prompt: scanPrompt(s.maxPerBotPerDay, { apps: this.connectedApps(), since }) });
     } catch (err) {
       const reason = (err as Error).message || String(err);
       this.log(`scan for ${projectId} failed: ${reason}`);
-      return { projectId, at, status: 'failed', added: 0, reason, tokens: 0 };
+      return { projectId, at, status: 'failed', added: this._offer(projectId, at, job ? [job] : []), reason, tokens: 0 };
     }
     const parsed = parseOffers(reply.text);
     if (!parsed.ok) {
       this.log(`scan for ${projectId} made no offers: ${parsed.reason}`);
-      return { projectId, at, status: 'failed', added: 0, reason: parsed.reason, tokens: reply.tokens };
+      return { projectId, at, status: 'failed', added: this._offer(projectId, at, job ? [job] : []), reason: parsed.reason, tokens: reply.tokens };
     }
+    const added = this._offer(projectId, at, [...(job ? [job] : []), ...parsed.findings, ...unreadFinding(parsed.unread.filter((app) => this._setUp(app)), this.now())]);
+    return { projectId, at, status: 'ok', added, reason: parsed.unread.length ? `Could not read ${parsed.unread.join(', ')}.` : '', tokens: reply.tokens };
+  }
+
+  private _setUp(app: string): boolean {
+    const plain = (s: string) => s.toLowerCase().replace(/^google\s+|[^\p{L}\p{N}]/gu, '');
+    const name = plain(app);
+    return [...this.connectedApps(), ...this.googleApps()].some((a) => plain(a) === name);
+  }
+
+  /** Saves and posts the findings that are new; returns how many. */
+  private _offer(projectId: string, at: string, findings: readonly Finding[]): number {
     const state = this.store.getState();
     state.offers ??= [];
-    const admitted = admitOffers(parsed.findings, state.offers, projectId, s, this.now());
-    const made: Offer[] = admitted.map((f) => ({ id: `ofr_${crypto.randomBytes(4).toString('hex')}`, projectId, ...f, createdAt: at, status: 'open', decidedAt: null }));
+    const admitted = admitOffers(findings, state.offers, projectId, this.settings(), this.now());
+    const made: Offer[] = admitted.map((f) => ({ id: `ofr_${crypto.randomBytes(4).toString('hex')}`, projectId, key: f.key, title: f.title, action: f.action, why: f.why, createdAt: at, status: 'open', decidedAt: null }));
     state.offers.push(...made);
     if (made.length) {
       this._post(projectId, made);
       this.emit('offers', made);
     }
-    return { projectId, at, status: 'ok', added: made.length, reason: '', tokens: reply.tokens };
+    return made.length;
   }
 
   /** New offers go into the bot's "Updates" chat, so the user sees them where they talk to the bot. */

@@ -1,3 +1,4 @@
+import { CORRECTION_NOTE, isCorrection, newLessons } from '../shared/learning.ts';
 import { collectOutputFiles, type TurnWork } from './output-files.ts';
 import { conversationDir } from './antigravity-bot/ls-client.ts';
 import type { BotWork } from './antigravity-bot/bot.ts';
@@ -244,6 +245,8 @@ export interface OrchestrationTrace {
     skillName: string;
     reason: string;
   };
+  /** What the bot saved to memory in this turn, read from the files afterwards. */
+  learned?: string[];
 }
 
 export type OrchestratorEvent =
@@ -298,6 +301,8 @@ export interface RunPromptOptions {
   /** This job was cut off by a restart and goes on: how many times that happened. */
   resumes?: number;
   source?: string;
+  /** How this message reached the bot, when that changes how to answer it (a text from a phone). For this turn only. */
+  note?: string;
   routineRunId?: string;
   leadJobId?: string;
   /** Set when another bot handed this prompt over; stored on the prompt's message. */
@@ -693,6 +698,13 @@ export class NimbusOrchestrator extends EventEmitter {
     return { ok: true, pending, threadId: thread.id, userMsg, assistantMsg, trace: trace ?? undefined } as RunPromptResult;
   }
 
+  /** A bot's own memory and the shared one, as they are on disk. */
+  private async _memoryText(botName: string | undefined): Promise<string> {
+    if (!this.agBot) return '';
+    const read = (file: string) => fs.readFile(file, 'utf8').catch(() => '');
+    return (await Promise.all([read(this.agBot.memoryFile(botName || 'Nimbus')), read(this.agBot.aboutMeFile)])).join('\n# Shared\n');
+  }
+
   /** Messages that came too late for the run they were sent to get a turn of their own. */
   private _resumeWith(threadId: string, messages: Message[], source: string): void {
     setTimeout(() => {
@@ -950,7 +962,7 @@ export class NimbusOrchestrator extends EventEmitter {
     return { ok: true, threadId: thread.id, assistantMsg };
   }
 
-  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, leadJobId, handoff, team, teamFinal, carryFiles, replaceMessageId, rewriteMode, sentMessageId, resumes = 0 }: RunPromptOptions): Promise<RunPromptResult> {
+  async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, leadJobId, handoff, team, teamFinal, carryFiles, replaceMessageId, rewriteMode, sentMessageId, note = '', resumes = 0 }: RunPromptOptions): Promise<RunPromptResult> {
     const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
     const resolvedThread =
@@ -1143,7 +1155,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
     const collect = isLeadTemplate(project.templateId, TEAM_LEAD_IDS);
 
-    const execute = (): Promise<RunPromptResult> => this._runTurn({ prompt: resumes ? resumeAfterRestart(prompt) : prompt, resuming: Boolean(resumes), thread, project, source, settings, trace, startedAt, userMsg, collect, rewriteOnly, steered, carryFiles, replaceMessageId, rewriteMode, resumingHeldTurn, requiredConversationId, team, teamFinal });
+    const execute = (): Promise<RunPromptResult> => this._runTurn({ prompt: resumes ? resumeAfterRestart(prompt) : prompt, resuming: Boolean(resumes), thread, project, source, settings, trace, startedAt, userMsg, collect, rewriteOnly, steered, carryFiles, replaceMessageId, rewriteMode, resumingHeldTurn, requiredConversationId, team, teamFinal, note });
 
     if (leadRun) {
       this.leadThreads.add(thread.id);
@@ -1178,6 +1190,7 @@ export class NimbusOrchestrator extends EventEmitter {
     requiredConversationId,
     team,
     teamFinal,
+    note,
   }: {
     prompt: string;
     thread: OrchestratorThread;
@@ -1198,6 +1211,7 @@ export class NimbusOrchestrator extends EventEmitter {
     requiredConversationId?: string;
     team?: RunPromptOptions['team'];
     teamFinal?: string;
+    note: string;
   }): Promise<RunPromptResult> {
     let activeSkillName: string | null = null;
     try {
@@ -1213,6 +1227,8 @@ export class NimbusOrchestrator extends EventEmitter {
           this._executeTracedTool({ serverId, toolName, args, trace, threadId: thread.id }),
       });
 
+      const userTurn = USER_SOURCES.has(source) || source === 'remote';
+      const memoryBefore = userTurn && !rewriteOnly ? await this._memoryText(project.name) : null;
       let finalReply = '';
       let botReply = '';
       let work = null as BotWork | null;
@@ -1316,7 +1332,9 @@ export class NimbusOrchestrator extends EventEmitter {
         (USER_SOURCES.has(source) || source === 'remote') && !prompt.trimStart().startsWith('/') && !isShortQuestion(prompt) && !wantsOneBot(prompt) && this.handoffs.targetsFor(project.id).length >= 2;
       const teamBusy = rewriteOnly || thread.team ? '' : this.teams.noteFor(thread.id);
       const big = mayOpenTeam && !teamBusy && looksBigJob(prompt);
-      const leadNote = teamBusy || (mayOpenTeam ? teamNote(this.handoffs.targetsFor(project.id), big, this.teams.pastWork(this.store.getState().projects.filter((p) => p.id !== project.id).map((p) => p.id))) : '');
+      const teamWork = teamBusy || (mayOpenTeam ? teamNote(this.handoffs.targetsFor(project.id), big, this.teams.pastWork(this.store.getState().projects.filter((p) => p.id !== project.id).map((p) => p.id))) : '');
+      const corrected = !rewriteOnly && userTurn && thread.messages.some((m) => m.role === 'assistant') && isCorrection(prompt);
+      const leadNote = [teamWork, rewriteOnly ? '' : note, corrected ? CORRECTION_NOTE : ''].filter(Boolean).join('\n');
       // Splitting a big job well is thinking work, even when the words ask for a build
       const route = team?.route ?? (teamFinal || big ? 'deep' as const : undefined);
       const handoffTargets = rewriteOnly || thread.team ? [] : this.handoffs.targetsFor(project.id);
@@ -1766,6 +1784,8 @@ export class NimbusOrchestrator extends EventEmitter {
         // Google apps this bot can use now: Nimbus's own Google accounts, and Antigravity's signed-in plugins
         const agyReady = rewriteOnly ? [] : await this.agBot.pluginAuth().then((auth) => (auth ? pluginSummary(auth).ready : []), () => []);
         const agyConnected = this._connectedApps(project, agyReady);
+        /** The turn of the engine each step belongs to. */
+        const turnOf = new WeakMap<TraceStep, number>();
         const agyRes = await this.agBot.runTurn({
           threadKey: thread.id,
           routineRunId: trace.routineRunId,
@@ -1812,9 +1832,9 @@ export class NimbusOrchestrator extends EventEmitter {
             });
           },
           onToolCall: (tc) => {
-            // Mark any prior running step done as soon as Antigravity advances to the next action
+            // Mark the steps of earlier turns done as soon as Antigravity advances. Calls of one turn run together
             for (const prev of trace.steps) {
-              if (prev.status === 'running') {
+              if (prev.status === 'running' && turnOf.get(prev) !== tc.step) {
                 prev.status = 'done';
                 prev.label = describeToolStep(prev.toolName, prev.args, false);
                 prev.durationMs = prev._startedAt ? Date.now() - prev._startedAt : prev.durationMs;
@@ -1841,6 +1861,7 @@ export class NimbusOrchestrator extends EventEmitter {
               outputPreview: '',
               _startedAt: Date.now(),
             };
+            turnOf.set(step, tc.step);
             trace.steps.push(step);
             this.emit('orchestrator:event', { type: 'step_start', threadId: thread.id, trace, step });
             const activeChecklistLine = trace.checklist?.length ? milestoneLine(trace.checklist) : '';
@@ -1852,11 +1873,17 @@ export class NimbusOrchestrator extends EventEmitter {
             });
           },
           onToolResult: (tr) => {
-            const running = trace.steps.find((s) => s.status === 'running');
+            const own = trace.steps.findLast((s) => s.id === tr.callId && turnOf.has(s));
+            // Only the end of a background command comes after its step was closed
+            const running = own ?? (tr.callId ? undefined : trace.steps.find((s) => s.status === 'running'));
             if (!running) return;
+            if (tr.status === 'running') {
+              running.outputPreview = String(tr.output || '').slice(0, 1200);
+              return;
+            }
             running.status = tr.status === 'error' ? 'error' : 'done';
             running.label = tr.status === 'error' ? 'Could not finish this step' : describeToolStep(running.toolName, running.args, false);
-            running.durationMs = running._startedAt ? Date.now() - running._startedAt : 0;
+            running.durationMs = running._startedAt ? Date.now() - running._startedAt : running.durationMs;
             running.outputPreview = String(tr.error || tr.output || '').slice(0, 1200);
             delete running._startedAt;
             if (running.status === 'done') this.recorder.record({ toolName: running.toolName, label: running.label, args: running.args, risk: running.risk });
@@ -1981,6 +2008,11 @@ export class NimbusOrchestrator extends EventEmitter {
         results: [...trace.screenshots.map((s) => s.filePath), ...trace.steps.filter((s) => s.status === 'done').map((s) => s.outputPreview), ...(work?.results ?? [])],
       });
       for (const file of carryFiles ?? []) if (!files.some((x) => x.path === file.path)) files.push(file);
+      // Only what the bot really wrote with the memory tool, and only if it is in the file now
+      if (memoryBefore !== null && trace.steps.some((s) => s.status === 'done' && `${s.toolName} ${JSON.stringify(s.args)}`.includes('os_memory_write'))) {
+        const learned = newLessons(memoryBefore, await this._memoryText(project.name));
+        if (learned.length) trace.learned = learned;
+      }
       steered.accepting = false;
       finalReply = [steered.prefix, finalReply].filter(Boolean).join('\n\n');
       if (steered.stopped) trace.cancelled = true;
@@ -2013,7 +2045,7 @@ export class NimbusOrchestrator extends EventEmitter {
         this.store.scheduleSave();
       }
       // Notify OpenBot-style async Background Memory Reviewer (20-turn interval & 15-min idle timer)
-      if (!rewriteOnly && !trace.routineRunId && !trace.cancelled && !ag?.pending && !ag?.approval && !ag?.question && USER_SOURCES.has(source)) {
+      if (!rewriteOnly && !trace.routineRunId && !trace.cancelled && !ag?.pending && !ag?.approval && !ag?.question && userTurn) {
         this._memoryReviewer()?.onTurnEnded(project.id, thread.id);
       }
       if (activeSkillName && trace.skillReplay) {

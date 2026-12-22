@@ -1,0 +1,60 @@
+/* Two bots talking during a hand-off (components/HandoffTalk.tsx). Transforms and opacity only. */
+.ht { display: flex; align-items: flex-end; justify-content: center; gap: 6px; padding: 18px 0 14px; animation: ht-in 420ms var(--spring) both; }
+@keyframes ht-in { from { opacity: 0; transform: translateY(10px) scale(0.96); } }
+.ht-line { animation: ht-in 420ms var(--spring) both; }
+.ht-stage { position: relative; display: flex; flex: 0 1 270px; min-width: 120px; height: 66px; align-items: flex-start; }
+.ht-group { display: inline-flex; }
+
+/* The bots: whoever talks bounces, the other one listens and nods */
+.ht-bot { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; flex: none; width: 68px; }
+.ht-hop { display: inline-flex; transform-origin: 50% 95%; animation: ht-nod 2.4s ease-in-out infinite; }
+.ht-left .ht-hop { animation-name: ht-nod; }
+.ht-right .ht-hop { animation-name: ht-nod-r; }
+@keyframes ht-nod { 0%, 100% { transform: none; } 50% { transform: rotate(3deg) scale(1.02, 0.98); } }
+@keyframes ht-nod-r { 0%, 100% { transform: none; } 50% { transform: rotate(-3deg) scale(1.02, 0.98); } }
+.ht-talking .ht-hop { animation: ht-talk 1.15s infinite; }
+@keyframes ht-talk {
+  0%, 100% { transform: scale(1.07, 0.92); animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
+  34% { transform: translateY(-6px) scale(0.95, 1.07); animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.5); }
+  60% { transform: scale(1.06, 0.92); animation-timing-function: ease-out; }
+  80% { transform: translateY(-1.5px) scale(0.99, 1.02); animation-timing-function: ease-in-out; }
+}
+.ht[data-handoff='answer'] .ht-talking .ht-hop { animation-duration: 760ms; }
+
+/* The words, popping out of whoever says them */
+.ht-bubble { display: inline-flex; overflow: hidden; align-items: center; gap: 8px; max-width: 100%; padding: 8px 13px; border-radius: 18px; font-size: 13px; line-height: 1.35; text-align: left; color: var(--fg); background: color-mix(in srgb, var(--ht-tint) 18%, var(--bg-canvas)); animation: ht-pop 640ms both; }
+.ht-from-left { margin-right: auto; border-bottom-left-radius: 6px; transform-origin: 0% 100%; }
+.ht-from-right { margin-left: auto; border-bottom-right-radius: 6px; transform-origin: 100% 100%; }
+@keyframes ht-pop {
+  0% { opacity: 0; transform: scale(0.2); animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
+  42% { opacity: 1; transform: scale(1.07, 1.1); }
+  64% { transform: scale(0.98, 0.95); }
+  82% { transform: scale(1.01, 1.02); }
+  100% { transform: none; }
+}
+.ht-dots { display: inline-flex; flex: none; gap: 3.5px; }
+.ht-dots i { width: 5.5px; height: 5.5px; border-radius: 50%; background: var(--ht-tint); animation: ht-dot 1s ease-in-out infinite; }
+.ht-dots i:nth-child(2) { animation-delay: 130ms; }
+.ht-dots i:nth-child(3) { animation-delay: 260ms; }
+@keyframes ht-dot { 0%, 60%, 100% { transform: none; } 30% { transform: translateY(-4px) scale(1.1); } }
+
+/* The note itself, tossed over to the helper and back again with the answer */
+.ht-note { position: absolute; bottom: 0; opacity: 0; stroke-linecap: round; stroke-linejoin: round; }
+.ht-note rect { fill: var(--bg-canvas); stroke: color-mix(in srgb, var(--fg) 30%, transparent); stroke-width: 1.3; }
+.ht-note path { stroke: color-mix(in srgb, var(--fg) 60%, transparent); stroke-width: 1.7; }
+.ht-note-work { left: 0; animation: ht-toss-x 900ms linear both, ht-toss-y 900ms both; }
+.ht-note-answer { right: 0; animation: ht-back-x 900ms linear both, ht-toss-y 900ms both; }
+@keyframes ht-toss-x { from { left: 0; } to { left: calc(100% - 20px); } }
+@keyframes ht-back-x { from { right: 0; } to { right: calc(100% - 20px); } }
+@keyframes ht-toss-y {
+  0% { opacity: 0; transform: scale(0.4) rotate(-20deg); animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
+  15% { opacity: 1; }
+  50% { transform: translateY(-66px) scale(1.15) rotate(170deg); animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.5); }
+  88% { opacity: 1; transform: scale(1) rotate(360deg); }
+  100% { opacity: 0; transform: scale(0.3) rotate(370deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ht, .ht-line, .ht-hop, .ht-talking .ht-hop, .ht-bubble, .ht-dots i { animation: none !important; }
+  .ht-note { display: none; }
+}

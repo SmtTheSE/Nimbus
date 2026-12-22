@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('nimbusBridge', {
   remoteStatus: () => ipcRenderer.invoke('nimbus:remote:status'),
   remoteFaces: (faces: unknown) => ipcRenderer.invoke('nimbus:remote:faces', faces),
   remoteTelegram: (input: { token?: string; off?: boolean }) => ipcRenderer.invoke('nimbus:remote:telegram', input),
+  remoteImessage: (input: { on: boolean }) => ipcRenderer.invoke('nimbus:remote:imessage', input),
   remoteWifi: (input: { on?: boolean; rotate?: boolean }) => ipcRenderer.invoke('nimbus:remote:wifi', input),
   remoteVoice: (input: { apiKey?: string; off?: boolean }) => ipcRenderer.invoke('nimbus:remote:voice', input),
   openSignIn: (threadId: string, messageId: string) => ipcRenderer.invoke('nimbus:sign-in:open', threadId, messageId),

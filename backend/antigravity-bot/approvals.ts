@@ -21,6 +21,7 @@ import os from 'node:os';
 import { classifyCommand, classifyMcpCall, classifyToolCall, decide, mcpCommandLine, shellWords, simpleCommands, unsafeToRemember, withoutFileText, DEFAULT_MODES, expandPath } from '../../mcp-server/permissions.mjs';
 import { isAutonomous } from '../../mcp-server/autonomous.mjs';
 import { readSignInPause } from '../../mcp-server/sign-in-pause.mjs';
+import { emailOf, emailsInLine, holdSend, noteSent } from '../../mcp-server/send-check.mjs';
 import type { PermissionAction, PermissionDecision, PermissionModes } from '../../mcp-server/permissions.mjs';
 import { planShellDelete, trashCommand } from '../../mcp-server/safe-delete.mjs';
 import { controlRefusal, markDriving } from '../../mcp-server/computer-use.mjs';
@@ -784,17 +785,19 @@ function mcpToolOf(name: string, args: Record<string, unknown>): { server: strin
   return direct ? { server: direct[1].replace(/_/g, '-'), tool: direct[2], args } : null;
 }
 
+/** A tool's arguments, which may come as JSON text; null when that text is broken. */
+function objectOf(args: unknown): unknown {
+  if (typeof args !== 'string') return args;
+  try {
+    return JSON.parse(args);
+  } catch {
+    return null;
+  }
+}
+
 /** The folder a tool call says it runs in ('' when it does not). */
 function folderOf(args: unknown): string {
-  let a = args;
-  if (typeof a === 'string') {
-    try {
-      a = JSON.parse(a);
-    } catch {
-      return '';
-    }
-  }
-  const cwd = (a as { cwd?: unknown } | null)?.cwd;
+  const cwd = (objectOf(args) as { cwd?: unknown } | null)?.cwd;
   return typeof cwd === 'string' ? cwd.trim() : '';
 }
 
@@ -829,13 +832,22 @@ export function hookVerdict(
       return { ...base, decision: 'deny', code: 'edited', reason: 'Only the edited text may go out.', agentReason: reason };
     }
   }
+  // An unfinished email, or the same one twice, goes back to the bot once, whoever may allow it (send-check.mjs)
+  const google = tool?.tool === 'os_google_act' ? (objectOf(tool.args) as { app?: unknown; args?: unknown } | null) : null;
+  const direct = google?.app === 'gmail' && Array.isArray(google.args) ? emailOf(google.args.map(String)) : null;
+  const emails = direct ? [direct] : line ? emailsInLine(line) : [];
+  const hold = base.decision === 'deny' ? '' : holdSend(ctx.dataDir, emails);
+  if (hold) return { ...base, decision: 'deny', code: 'send-check', reason: hold, agentReason: hold };
   const v = autonomous ? base : withStanding(base, call, state.approvalRules || {}, modes, botName, ctx.dataDir, (x) => applyScope(x, scope, botName, line));
   // The folder the command runs in: run_command's own Cwd first, then the workspace; null when neither is known
   const at = String(args.Cwd || args.cwd || folderOf(tool?.args) || '');
   const cwd = via ? (at ? expandPath(at, { home: ctx.home }) : ctx.home || os.homedir()) : at || payload.cwd || null;
   // Nimbus's own shell moves deletes to the Trash itself (mcp-server/os-control-mcp.mjs), so nothing to redo there
   const safe = /nimbus[^/]*\/os_shell_exec$/i.test(call.via ?? '') ? v : trashInstead(v, line, { platform: ctx.platform, cwd, home: ctx.home });
-  return controlVerdict(safe, actions, ctx);
+  const last = controlVerdict(safe, actions, ctx);
+  // One you approve yourself is not remembered: the same step may come by again after your OK
+  if (last.decision === 'allow') noteSent(ctx.dataDir, emails);
+  return last;
 }
 
 /** A verdict with the bot's standing permission applied; each use is logged under a lock. */

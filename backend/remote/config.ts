@@ -4,8 +4,8 @@ import type { RemoteSession } from './core.ts';
 import { renameRetryingSync } from '../durable-file.ts';
 
 /** What the phone remote keeps between launches. Holds secrets, so the file is 0600 and never logged. */
-/** One message to the phone: text (with Approve/Deny when asked), or a file sent as a document. */
-export type OutboxItem = { text: string; askApproval: boolean; foldAt?: number; doc?: undefined } | { doc: string; name: string; caption?: string; photo?: boolean };
+/** One message to the phone: text (with Approve/Deny when asked; `pause` waits a moment first), or a file sent as a document. */
+export type OutboxItem = { text: string; askApproval: boolean; foldAt?: number; pause?: boolean; doc?: undefined } | { doc: string; name: string; caption?: string; photo?: boolean };
 
 export interface RemoteConfig {
   telegram?: {
@@ -17,6 +17,23 @@ export interface RemoteConfig {
     session?: RemoteSession;
     /** Messages not yet delivered to the phone, kept so a restart or a failed send loses none. */
     outbox?: OutboxItem[];
+  };
+  imessage?: {
+    /** The iMessage addresses signed in on this Mac when pairing began: where the code is texted, and how your own chat is recognised. */
+    addresses: string[];
+    /** The newest message already looked at. */
+    last: number;
+    code?: string;
+    codeUntil?: number;
+    /** The one chat that may control Nimbus, set when it texts the pairing code. */
+    chat?: string;
+    handle?: string;
+    /** You text yourself: the phone and this Mac use the same Apple Account. */
+    self?: boolean;
+    session?: RemoteSession;
+    outbox?: OutboxItem[];
+    /** The step this phone was last asked to allow, and the number its yes must carry in your own chat. */
+    asked?: { what: string; code: string };
   };
   wifi?: {
     on: boolean;

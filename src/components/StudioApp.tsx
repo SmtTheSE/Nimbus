@@ -32,11 +32,13 @@ import { SeasonalBackdrop } from './SeasonalEffects';
 import { SettingsPage, type SettingsSection } from './SettingsPage';
 import { BotAvatar } from './BotAvatar';
 import { HandoffLine, type LineBot } from './HandoffLine';
+import { HandoffTalk } from './HandoffTalk';
 import { BotMentions } from './BotMentions';
 import { Glide } from './Glide';
 import { withoutUncheckedNote } from '../../shared/old-notes.ts';
 import { SentBubble } from './SentBubble';
 import { WorkingRow } from './WorkingRow';
+import { workScene } from '../../shared/work-scene.ts';
 import { isFlying, launchMessage } from '../lib/sendFlight';
 import { TeamBoard, TeamCluster, TeamLink, TeamMessages, TeamOpenedLine, TeamTitle } from './TeamChatView';
 import { groupThreads, teamLine, teamLinkLabel, teamLive } from '../lib/teamView';
@@ -137,6 +139,7 @@ import { ImagePreview } from './ImagePreview';
 import { whyNotPasteable } from '../../shared/paste.ts';
 import { SourceList } from './SourceList';
 import { FinishedStepsChip } from './OrchestrationCard';
+import { LearnedLine } from './LearnedLine';
 import { sourcesOf } from '../../shared/sources.ts';
 import { ShareBotDialog } from './ShareBotDialog';
 import { SOLID, Stage, ownColorOf } from './BotGallery';
@@ -3084,17 +3087,23 @@ export const StudioApp: React.FC = () => {
               // The card above already says how it was answered
               const asked = msg.role === 'user' && signInOf(prev?.orchestration);
               if (asked && signInOutcome(asked, msg.content)) return null;
-              const above = (handoffs.lines.get(msg.id) ?? []).map((line) => (
-                <HandoffLine key={line.notes[0].id} before={line.kind === 'sent' ? 'Messaged' : 'Message from'} onOpen={openThread} bots={line.notes.map((n) => {
-                  const handoff = line.kind === 'sent' ? handoffsById.get(n.id) : undefined;
+              const above = (handoffs.lines.get(msg.id) ?? []).map((line) => {
+                const key = line.notes[0].id;
+                if (line.kind !== 'sent') return <HandoffLine key={key} before="Message from" onOpen={openThread} bots={line.notes.map((n) => ({ ...lineBot(n.to, n.otherThreadId), handoffId: n.id }))} />;
+                return <HandoffTalk key={key} from={lineBot(line.notes[0].from, null)} onOpen={openThread} bots={line.notes.map((n) => {
+                  const handoff = handoffsById.get(n.id);
                   const worker = handoff?.toThreadId ? threadsById.get(handoff.toThreadId) : undefined;
                   return {
                     ...lineBot(n.to, n.otherThreadId),
                     handoffId: n.id,
                     status: handoff ? handoffStatus(handoff, worker && lastTurnMessage(worker), Boolean(worker && busyThreads.has(worker.id))) : undefined,
+                    task: handoff?.task,
+                    doing: worker ? botLiveLine(worker.id) : '',
+                    answer: handoff?.result ?? undefined,
+                    askedAt: handoff ? Date.parse(handoff.createdAt) : undefined,
                   };
-                })} />
-              ));
+                })} />;
+              });
               if (handoffs.alone.has(msg.id)) {
                 return (
                   <div key={msg.id} id={`message-${msg.id}`} tabIndex={-1} className={entranceFor(msg)}>
@@ -3309,6 +3318,7 @@ export const StudioApp: React.FC = () => {
                         )}
                         {msg.team?.threadId && <div className="pl-4"><TeamLink label={teamLinkLabel(msg.team)} onClick={() => openThread(msg.team!.threadId!)} /></div>}
                         {!replyStillWorking && <SourceList sources={sourcesOf(msg.orchestration)} />}
+                        {!replyStillWorking && <LearnedLine lessons={msg.orchestration?.learned} />}
                         {!replyStillWorking && <FinishedStepsChip trace={msg.orchestration} />}
                         {(() => {
                           const msgThreadId = unifiedStream.messageThreadIds.get(msg.id) ?? activeThread?.id;
@@ -3597,17 +3607,15 @@ export const StudioApp: React.FC = () => {
                       : liveStreamText
                         ? 'speaking'
                         : 'thinking';
-                const liveStatusPhrase = liveProgressLine({
-                      checklist: liveTrace?.checklist,
-                      steps: liveTrace?.steps,
-                      prompt: optimisticUserText || turnMsgs.find((m) => m.role === 'user' && !m.aside)?.content || [...(activeThread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '',
-                    });
+                const livePrompt = optimisticUserText || turnMsgs.find((m) => m.role === 'user' && !m.aside)?.content || [...(activeThread?.messages || [])].reverse().find((m) => m.role === 'user')?.content || '';
+                const liveStatusPhrase = liveProgressLine({ checklist: liveTrace?.checklist, steps: liveTrace?.steps, prompt: livePrompt });
+                const liveScene = workScene({ steps: liveTrace?.steps, prompt: livePrompt, talking: Boolean(liveStreamText.trim()) });
                 return (
                   <div data-live className="nimbus-density-transition flex flex-col items-start gap-2" style={{ marginTop: isLive ? 'var(--d-intra-turn-gap)' : 0 }}>
                     {isLive && !alreadyRenderedInList && liveStreamText && (
                       <LiveReply threadId={(backgroundRun ? threadId : liveRunThreadId) ?? ''} said={backgroundRun || messages.at(-1)?.role === 'assistant' ? lastSaid : undefined} />
                     )}
-                    <WorkingRow key={threadId} show={isLive} text={liveStatusPhrase} mood={liveMascotMood} look={activeLook} accent={accent} seed={activeBot.id} since={liveRun?.startedAt} />
+                    <WorkingRow key={threadId} show={isLive} text={liveStatusPhrase} mood={liveMascotMood} scene={liveScene} look={activeLook} accent={accent} seed={activeBot.id} since={liveRun?.startedAt} />
                   </div>
                 );
               })()}

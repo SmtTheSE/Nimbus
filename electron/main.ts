@@ -630,6 +630,10 @@ const initiative = new Initiative({
   startRun: ({ prompt, projectId, threadId }) => orchestrator.runPrompt({ prompt, projectId, threadId, source: 'studio' }),
   // Apps to check for updates: every connected one (Gmail and Calendar are always checked)
   connectedApps: () => mcpHub.getSnapshot().servers.filter((x) => x.status === 'connected' && !/^nimbus-/.test(x.id)).map((x) => x.name || x.id),
+  googleApps: () => {
+    const names: Record<string, string> = { gmail: 'Gmail', gcalendar: 'Calendar', gdrive: 'Drive' };
+    return [...new Set((orchestrator.googleStatus?.().accounts ?? []).flatMap((a) => a.apps.map((x) => names[x] ?? x)))];
+  },
   // The team lead checks for updates between daily scans, so one bot does it, not all of them
   watcher: () => {
     const leads = new Set(BOT_TEAMS.map((t) => t.lead));
@@ -2069,6 +2073,9 @@ function registerIpc(): void {
   ipcMain.handle('nimbus:remote:telegram', (_e: IpcMainInvokeEvent, input: { token?: unknown; off?: boolean }) =>
     remoteResult(() => (input?.off ? phoneRemote.telegram.disconnect() : phoneRemote.telegram.connect(input?.token))),
   );
+  ipcMain.handle('nimbus:remote:imessage', (_e: IpcMainInvokeEvent, input: { on?: boolean }) =>
+    remoteResult(() => (input?.on === true ? phoneRemote.imessage.connect() : phoneRemote.imessage.disconnect())),
+  );
   ipcMain.handle('nimbus:remote:wifi', (_e: IpcMainInvokeEvent, input: { on?: boolean; rotate?: boolean }) =>
     remoteResult(() => (input?.rotate ? phoneRemote.wifi.rotate() : phoneRemote.wifi.setOn(input?.on === true))),
   );
@@ -2097,6 +2104,8 @@ function registerIpc(): void {
       } catch {
         // ignore
       }
+    } else if (pane === 'disk' || pane === 'automation') {
+      // Nothing to ask for here: trying to read Messages, or to use it, is what lists Nimbus there
     } else {
       try {
         systemPreferences.isTrustedAccessibilityClient(true);
@@ -2111,6 +2120,10 @@ function registerIpc(): void {
           ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent'
           : pane === 'microphone'
             ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'
+            : pane === 'disk'
+              ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles'
+              : pane === 'automation'
+                ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_Automation'
             : 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';
     await shell.openExternal(url);
     return true;

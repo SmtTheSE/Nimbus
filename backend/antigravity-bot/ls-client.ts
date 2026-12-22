@@ -84,11 +84,16 @@ export interface TranscriptToolCall {
   args: Record<string, unknown>;
 }
 
+/** Results that say which tool they came from. */
+const RESULT_OF: Record<string, string> = { RUN_COMMAND: 'run_command', VIEW_FILE: 'view_file', GREP_SEARCH: 'grep_search', LIST_DIRECTORY: 'list_dir' };
+
 export interface TranscriptToolResult {
   step: number;
   status: 'error' | 'running' | 'done';
   output: string;
   error: string | null;
+  /** The call this belongs to. */
+  callId?: string;
 }
 
 export interface TranscriptError {
@@ -119,6 +124,8 @@ export interface TranscriptSummary {
   finalDone: boolean;
   toolCalls: TranscriptToolCall[];
   toolResults: TranscriptToolResult[];
+  /** How commands that had moved to the background ended. */
+  taskResults: TranscriptToolResult[];
   /** Web pages the tools really used (shared/sources.ts), read from the full output before it is cut. */
   sources: WebSource[];
   tokens: TokenCounts;
@@ -303,6 +310,7 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
     finalDone: false,
     toolCalls: [],
     toolResults: [],
+    taskResults: [],
     sources: [],
     tokens: { input: 0, output: 0, cacheRead: 0 },
     contextTokens: 0,
@@ -326,7 +334,8 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
   let lastPlannerStep = -1;
   let lastAskStep = -1;
   let lastAskArgs: LsJson = null;
-  const runningTasks = new Set<string>();
+  const runningTasks = new Map<string, string | undefined>(); // task id to the call that started it
+  let open: TranscriptToolCall[] = []; // calls of the last turn still without a result
 
   // Replies cut short in transcript.jsonl are read whole from transcript_full.jsonl (read only when needed)
   let whole: Map<number, string> | null = null;
@@ -360,6 +369,15 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
     if (e.source === 'SYSTEM' && (e.type === 'SYSTEM_MESSAGE' || e.type === 'SUBAGENT_RESULT')) lastWakeStep = Math.max(lastWakeStep, step);
     if (e.type === 'SUBAGENT_RESULT' || content.includes('<SYSTEM_MESSAGE>')) lastWakeStep = Math.max(lastWakeStep, step);
 
+    if (e.source === 'SYSTEM') {
+      const [, taskId, how] = content.match(/\bTask id "([^"]+)" (finished|was cancell?ed) with result:/) ?? [];
+      if (taskId && runningTasks.has(taskId)) {
+        const output = content.slice(content.indexOf('with result:') + 12).trim().slice(0, 2000);
+        out.taskResults.push({ step, status: how === 'finished' ? 'done' : 'error', output, error: null, callId: runningTasks.get(taskId) });
+        runningTasks.delete(taskId);
+      }
+    }
+
     if (e.source === 'SYSTEM' && e.type === 'ERROR_MESSAGE') {
       const message = String(e.error || content || 'Unknown error').replace(/^Created At:.*?\s(?=Error)/s, '').slice(0, 400);
       out.error = { step, message, kind: classifyError(message) };
@@ -382,6 +400,7 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
       }
       out.error = null; // the model recovered after any earlier failure
       const calls: LsJson[] = Array.isArray(e.tool_calls) ? e.tool_calls : [];
+      open = [];
       calls.forEach((tc, i) => {
         if (tc.name === 'invoke_subagent' || tc.name === 'run_workflow') lastAsyncInvokeStep = step;
         if (tc.name === 'ask_question') {
@@ -389,7 +408,9 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
           lastAskArgs = tc.args;
         }
         const args = normalizeToolArgs(tc.args);
-        out.toolCalls.push({ id: `ag_${step}_${i}`, step, name: tc.name || 'tool', args });
+        const call = { id: `ag_${step}_${i}`, step, name: tc.name || 'tool', args };
+        out.toolCalls.push(call);
+        open.push(call);
         out.sources = mergeSources([out.sources, sourcesInToolCall(String(tc.name || ''), args)]);
       });
       if (isSilentReply(content) && out.reply && out.replyStep > out.lastUserStep) {
@@ -408,9 +429,12 @@ export async function readTranscript(conversationId: string, afterStep = -1): Pr
 
     if (e.source === 'MODEL') {
       const taskId = content.match(/background task with task id: (\S+)/)?.[1];
-      if (e.status === 'RUNNING' && taskId) runningTasks.add(taskId);
+      // One result per call, in order, except that quick ones of the same turn may overtake: their kind tells
+      const own = open.findIndex((c) => c.name === RESULT_OF[e.type]);
+      const callId = open.splice(Math.max(0, own), 1)[0]?.id;
+      if (e.status === 'RUNNING' && taskId) runningTasks.set(taskId, callId);
       const status = e.status === 'ERROR' || e.status === 'INVALID' ? 'error' : e.status === 'RUNNING' ? 'running' : 'done';
-      out.toolResults.push({ step, status, output: content.slice(0, 2000), error: e.error ? String(e.error).slice(0, 400) : null });
+      out.toolResults.push({ step, status, output: content.slice(0, 2000), error: e.error ? String(e.error).slice(0, 400) : null, callId });
       out.sources = mergeSources([out.sources, sourcesInToolOutput(content)]);
     }
   }

@@ -3,7 +3,8 @@ import type { MascotState } from '../types';
 import { usePresence } from '../lib/motion';
 import { MOTION } from '../lib/motionTokens';
 import type { MascotLook } from '../mascot/looks';
-import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { WorkBuddy } from './WorkBuddy';
+import type { WorkScene } from '../../shared/work-scene.ts';
 
 /** What a bot is doing now. A new step rolls up from below while the old one leaves. */
 export function LiveLine({ text }: { text: string }) {
@@ -40,6 +41,8 @@ interface Props {
   show: boolean;
   text: string;
   mood: MascotState['mood'];
+  /** What the mascot acts out (shared/work-scene.ts). */
+  scene: WorkScene;
   look?: MascotLook;
   accent?: string;
   seed: string;
@@ -48,22 +51,26 @@ interface Props {
 }
 
 /** The bot at work under the last message: it hops in, and hops out again when the reply is ready. */
-export function WorkingRow({ show, text, mood, look, accent, seed, since }: Props) {
+export function WorkingRow({ show, text, mood, scene, look, accent, seed, since }: Props) {
   const { mounted, closing } = usePresence(show, MOTION.leave);
-  const last = useRef({ text, mood });
-  if (show) last.current = { text, mood };
+  const last = useRef({ text, mood, scene });
+  if (show) last.current = { text, mood, scene };
   if (!mounted) return null;
-  const row = (
+  // On its way out it takes no room, so the chat settles at once. Same elements either way: a new tree
+  // would start the mascot's scene again just as it leaves.
+  return (
+    <div className={closing ? 'pointer-events-none relative h-0' : undefined}>
+    <div className={closing ? 'absolute left-0 top-2 w-max max-w-[80vw]' : undefined}>
     <div data-working={closing ? undefined : ''} className="flex items-center gap-3 text-[14px] text-fg-muted" aria-hidden={closing || undefined}>
       <span className={closing ? 'nimbus-mascot-out' : 'nimbus-mascot-in'}>
-        <CloudMascotAvatar size={56} mood={last.current.mood} look={look} accent={accent} seed={seed} bare />
+        <WorkBuddy scene={last.current.scene} mood={last.current.mood} look={look} accent={accent} seed={seed} />
       </span>
       <span className={closing ? 'nimbus-status-leave' : 'nimbus-line-in'}>
         <LiveLine text={last.current.text} />
       </span>
       {!closing && since ? <Elapsed key={since} since={since} /> : null}
     </div>
+    </div>
+    </div>
   );
-  // On its way out it takes no room, so the chat settles at once
-  return closing ? <div className="pointer-events-none relative h-0"><div className="absolute left-0 top-2">{row}</div></div> : row;
 }

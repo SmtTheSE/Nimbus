@@ -146,6 +146,8 @@ export interface OrchestrationTrace {
   steps: TraceStep[];
   /** Parts of a long job. When present, this is the progress UI and the tool steps stay hidden. */
   checklist?: ChecklistItem[];
+  /** What the bot saved to memory in this turn. */
+  learned?: string[];
   screenshots: { filePath: string }[];
   qc: {
     status: 'running' | 'verified' | 'warn' | 'error';
@@ -800,6 +802,7 @@ export interface NimbusBridge {
   remoteStatus?: () => Promise<PhoneRemoteStatus>;
   remoteFaces?: (faces: Record<string, { idle: string; thinking: string; small: string }>) => Promise<{ ok: boolean; version?: string; error?: string }>;
   remoteTelegram?: (input: { token?: string; off?: boolean }) => Promise<PhoneRemoteResult>;
+  remoteImessage?: (input: { on: boolean }) => Promise<PhoneRemoteResult>;
   remoteWifi?: (input: { on?: boolean; rotate?: boolean }) => Promise<PhoneRemoteResult>;
   remoteVoice?: (input: { apiKey?: string; off?: boolean }) => Promise<PhoneRemoteResult>;
   addBotFromCard?: (card: unknown) => Promise<{ ok: true; project: Project; thread: Thread; routines: Routine[] } | { ok: false; error: string }>;
@@ -944,7 +947,7 @@ export interface NimbusBridge {
   installNativeApp: () => Promise<InstallStatus & { ok: boolean }>;
   getPermissionsStatus: () => Promise<PermissionsStatus>;
   getGatewayToken: () => Promise<{ token: string; tokenFile: string }>;
-  openPrivacyPane: (pane: 'accessibility' | 'screen' | 'input' | 'microphone') => Promise<boolean>;
+  openPrivacyPane: (pane: 'accessibility' | 'screen' | 'input' | 'microphone' | 'disk' | 'automation') => Promise<boolean>;
   resetPrivacyPermission?: (pane: 'accessibility' | 'screen' | 'input' | 'microphone') => Promise<boolean>;
   relaunchApp?: () => Promise<boolean>;
   updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string; selectionShortcut?: string; showMeShortcut?: string }) => Promise<HotkeyStatus>;
@@ -1044,6 +1047,8 @@ declare global {
 /** Phone remote (backend/remote). */
 export interface PhoneRemoteStatus {
   telegram: { on: boolean; botName: string | null; paired: boolean; chatName: string | null; code: string | null; error: string | null };
+  /** Missing in an app older than this window. */
+  imessage?: { available: boolean; on: boolean; paired: boolean; who: string | null; code: string | null; address: string | null; needs: 'disk' | 'automation' | null; error: string | null };
   wifi: { on: boolean; url: string | null; address: string | null; error: string | null };
   voice?: { on: boolean; maskedKey: string | null; model: string; relayReady: boolean; relayId: string | null; miniAppUrl?: string | null; error: string | null };
 }

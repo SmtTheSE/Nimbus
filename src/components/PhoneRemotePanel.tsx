@@ -8,16 +8,17 @@ import { AI_STUDIO_KEY_URL } from '../../shared/voice-remote.ts';
 
 /**
  * Settings, Phone: control Nimbus from your phone. Telegram works anywhere (your own bot, paired to
- * one chat); the Wi-Fi page works on the same network by scanning a QR code. Both start off.
+ * one chat); iMessage works on any Mac signed in to it; the Wi-Fi page works on the same network by
+ * scanning a QR code. All start off.
  */
 export function PhoneRemotePanel() {
   const [status, setStatus] = useState<PhoneRemoteStatus | null>(null);
   const [token, setToken] = useState('');
   const [voiceKey, setVoiceKey] = useState('');
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState<'' | 'telegram' | 'wifi' | 'voice'>('');
+  const [busy, setBusy] = useState<'' | 'telegram' | 'imessage' | 'wifi' | 'voice'>('');
   const [copied, setCopied] = useState(false);
-  const [open, setOpen] = useState<'telegram' | 'voice' | null>(null);
+  const [open, setOpen] = useState<'telegram' | 'imessage' | 'voice' | null>(null);
   const api = window.nimbus;
 
   useEffect(() => {
@@ -32,7 +33,7 @@ export function PhoneRemotePanel() {
     };
   }, [api]);
 
-  const apply = async (which: 'telegram' | 'wifi' | 'voice', run: () => Promise<PhoneRemoteResult> | undefined) => {
+  const apply = async (which: 'telegram' | 'imessage' | 'wifi' | 'voice', run: () => Promise<PhoneRemoteResult> | undefined) => {
     setBusy(which);
     setError('');
     try {
@@ -51,7 +52,9 @@ export function PhoneRemotePanel() {
   const tg = status?.telegram;
   const wifi = status?.wifi;
   const voice = status?.voice;
-  const toggle = (id: 'telegram' | 'voice') => setOpen((cur) => (cur === id ? null : id));
+  const toggle = (id: 'telegram' | 'imessage' | 'voice') => setOpen((cur) => (cur === id ? null : id));
+  const im = status?.imessage;
+  const texting = Boolean(im?.on && !im.paired);
   const pairing = Boolean(tg?.on && !tg.paired);
 
   const pill = 'shrink-0 rounded-full px-4 py-1.5 text-[13px] font-medium transition disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
@@ -62,7 +65,7 @@ export function PhoneRemotePanel() {
     <div className="space-y-5">
       <PaneHeader title="Phone" hint="Message your bots from anywhere. They work on this computer." />
 
-      {error && <p className="rounded-xl bg-danger-tint px-3 py-2 text-[12.5px] text-danger-text">{error}</p>}
+      {error && !(im?.needs && open === 'imessage') && <p className="rounded-xl bg-danger-tint px-3 py-2 text-[12.5px] text-danger-text">{error}</p>}
 
       <div className={groupClass}>
       <DetailRow label="Telegram" status={tg?.paired ? tg.chatName || 'Connected' : pairing ? 'Waiting for your code' : 'Set up'} statusTone={tg?.error ? 'warning' : 'muted'} open={pairing || open === 'telegram'} onToggle={() => toggle('telegram')}>
@@ -142,6 +145,83 @@ export function PhoneRemotePanel() {
           </button>
         )}
       </DetailRow>
+
+      {im?.available && (
+        <DetailRow label="iMessage" status={im.paired ? im.who || 'Connected' : texting ? 'Waiting for your code' : 'Set up'} statusTone={im.error || im.needs ? 'warning' : 'muted'} open={texting || open === 'imessage'} onToggle={() => toggle('imessage')}>
+          {!im.on && (
+            <div className="space-y-3">
+              {im.needs === 'disk' ? (
+                <>
+                  <p className="text-[13px] leading-relaxed text-fg">
+                    To see your texts, Nimbus needs Full Disk Access. Turn on Nimbus in the list, let it reopen, then come back here.
+                  </p>
+                  <p className="text-[12px] leading-relaxed text-fg-muted">
+                    macOS has no smaller permission for this: it also lets Nimbus read other private files. Nimbus answers only the chat you pair.
+                  </p>
+                </>
+              ) : im.needs === 'automation' ? (
+                <p className="text-[13px] leading-relaxed text-fg">To reply, Nimbus needs to use Messages. Turn on Messages under Nimbus, then try again.</p>
+              ) : (
+                <p className="text-[13px] leading-relaxed text-fg">
+                  Text your bots from the Messages app on your iPhone. This Mac must be on and signed in to iMessage. macOS asks for permission the first time.
+                </p>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {im.needs && (
+                  <button type="button" className={black} onClick={() => void api.openPrivacyPane?.(im.needs!)}>
+                    Open System Settings
+                  </button>
+                )}
+                <button type="button" className={im.needs ? quiet : black} disabled={busy !== ''} onClick={() => apply('imessage', () => api.remoteImessage?.({ on: true }))}>
+                  {busy === 'imessage' ? 'Checking…' : im.needs ? 'Try again' : 'Turn on'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {texting && (
+            <div className="flex gap-5">
+              {im.address && <Qr text={`sms:${im.address}&body=${im.code}`} label="QR code that opens Messages with the code" />}
+              <div className="flex min-w-0 flex-1 flex-col justify-center">
+                <p className="text-[13px] text-fg">
+                  {im.address ? 'Scan with your iPhone and press send, or text this code to' : 'From your iPhone, text this code to the iMessage address of this Mac:'}
+                  {im.address && <span className="block truncate font-medium" title={im.address}>{im.address}</span>}
+                </p>
+                <div className="mt-2 font-mono text-[28px] font-semibold tracking-[0.2em] text-fg" aria-label="Pairing code">
+                  {im.code}
+                </div>
+                <p className="mt-1 text-[12px] leading-snug text-fg-muted">
+                  Works for 10 minutes. Only the chat that sends it can control Nimbus.
+                  {!im.address && ' Find the address in Messages, Settings, iMessage.'}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {im.paired && (
+            <div className="flex items-center gap-3 rounded-2xl bg-raised px-4 py-3">
+              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-fg text-canvas">
+                <Check size={14} aria-hidden />
+              </span>
+              <div className="min-w-0 text-[13px]">
+                <div className="truncate font-medium text-fg">Paired with {im.who}</div>
+                <div className="text-fg-muted">Text any message, or /help for the list. To show the chat as Nimbus, text /contact.</div>
+              </div>
+            </div>
+          )}
+          {im.error && !(im.needs && !im.on) && <p className="text-[12px] text-fg-muted">{im.error}</p>}
+          {im.on && im.needs && (
+            <button type="button" className={black} onClick={() => void api.openPrivacyPane?.(im.needs!)}>
+              Open System Settings
+            </button>
+          )}
+          {im.on && (
+            <button type="button" className={`${quiet} -ml-4`} disabled={busy !== ''} onClick={() => apply('imessage', () => api.remoteImessage?.({ on: false }))}>
+              Turn off
+            </button>
+          )}
+        </DetailRow>
+      )}
 
       <DetailRow label="Voice" status={voice?.on ? 'Connected' : 'Set up'} statusTone={voice?.on && voice.error ? 'warning' : 'muted'} open={open === 'voice'} onToggle={() => toggle('voice')}>
         {!voice?.on && (
@@ -250,7 +330,7 @@ export function PhoneRemotePanel() {
 }
 
 /** A QR code drawn as SVG squares (no HTML injected). */
-function Qr({ text }: { text: string }) {
+function Qr({ text, label = 'QR code for the phone page' }: { text: string; label?: string }) {
   const cells = useMemo(() => {
     const qr = qrcode(0, 'M');
     qr.addData(text);
@@ -261,7 +341,7 @@ function Qr({ text }: { text: string }) {
     return { n, d: out.join('') };
   }, [text]);
   return (
-    <svg role="img" aria-label="QR code for the phone page" viewBox={`-2 -2 ${cells.n + 4} ${cells.n + 4}`} className="h-36 w-36 shrink-0 rounded-xl bg-white" shapeRendering="crispEdges">
+    <svg role="img" aria-label={label} viewBox={`-2 -2 ${cells.n + 4} ${cells.n + 4}`} className="h-36 w-36 shrink-0 rounded-xl bg-white" shapeRendering="crispEdges">
       <path d={cells.d} fill="#000" />
     </svg>
   );

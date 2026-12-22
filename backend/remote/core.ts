@@ -47,7 +47,7 @@ export interface RemoteDeps {
     getOrCreatePrimaryThread?(projectId: string, options?: { activate?: boolean }): { id: string };
   };
   orchestrator: EventEmitter & {
-    runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string }): Promise<{
+    runPrompt(input: { prompt: string; projectId?: string; threadId?: string; source: string; note?: string }): Promise<{
       ok: boolean;
       threadId?: string;
       error?: string;
@@ -119,6 +119,8 @@ export interface RemoteSession {
   threadId?: string;
   /** The phone asked for a new chat: the next message starts one. */
   fresh?: boolean;
+  /** Told to the bot with each message: how this phone shows its answers. Never saved. */
+  note?: string;
 }
 
 export interface RemoteAnswer {
@@ -620,7 +622,7 @@ export class RemoteCore extends EventEmitter {
     this.jobStarted(threadId);
     const started = this.deps.orchestrator
       // The same form Studio uses for dropped files, so Nimbus shows them as file cards
-      .runPrompt({ prompt: attached.length ? `[Attached files: ${attached.join(', ')}]\n${text}` : text, projectId: bot.id, threadId: session.threadId, source: 'remote' })
+      .runPrompt({ prompt: attached.length ? `[Attached files: ${attached.join(', ')}]\n${text}` : text, projectId: bot.id, threadId: session.threadId, source: 'remote', ...(session.note ? { note: session.note } : {}) })
       .then((r): RemoteAnswer => {
         if (r.threadId) session.threadId = r.threadId;
         const waiting = r.ok && (Boolean((r.assistantMsg?.orchestration as { antigravity?: { approval?: unknown } | null } | null | undefined)?.antigravity?.approval) || this.heldStep(session.threadId) !== null);

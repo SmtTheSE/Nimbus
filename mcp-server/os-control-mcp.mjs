@@ -15,6 +15,7 @@ import { classifyMcpCall, decide, loadPolicy, audit, defaultDataDir } from './pe
 import { readGateway } from './nimbus-hub-mcp.mjs';
 import { isAutonomous } from './autonomous.mjs';
 import { readSignInPause } from './sign-in-pause.mjs';
+import { emailOf, holdSend, noteSent } from './send-check.mjs';
 import { planShellDelete, runTrashPlan } from './safe-delete.mjs';
 import { describeToolError } from './tool-errors.mjs';
 import { verifyFileContent, verifyClipboard } from './write-verify.mjs';
@@ -843,7 +844,12 @@ server.tool(
   'Change something in a Google app as one of the accounts signed in in Nimbus: send, reply, draft, label, archive or trash mail; upload, share or move Drive files; edit Docs or Sheets; create or change calendar events. The user approves each call. Runs the Google plugin\'s own CLI ("mutate …" commands). Say which account it acts as.',
   GOOGLE_ARGS,
   async ({ app, account, args }) => {
-    return googleCall('/api/google/run', { app, account, args, mode: 'act' });
+    const mail = app === 'gmail' && Array.isArray(args) ? emailOf(args.map(String)) : null;
+    const hold = mail ? holdSend(DATA_DIR, [mail], Date.now(), 'tool') : '';
+    if (hold) return errText(new Error(hold));
+    const res = await googleCall('/api/google/run', { app, account, args, mode: 'act' });
+    if (mail && !res.isError) noteSent(DATA_DIR, [mail], Date.now(), 'tool');
+    return res;
   },
 );
 

@@ -1691,17 +1691,19 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       t = await readTranscript(conversationId, afterStep);
       const runState = conv?.state?.runState || null;
 
-      for (const tc of t.toolCalls) {
-        if (seenTools.has(tc.id)) continue;
-        seenTools.add(tc.id);
-        if (tc.name !== 'ask_question') onToolCall?.(tc);
-      }
-      for (const tr of t.toolResults) {
-        if (tr.status === 'running') continue;
-        const rKey = `${tr.step}:${tr.status}`;
-        if (seenResults.has(rKey)) continue;
-        seenResults.add(rKey);
-        onToolResult?.(tr);
+      // As they happened: one look at the transcript can hold several calls and their results
+      const news = [
+        ...t.toolCalls.filter((c) => !seenTools.has(c.id)).map((call) => ({ step: call.step, call })),
+        ...[...t.toolResults, ...t.taskResults].filter((r) => !seenResults.has(`${r.step}:${r.status}`)).map((result) => ({ step: result.step, result })),
+      ].sort((a, b) => a.step - b.step);
+      for (const item of news) {
+        if ('call' in item) {
+          seenTools.add(item.call.id);
+          if (item.call.name !== 'ask_question') onToolCall?.(item.call);
+        } else {
+          seenResults.add(`${item.result.step}:${item.result.status}`);
+          onToolResult?.(item.result);
+        }
       }
       const checklist = foldChecklist(t.plannerTexts, carried);
       const key = checklistKey(checklist);
