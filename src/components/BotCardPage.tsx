@@ -93,7 +93,7 @@ export function BotCardPage() {
         )}
       </div>
 
-      <footer className="px-6 py-5 text-center text-[12px] text-zinc-400">Runs on your computer, on your own Antigravity plan.</footer>
+      <footer className="px-6 py-5 text-center text-[12px] text-zinc-400">Runs on your computer, on your own Antigravity or ChatGPT plan. Free and open source under MIT.</footer>
     </main>
   );
 }

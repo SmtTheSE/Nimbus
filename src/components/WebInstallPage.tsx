@@ -1,7 +1,35 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUp, ChevronDown, ArrowUpRight, LayoutGrid, Menu, MessageSquare, PanelLeft, Settings, Check, Copy, Download, Lock, Mic, Plus, RotateCcw, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  ArrowUp,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  Copy,
+  Download,
+  FileText,
+  Gauge,
+  LayoutGrid,
+  Lock,
+  Menu,
+  Mic,
+  PanelLeft,
+  Plug,
+  Plus,
+  RotateCcw,
+  Search,
+  Settings,
+  ShieldAlert,
+  Sparkles,
+  Sun,
+  X,
+} from 'lucide-react';
 import pkg from '../../package.json';
 import latestReleaseNotes from '../../.github/release-notes.md?raw';
+import chatScreenshot from '../../docs/screenshots/chat.png?url';
+import botLibraryScreenshot from '../../docs/screenshots/bot-library.png?url';
+import floatingMascotScreenshot from '../../docs/screenshots/floating-mascot.png?url';
 import type { MascotMood } from '../types';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
@@ -10,8 +38,9 @@ const APP_VERSION = `v${pkg.version}`;
 
 /**
  * Public landing page (GitHub Pages, or the app opened without the Electron bridge).
- * Structure: hero, live app mockup, bot cast row, hello banner, capability bento, use cases,
- * ready-made bots, security, plan strip, closing CTA, footer.
+ * Structure: hero, live app mockup + real 1.25.0 screenshots, bot cast row, hello banner,
+ * capability bento, differentiators, use cases, ready-made bots & teams, milestones,
+ * security & open-source verification, plan strip, closing CTA, footer.
  */
 
 const REPO_URL = 'https://github.com/SmtTheSE/Nimbus';
@@ -22,6 +51,7 @@ const DOWNLOADS = {
   macArm: `${DOWNLOAD_BASE}/Nimbus-mac-arm64.dmg`,
   macIntel: `${DOWNLOAD_BASE}/Nimbus-mac-x64.dmg`,
   win: `${DOWNLOAD_BASE}/Nimbus-win-x64.exe`,
+  checksums: `${DOWNLOAD_BASE}/SHA256SUMS.txt`,
 };
 const SOURCE_CMD = 'git clone https://github.com/SmtTheSE/Nimbus.git && cd Nimbus && npm install && npm start';
 
@@ -42,41 +72,51 @@ interface BotMessage {
 
 interface Bot {
   id: string;
+  templateId: string;
   name: string;
   tile: string; // tile background behind the mascot
   accent: string;
   mood: MascotMood;
   preview: string;
+  needsAttention?: boolean;
   time: string;
   thread: BotMessage[];
-  approval?: { title: string; detail: string; action: string };
+  approval?: { title: string; destination: string; detail: string; action: string };
   working: string;
 }
 
 const BOTS: Bot[] = [
   {
     id: 'inbox',
+    templateId: 'inbox-manager',
     name: 'Inbox Bot',
-    tile: 'bg-sky-100',
-    accent: '#0ea5e9',
-    mood: 'speaking',
-    preview: 'Cleared 41 emails and drafted 3 replies…',
+    tile: 'bg-pink-100/80',
+    accent: '#FF4FA0',
+    mood: 'approval',
+    preview: 'Needs your approval',
+    needsAttention: true,
     time: 'Today 8:30 AM',
     thread: [
       { from: 'bot', text: 'Morning. Went through your inbox: 41 newsletters archived, 3 replies drafted. Maya moved the design review to 3:00 and left comments on the Q4 launch doc.' },
       { from: 'you', text: 'nice. can you send Alex the updated pricing PDF?' },
-      { from: 'bot', text: "Exported q4-pricing.xlsx to a one-page PDF and wrote the email. It goes outside your team, so it's waiting on you." },
+      { from: 'bot', text: 'Exported q4-pricing.xlsx to a one-page PDF and wrote the email. Waiting for your OK before sending.' },
     ],
-    approval: { title: 'Email to alex@acme.com', detail: 'Updated Q4 pricing · q4-pricing.pdf attached', action: 'Approve' },
-    working: 'Sending the email to Alex',
+    approval: {
+      title: 'Email to alex@acme.com',
+      destination: 'alex@acme.com · Subject: Updated Q4 pricing (q4-pricing.pdf)',
+      detail: 'Cannot be undone once sent',
+      action: 'Approve',
+    },
+    working: 'Waiting on your approval for Alex',
   },
   {
     id: 'docs',
+    templateId: 'docs-writer',
     name: 'Docs Bot',
-    tile: 'bg-violet-100',
-    accent: '#8b5cf6',
+    tile: 'bg-indigo-100/80',
+    accent: '#4457E8',
     mood: 'orchestrating',
-    preview: 'Your launch brief is ready in Google Docs',
+    preview: 'Launch brief ready in Google Docs',
     time: 'Today 10:12 AM',
     thread: [
       { from: 'you', text: 'turn my notes from this week into a launch brief for the team' },
@@ -86,11 +126,12 @@ const BOTS: Bot[] = [
   },
   {
     id: 'files',
+    templateId: 'files-keeper',
     name: 'Files Bot',
-    tile: 'bg-emerald-100',
-    accent: '#10b981',
+    tile: 'bg-slate-100',
+    accent: '#7C8CA5',
     mood: 'success',
-    preview: 'Sorted 214 files in Downloads',
+    preview: 'Watching ~/Downloads for new …',
     time: 'Yesterday',
     thread: [
       { from: 'you', text: 'my downloads folder is a mess' },
@@ -100,11 +141,12 @@ const BOTS: Bot[] = [
   },
   {
     id: 'desk',
+    templateId: 'desktop-pilot',
     name: 'Desktop Bot',
-    tile: 'bg-amber-100',
-    accent: '#f59e0b',
+    tile: 'bg-violet-100/80',
+    accent: '#7A4DFF',
     mood: 'listening',
-    preview: 'Chrome left, Notes right. Sound off.',
+    preview: 'Smooth glide ready · 5 move modes',
     time: 'Mon',
     thread: [
       { from: 'you', text: 'set me up for writing' },
@@ -114,11 +156,12 @@ const BOTS: Bot[] = [
   },
   {
     id: 'research',
+    templateId: 'research-analyst',
     name: 'Research Bot',
-    tile: 'bg-rose-100',
-    accent: '#f43f5e',
+    tile: 'bg-cyan-100/80',
+    accent: '#12A8C4',
     mood: 'thinking',
-    preview: 'Comparing 6 venues for the offsite…',
+    preview: 'Tracking 2 pages locally (0 tokens)',
     time: 'Mon',
     thread: [
       { from: 'you', text: 'find three venues for a 20 person offsite in May, under $8k' },
@@ -134,7 +177,7 @@ const TEAM_MOODS: MascotMood[] = ['idle', 'listening', 'thinking', 'orchestratin
 
 const BotFace: React.FC<{ bot: Bot; size?: number; className?: string }> = ({ bot, size = 40, className = '' }) => (
   <span className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[30%] ${bot.tile} ${className}`} style={{ width: size, height: size }}>
-    <CloudMascotAvatar mood={bot.mood} size={Math.round(size * 1.12)} accent={bot.accent} />
+    <CloudMascotAvatar mood={bot.mood} size={Math.round(size * 1.12)} seed={bot.templateId} bare />
   </span>
 );
 
@@ -232,47 +275,47 @@ const USE_CASES = [
 ];
 
 const JOBS = [
-  { b: BOTS[0], t: 'Inbox', d: 'Triages mail, drafts replies in your voice and leaves you a short review list.', rows: [['Northwind', 'Reply drafted'], ['Helios Freight', 'Invoice filed'], ['Newsletters', '38 archived']] },
-  { b: BOTS[1], t: 'Docs & Meetings', d: 'Reads your calendar, pulls related docs and threads, and turns notes into clean briefs.', rows: [['09:00', 'Brief ready'], ['Launch notes', '2-page doc'], ['14:00', '3 comments']] },
-  { b: BOTS[2], t: 'Files', d: 'Sorts downloads, renames scans by date, and moves stale installers to Trash safely.', rows: [['Downloads', '214 sorted'], ['Scans', 'Renamed'], ['Old installers', 'In Trash']] },
-  { b: BOTS[4], t: 'Research & Desktop', d: 'Compares options into a Sheet, or arranges your windows and handles repeat clicks.', rows: [['Venues', '3 under $8k'], ['Writing setup', 'Chrome + Notes'], ['Sound', 'Muted']] },
+  { b: BOTS[0], t: 'Inbox & Mail', d: 'Triages mail, drafts replies in your voice, and checks drafts for missing files or placeholders before sending.', rows: [['Northwind', 'Reply drafted'], ['Helios Freight', 'Invoice filed'], ['Newsletters', '38 archived']] },
+  { b: BOTS[1], t: 'Docs & Meetings', d: 'Reads your calendar, pulls related docs and threads, and turns notes into clean briefs and reports.', rows: [['09:00', 'Brief ready'], ['Launch notes', '2-page doc'], ['14:00', '3 comments']] },
+  { b: BOTS[2], t: 'Files & Desktop', d: 'Sorts downloads, renames scans, glides smoothly over desktop apps, and moves stale files safely to Trash.', rows: [['Downloads', '214 sorted'], ['Pricing sheet', 'Exported PDF'], ['Old installers', 'In Trash']] },
+  { b: { ...BOTS[1], templateId: 'tech-lead', tile: 'bg-sky-100/80' }, t: 'Software Teams', d: 'Tech Lead + Frontend, Backend, Reviewer, QA, Security, and DevOps — each on its own git branch.', rows: [['Tech Lead', 'Split & merged'], ['Frontend + QA', 'Verified'], ['git push', 'Waits for yes']] },
 ];
 
 const DIFFERENTIATORS = [
   {
-    badge: 'Show me · v1.11',
-    title: 'Guides you live over any app',
-    nimbus: 'Floating step cards right over full-screen apps, plus screen-aware ⌘I / Ctrl+I.',
-    others: 'Walls of text you have to alt-tab between.',
+    badge: 'Computer control · v1.25',
+    title: 'Smooth glides with live take-over',
+    nimbus: 'Pointers glide across 5 move modes (glide, jump, human, arc, slow). Move your mouse or press ⌘⇧. mid-glide to take over without stopping the job.',
+    others: 'Blind teleporting clicks or locked screens you have to kill.',
   },
   {
-    badge: 'Teamwork · v1.17',
-    title: 'Bots hand off and report back',
-    nimbus: 'Specialized bots pass work along (up to 12 hand-offs) and report back in one thread.',
-    others: 'One generic chat window where you copy-paste between prompts.',
+    badge: 'History & Teams · v1.22–v1.25',
+    title: '23 bots, 6 teams & full job history',
+    nimbus: 'Browse 23 specialized bots and 6 teams (including Software teams on separate git branches), plus per-bot Activity logs and output Library search.',
+    others: 'One generic chat window with buried scrollback.',
   },
   {
-    badge: 'Non-blocking · v1.15',
-    title: 'Keep talking while a bot works',
-    nimbus: 'Steer mid-task or send a follow-up without cancelling or waiting for a reply to finish.',
-    others: 'Locked input until generation stops.',
+    badge: 'Guided connect · v1.23',
+    title: 'Figma, GitHub & guided app sign-in',
+    nimbus: 'Connect Figma via personal token or desktop server, one-click GitHub & Google Workspace, and step-by-step guided sign-in for every app.',
+    others: 'Raw JSON config files and manual API keys.',
   },
   {
-    badge: 'Vault · v1.18',
-    title: 'Built-in Vault & secure sign-in forms',
-    nimbus: 'Store logins locally and let bots sign in through secure in-chat forms without exposing passwords.',
-    others: 'Paste credentials into chat or re-login manually every time.',
+    badge: 'Floating cloud · v1.24',
+    title: 'Acts out work & visible hand-offs',
+    nimbus: 'Call ⌘I / Ctrl+I from any app, watch bots act out steps and hand work between mascots, or text them from iPhone (iMessage, Telegram, Wi-Fi).',
+    others: 'Static spinner text walls you have to alt-tab between.',
   },
   {
-    badge: 'Per-account · v1.19',
-    title: 'Switch Google accounts & pick bot access',
-    nimbus: 'Switch Google accounts directly in Nimbus and choose which bots can touch each account.',
-    others: 'All-or-nothing OAuth or manual API keys.',
+    badge: 'Safer approvals · v1.22',
+    title: 'Exact command checks before acting',
+    nimbus: 'Unified permission checks across every tool show the exact command, reversibility warning, and Edit draft before sending or pushing.',
+    others: 'Opaque tool names or unguarded shell execution.',
   },
   {
-    badge: 'Zero extra bill',
-    title: 'Runs on your existing Google AI plan',
-    nimbus: 'Connects to your local Antigravity sign-in. No API keys, no separate token bill, MIT open source.',
+    badge: 'Zero extra bill · MIT',
+    title: 'Account menu for Antigravity & ChatGPT',
+    nimbus: 'Switch between your Antigravity (Google AI) and ChatGPT plans, check usage, or swap Google accounts right from the sidebar foot.',
     others: 'Another $20+/mo subscription or metered API key.',
   },
 ];
@@ -370,145 +413,79 @@ function mergeMilestones(live: Milestone[], fallback: Milestone[]): Milestone[] 
 
 const MILESTONES: Milestone[] = [
   {
-    version: 'v1.19.13',
+    version: 'v1.25.0',
     tag: 'Latest',
-    title: 'Update notice, Vault and sidebar polish',
+    title: 'Account menu, bot history & smooth computer control',
     items: [
-      'Polished the update notice, Vault UI, and sidebar layout across desktop.',
+      'Account menu at the foot of the sidebar: view plan usage, switch between Antigravity and ChatGPT, change accounts, sign out, or open Settings.',
+      'Bot history panel in the inspector: Activity lists daily jobs with outcomes and files; Library groups pages, images, links, and documents with live search.',
+      'Smooth computer control: pointer glides through intermediate points across 5 move modes (glide, jump, human, arc, slow), with instant human take-over mid-glide.',
+      'Fixed a rare startup lock error when the background runner was already active.',
     ],
   },
   {
-    version: 'v1.19.12',
-    title: 'Connections and updates work on Windows',
+    version: 'v1.24.0',
+    title: 'iMessage remote, animated mascot scenes & visible hand-offs',
     items: [
-      'App connections and Google tools now run reliably on Windows.',
-      'Windows updates reopen Nimbus sooner and reliably confirm when an update finishes.',
+      'Text Nimbus from your iPhone via iMessage on Mac (alongside Telegram and local Wi-Fi remote), with short conversational replies.',
+      'The cloud mascot acts out the current step live (writing, searching, testing, flying paper planes only on verified email sends, rockets on real pushes).',
+      'Watch bots hand work over in chat and above the floating cloud, plus pre-send email checks and daily follow-ups on unfinished work.',
     ],
   },
   {
-    version: 'v1.19.11',
-    title: 'Routines keep running after an update',
+    version: 'v1.23.0 – v1.23.1',
+    title: 'Figma connect, guided app sign-in & real app logos',
     items: [
-      'Background runner stays loaded automatically after an app update or reload.',
+      'Connect Figma with a personal token or the Figma desktop app server so bots can read frames, images, comments, and versions.',
+      'Guided sign-in for every app: one Continue button or numbered steps that open the right token page and verify what you paste.',
     ],
   },
   {
-    version: 'v1.19.8 – v1.19.10',
-    title: 'Run bots on your ChatGPT plan & switch engines',
+    version: 'v1.22.0 – v1.22.2',
+    title: 'Bot gallery, software teams & safer command approvals',
     items: [
-      'Bots can now run on your own ChatGPT plan with Auto model routing, alongside Antigravity.',
-      'Switch between Antigravity and ChatGPT in one click, with ChatGPT session and weekly limits shown in Nimbus.',
-      'Added built-in feedback and bug-repro bot routines.',
+      'Redesigned Bot gallery with 23 ready-made bots and 6 teams, including Software teams (Tech Lead, Frontend, Backend, Reviewer, QA, Security, DevOps) on separate git branches.',
+      'Unified command approval checks across every tool: see the exact command before running, with scoped "Always allow" rules and fewer needless prompts.',
+      'Track live handoff progress across bots and jump straight to the worker conversation that needs you.',
     ],
   },
   {
-    version: 'v1.19.6 – v1.19.7',
-    title: 'One-click GitHub sign-in & custom bot names',
+    version: 'v1.21.0',
+    title: 'New welcome, unified cloud & chat, resilient jobs',
     items: [
-      'One-click GitHub sign-in via Nimbus\'s GitHub app, showing the linked account right after sign-in.',
-      'Bots now call each other by the custom names you gave them.',
+      'Redesigned guided welcome: sign in, name your bot and pick its look, test the shortcut, and add your apps.',
+      'The floating cloud and Studio share one live state and message stream, automatically resuming interrupted jobs after restarts or network drops.',
     ],
   },
   {
-    version: 'v1.19.5',
-    title: 'GitHub sign-in on any account',
+    version: 'v1.20.0',
+    title: 'Bot group chats & 12 animated cloud characters',
     items: [
-      'Sign in to GitHub on any account directly inside Nimbus — no GitHub CLI required.',
+      'Multi-bot team chats where the lead plans, delegates in parallel, cross-checks work, and brings back one verified answer.',
+      '12 distinct cloud mascot characters with custom colors, expressive eyes, and a cleaner floating ask bar.',
     ],
   },
   {
-    version: 'v1.19.4',
-    title: 'No crash alert after updates, GitHub for bots',
+    version: 'v1.19.0 – v1.19.23',
+    title: 'ChatGPT engine support, GitHub sign-in & Google account switching',
     items: [
-      'GitHub MCP server now connects reliably with the full tool set for bots.',
-      'Stopped the "Nimbus quit unexpectedly" alert after updates.',
-    ],
-  },
-  {
-    version: 'v1.19.3',
-    title: 'Reports that always draw',
-    items: [
-      'Added an automatic report repair layer that reads what the bot meant and renders cleanly every time.',
-    ],
-  },
-  {
-    version: 'v1.19.1 – v1.19.2',
-    title: 'Reliable updates & accurate connection status',
-    items: [
-      'Fixed updater GitHub 403 rate limits so new releases always come through.',
-      'Connection rows and Workspace status dots accurately reflect when an app stops working.',
-    ],
-  },
-  {
-    version: 'v1.19.0',
-    title: 'Switch Google accounts',
-    items: [
-      'Switch between connected Google accounts directly inside Nimbus.',
+      'Added ChatGPT plan support with Auto routing alongside Antigravity, plus one-click GitHub MCP sign-in.',
+      'Switch between connected Google accounts directly inside Nimbus and choose which bots can access each account.',
+      'Auto-learning tiered memory, single-stream bot chats, and verified SHA-256 self-updates on macOS and Windows.',
     ],
   },
   {
     version: 'v1.18.0 – v1.18.1',
     title: 'Built-in Vault for logins & secure forms in chat',
     items: [
-      'New local Vault stores logins securely so bots can sign in from in-chat forms.',
-      'Improved self-update reliability across macOS and Windows.',
+      'Local keychain-sealed Vault stores logins securely so bots can sign in via in-chat forms without seeing passwords.',
     ],
   },
   {
-    version: 'v1.17.0',
-    title: 'Bots hand off and report back as a team',
+    version: 'v1.11.0 – v1.17.0',
+    title: 'Show me guides, ⌘I floating cloud, file previews & hand-offs',
     items: [
-      'Multi-bot hand-offs now show clear "Messaged" and "Message from" lines in your thread (up to 12 hand-offs).',
-      'Bots report back automatically when a teammate finishes their part of the chore.',
-      'Persistent bot memory carries across follow-up edits and cleaner list formatting.',
-    ],
-  },
-  {
-    version: 'v1.16.0',
-    title: 'Simpler Settings & per-account bot access',
-    items: [
-      'Choose exactly which bots can access each connected Google account.',
-      'Streamlined Settings layout with clearer per-bot permissions.',
-    ],
-  },
-  {
-    version: 'v1.15.0',
-    title: 'Keep talking while a bot works',
-    items: [
-      'Send follow-ups or steer a bot mid-run without blocking or cancelling its current work.',
-      'Simpler, more reliable hand-offs between bots.',
-    ],
-  },
-  {
-    version: 'v1.14.0',
-    title: 'Previews for almost every file & smarter follow-ups',
-    items: [
-      'Built-in file viewer previews PDFs, spreadsheets, docs, and images directly in chat.',
-      'Contextual follow-up suggestions based on what the bot just produced.',
-    ],
-  },
-  {
-    version: 'v1.13.0',
-    title: 'Screenshots & files inline in chat',
-    items: [
-      'Bots attach screenshots and output files directly inside replies.',
-      'Fixed copy buttons across code blocks and reply cards.',
-    ],
-  },
-  {
-    version: 'v1.12.0 – v1.12.2',
-    title: 'Guided Antigravity setup & bulk app access',
-    items: [
-      'Guided first-run setup automatically installs and connects the Antigravity engine.',
-      'Grant app access to multiple bots at once and expand long replies with "See more".',
-    ],
-  },
-  {
-    version: 'v1.11.0 – v1.11.5',
-    title: 'Show me guides, screen-aware ⌘I & desktop triggers',
-    items: [
-      'New "Show me" mode floats interactive step cards over full-screen apps.',
-      'Screen-aware quick launch (⌘I / Ctrl+I) plus multiple accounts per app signed in inside Nimbus.',
+      'Interactive "Show me" overlays over full-screen apps, screen-aware ⌘I / Ctrl+I quick launch, non-blocking follow-ups, and multi-bot hand-offs.',
     ],
   },
 ];
@@ -519,7 +496,7 @@ const BUNDLED_LATEST = parseReleaseToMilestone({
   body: latestReleaseNotes,
 });
 
-const INITIAL_MILESTONES: Milestone[] = BUNDLED_LATEST
+const INITIAL_MILESTONES: Milestone[] = BUNDLED_LATEST && compareSemver(BUNDLED_LATEST.version, MILESTONES[0].version) > 0
   ? mergeMilestones([BUNDLED_LATEST], MILESTONES)
   : MILESTONES;
 
@@ -851,6 +828,11 @@ export const WebInstallPage: React.FC = () => {
   const [showAllMilestones, setShowAllMilestones] = useState(false);
   const [milestones, setMilestones] = useState<Milestone[]>(INITIAL_MILESTONES);
   const [mockupNote, setMockupNote] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState<'interactive' | 'studio' | 'library' | 'mascot'>('interactive');
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [activeEngine, setActiveEngine] = useState<'antigravity' | 'chatgpt'>('antigravity');
+  const [inspectorTab, setInspectorTab] = useState<null | 'history' | 'apps'>(null);
+  const [historyView, setHistoryView] = useState<'activity' | 'library'>('activity');
   const castStageRef = useRef<HTMLDivElement>(null);
   const bannerStageRef = useRef<HTMLDivElement>(null);
   const floatingCardRef = useRef<HTMLDivElement>(null);
@@ -1085,144 +1067,397 @@ export const WebInstallPage: React.FC = () => {
             </p>
           </div>
 
-          {/* APP MOCKUP */}
-          <div className="mt-16 overflow-hidden rounded-[28px] border border-black/[0.08] bg-white shadow-[0_30px_80px_rgba(15,23,42,0.08)]">
-            <div className="grid min-h-[560px] grid-cols-1 md:grid-cols-[290px_1fr]">
-              <aside className="hidden flex-col border-r border-black/[0.06] bg-zinc-50/70 md:flex">
-                <div className="px-3 pb-1 pt-4 text-[12.5px] text-zinc-500">Pinned</div>
-                <div className="space-y-0.5 px-2">
-                  {BOTS.map((b, i) => {
-                    const row = (
-                      <button
-                        key={b.id}
-                        type="button"
-                        onClick={() => selectBot(i)}
-                        className={`flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition ${botIdx === i ? 'bg-zinc-200/70' : 'hover:bg-zinc-100'}`}
-                      >
-                        <BotFace bot={b} size={32} />
-                        <span className="min-w-0">
-                          <span className="block text-[14px] font-medium">{b.name}</span>
-                          <span className="block truncate text-[12.5px] text-zinc-500">{b.preview}</span>
+          {/* APP MOCKUP + REAL 1.25.0 SCREENSHOTS */}
+          <div className="mt-14 flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-full border border-black/[0.08] bg-white p-1 shadow-[0_2px_8px_rgba(15,23,42,0.04)]" role="tablist" aria-label="App preview mode">
+              {[
+                ['interactive', 'Interactive demo'],
+                ['studio', 'Studio & approvals'],
+                ['library', 'Bot library (23 bots)'],
+                ['mascot', 'Floating mascot'],
+              ].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={previewMode === id}
+                  onClick={() => setPreviewMode(id as typeof previewMode)}
+                  className={`cursor-pointer rounded-full px-3.5 py-1.5 text-[13px] font-medium transition ${
+                    previewMode === id ? 'bg-[#0a0a0a] text-white' : 'text-zinc-600 hover:text-[#0a0a0a]'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[12.5px] text-zinc-500">
+              {previewMode === 'interactive'
+                ? 'Click a bot, open Account at bottom-left, or open the inspector grid at top-right'
+                : 'Unmodified desktop screenshot captured from Nimbus 1.25.0'}
+            </span>
+          </div>
+
+          {previewMode !== 'interactive' ? (
+            <div className="mt-4 overflow-hidden rounded-[28px] border border-black/[0.08] bg-white p-2 shadow-[0_30px_80px_rgba(15,23,42,0.08)] sm:p-3">
+              <img
+                src={
+                  previewMode === 'studio'
+                    ? chatScreenshot
+                    : previewMode === 'library'
+                      ? botLibraryScreenshot
+                      : floatingMascotScreenshot
+                }
+                alt={
+                  previewMode === 'studio'
+                    ? 'Nimbus 1.25.0 Studio chat with Inbox Bot, sidebar Account menu, and Waiting for your yes approval card'
+                    : previewMode === 'library'
+                      ? 'Nimbus 1.25.0 Bot library showing 23 ready-made bots and 6 teams'
+                      : 'Nimbus 1.25.0 Floating cloud mascot with its quick ask bar'
+                }
+                className="w-full rounded-[20px] border border-black/[0.06] object-cover"
+              />
+            </div>
+          ) : (
+          <div className="mt-4 overflow-hidden rounded-[28px] border border-black/[0.08] bg-white shadow-[0_30px_80px_rgba(15,23,42,0.08)]">
+            <div className="grid min-h-[580px] grid-cols-1 md:grid-cols-[276px_1fr]">
+              <aside className="relative hidden flex-col border-r border-black/[0.06] bg-zinc-50/80 md:flex">
+                <div className="space-y-1 px-2.5 pt-4">
+                  {BOTS.map((b, i) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => selectBot(i)}
+                      className={`flex w-full cursor-pointer items-center gap-2.5 rounded-2xl px-2.5 py-2 text-left transition ${botIdx === i ? 'bg-zinc-200/75' : 'hover:bg-zinc-100'}`}
+                    >
+                      <span className="relative shrink-0">
+                        <BotFace bot={b} size={34} />
+                        {b.needsAttention && !approved && (
+                          <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-zinc-50 bg-amber-500" />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] font-medium text-[#0a0a0a]">{b.name}</span>
+                        <span className="block truncate text-[12px] text-zinc-500">
+                          {b.id === 'inbox' && approved ? (approved === 'sent' ? 'Sent reply to Alex' : approved === 'denied' ? 'Cancelled draft' : 'Editing draft') : b.preview}
                         </span>
-                      </button>
-                    );
-                    return i === 2 ? (
-                      <React.Fragment key={b.id}>
-                        <div className="-mx-2 px-3 pb-1 pt-3 text-[12.5px] text-zinc-500">Recent</div>
-                        {row}
-                      </React.Fragment>
-                    ) : (
-                      row
-                    );
-                  })}
+                      </span>
+                    </button>
+                  ))}
                 </div>
-                <div className="mt-auto space-y-0.5 border-t border-black/[0.06] px-2 py-2 text-[13.5px] text-zinc-600">
+                <div className="mt-auto space-y-1 border-t border-black/[0.06] px-2.5 py-2.5 text-[13.5px] text-zinc-700">
                   <button
                     type="button"
-                    onClick={() => setMockupNote('Pick any ready-made bot from the library below, or create a custom bot with its own memory and routine.')}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-100 hover:text-[#0a0a0a]"
+                    onClick={() => setMockupNote('Browse 23 ready-made bots & 6 teams in the Bot library, add from a link, or create your own.')}
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-zinc-100 hover:text-[#0a0a0a]"
                   >
-                    <Plus className="h-4 w-4" /> New bot
+                    <Plus className="h-4 w-4 text-zinc-500" /> New bot
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setMockupNote('Switch between Antigravity & ChatGPT, manage Vault logins, and set Always / Ask / Never rules per bot.')}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left transition hover:bg-zinc-100 hover:text-[#0a0a0a]"
-                  >
-                    <Settings className="h-4 w-4" /> Settings
-                  </button>
+                  <div className="relative flex items-center justify-between gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setAccountMenuOpen((v) => !v)}
+                      aria-expanded={accountMenuOpen}
+                      className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition hover:bg-zinc-100"
+                    >
+                      <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#0a0a0a] text-[12px] font-semibold text-white">
+                        A
+                      </span>
+                      <span className="truncate text-[13px] font-medium text-[#0a0a0a]">
+                        {activeEngine === 'antigravity' ? 'alex@gmail.com' : 'ChatGPT Plus'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Theme preview note"
+                      onClick={() => setMockupNote('Nimbus switches smoothly between light and dark themes across Studio and the floating cloud.')}
+                      className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-zinc-500 transition hover:bg-zinc-100 hover:text-[#0a0a0a]"
+                    >
+                      <Sun className="h-4 w-4" />
+                    </button>
+
+                    {accountMenuOpen && (
+                      <div className="absolute bottom-full left-0 z-20 mb-2 w-64 rounded-2xl border border-black/[0.08] bg-white p-1.5 text-[12.5px] shadow-[0_18px_40px_rgba(15,23,42,0.14)]">
+                        <div className="flex items-center justify-between rounded-xl px-2.5 py-2 text-zinc-700">
+                          <span className="inline-flex items-center gap-2">
+                            <Gauge className="h-3.5 w-3.5 text-zinc-400" />
+                            <span>{activeEngine === 'antigravity' ? 'Google AI Pro' : 'ChatGPT Plus'}</span>
+                          </span>
+                          <span className="tabular-nums text-zinc-400">18% used</span>
+                        </div>
+                        <div className="mx-2 my-1 border-t border-black/[0.06]" />
+                        {[
+                          { id: 'antigravity' as const, label: 'alex@gmail.com', engine: 'Antigravity' },
+                          { id: 'chatgpt' as const, label: 'alex@acme.com', engine: 'ChatGPT' },
+                        ].map((acc) => (
+                          <button
+                            key={acc.id}
+                            type="button"
+                            onClick={() => {
+                              setActiveEngine(acc.id);
+                              setAccountMenuOpen(false);
+                              setMockupNote(`Switched bots to ${acc.engine} (${acc.label}) — no API keys needed.`);
+                            }}
+                            className="flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100"
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate font-medium text-[#0a0a0a]">{acc.label}</span>
+                              <span className="block text-[11px] text-zinc-400">{acc.engine}</span>
+                            </span>
+                            {activeEngine === acc.id && <Check className="h-3.5 w-3.5 text-[#0a0a0a]" />}
+                          </button>
+                        ))}
+                        <div className="mx-2 my-1 border-t border-black/[0.06]" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            setMockupNote('Settings lets you configure Permissions (Always / Ask / Never), Connected apps, Phone remote, and Vault.');
+                          }}
+                          className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-zinc-700 hover:bg-zinc-100"
+                        >
+                          <Settings className="h-3.5 w-3.5 text-zinc-400" />
+                          <span>Settings · Connected apps · Vault</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
               </aside>
 
-              <div className="flex flex-col">
-                <div className="flex items-center justify-between px-4 pt-4 sm:px-5">
-                  <div className="flex gap-1.5 md:hidden">
-                    {BOTS.map((b, i) => (
-                      <button key={b.id} type="button" onClick={() => selectBot(i)} className={`cursor-pointer rounded-xl p-0.5 ${botIdx === i ? 'ring-2 ring-black/10' : ''}`}>
-                        <BotFace bot={b} size={30} />
-                      </button>
-                    ))}
-                  </div>
-                  <span className="hidden items-center gap-2 md:flex">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-100 text-zinc-500">
-                      <PanelLeft className="h-4 w-4" />
-                    </span>
-                    <span className="flex h-8 w-8 items-center justify-center text-zinc-500">
-                      <MessageSquare className="h-4 w-4" />
-                    </span>
-                    <span className="mx-1 h-5 w-px bg-black/[0.08]" />
-                    <BotFace bot={bot} size={22} />
-                    <span className="text-[16px] font-semibold">{bot.name}</span>
-                  </span>
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full border border-black/[0.08] text-zinc-500">
-                    <LayoutGrid className="h-4 w-4" />
-                  </span>
-                </div>
-                <div className="mt-3 text-center text-[12.5px] text-zinc-400">{bot.time}</div>
-                <div key={bot.id} className="flex-1 space-y-4 px-4 py-4 sm:px-5">
-                  {bot.thread.map((m, i) => (
-                    <div key={i} className={`flex animate-nimbus-msg-in ${m.from === 'you' ? 'justify-end' : 'justify-start'}`} style={{ animationDelay: `${i * 120}ms` }}>
-                      <div className={`max-w-[560px] rounded-2xl px-4 py-2.5 text-[14.5px] leading-[1.5] ${m.from === 'you' ? 'bg-zinc-100 text-[#0a0a0a]' : 'px-0 text-[#0a0a0a]'}`}>
-                        {m.text}
-                      </div>
+              <div className="flex min-w-0 flex-1">
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex items-center justify-between px-4 pt-4 sm:px-5">
+                    <div className="flex gap-1.5 md:hidden">
+                      {BOTS.map((b, i) => (
+                        <button key={b.id} type="button" onClick={() => selectBot(i)} className={`cursor-pointer rounded-xl p-0.5 ${botIdx === i ? 'ring-2 ring-black/10' : ''}`}>
+                          <BotFace bot={b} size={30} />
+                        </button>
+                      ))}
                     </div>
-                  ))}
-                  {bot.approval && (
-                    <div className="max-w-[340px] animate-nimbus-msg-in rounded-2xl border border-black/[0.08] bg-white p-4 shadow-[0_10px_30px_rgba(15,23,42,0.08)]">
-                      <div className="text-[12px] text-zinc-400">Waiting for your yes</div>
-                      <div className="mt-1 text-[14.5px] font-medium">{bot.approval.title}</div>
-                      <div className="text-[13px] text-zinc-500">{bot.approval.detail}</div>
-                      {approved ? (
-                        <div className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-emerald-700">
-                          <Check className="h-4 w-4" />
-                          {approved === 'sent' ? 'Sent. I will tell you when Alex replies.' : approved === 'denied' ? 'Okay, nothing was sent.' : 'Opened the draft for you to edit.'}
-                        </div>
-                      ) : (
-                        <div className="mt-3 flex gap-2">
-                          <button type="button" onClick={() => setApproved('sent')} className="cursor-pointer rounded-full bg-[#0a0a0a] px-3.5 py-1.5 text-[13px] font-medium text-white">
-                            {bot.approval.action}
-                          </button>
-                          <button type="button" onClick={() => setApproved('review')} className="cursor-pointer rounded-full border border-black/[0.1] px-3.5 py-1.5 text-[13px] font-medium">
-                            Edit draft
-                          </button>
-                          <button type="button" onClick={() => setApproved('denied')} className="cursor-pointer rounded-full px-2.5 py-1.5 text-[13px] font-medium text-zinc-500 hover:text-[#0a0a0a]">
-                            Deny
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  <div className="flex items-center gap-2 text-[13px] text-zinc-400">
-                    <CloudMascotAvatar mood={bot.mood === 'success' ? 'success' : 'orchestrating'} size={26} accent={bot.accent} />
-                    {bot.working}
-                  </div>
-                  {mockupNote && (
-                    <div className="flex items-center justify-between gap-3 rounded-xl border border-black/[0.07] bg-zinc-50 px-3.5 py-2 text-[12.5px] text-zinc-600">
-                      <span>{mockupNote}</span>
+                    <span className="hidden items-center gap-2.5 md:flex">
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full border border-black/[0.08] text-zinc-500">
+                        <PanelLeft className="h-4 w-4" />
+                      </span>
+                      <span className="inline-flex items-center gap-2 rounded-full bg-zinc-100/90 py-1 pl-1.5 pr-3">
+                        <BotFace bot={bot} size={22} />
+                        <span className="text-[14px] font-medium text-[#0a0a0a]">{bot.name}</span>
+                      </span>
+                    </span>
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setMockupNote(null)}
-                        aria-label="Dismiss tip"
-                        className="shrink-0 cursor-pointer text-zinc-400 hover:text-[#0a0a0a]"
+                        onClick={() => setMockupNote('New topic archives the current conversation to memory and opens a clean context window.')}
+                        className="hidden cursor-pointer items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 py-1.5 text-[12.5px] font-medium text-zinc-600 transition hover:bg-zinc-50 hover:text-[#0a0a0a] sm:inline-flex"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" /> New topic
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Toggle bot inspector"
+                        aria-pressed={inspectorTab !== null}
+                        onClick={() => setInspectorTab((t) => (t ? null : 'history'))}
+                        className={`flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border transition ${
+                          inspectorTab
+                            ? 'border-sky-200 bg-sky-50 text-sky-700'
+                            : 'border-black/[0.08] text-zinc-500 hover:bg-zinc-50 hover:text-[#0a0a0a]'
+                        }`}
+                      >
+                        <LayoutGrid className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-3 text-center text-[12.5px] text-zinc-400">{bot.time}</div>
+                  <div key={bot.id} className="flex-1 space-y-4 px-4 py-4 sm:px-5">
+                    {bot.thread.map((m, i) => (
+                      <div key={i} className={`flex animate-nimbus-msg-in ${m.from === 'you' ? 'justify-end' : 'justify-start'}`} style={{ animationDelay: `${i * 120}ms` }}>
+                        <div className={`max-w-[540px] rounded-2xl px-4 py-2.5 text-[14.5px] leading-[1.5] ${m.from === 'you' ? 'bg-[#0b6dff] text-white' : 'bg-zinc-100 text-[#0a0a0a]'}`}>
+                          {m.text}
+                        </div>
+                      </div>
+                    ))}
+                    {bot.approval && (
+                      <div className="max-w-[390px] animate-nimbus-msg-in rounded-3xl border border-black/[0.08] bg-white p-4 shadow-[0_10px_30px_rgba(15,23,42,0.07)]">
+                        <div className="flex items-center justify-between gap-2 text-[12px] text-zinc-400">
+                          <span className="inline-flex items-center gap-1.5">
+                            <ShieldAlert className="h-3.5 w-3.5" /> Waiting for your yes
+                          </span>
+                          <span className="tabular-nums">expires in 30m</span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-2">
+                          <span className="text-[14.5px] font-medium text-[#0a0a0a]">{bot.approval.title}</span>
+                          <span className="rounded-full border border-black/[0.08] px-2 py-0.5 text-[11px] font-medium text-zinc-500">Send</span>
+                        </div>
+                        <div className="mt-2 rounded-xl border border-black/[0.06] bg-zinc-50 px-3 py-2 font-mono text-[11.5px] text-zinc-700">
+                          {bot.approval.destination}
+                        </div>
+                        <div className="mt-2">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11.5px] font-medium text-rose-700">
+                            <AlertTriangle className="h-3 w-3" /> {bot.approval.detail}
+                          </span>
+                        </div>
+                        {approved ? (
+                          <div className="mt-3 inline-flex items-center gap-1.5 text-[13px] font-medium text-emerald-700">
+                            <Check className="h-4 w-4" />
+                            {approved === 'sent' ? 'Sent. Read back in Gmail Sent folder.' : approved === 'denied' ? 'Okay, nothing was sent.' : 'Opened the draft for you to edit.'}
+                          </div>
+                        ) : (
+                          <div className="mt-3 flex flex-wrap gap-1.5">
+                            <button type="button" onClick={() => setApproved('sent')} className="cursor-pointer rounded-full bg-[#0a0a0a] px-3.5 py-1.5 text-[12.5px] font-medium text-white">
+                              {bot.approval.action}
+                            </button>
+                            <button type="button" onClick={() => setApproved('review')} className="cursor-pointer rounded-full border border-black/[0.1] px-3 py-1.5 text-[12.5px] font-medium text-[#0a0a0a]">
+                              Edit draft
+                            </button>
+                            <button type="button" onClick={() => setApproved('sent')} className="cursor-pointer rounded-full border border-black/[0.1] px-3 py-1.5 text-[12.5px] font-medium text-[#0a0a0a]">
+                              Always allow
+                            </button>
+                            <button type="button" onClick={() => setApproved('denied')} className="cursor-pointer rounded-full border border-black/[0.1] px-3 py-1.5 text-[12.5px] font-medium text-rose-600 hover:bg-rose-50">
+                              Deny
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 text-[13px] text-zinc-400">
+                      <CloudMascotAvatar mood={bot.mood === 'success' ? 'success' : 'orchestrating'} size={26} seed={bot.templateId} bare />
+                      {bot.working}
+                    </div>
+                    {mockupNote && (
+                      <div className="flex items-center justify-between gap-3 rounded-xl border border-black/[0.07] bg-zinc-50 px-3.5 py-2 text-[12.5px] text-zinc-600">
+                        <span>{mockupNote}</span>
+                        <button
+                          type="button"
+                          onClick={() => setMockupNote(null)}
+                          aria-label="Dismiss tip"
+                          className="shrink-0 cursor-pointer text-zinc-400 hover:text-[#0a0a0a]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <div className="px-4 pb-4 sm:px-5">
+                    <div className="mx-auto flex max-w-[640px] items-center gap-3 rounded-full border border-black/[0.08] bg-white px-4 py-2 shadow-[0_6px_20px_rgba(15,23,42,0.06)]">
+                      <Plus className="h-4 w-4 text-zinc-500" />
+                      <span className="flex-1 text-[14px] text-zinc-400">Send a message</span>
+                      <Mic className="h-4 w-4 text-zinc-500" />
+                      <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#7fb2f5] text-white">
+                        <ArrowUp className="h-4 w-4" />
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {inspectorTab && (
+                  <div className="hidden w-[290px] shrink-0 flex-col border-l border-black/[0.06] bg-zinc-50/50 p-4 lg:flex">
+                    <div className="flex items-center justify-between">
+                      <div className="flex gap-3 text-[12.5px] font-medium">
+                        {[
+                          ['apps', 'Apps'],
+                          ['history', 'History'],
+                        ].map(([id, label]) => (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => setInspectorTab(id as 'apps' | 'history')}
+                            className={`cursor-pointer border-b-2 pb-1 transition ${
+                              inspectorTab === id ? 'border-[#0a0a0a] text-[#0a0a0a]' : 'border-transparent text-zinc-400 hover:text-zinc-700'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setInspectorTab(null)}
+                        aria-label="Close inspector"
+                        className="cursor-pointer rounded-full p-1 text-zinc-400 hover:bg-zinc-200/60 hover:text-[#0a0a0a]"
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
-                  )}
-                </div>
-                <div className="px-4 pb-4 sm:px-5">
-                  <div className="mx-auto flex max-w-[640px] items-center gap-3 rounded-full border border-black/[0.08] bg-white px-4 py-2 shadow-[0_6px_20px_rgba(15,23,42,0.06)]">
-                    <Plus className="h-4 w-4 text-zinc-500" />
-                    <span className="flex-1 text-[14px] text-zinc-400">Send a message</span>
-                    <Mic className="h-4 w-4 text-zinc-500" />
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#7fb2f5] text-white">
-                      <ArrowUp className="h-4 w-4" />
-                    </span>
+
+                    {inspectorTab === 'history' ? (
+                      <div className="mt-3 space-y-3">
+                        <div className="flex gap-3 border-b border-black/[0.06] text-[12px] font-medium">
+                          {(['activity', 'library'] as const).map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              onClick={() => setHistoryView(v)}
+                              className={`cursor-pointer border-b-2 pb-1.5 capitalize ${
+                                historyView === v ? 'border-[#0a0a0a] text-[#0a0a0a]' : 'border-transparent text-zinc-400'
+                              }`}
+                            >
+                              {v}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-[12px] text-zinc-400 ring-1 ring-black/[0.06]">
+                          <Search className="h-3 w-3" />
+                          <span>{historyView === 'activity' ? 'Search past work' : 'Search files'}</span>
+                        </div>
+                        {historyView === 'activity' ? (
+                          <div className="space-y-2.5 text-[12px]">
+                            <div className="text-[11px] font-medium text-zinc-400">Today</div>
+                            {[
+                              { title: 'Summarize today’s inbox', status: 'Done · 8:30 AM', files: '1 file' },
+                              { title: 'Export Q4 pricing PDF', status: 'Waiting for you', files: 'q4-pricing.pdf' },
+                            ].map((job) => (
+                              <div key={job.title} className="rounded-xl border border-black/[0.06] bg-white p-2.5">
+                                <div className="font-medium text-[#0a0a0a]">{job.title}</div>
+                                <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-500">
+                                  <span>{job.status}</span>
+                                  <span>{job.files}</span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-2 gap-2 text-[11.5px]">
+                            {[
+                              { name: 'q4-pricing.pdf', meta: 'Today' },
+                              { name: 'Launch brief', meta: 'Report' },
+                              { name: 'venues.xlsx', meta: 'Mon' },
+                              { name: 'wireframe.png', meta: 'Mon' },
+                            ].map((item) => (
+                              <div key={item.name} className="rounded-xl border border-black/[0.06] bg-white p-2">
+                                <div className="flex h-12 items-center justify-center rounded-lg bg-zinc-100 text-zinc-400">
+                                  <FileText className="h-4 w-4" />
+                                </div>
+                                <div className="mt-1.5 truncate font-medium text-[#0a0a0a]">{item.name}</div>
+                                <div className="text-[10.5px] text-zinc-400">{item.meta}</div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="mt-3 space-y-2 text-[12px]">
+                        <div className="text-[11px] text-zinc-400">Connected apps for {bot.name}</div>
+                        {[
+                          ['Gmail & Calendar', 'Connected'],
+                          ['Figma', 'Token / desktop'],
+                          ['GitHub', 'Connected'],
+                          ['Google Drive', 'Connected'],
+                        ].map(([app, stateLabel]) => (
+                          <div key={app} className="flex items-center justify-between rounded-xl border border-black/[0.06] bg-white px-3 py-2">
+                            <span className="inline-flex items-center gap-2 font-medium text-[#0a0a0a]">
+                              <Plug className="h-3.5 w-3.5 text-zinc-400" />
+                              {app}
+                            </span>
+                            <span className="text-[11px] font-medium text-emerald-700">{stateLabel}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                </div>
+                )}
               </div>
             </div>
           </div>
+          )}
         </section>
 
         {/* TEAMMATES */}
@@ -1346,38 +1581,28 @@ export const WebInstallPage: React.FC = () => {
             body="A chatbot tells you the steps. A Nimbus bot takes them: in your apps, on your files and in your Google account, while your computer is on."
           />
           <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            <Card bot={BOTS[0]} title="Spots work before you ask" body="Due dates, unanswered threads, renewals: it raises them and offers to handle them.">
-              <Panel className="p-4">
-                <div className="flex items-start gap-2.5">
-                  <BotFace bot={BOTS[0]} size={28} />
-                  <div className="text-[13.5px] leading-snug">
-                    <span className="font-medium">Inbox Bot</span> <span className="text-zinc-400">8:02 AM</span>
-                    <p className="mt-0.5 text-zinc-700">Three invoices fall due this week. Want me to match them to receipts and draft reminders?</p>
-                  </div>
+            <Card bot={BOTS[0]} title="Account menu & plan switcher" body="Check plan usage, switch between Antigravity and ChatGPT, or swap Google accounts from the sidebar foot.">
+              <Panel className="divide-y divide-black/[0.05] text-[13px]">
+                <div className="flex items-center justify-between px-4 py-2.5">
+                  <span className="font-medium">Google AI Pro · Antigravity</span>
+                  <Tag tone="green">Active · 18%</Tag>
                 </div>
-              </Panel>
-              <Panel className="mt-2 divide-y divide-black/[0.06] px-4 text-[13.5px]">
-                {['Match invoices to receipts', 'Draft reminders for all three', 'Add due dates to your calendar'].map((n, i) => (
-                  <div key={n} className="flex items-center gap-2 py-2.5">
-                    <span className="flex-1">{n}</span>
-                    {i === 0 ? (
-                      <span className="text-[12.5px] text-zinc-500">On it</span>
-                    ) : (
-                      <>
-                        <span className="rounded-full border border-black/[0.1] px-2.5 py-0.5 text-[12.5px]">Yes</span>
-                        <span className="px-1 text-[12.5px] text-zinc-500">Not now</span>
-                      </>
-                    )}
-                  </div>
-                ))}
+                <div className="flex items-center justify-between px-4 py-2.5">
+                  <span className="font-medium">ChatGPT Plus</span>
+                  <Tag>1-click switch</Tag>
+                </div>
+                <div className="flex items-center justify-between px-4 py-2.5">
+                  <span className="font-medium">Vault &amp; Connected apps</span>
+                  <Tag>Per-bot access</Tag>
+                </div>
               </Panel>
             </Card>
 
-            <Card bot={BOTS[3]} title="Clicks, types and exports for you" body="It works the apps on your screen, including the ones with no API at all.">
+            <Card bot={BOTS[3]} title="Smooth computer control" body="Pointers glide through 5 move modes (glide, jump, human, arc, slow). Move your mouse or press ⌘⇧. to take over without stopping the job.">
               <Panel className="p-4">
                 <div className="flex items-center justify-between text-[13px]">
-                  <span className="font-medium">Computer</span>
-                  <Tag tone="amber">You can take over</Tag>
+                  <span className="font-medium">Glide mode</span>
+                  <Tag tone="amber">Move mouse to take over</Tag>
                 </div>
                 <div className="mt-1 text-[13.5px] text-zinc-600">Exporting the pricing sheet as a one-page PDF.</div>
                 <div className="mt-3 overflow-hidden rounded-xl border border-black/[0.06]">
@@ -1400,34 +1625,30 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card bot={BOTS[1]} title="Routines on a schedule" body="Any request can repeat: every morning, every Friday, or when a file shows up.">
-              <Panel className="p-4">
-                <div className="flex items-center justify-between text-[13px]">
-                  <span className="flex items-center gap-2 font-medium">
-                    <BotFace bot={BOTS[1]} size={22} /> Weekly report
-                  </span>
-                  <Tag>Every Friday 5 PM</Tag>
+            <Card bot={BOTS[1]} title="Bot history: Activity & Library" body="Every bot keeps a searchable daily Activity log and a Library of pages, images, links, and files with one-click jump-to-chat.">
+              <Panel className="divide-y divide-black/[0.05] text-[13px]">
+                <div className="flex items-center justify-between px-4 py-2.5">
+                  <span className="font-medium">Launch brief.gdoc</span>
+                  <Tag tone="green">Today · Report</Tag>
                 </div>
-                <div className="mt-4 flex h-[130px] items-end gap-2">
-                  {[46, 30, 62, 44, 70, 52, 78, 60, 74, 88].map((h, i) => (
-                    <div key={i} className="flex-1 rounded-t-md bg-indigo-300/80" style={{ height: `${h}%` }} />
-                  ))}
+                <div className="flex items-center justify-between px-4 py-2.5">
+                  <span className="font-medium">q4-pricing.pdf</span>
+                  <Tag>Today · 142 KB</Tag>
                 </div>
-                <div className="mt-3 flex items-center justify-between border-t border-black/[0.06] pt-2.5 text-[12px] text-zinc-500">
-                  <span>Last run: Fri 5:00 PM</span>
-                  <Tag tone="green">3 files updated</Tag>
+                <div className="flex items-center justify-between px-4 py-2.5">
+                  <span className="font-medium">PR #42 readiness check</span>
+                  <Tag>Yesterday · Done</Tag>
                 </div>
               </Panel>
             </Card>
 
-            <Card bot={BOTS[0]} title="Fluent in Google Workspace" body="Gmail, Docs, Sheets, Calendar and Drive, through the account you already signed in with.">
+            <Card bot={BOTS[4]} title="Figma, GitHub & guided sign-in" body="Connect Figma with a token or desktop server, GitHub, Google Workspace, and Vault logins with step-by-step guided sign-in.">
               <Panel className="divide-y divide-black/[0.05] text-[13.5px]">
                 {[
-                  ['Gmail', '3 replies drafted', 'green'],
-                  ['Google Docs', 'Launch brief written', 'green'],
-                  ['Google Sheets', 'Pricing updated', 'green'],
-                  ['Calendar', 'Review moved to 3:00 PM', 'plain'],
-                  ['Drive', 'PDF shared with you only', 'plain'],
+                  ['Figma', 'Token or desktop app', 'green'],
+                  ['GitHub', '1-click sign-in', 'green'],
+                  ['Gmail & Calendar', 'Read & draft', 'green'],
+                  ['Docs, Sheets & Drive', 'Connected', 'plain'],
                 ].map(([app, what, tone]) => (
                   <div key={app} className="flex items-center justify-between gap-3 px-4 py-2.5">
                     <span className="font-medium">{app}</span>
@@ -1437,7 +1658,7 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card bot={BOTS[2]} title="Bots hand off and report back" body="One bot can pass a job to another and report back in your thread, up to 12 hand-offs.">
+            <Card bot={BOTS[2]} title="Visible hand-offs & mascot scenes" body="Bots pass work along with live mascot scenes, act out each step, and let you text from iPhone (iMessage, Telegram, Wi-Fi).">
               <Panel className="space-y-3 p-4 text-[13.5px]">
                 <div className="flex items-start gap-2.5">
                   <BotFace bot={BOTS[2]} size={26} />
@@ -1460,16 +1681,22 @@ export const WebInstallPage: React.FC = () => {
               </Panel>
             </Card>
 
-            <Card bot={BOTS[4]} title="Remembers how you like it" body="Mention a preference once and it sticks across follow-up edits and every thread.">
-              <Panel className="space-y-3 p-4 text-[13.5px]">
-                <div className="ml-auto w-fit rounded-2xl bg-zinc-100 px-3.5 py-2 text-[#0a0a0a]">FYI, Alex only reads PDFs.</div>
-                <div className="flex items-start gap-2.5">
-                  <CloudMascotAvatar mood="success" size={26} />
-                  <p className="text-zinc-700">Got it — I'll export and attach PDFs for Alex from now on.</p>
+            <Card bot={BOTS[1]} title="Routines & zero-token page watches" body="Repeat on a schedule, when a file or email arrives, or watch public web pages for price drops with zero model tokens.">
+              <Panel className="p-4">
+                <div className="flex items-center justify-between text-[13px]">
+                  <span className="flex items-center gap-2 font-medium">
+                    <BotFace bot={BOTS[1]} size={22} /> Weekly report
+                  </span>
+                  <Tag>Every Friday 5 PM</Tag>
                 </div>
-                <div className="flex items-center justify-between border-t border-black/[0.05] pt-2.5 text-[12px] text-zinc-500">
-                  <span>Saved to bot memory</span>
-                  <Tag tone="green">Alex → PDF</Tag>
+                <div className="mt-4 flex h-[96px] items-end gap-2">
+                  {[46, 30, 62, 44, 70, 52, 78, 60, 74, 88].map((h, i) => (
+                    <div key={i} className="flex-1 rounded-t-md bg-indigo-300/80" style={{ height: `${h}%` }} />
+                  ))}
+                </div>
+                <div className="mt-3 flex items-center justify-between border-t border-black/[0.06] pt-2.5 text-[12px] text-zinc-500">
+                  <span>Last run: Fri 5:00 PM</span>
+                  <Tag tone="green">3 files updated</Tag>
                 </div>
               </Panel>
             </Card>
@@ -1545,9 +1772,9 @@ export const WebInstallPage: React.FC = () => {
         {/* READY-MADE BOTS */}
         <section id="bots" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
           <SectionHead
-            eyebrow="Bot library"
-            title="Pick a bot, give it a job."
-            body="Each one already knows its routine. Tell it how you like things done and it takes it from there."
+            eyebrow="Bot library · 23 bots & 6 teams"
+            title="Pick a bot or add a whole team."
+            body="Browse 23 ready-made bots and 6 teams (including Software teams and Founder’s office), customize 12 cloud mascots, or share a bot by link."
             right={
               <a href="#download" className="inline-flex items-center gap-2 text-[14px] font-medium">
                 <span className="flex -space-x-1.5">
@@ -1664,22 +1891,44 @@ export const WebInstallPage: React.FC = () => {
 
         {/* SECURITY */}
         <section id="security" className="mx-auto max-w-[1240px] scroll-mt-20 px-5 pt-28 sm:px-6">
-          <SectionHead eyebrow="Privacy and control" title="Your computer, your rules." body="Nimbus runs on your machine. You decide what each bot may touch; the rest stays out of reach." />
+          <SectionHead
+            eyebrow="Privacy, security & open source"
+            title="Your computer, your rules."
+            body="Nimbus is MIT open-source and runs locally on your machine. Every release is built in public via GitHub Actions with SHA-256 verification."
+            right={
+              <div className="flex flex-wrap gap-3 text-[13.5px] font-medium">
+                <a href={`${REPO_URL}/blob/main/PRIVACY.md`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-zinc-600 transition hover:text-[#0a0a0a]">
+                  Privacy policy <ArrowUpRight className="h-3.5 w-3.5" />
+                </a>
+                <a href={`${REPO_URL}/blob/main/SECURITY.md`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-zinc-600 transition hover:text-[#0a0a0a]">
+                  Security policy <ArrowUpRight className="h-3.5 w-3.5" />
+                </a>
+                <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-zinc-600 transition hover:text-[#0a0a0a]">
+                  MIT License <ArrowUpRight className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            }
+          />
           <div className="mt-12 grid grid-cols-1 gap-4 md:grid-cols-3">
-            <Card title="Local by design" body="Bots work locally on your computer. You don’t need the Antigravity app. Your files never pass through a Nimbus server. Only report sharing and the phone remote, if you turn them on, go through one.">
+            <Card title="Local & open-source by design" body="Bots work locally on your computer without the Antigravity app. Your files never pass through a Nimbus server unless you turn on report sharing or phone remote.">
               <Panel>
                 <RowList label="This computer" rows={[['Inbox Bot', 'working'], ['Files Bot', 'idle'], ['Docs Bot', 'working']]} />
               </Panel>
-              <div className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[12px] text-zinc-500">
-                <Lock className="h-3 w-3" /> Runs locally · open source
+              <div className="mt-3 flex flex-wrap gap-2">
+                <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[12px] text-zinc-600 transition hover:text-[#0a0a0a]">
+                  <Lock className="h-3 w-3" /> MIT Open Source
+                </a>
+                <a href={DOWNLOADS.checksums} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-[12px] text-zinc-600 transition hover:text-[#0a0a0a]">
+                  SHA-256 verified updates
+                </a>
               </div>
             </Card>
-            <Card title="Secrets are off limits" body="Passwords, keys, keychains, browser profiles and .env files are always off limits, whatever a bot is asked.">
+            <Card title="Secrets are off limits" body="Passwords, keys, keychains, browser profiles, and .env files are always blocked across every tool and shell — even in Autonomous mode.">
               <Panel>
                 <RowList label="Always blocked" mono rows={[['~/.ssh', 'locked'], ['Keychain', 'locked'], ['Browser profiles', 'locked'], ['.env files', 'locked']]} />
               </Panel>
             </Card>
-            <Card title="You approve what matters" body="Set files, shell, mail, messages and screen control to Always, Ask or Never. Turn on full asking with one switch. Every decision is logged.">
+            <Card title="Safer approvals & real commands" body="Set files, shell, mail, messages, and screen control to Always, Ask, or Never. Approval cards show the exact command, reversibility warning, and Edit draft.">
               <Panel className="text-[13px]">
                 <div className="px-3.5 pt-3 text-[11.5px] text-zinc-400">Permissions</div>
                 {[
@@ -1701,7 +1950,7 @@ export const WebInstallPage: React.FC = () => {
                   <span className="inline-flex items-center gap-1 rounded-md bg-[#0a0a0a] px-2 py-0.5 text-white">
                     <Check className="h-3 w-3" /> Approve
                   </span>
-                  <span className="rounded-md border border-zinc-200 px-2 py-0.5 text-zinc-500">Deny</span>
+                  <span className="rounded-md border border-zinc-200 px-2 py-0.5 text-zinc-500">Edit draft</span>
                 </div>
               </div>
             </Card>
@@ -1712,7 +1961,7 @@ export const WebInstallPage: React.FC = () => {
         <section className="mx-auto max-w-[1240px] px-5 pt-20 sm:px-6">
           <div className="relative flex flex-col items-start justify-between gap-4 border-y border-black/[0.07] py-6 sm:flex-row sm:items-center">
             <span className="absolute -top-px left-0 h-px w-3 bg-[#0a0a0a]" />
-            <p className="text-[15.5px]">Works with the Google AI plan behind your Antigravity sign-in — or your own ChatGPT plan. No API keys, no separate bill, free and open source.</p>
+            <p className="text-[15.5px]">Works with the Google AI plan behind your Antigravity sign-in — or your own ChatGPT plan. No API keys, no separate bill, MIT open source.</p>
             <a href={`${REPO_URL}#readme`} target="_blank" rel="noreferrer" className="shrink-0 rounded-full border border-black/[0.12] bg-white px-4 py-2 text-[14px] font-medium transition hover:bg-zinc-50">
               See requirements
             </a>
@@ -1728,7 +1977,7 @@ export const WebInstallPage: React.FC = () => {
                 <br className="hidden sm:block" /> when you are.
               </h2>
               <p className="mt-4 text-[16px] leading-[1.6] text-zinc-500">
-                Install Nimbus, open it once to connect to Antigravity, and press {shortcut}. That is the whole setup.
+                Install Nimbus, open it once to connect your Antigravity or ChatGPT account, and press {shortcut}. That is the whole setup.
               </p>
             </div>
             <div className="flex gap-2.5">
@@ -1763,10 +2012,21 @@ export const WebInstallPage: React.FC = () => {
             ))}
           </div>
           <p className="mt-5 text-[13px] leading-relaxed text-zinc-500">
-            These buttons always install the latest release. Not yet notarized: on macOS, if it is blocked, open System Settings → Privacy & Security and click Open Anyway (older macOS: right-click Nimbus and choose Open); on Windows, choose More info, then Run anyway. Checksums are on
-            the{' '}
+            Official builds are compiled in public on{' '}
+            <a href={`${REPO_URL}/blob/main/.github/workflows/release.yml`} target="_blank" rel="noreferrer" className="underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
+              GitHub Actions
+            </a>{' '}
+            under the{' '}
+            <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className="underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
+              MIT License
+            </a>
+            . Not yet notarized or code-signed: on macOS, open System Settings → Privacy &amp; Security and click Open Anyway; on Windows, choose More info, then Run anyway. Verify downloads against{' '}
+            <a href={DOWNLOADS.checksums} target="_blank" rel="noreferrer" className="underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
+              SHA256SUMS.txt
+            </a>{' '}
+            on the{' '}
             <a href={RELEASES_URL} target="_blank" rel="noreferrer" className="underline decoration-zinc-300 underline-offset-4 hover:text-[#0a0a0a]">
-              release page
+              latest release page
             </a>
             .
           </p>
@@ -1804,9 +2064,9 @@ export const WebInstallPage: React.FC = () => {
             </div>
           </div>
           {[
-            { h: 'Product', l: [['Bots', '#bots'], ['Security', '#security'], ['Download', '#download']] },
-            { h: 'Resources', l: [['Documentation', `${REPO_URL}#readme`], ['Releases', RELEASES_URL], ['Issues', `${REPO_URL}/issues`]] },
-            { h: 'Project', l: [['Source code', REPO_URL], ['Contributing', `${REPO_URL}/blob/main/CONTRIBUTING.md`], ['License (MIT)', `${REPO_URL}/blob/main/LICENSE`]] },
+            { h: 'Product', l: [['Why Nimbus', '#why'], ['Bots & teams', '#bots'], ['Milestones', '#milestones'], ['Security', '#security'], ['Download', '#download']] },
+            { h: 'Resources', l: [['Documentation', `${REPO_URL}#readme`], ['Official releases', RELEASES_URL], ['SHA-256 checksums', DOWNLOADS.checksums], ['Issues', `${REPO_URL}/issues`]] },
+            { h: 'Open source', l: [['GitHub repository', REPO_URL], ['License (MIT)', `${REPO_URL}/blob/main/LICENSE`], ['Privacy policy', `${REPO_URL}/blob/main/PRIVACY.md`], ['Security policy', `${REPO_URL}/blob/main/SECURITY.md`], ['Contributing', `${REPO_URL}/blob/main/CONTRIBUTING.md`]] },
           ].map((col) => (
             <div key={col.h}>
               <div className="text-[13.5px] font-medium">{col.h}</div>

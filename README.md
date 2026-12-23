@@ -1,16 +1,18 @@
 # Nimbus
 
-**Bots that do the work on your computer, running on the Antigravity plan you already have.**
+**Bots that do the work on your computer, running on the Antigravity or ChatGPT plan you already have.**
+
+[Website](https://nimbusbot.tech/) · [Latest release](https://github.com/SmtTheSE/Nimbus/releases/latest) · [MIT License](LICENSE) · [Privacy](PRIVACY.md) · [Security](SECURITY.md)
 
 Give a bot a job in plain words: sort your inbox, file last month's invoices, check why your computer is slow, post a daily summary. It does the whole job with your apps, files and accounts, then tells you what it did. No API key, no token bill, no terminal. Free and open source (MIT) for macOS and Windows.
 
 <!-- Add a short screen recording here: docs/nimbus-demo.gif -->
 
 <p align="center">
-  <img src="docs/screenshots/chat.png" alt="A bot's finished inbox summary with the three emails that matter and Yes / Not now follow-ups" width="100%">
+  <img src="docs/screenshots/chat.png" alt="Inbox Bot's summary of three emails and a Waiting for your yes email approval card with Approve, Edit draft, Always allow, and Deny, plus the sidebar Account menu" width="100%">
 </p>
 <p align="center">
-  <img src="docs/screenshots/bot-library.png" alt="The bot library with ready-made teams and bots" width="49%">
+  <img src="docs/screenshots/bot-library.png" alt="The bot library with 23 ready-made bots and 6 teams" width="49%">
   <img src="docs/screenshots/floating-mascot.png" alt="The floating cloud mascot with its quick ask bar" width="49%">
 </p>
 
@@ -33,7 +35,7 @@ Give a bot a job in plain words: sort your inbox, file last month's invoices, ch
 | macOS, Intel | [Nimbus-mac-x64.dmg](https://github.com/SmtTheSE/Nimbus/releases/latest/download/Nimbus-mac-x64.dmg) |
 | Windows 10 / 11, 64-bit | [Nimbus-win-x64.exe](https://github.com/SmtTheSE/Nimbus/releases/latest/download/Nimbus-win-x64.exe) |
 
-All files and SHA-256 checksums are on the [latest release](https://github.com/SmtTheSE/Nimbus/releases/latest). You need a Google account with Antigravity; no API key and no terminal.
+All files and SHA-256 checksums (`SHA256SUMS.txt`) are on the [latest release](https://github.com/SmtTheSE/Nimbus/releases/latest). You need an Antigravity (Google) or ChatGPT account; no API key and no terminal. Built in public via [GitHub Actions](.github/workflows/release.yml) from MIT-licensed source.
 
 ### First launch
 
@@ -106,7 +108,7 @@ Antigravity is great when you sit in the IDE and drive it. Antigravity Bot is fo
 | Done | Edit draft on approval cards: the original is denied and never runs. For a shell command (Gmail, Calendar and other CLIs) Nimbus puts your text in itself and builds the exact command; the hook lets only that command through, without asking again, and refuses any other send of that kind (a signature or rewording added by the bot never goes out). For other tools the bot re-issues the action and the new card says whether it carries your edit |
 | Done | Safe deletes: a bot's `rm`, `rmdir`, `unlink` or PowerShell `Remove-Item` / `del` run through `os_shell_exec` moves files to the Trash (macOS Trash, Windows Recycle Bin) and says so; `shred`, `srm`, `find -delete`, patterns, chained commands and over-broad targets like `~` are refused with a reason |
 | Done | Verified writes: `os_fs_write` and `os_clipboard_write` read the result back and return an error ("Write NOT verified") on a mismatch; a reply that says a file was saved, or whose write tool call left no matching file, gets a plain "Not verified" warning. Checked: files, calendar events, Gmail, Messages and Apple Mail (see below) |
-| Done | Computer use: `os_pointer` clicks, double-clicks, right-clicks, drags and scrolls at the pixels the bot saw in `os_screenshot` (macOS CoreGraphics, Windows user32; needs Accessibility permission on macOS); while the bot drives, a click-through frame and a "Nimbus is clicking in X" label show on screen, and ⌘⇧. (or Ctrl+Alt+Space) takes over, as does moving the mouse while the pointer glides to its target: the running turn stops and every later click, type or window move is refused until you message the bot again; password managers, Keychain Access and the system password prompt are never clicked or typed into: every click checks the app that owns the window under the pointer, and the same take-over and password-app checks apply to automation scripts and to `osascript` keystrokes through any shell |
+| Done | Computer use: `os_pointer` clicks, double-clicks, right-clicks, drags and scrolls at the pixels the bot saw in `os_screenshot` (macOS CoreGraphics, Windows user32; needs Accessibility permission on macOS); the pointer glides smoothly through intermediate points with five move modes (`glide`, `jump`, `human`, `arc`, `slow`) while a click-through frame and a "Nimbus is clicking in X" label show on screen, and moving your own mouse or pressing ⌘⇧. (or Ctrl+Alt+Space) mid-glide hands control back without stopping the job; password managers, Keychain Access and the system password prompt are never clicked or typed into: every click checks the app that owns the window under the pointer, and the same take-over and password-app checks apply to automation scripts and to `osascript` keystrokes through any shell |
 | Done | Deletes through Antigravity's own shell tool: the hook stops the `rm` / `Remove-Item` (also `/bin/rm`, `"rm"`, `\rm`) and gives the bot the exact command that moves the same files to the Trash instead (Finder on macOS, Recycle Bin on Windows, `gio trash` on Linux), resolved in the folder the command runs in; a delete inside `bash -c`, `cmd /c`, `powershell -c` or behind `sudo` / `env` is refused; Finder deletes in AppleScript count as file changes in device permissions |
 | Done | Sends and events are read back: after the turn, Nimbus looks each one up where it should now be, with the same program and account the bot used. Calendar events with `gcalendar readonly get` (exists, not cancelled, title matches); Gmail with `gmail readonly get` (exists, in Sent and not Drafts, subject matches); Messages in the Messages history (sent this turn with the same text, no delivery error; needs Full Disk Access); Apple Mail in the Sent mailbox (same subject, sent this turn). Anything that fails, has no id, cannot be found or never ran is marked "Not confirmed" in the reply. A send the tool reported as done that Nimbus cannot look up itself (its own process is not signed in to Gmail, Outlook, a non-Google tool, no Full Disk Access) is logged, not shown: the tool's own "Sent: ID=…" stands, so the user is not warned about a send that went out. Antigravity's transcript quotes every tool argument; Nimbus reads them unquoted, so sends are recognized. Work that finishes later in the background is checked the same way. Read-back only runs Antigravity's own `gmail` / `gcalendar` and carries over only its account setting |
 | Done | Initiative: a daily read-only scan per bot turns findings (due dates, unanswered threads, renewals) into "Want me to…?" offers; accept starts a run, dismiss keeps it away for 30 days; at most 3 per bot per day; mute per bot. Studio shows open offers with Do it / Not now (first-pass UI) |
@@ -618,7 +620,7 @@ npm run test:mcp
 ```text
 nimbus-orchestrator/
 ├── mcp-server/
-│   ├── os-control-mcp.mjs      # 31-tool cross-platform macOS & Windows MCP server (incl. os_memory_read/write, os_reminder_set, os_list)
+│   ├── os-control-mcp.mjs      # 37-tool cross-platform macOS & Windows MCP server (incl. os_memory_read/write, os_reminder_set, os_list)
 │   ├── memory-file.mjs         # Compare-and-swap memory writes under a lock
 │   ├── permissions.mjs         # Device permissions, locked paths, audit
 │   ├── macos-control-mcp.mjs   # Compatibility alias entrypoint
