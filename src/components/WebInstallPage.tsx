@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowRight,
   ArrowUp,
-  ArrowUpRight,
   Check,
   ChevronDown,
   Copy,
@@ -1841,9 +1840,9 @@ export const WebInstallPage: React.FC = () => {
                 href={RELEASES_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#0a0a0a] transition hover:text-zinc-600"
+                className="text-[14px] font-medium text-[#0a0a0a] transition hover:text-zinc-600"
               >
-                All releases on GitHub <ArrowUpRight className="h-3.5 w-3.5" />
+                All releases on GitHub
               </a>
             }
           />
@@ -1896,15 +1895,15 @@ export const WebInstallPage: React.FC = () => {
             title="Your computer, your rules."
             body="Nimbus is MIT open-source and runs locally on your machine. Every release is built in public via GitHub Actions with SHA-256 verification."
             right={
-              <div className="flex flex-wrap gap-3 text-[13.5px] font-medium">
-                <a href={`${REPO_URL}/blob/main/PRIVACY.md`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-zinc-600 transition hover:text-[#0a0a0a]">
-                  Privacy policy <ArrowUpRight className="h-3.5 w-3.5" />
+              <div className="flex flex-wrap gap-4 text-[13.5px] font-medium">
+                <a href={`${REPO_URL}/blob/main/PRIVACY.md`} target="_blank" rel="noreferrer" className="text-zinc-600 transition hover:text-[#0a0a0a]">
+                  Privacy policy
                 </a>
-                <a href={`${REPO_URL}/blob/main/SECURITY.md`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-zinc-600 transition hover:text-[#0a0a0a]">
-                  Security policy <ArrowUpRight className="h-3.5 w-3.5" />
+                <a href={`${REPO_URL}/blob/main/SECURITY.md`} target="_blank" rel="noreferrer" className="text-zinc-600 transition hover:text-[#0a0a0a]">
+                  Security policy
                 </a>
-                <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-zinc-600 transition hover:text-[#0a0a0a]">
-                  MIT License <ArrowUpRight className="h-3.5 w-3.5" />
+                <a href={`${REPO_URL}/blob/main/LICENSE`} target="_blank" rel="noreferrer" className="text-zinc-600 transition hover:text-[#0a0a0a]">
+                  MIT License
                 </a>
               </div>
             }
@@ -2073,9 +2072,8 @@ export const WebInstallPage: React.FC = () => {
               <ul className="mt-3 space-y-2 text-[13.5px] text-zinc-500">
                 {col.l.map(([label, href]) => (
                   <li key={label}>
-                    <a href={href} {...(href.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})} className="inline-flex items-center gap-0.5 transition hover:text-[#0a0a0a]">
+                    <a href={href} {...(href.startsWith('http') ? { target: '_blank', rel: 'noreferrer' } : {})} className="transition hover:text-[#0a0a0a]">
                       {label}
-                      {href.startsWith('http') && <ArrowUpRight className="h-3 w-3" />}
                     </a>
                   </li>
                 ))}
