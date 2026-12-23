@@ -176,8 +176,8 @@ const TEAM_MOODS: MascotMood[] = ['idle', 'listening', 'thinking', 'orchestratin
 /* ------------------------------------------------------------- small parts ------------------------------------------------------------- */
 
 const BotFace: React.FC<{ bot: Bot; size?: number; className?: string }> = ({ bot, size = 40, className = '' }) => (
-  <span className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[30%] ${bot.tile} ${className}`} style={{ width: size, height: size }}>
-    <CloudMascotAvatar mood={bot.mood} size={Math.round(size * 1.12)} seed={bot.templateId} bare />
+  <span className={`inline-flex shrink-0 items-center justify-center ${className}`} style={{ width: size, height: size }}>
+    <CloudMascotAvatar mood={bot.mood} size={size} seed={bot.templateId} bare />
   </span>
 );
 
@@ -1521,7 +1521,7 @@ export const WebInstallPage: React.FC = () => {
                         <BotFace
                           bot={{ ...b, mood: isDragged ? 'speaking' : TEAM_MOODS[(i + teamTick) % TEAM_MOODS.length] }}
                           size={i % 2 ? 84 : 104}
-                          className="shadow-[0_10px_24px_rgba(15,23,42,0.08)] ring-2 ring-white/80"
+                          className="drop-shadow-[0_10px_18px_rgba(15,23,42,0.1)]"
                         />
                       </div>
                       <span className="rounded-full border border-black/[0.06] bg-white/95 px-2.5 py-0.5 text-[11.5px] font-medium text-zinc-600 shadow-sm">
@@ -1777,9 +1777,9 @@ export const WebInstallPage: React.FC = () => {
             body="Browse 23 ready-made bots and 6 teams (including Software teams and Founder’s office), customize 12 cloud mascots, or share a bot by link."
             right={
               <a href="#download" className="inline-flex items-center gap-2 text-[14px] font-medium">
-                <span className="flex -space-x-1.5">
+                <span className="flex -space-x-1">
                   {BOTS.slice(0, 3).map((b) => (
-                    <BotFace key={b.id} bot={b} size={24} className="ring-2 ring-[#f8f8f6]" />
+                    <BotFace key={b.id} bot={b} size={24} />
                   ))}
                 </span>
                 Included in the app
