@@ -383,8 +383,13 @@ async function runFastLocalCommand({ prompt, store, mcpHub, execTool }: FastLoca
     return cloud(res.isError ? 'oops' : 'agree', res.text);
   }
 
-  const findMatch = raw.match(/^(?:find|search)\s+(?:files?\s+)?(?:for\s+)?(.+)/i);
-  if (findMatch) {
+  // Only run a local file search when the user explicitly asks for files, or gives a single filename/token
+  // (e.g. "find budget" or "find files for invoice"). Natural-language requests like "find 24 hour cafes..."
+  // must fall through to the AI model for web/reasoning search.
+  const findMatch =
+    raw.match(/^(?:find|search)\s+files?\s+(?:for\s+|named\s+)?([^\r\n]+)$/i) ||
+    raw.match(/^(?:find|search)\s+([^\s]+)$/i);
+  if (findMatch && !/^(?:me|out|all|any|some|a|an|the|it|this|that|what|where|when|why|how)$/i.test(findMatch[1].trim())) {
     const res = await execTool('nimbus-os-control', 'os_search_files', { query: findMatch[1].trim(), limit: 15 });
     const d = res.parsed;
     if (d?.files) {

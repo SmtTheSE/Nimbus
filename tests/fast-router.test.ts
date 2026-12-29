@@ -126,3 +126,30 @@ test('Full Auto turns on only when the whole message asks for it', async () => {
   for (const prompt of ['/auto', 'full auto', 'Turn on full auto mode', 'god mode!']) await tryFastLocalCommand({ ...options, store, prompt });
   assert.deepEqual(patches, Array(4).fill({ safetyMode: 'auto' }));
 });
+
+test('natural-language "find/search" requests go to the bot; only explicit file searches or single-token lookups scan disk', async () => {
+  const nl = setup({ text: '', parsed: { count: 0, files: [] } });
+  for (const prompt of [
+    'find any 24 hour cafes in the district 7 area in hcmc\nwith smokeable areas',
+    'find a good dentist near me',
+    'search for flights to Tokyo next week',
+    'search restaurants in District 1',
+    'find out why the build failed',
+  ]) {
+    assert.equal(await tryFastLocalCommand({ ...nl.options, prompt }), null, prompt);
+  }
+  assert.deepEqual(nl.calls, []);
+
+  const explicit = setup({ text: '', parsed: { count: 1, files: ['C:\\docs\\invoice-2026.pdf'] } });
+  assert.equal(await tryFastLocalCommand({ ...explicit.options, prompt: 'find files for invoice-2026' }), 'Found 1 files: invoice-2026.pdf.');
+  assert.equal(await tryFastLocalCommand({ ...explicit.options, prompt: 'search file invoice-2026.pdf' }), 'Found 1 files: invoice-2026.pdf.');
+  assert.equal(await tryFastLocalCommand({ ...explicit.options, prompt: 'find invoice-2026.pdf' }), 'Found 1 files: invoice-2026.pdf.');
+  assert.deepEqual(
+    explicit.calls.map((c) => c.args),
+    [
+      { query: 'invoice-2026', limit: 15 },
+      { query: 'invoice-2026.pdf', limit: 15 },
+      { query: 'invoice-2026.pdf', limit: 15 },
+    ],
+  );
+});
