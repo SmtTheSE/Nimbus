@@ -1,5 +1,5 @@
 import React from 'react';
-import { CloudMascotAvatar } from './CloudMascotAvatar';
+import { CloudMascotAvatar, type CloudMascotMood } from './CloudMascotAvatar';
 import { moodFor, type BotStatus } from '../lib/botStatus';
 import { useMascotLook } from '../mascot/looks';
 
@@ -10,6 +10,8 @@ interface Props {
   size?: number;
   /** Nothing to do for a good while: it naps. */
   resting?: boolean;
+  /** Override the computed mood (e.g. while dragging to pin). */
+  moodOverride?: CloudMascotMood;
 }
 
 /** Hex colour to rgba with alpha (falls back to a neutral tint). */
@@ -30,7 +32,7 @@ export const BotMascot = React.memo(function BotMascot({ botId, accent, size = 3
 });
 
 /** A bot's face: its living mascot, wearing its status. */
-export const BotAvatar = React.memo(function BotAvatar({ botId, accent, status, size = 40, resting = false }: Props) {
+export const BotAvatar = React.memo(function BotAvatar({ botId, accent, status, size = 40, resting = false, moodOverride }: Props) {
   const look = useMascotLook(botId);
   const dot = Math.max(9, Math.round(size * 0.26));
 
@@ -40,7 +42,7 @@ export const BotAvatar = React.memo(function BotAvatar({ botId, accent, status, 
       style={{ width: size, height: size }}
     >
       <CloudMascotAvatar
-        mood={resting && status === 'idle' ? 'resting' : moodFor(status)}
+        mood={moodOverride ?? (resting && status === 'idle' ? 'resting' : moodFor(status))}
         size={size}
         accent={accent}
         look={look}

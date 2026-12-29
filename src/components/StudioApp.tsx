@@ -499,13 +499,20 @@ export const StudioApp: React.FC = () => {
     startY: number;
     latestX: number;
     latestY: number;
-    prevFrameX: number;
+    renderX: number;
+    renderY: number;
+    offsetX: number;
+    offsetY: number;
     tilt: number;
     targetIndex: number;
+    zone: 'pinned' | 'recent' | null;
+    overPinnedId: string | null;
     rafId: number | null;
   } | null>(null);
   const suppressBotClickUntilRef = useRef(0);
   const botSlotRefs = useRef(new Map<string, HTMLDivElement>());
+  const pinnedZoneRef = useRef<HTMLDivElement>(null);
+  const recentZoneRef = useRef<HTMLDivElement>(null);
   const [drawerTab, setDrawerTab] = useState<InspectorTab | null>(() => loadSavedDrawerTab());
   const [drawerWidth, setDrawerWidth] = useState<number>(() => loadSavedDrawerWidth());
   const [creatingThread, setCreatingThread] = useState(false);
@@ -525,6 +532,8 @@ export const StudioApp: React.FC = () => {
     });
   }, []);
   const { pinnedIds, togglePin } = usePinnedBotIds();
+  const pinnedIdsRef = useRef<string[]>(pinnedIds);
+  pinnedIdsRef.current = pinnedIds;
   const { seasonalEffects } = useSeasonalEffects();
   const [sendShakeCount, setSendShakeCount] = useState(0);
   const [botSearch, setBotSearch] = useState('');
@@ -539,8 +548,9 @@ export const StudioApp: React.FC = () => {
   const [bulkDeletingBots, setBulkDeletingBots] = useState(false);
   const [botRunStartedAt, setBotRunStartedAt] = useState<Record<string, number>>({});
   const [runNowTick, setRunNowTick] = useState(() => Date.now());
-  const [draggingPinnedId, setDraggingPinnedId] = useState<string | null>(null);
+  const [draggingBotId, setDraggingBotId] = useState<string | null>(null);
   const [dragOverPinnedId, setDragOverPinnedId] = useState<string | null>(null);
+  const [dragOverZone, setDragOverZone] = useState<'pinned' | 'recent' | null>(null);
   const [openMsgMenuId, setOpenMsgMenuId] = useState<string | null>(null);
   /** The menu opens upwards when the text box is too close below. */
   const [msgMenuUp, setMsgMenuUp] = useState(false);
@@ -1916,10 +1926,13 @@ export const StudioApp: React.FC = () => {
       const s = railDragRef.current;
       if (!s || !s.active) return;
       if (s.moved && railGhostRef.current) {
-        const vx = s.latestX - s.prevFrameX;
-        s.prevFrameX = s.latestX;
-        s.tilt = s.tilt * 0.65 + Math.max(-12, Math.min(12, vx * 0.55)) * 0.35;
-        railGhostRef.current.style.transform = `translate3d(${s.latestX.toFixed(1)}px, ${s.latestY.toFixed(1)}px, 0) translate(-50%, -50%) scale(1.08) rotate(${s.tilt.toFixed(2)}deg)`;
+        const targetX = s.latestX - s.offsetX;
+        const targetY = s.latestY - s.offsetY;
+        const vx = targetX - s.renderX;
+        s.renderX += vx * 0.36;
+        s.renderY += (targetY - s.renderY) * 0.36;
+        s.tilt = s.tilt * 0.72 + Math.max(-10, Math.min(10, vx * 0.42)) * 0.28;
+        railGhostRef.current.style.transform = `translate3d(${s.renderX.toFixed(1)}px, ${s.renderY.toFixed(1)}px, 0) translate(-50%, -50%) scale(1.06) rotate(${s.tilt.toFixed(2)}deg)`;
       }
       s.rafId = requestAnimationFrame(updateGhost);
     };
@@ -1935,24 +1948,51 @@ export const StudioApp: React.FC = () => {
       if (justStarted) {
         if (Math.hypot(dx, dy) <= 6) return;
         s.moved = true;
-        s.prevFrameX = e.clientX;
+        s.renderX = e.clientX - s.offsetX;
+        s.renderY = e.clientY - s.offsetY;
+        document.body.style.cursor = 'grabbing';
+        setDraggingBotId(s.botId);
+        setRailDrag({ botId: s.botId, targetIndex: 0 });
         if (s.rafId === null) s.rafId = requestAnimationFrame(updateGhost);
       }
 
-      const list = orderedProjectsRef.current;
-      let targetIndex = list.length - 1;
-      for (let i = 0; i < list.length; i += 1) {
-        const el = botSlotRefs.current.get(list[i].id);
-        if (!el) continue;
-        const r = el.getBoundingClientRect();
-        if (e.clientY < r.top + r.height / 2) {
-          targetIndex = i;
-          break;
+      const navRect = botListRef.current?.getBoundingClientRect();
+      const insideRail = navRect ? e.clientX >= navRect.left - 36 && e.clientX <= navRect.right + 56 : true;
+      let nextZone: 'pinned' | 'recent' | null = null;
+      let nextOverPinnedId: string | null = null;
+
+      if (insideRail) {
+        const pRect = pinnedZoneRef.current?.getBoundingClientRect();
+        const rRect = recentZoneRef.current?.getBoundingClientRect();
+        const pinnedCount = pinnedIdsRef.current.length;
+        const pinBottom = pinnedCount === 0 && navRect
+          ? Math.max(pRect?.bottom ?? 0, navRect.top + 76)
+          : (pRect?.bottom ?? 0) + 12;
+
+        if ((pRect || navRect) && e.clientY <= pinBottom) {
+          nextZone = 'pinned';
+          for (const id of pinnedIdsRef.current) {
+            if (id === s.botId) continue;
+            const el = botSlotRefs.current.get(id);
+            if (!el) continue;
+            const r = el.getBoundingClientRect();
+            if (e.clientY < r.top + r.height / 2) {
+              nextOverPinnedId = id;
+              break;
+            }
+          }
+        } else if (rRect && e.clientY >= rRect.top - 8) {
+          nextZone = 'recent';
         }
       }
-      if (justStarted || targetIndex !== s.targetIndex) {
-        s.targetIndex = targetIndex;
-        setRailDrag({ botId: s.botId, targetIndex });
+
+      if (s.zone !== nextZone) {
+        s.zone = nextZone;
+        setDragOverZone(nextZone);
+      }
+      if (s.overPinnedId !== nextOverPinnedId) {
+        s.overPinnedId = nextOverPinnedId;
+        setDragOverPinnedId(nextOverPinnedId);
       }
     };
 
@@ -1960,21 +2000,27 @@ export const StudioApp: React.FC = () => {
       const s = railDragRef.current;
       if (!s || !s.active) return;
       if (s.rafId !== null) cancelAnimationFrame(s.rafId);
+      document.body.style.cursor = '';
       railDragRef.current = null;
       setRailDrag(null);
+      setDraggingBotId(null);
+      setDragOverPinnedId(null);
+      setDragOverZone(null);
       if (!s.moved) return;
-      suppressBotClickUntilRef.current = Date.now() + 220;
-      const ids = orderedProjectsRef.current.map((p) => p.id);
-      const from = ids.indexOf(s.botId);
-      if (from === -1) return;
-      const next = ids.filter((id) => id !== s.botId);
-      const insertAt = Math.max(0, Math.min(next.length, s.targetIndex > from ? s.targetIndex - 1 : s.targetIndex));
-      next.splice(insertAt, 0, s.botId);
-      setBotOrder(next);
-      try {
-        localStorage.setItem('nimbus.botOrder.v1', JSON.stringify(next));
-      } catch {
-        /* storage unavailable */
+      suppressBotClickUntilRef.current = Date.now() + 250;
+      const curPinned = pinnedIdsRef.current;
+      if (s.zone === 'pinned') {
+        const list = curPinned.filter((id) => id !== s.botId);
+        if (s.overPinnedId) {
+          const toIdx = list.indexOf(s.overPinnedId);
+          if (toIdx >= 0) list.splice(toIdx, 0, s.botId);
+          else list.push(s.botId);
+        } else {
+          list.push(s.botId);
+        }
+        savePinnedBotIds(list);
+      } else if (s.zone === 'recent' && curPinned.includes(s.botId)) {
+        savePinnedBotIds(curPinned.filter((id) => id !== s.botId));
       }
     };
 
@@ -1982,6 +2028,7 @@ export const StudioApp: React.FC = () => {
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     return () => {
+      document.body.style.cursor = '';
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
@@ -2254,17 +2301,6 @@ export const StudioApp: React.FC = () => {
           const visibleRecentBots = collapseRecent ? recentBotsAll.slice(0, RECENT_LIMIT) : recentBotsAll;
           const hiddenRecentCount = recentBotsAll.length - visibleRecentBots.length;
 
-          const reorderPinnedIds = (fromId: string, toId: string) => {
-            if (!fromId || !toId || fromId === toId) return;
-            const list = [...pinnedIds];
-            const fromIdx = list.indexOf(fromId);
-            const toIdx = list.indexOf(toId);
-            if (fromIdx < 0 || toIdx < 0) return;
-            const [moved] = list.splice(fromIdx, 1);
-            list.splice(toIdx, 0, moved);
-            savePinnedBotIds(list);
-          };
-
           const movePinnedByDelta = (botId: string, delta: -1 | 1) => {
             const list = [...pinnedIds];
             const idx = list.indexOf(botId);
@@ -2291,7 +2327,8 @@ export const StudioApp: React.FC = () => {
               ? botLiveLine(st.threadId) || runningElapsed
               : st.status === 'waiting' ? st.label : latestReply || job;
             const tooltip = [displayNameOf(bot), subLine].filter(Boolean).join(' · ');
-            const isDragTarget = isPinnedRow && dragOverPinnedId === bot.id && draggingPinnedId && draggingPinnedId !== bot.id;
+            const canDrag = !q && !botSelectMode && renamingBot?.id !== bot.id;
+            const isDragTarget = isPinnedRow && dragOverPinnedId === bot.id && draggingBotId && draggingBotId !== bot.id;
 
             return (
               <div
@@ -2301,37 +2338,20 @@ export const StudioApp: React.FC = () => {
                   else botSlotRefs.current.delete(bot.id);
                   if (popoverOpen) (mascotPopoverRef as React.MutableRefObject<HTMLDivElement | null>).current = node;
                 }}
-                draggable={isPinnedRow && !q}
-                onDragStart={isPinnedRow && !q ? (e) => {
-                  setDraggingPinnedId(bot.id);
-                  e.dataTransfer.effectAllowed = 'move';
-                  e.dataTransfer.setData('text/plain', bot.id);
-                } : undefined}
-                onDragOver={isPinnedRow && !q ? (e) => {
-                  if (!draggingPinnedId || draggingPinnedId === bot.id) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'move';
-                  if (dragOverPinnedId !== bot.id) setDragOverPinnedId(bot.id);
-                } : undefined}
-                onDragLeave={isPinnedRow && !q ? () => {
-                  if (dragOverPinnedId === bot.id) setDragOverPinnedId(null);
-                } : undefined}
-                onDrop={isPinnedRow && !q ? (e) => {
-                  e.preventDefault();
-                  const fromId = draggingPinnedId || e.dataTransfer.getData('text/plain');
-                  reorderPinnedIds(fromId, bot.id);
-                  setDraggingPinnedId(null);
-                  setDragOverPinnedId(null);
-                } : undefined}
-                onDragEnd={isPinnedRow ? () => {
-                  setDraggingPinnedId(null);
-                  setDragOverPinnedId(null);
-                } : undefined}
                 data-pinned-bot={isPinnedRow ? bot.id : undefined}
-                className={`group/bot relative flex items-center ${railExpanded ? 'w-full' : 'justify-center'} ${
-                  isDragTarget ? 'border-t-2 border-accent' : ''
-                } ${draggingPinnedId === bot.id ? 'opacity-50' : ''}`}
+                className={`group/bot relative flex flex-col transition-[margin,opacity] duration-150 ${railExpanded ? 'w-full' : 'items-center'} ${
+                  draggingBotId === bot.id ? 'opacity-35 scale-[0.98]' : ''
+                }`}
               >
+                <div
+                  aria-hidden="true"
+                  className={`w-full overflow-hidden transition-[height,opacity,margin] duration-150 ${
+                    isDragTarget ? 'h-1.5 mb-1 opacity-100' : 'h-0 mb-0 opacity-0'
+                  }`}
+                >
+                  <div className="mx-2 h-full rounded-full bg-fg/65" />
+                </div>
+                <div className={`relative flex items-center ${railExpanded ? 'w-full' : 'justify-center'}`}>
                 {railExpanded && renamingBot?.id === bot.id ? (
                   <div className="flex w-full items-center gap-[13px] rounded-[13px] bg-rail-selected px-2.5 py-2">
                     <span className="flex shrink-0"><BotAvatar botId={bot.id} accent={bot.accent} status={st.status} size={50} /></span>
@@ -2354,7 +2374,37 @@ export const StudioApp: React.FC = () => {
                 <button
                   type="button"
                   data-bot-row-btn={bot.id}
+                  onPointerDown={canDrag ? (e) => {
+                    if (e.button !== 0) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const rawOffX = e.clientX - (rect.left + rect.width / 2);
+                    const rawOffY = e.clientY - (rect.top + rect.height / 2);
+                    const offsetX = Math.max(-28, Math.min(28, rawOffX * 0.35));
+                    const offsetY = Math.max(-14, Math.min(14, rawOffY * 0.35));
+                    railDragRef.current = {
+                      active: true,
+                      moved: false,
+                      botId: bot.id,
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      latestX: e.clientX,
+                      latestY: e.clientY,
+                      renderX: e.clientX - offsetX,
+                      renderY: e.clientY - offsetY,
+                      offsetX,
+                      offsetY,
+                      tilt: 0,
+                      targetIndex: 0,
+                      zone: null,
+                      overPinnedId: null,
+                      rafId: null,
+                    };
+                  } : undefined}
                   onClick={(e) => {
+                    if (Date.now() < suppressBotClickUntilRef.current) {
+                      e.preventDefault();
+                      return;
+                    }
                     if (botSelectMode || ((e.ctrlKey || e.metaKey || e.shiftKey) && state.projects.length > 1 && window.nimbus?.deleteProject)) {
                       e.preventDefault();
                       setBotContextMenu(null);
@@ -2395,7 +2445,13 @@ export const StudioApp: React.FC = () => {
                     const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
                     setBotContextMenu({ botId: bot.id, x: Math.max(8, x), y: Math.max(8, y) });
                   }}
-                  title={isPinnedRow && !q ? `${tooltip} · Drag or Alt+↑/↓ to reorder` : tooltip}
+                  title={
+                    !q
+                      ? isPinnedRow
+                        ? `${tooltip} · Drag to reorder or down to unpin · Alt+↑/↓`
+                        : `${tooltip} · Drag up to pin`
+                      : tooltip
+                  }
                   aria-label={`${displayNameOf(bot)}${isPinnedRow ? ', pinned' : ''}${subLine ? `, ${subLine}` : ''}${hasUnread ? ', unread chat' : ''}`}
                   aria-current={active ? 'true' : undefined}
                   className={`nimbus-press-row relative flex transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
@@ -2559,6 +2615,7 @@ export const StudioApp: React.FC = () => {
                     document.body,
                   );
                 })()}
+                </div>
               </div>
             );
           };
@@ -2601,43 +2658,116 @@ export const StudioApp: React.FC = () => {
                 railExpanded ? 'gap-1 px-3 pb-2' : 'items-center px-1 pb-2 gap-1'
               }`}
             >
-              {pinnedBots.length > 0 && (
-                <div className={`flex flex-col ${railExpanded ? 'gap-1' : 'items-center gap-1.5'}`}>
-                  {pinnedBots.map((bot) => renderBotRow(bot, true))}
-                </div>
-              )}
-
-              {pinnedBots.length > 0 && visibleRecentBots.length + groupRows.length > 0 && (
-                <div
-                  role="separator"
-                  aria-label="Pinned bots"
-                  className={railExpanded ? 'mx-2.5 my-1 border-t border-hairline' : 'my-0.5 w-5 border-t border-hairline'}
-                />
-              )}
-
-              {visibleRecentBots.length + groupRows.length > 0 && (
-                <div className={`flex flex-col ${railExpanded ? 'gap-1' : 'items-center gap-1.5'}`}>
-                  {recentRows.map((x) => x.row)}
-                  {railExpanded && hiddenRecentCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllRecentBots(true)}
-                      className="flex h-9 w-full items-center rounded-[13px] pl-[73px] pr-2.5 text-left text-[13px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+              {(() => {
+                const draggingUnpinned = Boolean(draggingBotId && !pinnedSet.has(draggingBotId));
+                const draggingPinned = Boolean(draggingBotId && pinnedSet.has(draggingBotId));
+                return (
+                  <>
+                    <div
+                      ref={pinnedZoneRef}
+                      data-pinned-zone="true"
+                      className={`flex flex-col rounded-2xl transition-[background-color,box-shadow] duration-200 ${
+                        railExpanded ? 'gap-1' : 'items-center gap-1.5'
+                      } ${
+                        draggingUnpinned && dragOverZone === 'pinned'
+                          ? 'bg-fg/[0.07] ring-1 ring-fg/25'
+                          : ''
+                      }`}
                     >
-                      {hiddenRecentCount} more
-                    </button>
-                  )}
-                  {railExpanded && showAllRecentBots && !q && recentBotsAll.length > RECENT_LIMIT && (
-                    <button
-                      type="button"
-                      onClick={() => setShowAllRecentBots(false)}
-                      className="flex h-9 w-full items-center rounded-[13px] pl-[73px] pr-2.5 text-left text-[13px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-                    >
-                      Show less
-                    </button>
-                  )}
-                </div>
-              )}
+                      {railExpanded && pinnedBots.length > 0 && (
+                        <div className="flex items-center gap-1 px-2.5 pt-0.5 text-[11px] font-medium text-fg-faint select-none">
+                          <Pin aria-hidden="true" className="h-2.5 w-2.5 rotate-45" />
+                          <span>Pinned</span>
+                        </div>
+                      )}
+                      {pinnedBots.map((bot) => renderBotRow(bot, true))}
+                      <div
+                        className={`grid w-full transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                          draggingUnpinned ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                        }`}
+                      >
+                        <div className="overflow-hidden">
+                          <div
+                            data-pin-drop-hint="true"
+                            className={`flex items-center justify-center gap-2 rounded-[14px] border-[1.5px] border-dashed text-[13px] font-medium transition-[background-color,border-color,color,box-shadow] duration-150 ${
+                              railExpanded ? 'h-14 w-full px-3' : 'mx-auto h-11 w-11'
+                            } ${
+                              dragOverZone === 'pinned'
+                                ? 'border-fg/70 bg-fg/[0.14] text-fg shadow-sm'
+                                : 'border-fg/25 bg-fg/[0.04] text-fg-muted'
+                            }`}
+                          >
+                            <Pin aria-hidden="true" className="h-4 w-4 rotate-45 shrink-0" />
+                            {railExpanded && <span>{dragOverZone === 'pinned' ? 'Release to pin' : 'Drop to pin'}</span>}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {pinnedBots.length > 0 && visibleRecentBots.length + groupRows.length > 0 && (
+                      <div
+                        role="separator"
+                        aria-label="Pinned bots"
+                        className={railExpanded ? 'mx-2.5 my-1 border-t border-hairline' : 'my-0.5 w-5 border-t border-hairline'}
+                      />
+                    )}
+
+                    {(visibleRecentBots.length + groupRows.length > 0 || draggingPinned) && (
+                      <div
+                        ref={recentZoneRef}
+                        data-recent-zone="true"
+                        className={`flex flex-1 flex-col rounded-2xl transition-[background-color,box-shadow] duration-200 ${
+                          railExpanded ? 'gap-1' : 'items-center gap-1.5'
+                        } ${
+                          draggingPinned && dragOverZone === 'recent'
+                            ? 'bg-fg/[0.07] ring-1 ring-fg/25'
+                            : ''
+                        }`}
+                      >
+                        <div
+                          className={`grid w-full transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                            draggingPinned ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0 pointer-events-none'
+                          }`}
+                        >
+                          <div className="overflow-hidden">
+                            <div
+                              data-unpin-drop-hint="true"
+                              className={`flex items-center justify-center gap-2 rounded-[14px] border-[1.5px] border-dashed text-[13px] font-medium transition-[background-color,border-color,color,box-shadow] duration-150 ${
+                                railExpanded ? 'h-14 w-full px-3' : 'mx-auto h-11 w-11'
+                              } ${
+                                dragOverZone === 'recent'
+                                  ? 'border-fg/70 bg-fg/[0.14] text-fg shadow-sm'
+                                  : 'border-fg/25 bg-fg/[0.04] text-fg-muted'
+                              }`}
+                            >
+                              {railExpanded ? <span>{dragOverZone === 'recent' ? 'Release to unpin' : 'Drop here to unpin'}</span> : <span className="text-[10px]">Unpin</span>}
+                            </div>
+                          </div>
+                        </div>
+                        {recentRows.map((x) => x.row)}
+                        {railExpanded && hiddenRecentCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllRecentBots(true)}
+                            className="flex h-9 w-full items-center rounded-[13px] pl-[73px] pr-2.5 text-left text-[13px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                          >
+                            {hiddenRecentCount} more
+                          </button>
+                        )}
+                        {railExpanded && showAllRecentBots && !q && recentBotsAll.length > RECENT_LIMIT && (
+                          <button
+                            type="button"
+                            onClick={() => setShowAllRecentBots(false)}
+                            className="flex h-9 w-full items-center rounded-[13px] pl-[73px] pr-2.5 text-left text-[13px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                          >
+                            Show less
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
 
               {railExpanded && q && pinnedBots.length === 0 && visibleRecentBots.length === 0 && groupRows.length === 0 && (
                 <div className="px-2 py-4 text-center text-[12px] text-fg-muted">
@@ -4469,8 +4599,9 @@ export const StudioApp: React.FC = () => {
         const draggedBot = orderedProjectsRef.current.find((p) => p.id === railDrag.botId);
         if (!draggedBot) return null;
         const st = botStatus(draggedBot.id, state.threads, busyThreads);
-        const initX = railDragRef.current?.latestX ?? 0;
-        const initY = railDragRef.current?.latestY ?? 0;
+        const initX = railDragRef.current?.renderX ?? railDragRef.current?.latestX ?? 0;
+        const initY = railDragRef.current?.renderY ?? railDragRef.current?.latestY ?? 0;
+        const overPin = dragOverZone === 'pinned';
         return (
           <div
             ref={railGhostRef}
@@ -4479,15 +4610,24 @@ export const StudioApp: React.FC = () => {
               position: 'fixed',
               left: 0,
               top: 0,
-              transform: `translate3d(${initX}px, ${initY}px, 0) translate(-50%, -50%) scale(1.08)`,
+              transform: `translate3d(${initX}px, ${initY}px, 0) translate(-50%, -50%) scale(1.06)`,
               pointerEvents: 'none',
               willChange: 'transform',
               zIndex: 9999,
             }}
-            className="flex items-center gap-2 rounded-2xl border border-hairline bg-canvas/95 p-1.5 pr-3 shadow-2xl backdrop-blur-xl"
+            className={`flex items-center gap-2 rounded-2xl border bg-canvas/95 p-1.5 pr-3 shadow-2xl backdrop-blur-xl transition-colors duration-150 ${
+              overPin ? 'border-fg/50' : 'border-hairline'
+            }`}
           >
-            <BotAvatar botId={draggedBot.id} accent={draggedBot.accent} status={st.status} size={36} />
+            <BotAvatar
+              botId={draggedBot.id}
+              accent={draggedBot.accent}
+              status={st.status}
+              size={36}
+              moodOverride={overPin ? 'success' : 'speaking'}
+            />
             <span className="text-xs font-semibold text-fg">{displayNameOf(draggedBot)}</span>
+            {overPin && <Pin aria-hidden="true" className="h-3 w-3 rotate-45 text-fg" />}
           </div>
         );
       })()}
