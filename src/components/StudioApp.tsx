@@ -2396,7 +2396,7 @@ export const StudioApp: React.FC = () => {
                     setBotContextMenu({ botId: bot.id, x: Math.max(8, x), y: Math.max(8, y) });
                   }}
                   title={isPinnedRow && !q ? `${tooltip} · Drag or Alt+↑/↓ to reorder` : tooltip}
-                  aria-label={`${displayNameOf(bot)}${subLine ? `, ${subLine}` : ''}${hasUnread ? ', unread chat' : ''}`}
+                  aria-label={`${displayNameOf(bot)}${isPinnedRow ? ', pinned' : ''}${subLine ? `, ${subLine}` : ''}${hasUnread ? ', unread chat' : ''}`}
                   aria-current={active ? 'true' : undefined}
                   className={`nimbus-press-row relative flex transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                     railExpanded
@@ -2444,6 +2444,13 @@ export const StudioApp: React.FC = () => {
                         <span className="min-w-0 flex-1 truncate text-[15px] font-medium leading-[1.35] text-fg">
                           {displayNameOf(bot)}
                         </span>
+                        {isPinnedRow && (
+                          <Pin
+                            data-pinned-indicator="true"
+                            aria-hidden="true"
+                            className="h-3 w-3 shrink-0 rotate-45 text-fg-faint"
+                          />
+                        )}
                         {hasUnread && (
                           <span
                             data-unread-dot="true"
@@ -2600,8 +2607,12 @@ export const StudioApp: React.FC = () => {
                 </div>
               )}
 
-              {!railExpanded && pinnedBots.length > 0 && visibleRecentBots.length > 0 && (
-                <div role="separator" className="my-0.5 w-5 border-t border-hairline" />
+              {pinnedBots.length > 0 && visibleRecentBots.length + groupRows.length > 0 && (
+                <div
+                  role="separator"
+                  aria-label="Pinned bots"
+                  className={railExpanded ? 'mx-2.5 my-1 border-t border-hairline' : 'my-0.5 w-5 border-t border-hairline'}
+                />
               )}
 
               {visibleRecentBots.length + groupRows.length > 0 && (
