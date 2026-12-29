@@ -70,6 +70,7 @@ test('the plain Google programs cannot get round the choice, and an app turned o
   const run = (id: string, target: string) => orch._accessCheck(id, { action: 'command', target });
   assert.equal(run(a.id, 'gdrive readonly recent'), null);
   assert.match(run(a.id, `AGY_ACCOUNT=${WORK} gdrive readonly recent`)!, /Use os_google_read/);
+  assert.match(run(a.id, `$env:AGY_ACCOUNT = "${WORK}"; gmail.exe readonly search "transcript" --max 10`)!, /Use os_google_read/);
   store.setAccountBots(`google:${WORK}`, [a.projectId]);
   assert.match(run(b.id, 'gdrive readonly recent')!, /account home@x\.com/);
   store.updateProject(a.projectId, { disabledIntegrationIds: ['plugin:gmail'] });

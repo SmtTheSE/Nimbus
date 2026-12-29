@@ -86,6 +86,11 @@ export function getAntigravityMcpConfigPath(): string {
   return path.join(os.homedir(), '.gemini', 'antigravity', 'mcp_config.json');
 }
 
+/** Antigravity CLI (`agy` / ACP) reads user MCP servers from `~/.gemini/config/mcp_config.json`. */
+export function getAntigravityCliMcpConfigPath(): string {
+  return path.join(os.homedir(), '.gemini', 'config', 'mcp_config.json');
+}
+
 const FRIENDLY_PLUGIN_META: Record<string, PluginMeta> = {
   gdocs: { label: 'Google Docs', category: 'Google Workspace', cli: 'gdocs' },
   gdrive: { label: 'Google Drive', category: 'Google Workspace', cli: 'gdrive' },
@@ -291,28 +296,64 @@ async function readJsonFile(file: string): Promise<Record<string, any> | null> {
   }
 }
 
-export async function registerNimbusMcpInAntigravity(builtinMcpPath: string): Promise<RegisterMcpResult> {
-  const configPath = getAntigravityMcpConfigPath();
-  await fs.mkdir(path.dirname(configPath), { recursive: true });
-  let json: AntigravityMcpConfig = {};
-  try {
-    const raw = await fs.readFile(configPath, 'utf8');
-    json = JSON.parse(raw) as AntigravityMcpConfig;
-  } catch {
-    json = {};
-  }
-  if (!json.mcpServers || typeof json.mcpServers !== 'object') {
-    json.mcpServers = {};
-  }
-  const runtime = nodeRuntime();
-  json.mcpServers['nimbus-os-control'] = {
+/** The Antigravity config entry that starts Nimbus's built-in OS & Google control MCP server. */
+export function nimbusOsControlEntry(builtinMcpPath: string, runtime = nodeRuntime()): AntigravityMcpEntry {
+  return {
     command: runtime.command,
     args: [builtinMcpPath],
     ...(Object.keys(runtime.env).length ? { env: runtime.env } : {}),
   };
-  json.mcpServers[NIMBUS_HUB_MCP_NAME] = nimbusHubEntry(builtinMcpPath);
-  await fs.writeFile(configPath, JSON.stringify(json, null, 2) + '\n', 'utf8');
-  return { ok: true, configPath, mcpServers: Object.keys(json.mcpServers) };
+}
+
+async function writeNimbusEntries(
+  configPath: string,
+  entries: Record<string, AntigravityMcpEntry>,
+  { requireGeminiDir = false }: { requireGeminiDir?: boolean } = {},
+): Promise<{ changed: boolean; mcpServers: string[]; skipped?: string }> {
+  if (requireGeminiDir) {
+    const geminiDir = path.dirname(path.dirname(configPath));
+    try {
+      await fs.access(geminiDir);
+    } catch {
+      return { changed: false, mcpServers: [], skipped: 'Antigravity is not installed.' };
+    }
+  }
+  let json: AntigravityMcpConfig = {};
+  let raw = '';
+  try {
+    raw = await fs.readFile(configPath, 'utf8');
+    json = JSON.parse(raw) as AntigravityMcpConfig;
+  } catch (err) {
+    // A file that is there but not JSON belongs to the person; leave it alone.
+    if (raw.trim()) return { changed: false, mcpServers: [], skipped: `Could not read ${configPath}: ${(err as Error).message}` };
+    json = {};
+  }
+  if (!json.mcpServers || typeof json.mcpServers !== 'object') json.mcpServers = {};
+  let changed = false;
+  for (const [name, wanted] of Object.entries(entries)) {
+    if (JSON.stringify(json.mcpServers[name]) !== JSON.stringify(wanted)) {
+      json.mcpServers[name] = wanted;
+      changed = true;
+    }
+  }
+  if (changed) {
+    await fs.mkdir(path.dirname(configPath), { recursive: true });
+    await fs.writeFile(configPath, JSON.stringify(json, null, 2) + '\n', 'utf8');
+  }
+  return { changed, mcpServers: Object.keys(json.mcpServers) };
+}
+
+export async function registerNimbusMcpInAntigravity(builtinMcpPath: string): Promise<RegisterMcpResult> {
+  const runtime = nodeRuntime();
+  const entries: Record<string, AntigravityMcpEntry> = {
+    'nimbus-os-control': nimbusOsControlEntry(builtinMcpPath, runtime),
+    [NIMBUS_HUB_MCP_NAME]: nimbusHubEntry(builtinMcpPath, runtime),
+  };
+  const configPath = getAntigravityMcpConfigPath();
+  const primary = await writeNimbusEntries(configPath, entries);
+  // Also register in `~/.gemini/config/mcp_config.json` so the headless `agy` CLI loads them too.
+  await writeNimbusEntries(getAntigravityCliMcpConfigPath(), entries).catch(() => {});
+  return { ok: true, configPath, mcpServers: primary.mcpServers };
 }
 
 /** The Antigravity config entry that starts the Nimbus Hub bridge (it sits next to the OS server). */
@@ -325,35 +366,26 @@ export function nimbusHubEntry(builtinMcpPath: string, runtime = nodeRuntime()):
 }
 
 /**
- * Make sure Antigravity starts the Nimbus Hub bridge, so bots get the MCP servers added in Nimbus with no
- * setup in Antigravity. Writes only when Antigravity is installed (its ~/.gemini folder exists) and the
- * entry is missing or stale. Other servers in the file are kept as they are.
+ * Make sure Antigravity (both Desktop and the headless `agy` CLI) starts Nimbus's OS/Google control
+ * server and Nimbus Hub bridge, so bots get `os_google_*` and connected MCP servers with no manual setup.
+ * Writes only when Antigravity is installed (its ~/.gemini folder exists) and an entry is missing or stale.
+ * Other servers in the file are kept as they are.
  */
 export async function ensureNimbusHubInAntigravity(
   builtinMcpPath: string,
   { configPath = getAntigravityMcpConfigPath(), runtime = nodeRuntime() }: { configPath?: string; runtime?: { command: string; env: Record<string, string> } } = {},
 ): Promise<{ changed: boolean; configPath: string; skipped?: string }> {
-  const geminiDir = path.dirname(path.dirname(configPath));
-  try {
-    await fs.access(geminiDir);
-  } catch {
-    return { changed: false, configPath, skipped: 'Antigravity is not installed.' };
+  const entries: Record<string, AntigravityMcpEntry> = {
+    'nimbus-os-control': nimbusOsControlEntry(builtinMcpPath, runtime),
+    [NIMBUS_HUB_MCP_NAME]: nimbusHubEntry(builtinMcpPath, runtime),
+  };
+  const primary = await writeNimbusEntries(configPath, entries, { requireGeminiDir: true });
+  if (primary.skipped) return { changed: false, configPath, skipped: primary.skipped };
+  // Keep `~/.gemini/config/mcp_config.json` in sync when using the default path (Antigravity CLI reads it).
+  let cliChanged = false;
+  if (configPath === getAntigravityMcpConfigPath()) {
+    const cliRes = await writeNimbusEntries(getAntigravityCliMcpConfigPath(), entries, { requireGeminiDir: true }).catch(() => ({ changed: false }));
+    cliChanged = cliRes.changed;
   }
-  let json: AntigravityMcpConfig = {};
-  let raw = '';
-  try {
-    raw = await fs.readFile(configPath, 'utf8');
-    json = JSON.parse(raw) as AntigravityMcpConfig;
-  } catch (err) {
-    // A file that is there but not JSON belongs to the person; leave it alone.
-    if (raw.trim()) return { changed: false, configPath, skipped: `Could not read ${configPath}: ${(err as Error).message}` };
-    json = {};
-  }
-  if (!json.mcpServers || typeof json.mcpServers !== 'object') json.mcpServers = {};
-  const wanted = nimbusHubEntry(builtinMcpPath, runtime);
-  if (JSON.stringify(json.mcpServers[NIMBUS_HUB_MCP_NAME]) === JSON.stringify(wanted)) return { changed: false, configPath };
-  json.mcpServers[NIMBUS_HUB_MCP_NAME] = wanted;
-  await fs.mkdir(path.dirname(configPath), { recursive: true });
-  await fs.writeFile(configPath, JSON.stringify(json, null, 2) + '\n', 'utf8');
-  return { changed: true, configPath };
+  return { changed: primary.changed || cliChanged, configPath };
 }

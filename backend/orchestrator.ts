@@ -2905,7 +2905,7 @@ export class NimbusOrchestrator extends EventEmitter {
       .map((a) => ({ email: a.email, apps: a.apps.filter((id) => !appIsOff(project.disabledIntegrationIds, id)) }))
       .filter((a) => a.apps.length);
     if (!mine.length) return 'Google accounts in Nimbus: none are given to you.';
-    return `Google accounts in Nimbus you may use now (os_google_read / os_google_act, always with "account"): ${mine.map((a) => `${a.email} (${a.apps.join(', ')})`).join('; ')}.`;
+    return `Google accounts in Nimbus you may use now (always use os_google_read / os_google_act with "account", never shell gmail/gdrive/gcalendar or AGY_ACCOUNT): ${mine.map((a) => `${a.email} (${a.apps.join(', ')})`).join('; ')}.`;
   }
 
   /** Why the bot in this chat may not take a step, or null. Every command and app call passes here first. */
@@ -2947,7 +2947,7 @@ export class NimbusOrchestrator extends EventEmitter {
       const limited = (this.googleStatus?.().accounts ?? []).filter((a) => !accountOpenTo(accountBots, googleKey(a.email), project?.id ?? null));
       for (const app of googlePrograms(step.target)) {
         if (appIsOff(project?.disabledIntegrationIds, app)) return off(app);
-        const named = /\bAGY_ACCOUNT=["']?([^\s"']+)/.exec(step.target)?.[1]?.toLowerCase();
+        const named = /\bAGY_ACCOUNT\s*=\s*["']?([^\s"';]+)/i.exec(step.target)?.[1]?.toLowerCase();
         const inNimbus = named && this.googleStatus?.().accounts.some((a) => a.email === named && a.apps.includes(app));
         // The program itself signs in as Antigravity's account, so it cannot keep to the user's choice of account
         if (inNimbus || limited.some((a) => a.apps.includes(app))) {

@@ -14,6 +14,7 @@ import { execFile } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import { firstJsonObject, type Ask } from './ask.ts';
+import { defaultGoogleRoots, findExe, type GoogleAccounts } from './google-accounts.ts';
 
 export interface MailHeader {
   id: string;
@@ -83,7 +84,9 @@ export const runFile: Run = (file, args, timeoutMs) =>
     });
   });
 
-export const defaultGmailCli = () => path.join(os.homedir(), '.gemini', 'antigravity', 'bin', process.platform === 'win32' ? 'gmail.exe' : 'gmail');
+export const defaultGmailCli = () =>
+  findExe(defaultGoogleRoots(), 'gmail', 'gmail') ??
+  path.join(os.homedir(), '.gemini', 'antigravity', 'bin', process.platform === 'win32' ? 'gmail.exe' : 'gmail');
 
 export function gmailCliSource(exe: string, run: Run = runFile): MailSource & { loggedIn(): Promise<boolean> } {
   return {
@@ -147,5 +150,96 @@ export function autoMailSource(cli: ReturnType<typeof gmailCliSource>, viaAntigr
   };
 }
 
-/** What the app and the background runner use: Antigravity's gmail CLI when signed in, else a check through Antigravity. */
-export const defaultMailSource = (ask: Ask): MailSource => autoMailSource(gmailCliSource(defaultGmailCli()), antigravityMailSource(ask));
+export type GoogleMailRunner = Pick<GoogleAccounts, 'status' | 'run'>;
+
+/** Extracts JSON array/object from `GoogleAccounts.run()` text (which starts with a one-line header). */
+function parseGoogleRunJson(text: string): unknown {
+  const nl = text.indexOf('\n');
+  const body = (nl >= 0 ? text.slice(nl + 1) : text).trim();
+  if (!body || body === 'Done.') return [];
+  try {
+    return JSON.parse(body);
+  } catch {
+    return firstJsonObject(body);
+  }
+}
+
+/**
+ * Checks every Gmail account signed in through Nimbus itself (settings → Connected apps → Google accounts).
+ * Free (direct CLI with per-account OAuth token), works with multiple accounts, and respects per-bot access.
+ */
+export function nimbusGoogleMailSource(
+  getGoogle: () => GoogleMailRunner | null | undefined,
+  openForProject: (projectId: string, email: string) => boolean = () => true,
+): MailSource & { hasAccounts(projectId: string): boolean } {
+  const accountsFor = (projectId: string): string[] => {
+    const google = getGoogle();
+    if (!google) return [];
+    const st = google.status();
+    if (st.locked) return [];
+    return st.accounts
+      .filter((a) => a.apps.includes('gmail') && openForProject(projectId, a.email))
+      .map((a) => a.email);
+  };
+  return {
+    hasAccounts(projectId) {
+      return accountsFor(projectId).length > 0;
+    },
+    async check(query, afterSec, projectId) {
+      const google = getGoogle();
+      const emails = accountsFor(projectId);
+      if (!google || !emails.length) return { ok: false, error: 'No Gmail account is signed in in Nimbus.', auth: true, cost: 'free' };
+      const seen = new Set<string>();
+      const messages: MailHeader[] = [];
+      let succeeded = 0;
+      let lastError = '';
+      let lastAuth = false;
+      for (const email of emails) {
+        const res = await google.run({
+          app: 'gmail',
+          account: email,
+          args: ['readonly', 'search', searchQuery(query, afterSec), '--max', String(MAX_MESSAGES), '--json'],
+          readOnly: true,
+        });
+        if (!res.ok) {
+          lastError = clip(res.error, 200);
+          lastAuth = lastAuth || AUTH.test(res.error) || /sign in again|removed nimbus/i.test(res.error);
+          continue;
+        }
+        const parsed = parseGoogleRunJson(res.text);
+        const list = parsed === null ? null : parseMailHeaders(parsed);
+        if (!list) {
+          lastError = `Gmail's answer for ${email} was not readable`;
+          continue;
+        }
+        succeeded++;
+        for (const m of list) {
+          if (seen.has(m.id) || messages.length >= MAX_MESSAGES) continue;
+          seen.add(m.id);
+          messages.push(m);
+        }
+      }
+      if (succeeded > 0) return { ok: true, messages, cost: 'free' };
+      return { ok: false, error: lastError || 'Gmail check failed.', auth: lastAuth, cost: 'free' };
+    },
+  };
+}
+
+/** What the app and the background runner use: Nimbus Google accounts when signed in, else Antigravity's gmail CLI, else a check through Antigravity. */
+export const defaultMailSource = (
+  ask: Ask,
+  opts?: {
+    google?: () => GoogleMailRunner | null | undefined;
+    openForProject?: (projectId: string, email: string) => boolean;
+  },
+): MailSource => {
+  const fallback = autoMailSource(gmailCliSource(defaultGmailCli()), antigravityMailSource(ask));
+  if (!opts?.google) return fallback;
+  const nimbus = nimbusGoogleMailSource(opts.google, opts.openForProject);
+  return {
+    async check(query, afterSec, projectId) {
+      if (nimbus.hasAccounts(projectId)) return nimbus.check(query, afterSec, projectId);
+      return fallback.check(query, afterSec, projectId);
+    },
+  };
+};

@@ -1,4 +1,5 @@
 import { StateFeed, slimMessage, slimTrace } from '../shared/state-sync.ts';
+import { accountOpenTo, appIsOff, googleKey } from '../shared/account-access.ts';
 import { cleanAppRequest } from '../shared/bot-app-access.ts';
 import { signInOf } from '../shared/sign-in.ts';
 import { startSignInPause } from '../mcp-server/sign-in-pause.mjs';
@@ -618,7 +619,14 @@ const orchestrator = new NimbusOrchestrator(store, mcpHub);
 const reportSharing = new ReportSharing(orchestrator.reports, store.dataDir);
 const ask = antigravityAsk(orchestrator.agBot, () => store.getState().projects);
 const routines = new RoutineScheduler(store, orchestrator, {
-  mail: defaultMailSource(ask),
+  mail: defaultMailSource(ask, {
+    google: () => googleAccounts,
+    openForProject: (projectId, email) => {
+      const state = store.getState();
+      const bot = state.projects.find((p) => p.id === projectId);
+      return !appIsOff(bot?.disabledIntegrationIds, 'gmail') && accountOpenTo(state.accountBots, googleKey(email), projectId);
+    },
+  }),
   approvalGateOn: async () => (await approvalHookStatus()).installed,
 });
 const lists = new ListStore(store.dataDir);
@@ -633,6 +641,14 @@ const initiative = new Initiative({
   googleApps: () => {
     const names: Record<string, string> = { gmail: 'Gmail', gcalendar: 'Calendar', gdrive: 'Drive' };
     return [...new Set((orchestrator.googleStatus?.().accounts ?? []).flatMap((a) => a.apps.map((x) => names[x] ?? x)))];
+  },
+  googleAccounts: (projectId) => {
+    const state = store.getState();
+    const bot = state.projects.find((p) => p.id === projectId);
+    return (orchestrator.googleStatus?.().accounts ?? [])
+      .filter((a) => accountOpenTo(state.accountBots, googleKey(a.email), projectId))
+      .map((a) => ({ email: a.email, apps: a.apps.filter((id) => !appIsOff(bot?.disabledIntegrationIds, id)) }))
+      .filter((a) => a.apps.length > 0);
   },
   // The team lead checks for updates between daily scans, so one bot does it, not all of them
   watcher: () => {
@@ -3206,10 +3222,11 @@ app.whenReady().then(async () => {
     startDesktopWatch();
     if (runnerLock?.ok) orchestrator.prFollowThrough.start();
 
-    // Bots run by Antigravity reach the servers added in Nimbus through the Nimbus Hub bridge.
-    ensureNimbusHubInAntigravity(mcpHub.getBuiltinMcpPath())
-      .then((r) => { if (r.changed) console.log('[mcpHub] Nimbus Hub registered in', r.configPath); })
-      .catch((err) => console.warn('[mcpHub] could not register Nimbus Hub:', (err as Error).message));
+    // Bots run by Antigravity reach OS/Google tools and Nimbus MCP servers through nimbus-os-control + nimbus-hub.
+    // Register before warming `agy` so the engine sees both MCP servers on this launch.
+    const mcpReady = ensureNimbusHubInAntigravity(mcpHub.getBuiltinMcpPath())
+      .then((r) => { if (r.changed) console.log('[mcpHub] Nimbus MCP servers registered in', r.configPath); })
+      .catch((err) => console.warn('[mcpHub] could not register Nimbus MCP servers:', (err as Error).message));
 
     // Keep Antigravity's CLI notification flag synced with Nimbus's Silent Antigravity Mode (default ON).
     if (store.getState().settings.silentAntigravity !== false) {
@@ -3225,7 +3242,7 @@ app.whenReady().then(async () => {
     // Always-on inbox: deliver Antigravity Bot results that land after a turn (subagents, schedules, slow jobs)
     orchestrator.agBot.startInbox();
     // Antigravity's agent, started now and kept running: the first message is answered at once, no app needed
-    void orchestrator.agBot.warm();
+    void mcpReady.finally(() => void orchestrator.agBot.warm());
   };
 
   if (process.platform === 'win32') {

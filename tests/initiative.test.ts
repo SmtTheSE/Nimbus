@@ -194,3 +194,15 @@ test('the scan asks about each connected app in plain terms', () => {
   assert.equal(briefText([{ title: 'x', why: 'Ann tagged you on issue 9.' }]), 'One thing needs you.\n\n- Ann tagged you on issue 9.');
   assert.equal(updateCheckDue(at(3, 9), at(3, 12), 0), false, '0 means daily only');
 });
+
+test('the scan names every allowed Nimbus Google account so multi-account checks pass "account" to os_google_read', () => {
+  const p = scanPrompt(3, {
+    googleAccounts: [
+      { email: 'personal@gmail.com', apps: ['gmail'] },
+      { email: 'club@uni.edu', apps: ['gmail', 'gcalendar'] },
+    ],
+  });
+  assert.match(p, /os_google_read \(always pass "account"\)/);
+  assert.match(p, /personal@gmail\.com \(gmail\)/);
+  assert.match(p, /club@uni\.edu \(gmail, gcalendar\)/);
+});

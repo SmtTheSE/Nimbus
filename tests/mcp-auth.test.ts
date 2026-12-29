@@ -294,6 +294,7 @@ test('ensureNimbusHubInAntigravity: adds the bridge once, keeps other servers, s
   assert.deepEqual(json.mcpServers.theirs, { command: 'x' });
   assert.deepEqual(json.mcpServers['nimbus-hub'], nimbusHubEntry(builtin, runtime));
   assert.equal(json.mcpServers['nimbus-hub'].args?.[0], path.join('/app/mcp-server', 'nimbus-hub-mcp.mjs'));
+  assert.equal(json.mcpServers['nimbus-os-control'].args?.[0], builtin);
   assert.equal((await ensureNimbusHubInAntigravity(builtin, { configPath, runtime })).changed, false);
 
   await fsp.writeFile(configPath, '{ broken');
