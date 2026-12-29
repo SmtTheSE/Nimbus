@@ -28,6 +28,48 @@ files:
   - "!dist-node/shared/activity.*"
   - "!dist-node/mcp-server/activity-log.*"
   - "!mcp-server/activity-log.*"
+  # Trim non-runtime files from unpacked node_modules so Windows NSIS updates and Defender scans
+  # handle far fewer files (faster updates and faster cold launches).
+  - "!node_modules/**/*.d.ts"
+  - "!node_modules/**/*.d.cts"
+  - "!node_modules/**/*.d.mts"
+  - "!node_modules/**/README*"
+  - "!node_modules/**/CHANGELOG*"
+  - "!node_modules/**/HISTORY*"
+  - "!node_modules/**/CODE_OF_CONDUCT*"
+  - "!node_modules/**/.nycrc*"
+  - "!node_modules/**/.eslintrc*"
+  - "!node_modules/**/.prettierrc*"
+  - "!node_modules/**/.runkit_example.js"
+  - "!node_modules/zod/src/**"
+  - "!node_modules/ajv/lib/**"
+  - "!node_modules/@modelcontextprotocol/sdk/dist/cjs/**"
+  - "!node_modules/@modelcontextprotocol/sdk/dist/esm/examples/**"
+  - "!node_modules/hono/dist/adapter/**"
+  - "!node_modules/hono/dist/jsx/**"
+  - "!node_modules/hono/dist/cjs/adapter/**"
+  - "!node_modules/hono/dist/cjs/jsx/**"
+  - "!node_modules/hono/dist/cjs/middleware/**"
+  - "!node_modules/hono/dist/cjs/helper/**"
+  - "!node_modules/hono/dist/cjs/client/**"
+  - "!node_modules/hono/dist/cjs/router/**"
+  - "!node_modules/hono/dist/cjs/utils/**"
+  - "!node_modules/pdfjs-dist/web/**"
+  - "!node_modules/pdfjs-dist/legacy/web/**"
+  - "!node_modules/pdfjs-dist/build/*.min.mjs"
+  - "!node_modules/pdfjs-dist/build/pdf.worker*"
+  - "!node_modules/pdfjs-dist/build/pdf.sandbox*"
+  - "!node_modules/pdfjs-dist/build/pdf.renderer*"
+  - "!node_modules/pdfjs-dist/wasm/**"
+  - "!node_modules/pdfjs-dist/image_decoders/**"
+  - "!node_modules/pdfjs-dist/legacy/image_decoders/**"
+  - "!node_modules/pdfjs-dist/iccs/**"
+  - "!node_modules/pdfjs-dist/legacy/build/*.min.mjs"
+  - "!node_modules/pdfjs-dist/legacy/build/pdf.sandbox*"
+  - "!node_modules/pdfjs-dist/legacy/build/pdf.renderer*"
+  - "!node_modules/react-dom/cjs/*.development.js"
+  - "!node_modules/react-dom/cjs/react-dom-server*"
+  - "!node_modules/react/cjs/*.development.js"
 # No asar: Antigravity's hook, the Antigravity MCP entry and the background runner run Nimbus's
 # scripts by file path from outside the app, so they must be plain files on disk.
 asar: false
@@ -61,6 +103,10 @@ dmg:
 win:
   # electron-builder turns the mascot PNG into the exe icon used by Start, the taskbar and Installed apps.
   icon: build/icon.png
+  requestedExecutionLevel: asInvoker
+  signtoolOptions:
+    signingHashAlgorithms:
+      - sha256
   target:
     - target: nsis
       arch: [x64]

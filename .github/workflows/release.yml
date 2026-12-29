@@ -139,8 +139,12 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           WIN_CERT: ${{ secrets.WIN_CSC_LINK }}
           WIN_CERT_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID || secrets.SIGNPATH_ORGANIZATION_ID }}
+          IS_RELEASE_REF: ${{ github.ref == 'refs/heads/main' || github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
         run: |
           signed=false
+          signpath=false
           if [ "${{ runner.os }}" = "macOS" ] && [ -n "$MAC_CERT" ] && [ -n "$MAC_CERT_PASSWORD" ]; then
             if [ -n "$APPLE_ID" ] && [ -n "$APPLE_APP_SPECIFIC_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
               signed=true
@@ -154,13 +158,18 @@ jobs:
             exit 1
           elif [ "${{ runner.os }}" = "Windows" ] && [ -n "$WIN_CERT" ] && [ -n "$WIN_CERT_PASSWORD" ]; then
             signed=true
+          elif [ "${{ runner.os }}" = "Windows" ] && [ "$IS_RELEASE_REF" = "true" ] && [ -n "$SIGNPATH_API_TOKEN" ] && [ -n "$SIGNPATH_ORG_ID" ]; then
+            signpath=true
           fi
           if [ "$signed" = true ]; then
             echo "Signing secrets found: building a signed release."
+          elif [ "$signpath" = true ]; then
+            echo "SignPath credentials found: building unsigned first, then signing Windows installer via SignPath."
           else
             echo "::notice::No complete signing secrets for ${{ runner.os }}: building unsigned (see README, Distribution)."
           fi
           echo "signed=$signed" >> "$GITHUB_OUTPUT"
+          echo "signpath=$signpath" >> "$GITHUB_OUTPUT"
       - name: Package (signed)
         if: steps.signing.outputs.signed == 'true'
         run: npx electron-builder ${{ matrix.target }} --config electron-builder.signed.yml --publish never
@@ -222,6 +231,40 @@ jobs:
           if ($LASTEXITCODE) { throw 'Could not get the last release.' }
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
           ./scripts/check-windows-update.ps1 -Old (Resolve-Path last-release\Nimbus-win-x64.exe) -New (Resolve-Path release\Nimbus-win-x64.exe) -Version $version
+      # Optional SignPath Foundation signing for MIT open-source Windows releases.
+      # Only runs on main/tag/workflow_dispatch when SIGNPATH_API_TOKEN + SIGNPATH_ORGANIZATION_ID are configured.
+      # Replaces release/Nimbus-win-x64.exe before artifact upload so publish computes SHA256SUMS.txt on the signed exe.
+      - name: Upload unsigned Windows installer for SignPath
+        id: upload-unsigned-win
+        if: runner.os == 'Windows' && steps.signing.outputs.signpath == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-windows-installer
+          retention-days: 1
+          if-no-files-found: error
+          path: release/Nimbus-win-x64.exe
+      - name: Sign Windows installer via SignPath
+        if: runner.os == 'Windows' && steps.signing.outputs.signpath == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID || secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'nimbus' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || 'windows-installer' }}
+          github-artifact-id: ${{ steps.upload-unsigned-win.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-win
+      - name: Verify and swap in SignPath-signed Windows installer
+        if: runner.os == 'Windows' && steps.signing.outputs.signpath == 'true'
+        shell: powershell
+        run: |
+          $signed = Get-ChildItem -Path signed-win -Filter 'Nimbus-win-x64.exe' -Recurse | Select-Object -First 1
+          if (-not $signed) { throw 'SignPath did not return Nimbus-win-x64.exe.' }
+          $sig = Get-AuthenticodeSignature -FilePath $signed.FullName
+          if ($sig.Status -ne 'Valid') { throw "Signed installer failed Authenticode check: $($sig.Status) ($($sig.StatusMessage))" }
+          Copy-Item -Path $signed.FullName -Destination 'release\Nimbus-win-x64.exe' -Force
+          Write-Host "SignPath signature verified: $($sig.SignerCertificate.Subject)"
       - uses: actions/upload-artifact@v4
         with:
           name: installers-${{ matrix.os }}

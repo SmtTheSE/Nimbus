@@ -87,6 +87,11 @@ for (const appRoot of targets) {
   const stdio = path.join(nodeModules, '@modelcontextprotocol/sdk/dist/esm/client/stdio.js');
   assert.ok(fs.existsSync(stdio), `missing MCP sdk stdio.js in ${appRoot}`);
   await import(pathToFileURL(stdio).href);
+  const authMod = path.join(nodeModules, '@modelcontextprotocol/sdk/dist/esm/client/auth.js');
+  assert.ok(fs.existsSync(authMod), `missing MCP sdk auth.js in ${appRoot}`);
+  await import(pathToFileURL(authMod).href);
+  await import(pathToFileURL(path.join(nodeModules, 'zod/index.js')).href);
+  await import(pathToFileURL(path.join(nodeModules, 'hono/dist/index.js')).href);
   const pdfReader = path.join(appRoot, 'mcp-server/pdf-text.mjs');
   const { readPdfText } = await import(pathToFileURL(pdfReader).href);
   const sample = await readPdfText(path.join(repoRoot, 'tests/fixtures/invoice-text.pdf'));

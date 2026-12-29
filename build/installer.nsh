@@ -9,21 +9,22 @@
 ; it again meanwhile, and puts the new files over the old ones without the old version's uninstaller.
 
 ; $R8 = 10: something runs from Nimbus's folder; 11: nothing does; else: could not tell.
-; When CLOSE=1, kills matching processes and waits briefly in the same PowerShell run so we never
-; cold-start a second powershell.exe just to confirm they exited.
+; When CLOSE=1, kills matching processes (including external node.exe MCP helpers running scripts from $INSTDIR)
+; and waits briefly in the same PowerShell run so we never cold-start a second powershell.exe.
 !macro nimbusLook CLOSE
   System::Call 'kernel32::SetEnvironmentVariable(t "NIMBUS_DIR", t "$INSTDIR")i'
   System::Call 'kernel32::SetEnvironmentVariable(t "NIMBUS_CLOSE", t "${CLOSE}")i'
-  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d = $$env:NIMBUS_DIR + [char]92; $$q = { @(Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$d, 'OrdinalIgnoreCase') -and $$_.Name -notlike '*ninstall*' }) }; $$p = & $$q; if ($$env:NIMBUS_CLOSE -eq '1' -and $$p.Count) { $$p | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; for ($$i = 0; $$i -lt 10; $$i++) { Start-Sleep -Milliseconds 150; $$p = & $$q; if (-not $$p.Count) { break } } }; if ($$p.Count) { exit 10 } else { exit 11 }"`
+  nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$$d = $$env:NIMBUS_DIR + [char]92; $$q = { @(Get-CimInstance Win32_Process | Where-Object { $$_.Name -notlike '*ninstall*' -and $$_.Name -notlike 'Nimbus-win-*' -and (($$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$d, 'OrdinalIgnoreCase')) -or ($$_.Name -eq 'node.exe' -and $$_.CommandLine -and $$_.CommandLine.IndexOf($$d, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) }) }; $$p = & $$q; if ($$env:NIMBUS_CLOSE -eq '1' -and $$p.Count) { $$p | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }; for ($$i = 0; $$i -lt 10; $$i++) { Start-Sleep -Milliseconds 150; $$p = & $$q; if (-not $$p.Count) { break } } }; if ($$p.Count) { exit 10 } else { exit 11 }"`
   Pop $R8
 !macroend
 
 !macro nimbusCloseAll
-  ; Fast native kill first (~50 ms): closes Nimbus.exe and any ELECTRON_RUN_AS_NODE helpers
-  ; immediately without waiting for PowerShell to cold-start.
-  nsExec::Exec `"$SYSDIR\taskkill.exe" /F /T /IM "${APP_EXECUTABLE_FILENAME}"`
+  ; Fast native kill first (~150 ms): closes Nimbus.exe and ELECTRON_RUN_AS_NODE helpers.
+  ; NEVER pass /T: the installer and the PowerShell relaunch watchdog are child processes of the
+  ; quitting Nimbus.exe, so /T would kill the relauncher (and can kill the installer itself).
+  nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM "${APP_EXECUTABLE_FILENAME}"`
   Pop $R8
-  ; Catch any other executable still running from $INSTDIR (one PowerShell pass, only retries if busy).
+  ; Catch any other executable or node.exe MCP helper still running from $INSTDIR.
   StrCpy $R9 0
   ${Do}
     !insertmacro nimbusLook 1
@@ -41,21 +42,45 @@
   ${LoopUntil} $R9 >= 8
 !macroend
 
+!macro nimbusMarkUpdating
+  CreateDirectory "$INSTDIR"
+  FileOpen $R6 "$INSTDIR\.updating" w
+  ${If} $R6 != ""
+    FileWrite $R6 "updating"
+    FileClose $R6
+  ${EndIf}
+!macroend
+
 ; With Nimbus.exe out of the way nothing can start Nimbus until the new one is in place.
+; Fast path: native taskkill (no /T) + immediate Rename/Delete skips PowerShell WMI cold-start (~0.5-5s saved)
+; whenever no other executable is holding a lock.
 !macro nimbusMakeWay
-  !insertmacro nimbusCloseAll
+  !insertmacro nimbusMarkUpdating
+  nsExec::Exec `"$SYSDIR\taskkill.exe" /F /IM "${APP_EXECUTABLE_FILENAME}"`
+  Pop $R8
   ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
     Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}.old"
+    ClearErrors
     Rename "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "$INSTDIR\${APP_EXECUTABLE_FILENAME}.old"
+    ${If} ${Errors}
+      ; Something still held Nimbus.exe: fall back to full PowerShell WMI sweep.
+      !insertmacro nimbusCloseAll
+      ClearErrors
+      Rename "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "$INSTDIR\${APP_EXECUTABLE_FILENAME}.old"
+    ${EndIf}
     ClearErrors
     Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}.old"
     ${If} ${Errors}
-      ; Something briefly held the old exe: close once more and remove it.
       !insertmacro nimbusCloseAll
       Delete "$INSTDIR\${APP_EXECUTABLE_FILENAME}.old"
     ${EndIf}
-    ; Files the new version no longer has
+    ; Remove old app files; if a helper (e.g. node.exe MCP server) held a lock, sweep once and retry.
+    ClearErrors
     RMDir /r "$INSTDIR\resources\app"
+    ${If} ${FileExists} "$INSTDIR\resources\app\package.json"
+      !insertmacro nimbusCloseAll
+      RMDir /r "$INSTDIR\resources\app"
+    ${EndIf}
   ${EndIf}
   ClearErrors
 !macroend
@@ -97,6 +122,12 @@
   ${OrIf} $R0 != 0
     !insertmacro nimbusMakeWay
   ${EndIf}
+  ClearErrors
+!macroend
+
+; Clear the update-lock sentinel only after all application files (including node_modules) are in place.
+!macro customInstall
+  Delete "$INSTDIR\.updating"
   ClearErrors
 !macroend
 !macro customUnInstallCheckCurrentUser

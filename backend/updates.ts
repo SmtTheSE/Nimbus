@@ -139,8 +139,10 @@ export function windowsRelaunchArgs(input: { installerPid: number; exe: string }
   const script = [
     `$p = ${Math.floor(input.installerPid)}`,
     `$exe = ${exe}`,
+    `$lock = Join-Path (Split-Path -Parent $exe) '.updating'`,
     'Wait-Process -Id $p -Timeout 600 -ErrorAction SilentlyContinue',
-    'Start-Sleep -Milliseconds 500',
+    '$w = 0; while ((Test-Path -LiteralPath $lock) -and $w -lt 120) { Start-Sleep -Milliseconds 250; $w++ }',
+    'Start-Sleep -Milliseconds 1200',
     `$running = @(Get-Process -Name ${name} -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })`,
     'if ($running.Count -eq 0 -and (Test-Path -LiteralPath $exe)) { Start-Process -FilePath $exe }',
   ].join('; ');

@@ -1661,8 +1661,15 @@ function registerIpc(): void {
       return { ok: false, error: `${busy === 1 ? 'A bot is still working' : `${busy} bots are still working`}. Press again to update now: ${busy === 1 ? 'it goes on' : 'they go on'} when Nimbus opens again.` };
     }
     if (updater.status?.state !== 'ready') return { ok: false, error: 'No update is ready yet.' };
-    // Everything is saved and stopped first: the Windows installer closes whatever is still running
-    await saveAndStop();
+    // Hide all windows immediately so the UI responds at once instead of appearing frozen during shutdown.
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.hide();
+    }
+    // Flush critical state and cap graceful shutdown at 2.5s so a slow MCP server never blocks the update.
+    await Promise.race([
+      Promise.allSettled([store.saveNow(), orchestrator.agBot.flush()]).then(() => saveAndStop()),
+      new Promise<void>((r) => setTimeout(r, 2_500)),
+    ]);
     const res = updater.apply();
     if (!res.ok) app.relaunch();
     // Windows installs with no window of its own: say so, or the wait looks like Nimbus never came back
