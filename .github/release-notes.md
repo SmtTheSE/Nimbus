@@ -1,9 +1,11 @@
 ## What's new
 
-- **Account menu.** The foot of the sidebar now shows the email of the account your bots run on. Click it to see plan usage, switch between Antigravity and ChatGPT, change accounts, sign out, or open Settings.
-- **Bot history.** Open **History** in the bot inspector to see everything the selected bot has done. **Activity** lists each job by day with its result and the files it made; **Library** groups those files by kind (pages, images, links, files) with live search and a jump-to-chat link. Both read from your saved chats, so earlier work is there already.
-- **Smooth computer control.** A bot's pointer now glides through intermediate points instead of jumping straight to the target, so you can see where it is heading. Moving your own mouse or pressing ⌘⇧. while the pointer is mid-glide hands control back without stopping the job. Five move modes: glide (default), jump, human, arc and slow.
-- **Reliability.** Fixed a rare "Nimbus could not open" error on startup when the background runner was already running.
+- **Connected apps you can rely on.** An app now says "Connected" only when it really answers. Adding one takes you straight to the next step, whether that is a sign-in, an address or a key. Sign-in works with more apps and can be cancelled, a wrong token is caught, and dropped connections come back by themselves. When an app does not let Nimbus sign in, it says so and asks for a key instead.
+- **Teams that check their work.** When several bots share a big job, another bot checks each piece, Nimbus makes sure the files are really there, and the lead remembers what to do better next time.
+- **Point at your screen.** Press ⌃⌥J (Ctrl+Alt+J on Windows), then click or drag over anything to ask about it. macOS asks for Screen Recording the first time.
+- **Easier to follow.** An overview of what your bots are doing, all their files in one place, search inside a chat, quotes, reactions, read aloud, and chats in each bot's own colour.
+- **Bots that finish the job.** They pick up your habits, answer every part of a request, and try another way when the first one fails.
+- **Sidebar and mail.** Drag a bot to pin or unpin it, and use several Gmail accounts for mail routines and daily suggestions.
 
 ## Download
 
