@@ -8,8 +8,9 @@ import {
   ChevronDown,
   Search,
   X,
+  MousePointer2,
 } from 'lucide-react';
-import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
+import { attachmentsFrom, attachedFilesLine, keepFiles } from '../../shared/drop-files';
 import type { BotSkill, FileAttachment, MascotMood, McpSnapshot, NimbusState, PendingApproval, Project } from '../types';
 import { botStatus, threadStatus } from '../lib/botStatus';
 import { clearSent, showSent, useLiveRuns, useWorkingThreads } from '../lib/useLiveRuns';
@@ -34,7 +35,7 @@ import { MarkdownLite } from './MarkdownLite';
 import { describeToolStep } from '../../shared/humanize-tool';
 import { liveProgressLine } from '../../shared/progress-line';
 import { useFollowSavedTheme } from '../theme';
-import { useAllMascotLooks, useMascotLook } from '../mascot/looks';
+import { useAllMascotLooks, useChatColors, useMascotLook } from '../mascot/looks';
 import { usePinnedBotIds } from '../layoutPrefs';
 import { usePresence } from '../lib/motion';
 import { useSmoothText } from '../lib/useSmoothText';
@@ -271,6 +272,8 @@ export const FloatingMascotApp: React.FC = () => {
   const [deskCtx, setDeskCtx] = useState<DesktopContext | null>(null);
   /** Opened with the Show me key: what you type is sent as "show me …", and the bot points on screen. */
   const [showMeMode, setShowMeMode] = useState(false);
+  /** Picked on screen: it joins the message being written. */
+  const pointedRef = useRef<(file: FileAttachment) => void>(() => {});
   const [ctxParts, setCtxParts] = useState<ContextParts>(ALL_PARTS);
   /** A reply to text from another app can be pasted back there. */
   const [pasteFor, setPasteFor] = useState<{ threadId: string; app: string; since: number } | null>(null);
@@ -516,7 +519,7 @@ export const FloatingMascotApp: React.FC = () => {
         setHudOpen(true);
         setInteractive(true);
       }),
-      api.onMascotCommandToggle(({ open, context, mode }) => {
+      api.onMascotCommandToggle(({ open, context, mode, pointed, notice }) => {
         const next = typeof open === 'boolean' ? open : !hudOpenRef.current;
         setHudOpen(next);
         setShowMeMode(next && mode === 'showme');
@@ -524,6 +527,8 @@ export const FloatingMascotApp: React.FC = () => {
           setDeskCtx(context ?? null);
           setCtxParts(ALL_PARTS);
           setInteractive(true);
+          if (pointed) pointedRef.current(pointed);
+          if (notice) say(notice);
           window.setTimeout(() => inputRef.current?.focus(), 60);
         } else if (lastPointerRef.current) {
           const pt = lastPointerRef.current;
@@ -816,6 +821,7 @@ export const FloatingMascotApp: React.FC = () => {
   // Per-bot mascot look and name (set in the Mascot customizer; updates live via the storage event).
   const allMascotLooks = useAllMascotLooks();
   const mascotLook = useMascotLook(activeBot?.id);
+  const chatColors = useChatColors(activeBot?.id);
   const botName = mascotLook?.name || activeBot?.name || 'Nimbus';
 
   // Ordered bots: Pinned first (in pin order), then Recent (sorted by last activity), matching the sidebar.
@@ -1172,10 +1178,6 @@ export const FloatingMascotApp: React.FC = () => {
     const working = named('working');
     return !working.length ? '' : working.length === 1 ? `${working[0]} is working too` : `${working.length} other bots are working`;
   })();
-  const determinateRatio =
-    checklistItems.length > 0
-      ? checklistItems.filter((i) => i.status === 'completed').length / checklistItems.length
-      : null;
 
   // The cloud is pinned to the window's centre; the whisper sits just above or below it, on the anchor's side.
   const cloudOffset = `calc(50% - ${CLOUD_SIZE / 2}px)`;
@@ -1207,6 +1209,7 @@ export const FloatingMascotApp: React.FC = () => {
     void window.nimbus?.copyText?.(text).then((ok) => say(ok ? 'Copied.' : 'Could not copy.')).catch(() => say('Could not copy.'));
   };
 
+  pointedRef.current = (file) => setFiles((cur) => [...cur, { ...file, pointed: true }]);
   const hasInputContent = Boolean(command.trim() || files.length > 0);
   const showBelowBar =
     files.length > 0 ||
@@ -1259,7 +1262,7 @@ export const FloatingMascotApp: React.FC = () => {
   };
 
   return (
-    <div className="relative h-screen w-screen pointer-events-none">
+    <div style={chatColors} className="relative h-screen w-screen pointer-events-none">
       {/* The bar you ask in. It opens out of the cloud, and the conversation unfolds on its far side, so the line
           you type in always stays next to the cloud. */}
       {!isDragging && hudPresence.mounted && (
@@ -1400,12 +1403,23 @@ export const FloatingMascotApp: React.FC = () => {
               readOnly={voicePhase !== 'idle'}
               onChange={(e) => setCommand(e.target.value)}
               onKeyDown={onInputKeyDown}
-              placeholder={voicePhase !== 'idle' ? 'Listening…' : showMeMode ? 'What should I show you?' : deskCtx?.selectedText && ctxParts.selection ? 'Ask about the selected text' : busy ? `${botName} is on it` : `Ask ${botName}`}
+              placeholder={voicePhase !== 'idle' ? 'Listening…' : files.some((f) => f.pointed) ? 'Ask about this' : showMeMode ? 'What should I show you?' : deskCtx?.selectedText && ctxParts.selection ? 'Ask about the selected text' : busy ? `${botName} is on it` : `Ask ${botName}`}
               aria-label={`Ask ${botName} anything`}
               className={`nimbus-ask-input min-w-0 flex-1 resize-none bg-transparent px-1 py-2 text-[15px] leading-6 text-fg placeholder:text-fg-muted focus:outline-none ${command ? '' : 'whitespace-nowrap'}`}
             />
 
             <div className="flex h-10 shrink-0 items-center">
+              {!busy && !command && window.nimbus?.pointAtScreen && (
+                <button
+                  type="button"
+                  onClick={() => void window.nimbus?.pointAtScreen?.('bar')}
+                  aria-label="Point at something on screen"
+                  title="Point at something on screen"
+                  className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                >
+                  <MousePointer2 aria-hidden className="h-[17px] w-[17px] stroke-[1.8]" />
+                </button>
+              )}
               {!busy && (
                 <DictateButton
                   inputRef={inputRef}
@@ -1631,7 +1645,7 @@ export const FloatingMascotApp: React.FC = () => {
           setDropping(false);
           const added = attachmentsFrom(e.dataTransfer.files, (f) => window.nimbus!.pathForFile(f as unknown as File));
           if (!added.length) return;
-          setFiles((prev) => [...prev, ...added]);
+          void keepFiles(added, window.nimbus?.keepAttached).then((kept) => setFiles((prev) => [...prev, ...kept]));
           syncAnchorToScreen();
           setHudOpen(true);
           window.setTimeout(() => inputRef.current?.focus(), 60);
@@ -1677,40 +1691,6 @@ export const FloatingMascotApp: React.FC = () => {
           data-dragging={isDragging ? 'true' : undefined}
           className="nimbus-cloud-lift relative"
         >
-          {/* E2 #7: Thin 1.5px hover progress ring while working */}
-          {cloudHovered && isWorkingMood && (
-            <svg
-              aria-hidden
-              viewBox="0 0 100 100"
-              className={`pointer-events-none absolute -inset-1 h-[calc(100%+8px)] w-[calc(100%+8px)] opacity-60 ${
-                determinateRatio === null ? 'nimbus-hover-progress' : '-rotate-90'
-              }`}
-            >
-              <defs>
-                <linearGradient id="nimbus-hover-ring-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="var(--accent)" />
-                  <stop offset="35%" stopColor="var(--success)" />
-                  <stop offset="70%" stopColor="var(--warning)" />
-                  <stop offset="100%" stopColor="var(--danger)" />
-                </linearGradient>
-              </defs>
-              <circle
-                cx="50"
-                cy="50"
-                r="47"
-                fill="none"
-                stroke="url(#nimbus-hover-ring-grad)"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeDasharray={
-                  determinateRatio !== null
-                    ? `${Math.max(12, Math.round(295 * determinateRatio))} 295`
-                    : '110 185'
-                }
-              />
-            </svg>
-          )}
-
           <div ref={cloudHopRef} style={{ transformOrigin: '50% 92%' }}>
           <CloudMascotAvatar
             mood={isProud(acted.shown) ? 'success' : effectiveMood}

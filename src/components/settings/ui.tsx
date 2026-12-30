@@ -1,6 +1,7 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, ChevronRight, Info, Search, type LucideIcon } from 'lucide-react';
+import { Reveal } from '../Reveal';
 
 export const controlClass =
   'rounded-full px-3 py-1.5 text-xs font-medium transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-40';
@@ -695,11 +696,9 @@ export function DetailRow({
         </button>
         {trailing && <div className="flex shrink-0 items-center gap-2 pr-[var(--d-pad-x)]">{trailing}</div>}
       </div>
-      {open && (
-        <div id={panelId} className="space-y-3 px-[var(--d-pad-x)] pb-5 pt-1">
-          {children}
-        </div>
-      )}
+      <Reveal open={open} id={panelId} className="space-y-3 px-[var(--d-pad-x)] pb-5 pt-1">
+        {children}
+      </Reveal>
     </div>
   );
 }

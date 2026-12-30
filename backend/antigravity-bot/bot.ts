@@ -3,7 +3,7 @@ import { appendWorkLog, workLogLine } from '../../shared/work-log.ts';
 import { readDurable, sweepTemps, writeDurable } from '../durable-file.ts';
 import { standingNote, standingOwner, usedToday } from '../../shared/standing.ts';
 import { readOrders, readUses } from '../standing-store.ts';
-import { planConversation, maxContextTokens } from './model-switch.ts';
+import { planConversation, maxContextTokens, OLD_MAX_CONTEXT_TOKENS } from './model-switch.ts';
 import { writeHandover } from './handover.ts';
 import { flagUnverifiedWrites, flagUnconfirmedSends } from './write-check.ts';
 import { readBack, planReadBacks, execRunner, antigravityBinDir, type ReadBackDeps } from './read-back.ts';
@@ -27,12 +27,14 @@ import type {
   AskedQuestion,
   ErrorKind,
   LsJson,
+  TranscriptSummary,
   PendingQuestion,
   TokenCounts,
   TranscriptError,
   TranscriptToolCall,
   TranscriptToolResult,
 } from './ls-client.ts';
+import { askedParts, missedNote, missedParts } from '../../shared/asked-parts.ts';
 import { BUSY_TRIES, CARRY_ON_WAITS, CONNECTION_NOTE, ENGINE_NOTE, MAX_PUSHES, checkNote, finishNote, openParts, waitsOnOthers } from './carry-on.ts';
 import { buildPersonaPreamble, buildOpeningMessage, buildFollowUpMessage, buildAnswerMessage, buildHandoffGuidance, handoffRosterFingerprint, SPEED_RULES } from './persona.ts';
 import { buildPrep, formatPrepReminder } from './prep.ts';
@@ -41,14 +43,14 @@ import { SkillStore, buildSkillCaptureMessage, extractSkillFromReply } from './s
 import type { Skill } from './skills.ts';
 import { applyScope, approvalDetails, approvalVerdict, buildPermissionsConfig, findPendingApproval, formatApproval, patternFor, decisionFromText, draftOf, draftMatches, draftUnchanged, editedDraftInstruction, rewriteDraft, compareToEdit, editedCommandInstruction, APPROVAL_TTL_MS } from './approvals.ts';
 import type { Approval, ApprovalDecision, ApprovalRules, EditedCommand, PendingApproval, PermissionsConfig } from './approvals.ts';
-import { routeTurn, exhaustedModels } from './model-router.ts';
+import { routeTurn, standInModel, exhaustedModels } from './model-router.ts';
 import { loadPolicy, audit } from '../../mcp-server/permissions.mjs';
 import { isAutonomous } from '../../mcp-server/autonomous.mjs';
 import type { RouteDecision, RoutingMode, Route } from './model-router.ts';
 import { mergeSources } from '../../shared/sources.ts';
 import { NO_ANSWER_NUDGE } from '../../shared/chat-context.ts';
 import { describeToolStep } from '../../shared/humanize-tool.ts';
-import { checklistKey, foldChecklist, looseChecklist, progressReport, stripChecklist } from './checklist.ts';
+import { checklistKey, foldChecklist, looseChecklist, milestoneLine, progressReport, stripChecklist } from './checklist.ts';
 import type { ChecklistItem } from './checklist.ts';
 import { parsePlanUsage, planNameFromStatus, usageHasPercent } from '../../shared/plan-usage.ts';
 import type { PlanUsage } from '../../shared/plan-usage.ts';
@@ -63,6 +65,8 @@ export type { Approval, ApprovalDecision, ApprovalRules, AskedQuestion, PendingQ
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const today = (): string => new Date().toISOString().slice(0, 10);
+/** The day on the user's own calendar, as the usage screen draws it. */
+const localDay = (d = new Date()): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const zeroTokens = (): TokenCounts => ({ input: 0, output: 0, cacheRead: 0 });
 
 /** Opens the earlier-conversation block when a thread moves to a fresh conversation because the old one grew too large. */
@@ -180,6 +184,8 @@ export interface BotSession {
 export interface BotState {
   sessions: Record<string, BotSession>;
   usage: Record<string, UsageDay>;
+  /** What each bot used looking for ideas on its own, by local day and bot id. No chat shows these turns. */
+  checkUsage?: Record<string, Record<string, number>>;
   approvalRules: Required<ApprovalRules>;
 }
 
@@ -237,6 +243,7 @@ export interface BotStatus extends ConnectionSnapshot {
   inbox: boolean;
   activeTurns: number;
   usageToday: UsageDay;
+  checkUsage: Record<string, Record<string, number>>;
 }
 
 export interface TurnOptions {
@@ -262,6 +269,8 @@ export interface TurnOptions {
   model?: string;
   /** The kind of work, when it is already known (a turn in a team job). */
   route?: Route;
+  /** Another model than this one, when there is one (it made what is being checked). */
+  notModel?: string;
   /** How the router picks a model when `model` is not given. */
   routing?: RoutingMode;
   turnTimeoutMs?: number;
@@ -296,6 +305,8 @@ export interface TurnResult {
   model: string | null;
   cancelled: boolean;
   failed?: boolean;
+  /** With `pending`: what it is on right now. */
+  now?: string;
   /** The work goes on in the background; the inbox delivers the result as `work-landed`. */
   pending: boolean;
   question: PendingQuestion | null;
@@ -408,6 +419,14 @@ export interface WorkLandedEvent {
   work?: BotWork;
 }
 
+/** A long job after its turn ended: what it is on now. */
+export interface WorkProgressEvent {
+  threadKey: string;
+  conversationId: string;
+  now: string;
+  checklist: ChecklistItem[];
+}
+
 export interface UsageEvent {
   threadKey: string;
   tokens: TokenCounts;
@@ -418,6 +437,7 @@ export interface UsageEvent {
 export interface BotEvents {
   status: [ConnectionSnapshot];
   'work-landed': [WorkLandedEvent];
+  'work-progress': [WorkProgressEvent];
   usage: [UsageEvent];
   question: [{ threadKey: string; questions: AskedQuestion[] }];
   approval: [{ threadKey: string; botName: string; approval: Approval }];
@@ -525,6 +545,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
   private _pluginAuthCache: { at: number; value: PluginAuthProvider[] | null } = { at: 0, value: null };
   private _inboxTimer: NodeJS.Timeout | null;
   private _inboxBusy: boolean;
+  /** What each chat was last told about its long job. */
+  private _toldProgress = new Map<string, string>();
   private _stopping = false;
   private _connecting: Promise<BotClient> | null;
   private readonly accessCheck?: AntigravityBotOptions['accessCheck'];
@@ -624,6 +646,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         this.state = {
           sessions: json.sessions || {},
           usage: json.usage || {},
+          checkUsage: json.checkUsage || {},
           approvalRules: { allow: [], ask: [], deny: [], ...(json.approvalRules || {}) },
         };
       } catch {
@@ -904,6 +927,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       sessions: Object.keys(this.state.sessions).length,
       inbox: Boolean(this._inboxTimer),
       activeTurns: this._active.size,
+      checkUsage: this.state.checkUsage || {},
       usageToday: this.state.usage[today()] || { ...zeroTokens(), turns: 0 },
     };
   }
@@ -951,6 +975,13 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       sess.tokens.input += tokens.input;
       sess.tokens.output += tokens.output;
       sess.tokens.cacheRead += tokens.cacheRead;
+    }
+    if (threadKey.startsWith('initiative:')) {
+      const byDay = (this.state.checkUsage ||= {});
+      const bots = (byDay[localDay()] ||= {});
+      const botId = threadKey.slice('initiative:'.length);
+      bots[botId] = (bots[botId] || 0) + tokens.input + tokens.output;
+      for (const k of Object.keys(byDay).sort().slice(0, -30)) delete byDay[k];
     }
     for (const k of Object.keys(this.state.usage).sort().slice(0, -30)) delete this.state.usage[k];
     this._save();
@@ -1011,6 +1042,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     title = '',
     model,
     route,
+    notModel,
     routing,
     turnTimeoutMs,
     onText,
@@ -1052,6 +1084,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         decision = routeTurn({
           prompt,
           route,
+          notModel,
           available: client.listedModels?.(),
           mode: routing || 'auto',
           pinnedModel: settings.antigravityBotModel || null,
@@ -1092,7 +1125,8 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         model: modelTier,
         canSetModel: Boolean(session?.conversationId) && session?.model !== modelTier ? await client.canSetModel(modelTier) : true,
         contextTokens: session?.contextTokens,
-        maxContext: maxContextTokens(settings.antigravityMaxContextTokens),
+        // A check-in is told what was raised before, so it gains nothing from a long conversation
+        maxContext: threadKey.startsWith('initiative:') ? OLD_MAX_CONTEXT_TOKENS : maxContextTokens(settings.antigravityMaxContextTokens),
         holding: Boolean(requiredConversationId || session?.pendingApproval || session?.pendingQuestion),
       });
       const rollover = plan.kind === 'fresh' && plan.why === 'context-full';
@@ -1255,10 +1289,13 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
       carriedChecklist = result.checklist;
       const tokens = { ...result.tokens };
 
+      /** Answers the rest of this turn when the chat's own model is too busy; the next turn starts on its own again. */
+      let standIn: string | null = null;
+      const busyModels = [sess.model];
       /** Another message in this turn; what came before it still counts. */
       const goOn = async (note: string): Promise<void> => {
         const first = result;
-        await client.sendFollowUp(convId, note, { model: sess.model });
+        await client.sendFollowUp(convId, note, { model: standIn ?? sess.model });
         const next = await follow(first.maxStep);
         carriedChecklist = next.checklist;
         tokens.input += next.tokens.input;
@@ -1273,6 +1310,15 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         const busy = result.error?.kind === 'overloaded';
         if (tries >= (busy ? BUSY_TRIES : CARRY_ON_WAITS.length)) break;
         this.log.warn('job cut off; carrying on', { threadKey, tries: tries + 1, error: result.error?.message ?? 'the engine stopped' });
+        // Still busy after a first wait: another model takes over, unless the user picked this one
+        if (busy && tries >= 1 && !model && !settings.antigravityBotModel) {
+          const next = standInModel(sess.model, client.listedModels?.() ?? [], [...busyModels, ...(await this._exhaustedModels(client).catch(() => []))]);
+          if (next && (await client.canSetModel(next).catch(() => false))) {
+            standIn = next;
+            busyModels.push(next);
+            this.log.info('model busy; another one takes over', { threadKey, from: sess.model, to: next });
+          }
+        }
         if (tries >= 2) onText?.(busy ? 'The service is busy. I carry on as soon as it lets me.' : 'The connection dropped. I carry on as soon as it is back.', true);
         const until = Date.now() + this.timings.retryDelayMs * CARRY_ON_WAITS[tries];
         while (Date.now() < until && !cancelled && !this._stopping) await sleep(Math.min(250, Math.max(1, until - Date.now())));
@@ -1308,6 +1354,19 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           break;
         }
         if (openParts(result.checklist).length >= open.length) break; // no headway: its answer says why
+      }
+
+      // The message listed its parts and the answer skips one: it goes back once for what is missing
+      const missed = userWaiting && !routineRunId && !requiredConversationId && !cancelled && !this._stopping && !result.error && !result.lost && !result.pending && !result.pendingQuestion && !result.pendingApproval && !waitsOnOthers(result.reply) && stripChecklist(result.reply)
+        ? missedParts(askedParts(prompt), stripChecklist(result.reply), JSON.stringify(result.toolCalls))
+        : [];
+      if (missed.length && finishOpen?.()) {
+        const before = result;
+        this.log.info('parts of the request not answered; asking for them', { threadKey, missed: missed.length });
+        await goOn(missedNote(missed));
+        if (!cancelled && !result.pending && !result.pendingQuestion && !result.pendingApproval && (result.error || !stripChecklist(result.reply))) {
+          result = { ...before, maxStep: result.maxStep, toolCalls: result.toolCalls, toolResults: result.toolResults, sources: result.sources };
+        }
       }
 
       // It says it sent or made something that is not there: it looks again and puts it right before you hear of it
@@ -1407,10 +1466,14 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         // Where the job stands, in words: "Done so far: … Now I'm on: …", never the raw step list
         const steps = result.checklist?.length ? result.checklist : looseChecklist(result.reply || '');
         const progress = progressReport(steps);
-        const still = progress ? `${progress} I'll message you here when it's all done.` : FRIENDLY.timeout;
+        const step = result.toolCalls.at(-1);
+        const doing = progress || (step ? `Right now: ${describeToolStep(step.name, step.args, true)}.` : '');
+        const still = doing ? `This one takes a while. ${doing} I'll message you here when it's all done.` : FRIENDLY.timeout;
         const said = spoken || plainReply(result.update);
         const interim = said ? `${said}\n\n${still}` : still;
-        return { ...base, text: interim, pending: true };
+        const now = milestoneLine(steps) ?? (step ? describeToolStep(step.name, step.args, true) : '');
+        this._toldProgress.set(threadKey, `${now}|${checklistKey(result.checklist)}`); // the message itself says this much
+        return { ...base, text: interim, pending: true, ...(now ? { now } : {}) };
       }
       if (!signIn && (spoken || result.silent)) sess.routineRunId = undefined;
       if (!spoken && result.silent && !userWaiting) return { ...base, text: '', silent: true }; // checked, nothing worth saying
@@ -1651,7 +1714,7 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
         : expired
           ? DENY_EXPIRED
           : session.editedCommand && editedDraft !== undefined
-            ? editedCommandInstruction(session.editedCommand, editedDraft)
+            ? editedCommandInstruction(session.editedCommand, editedDraft, a.draft ?? draftOf(a.target))
             : session.expectedDraft && editedDraft !== undefined
               ? editedDraftInstruction(a.draft ?? draftOf(a.target), editedDraft)
             : instruction
@@ -1819,6 +1882,19 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
     this._inboxTimer = null;
   }
 
+  /** Tells the chat what a job it is waiting for is on now; quiet when nothing changed. */
+  private _tellProgress(threadKey: string, sess: BotSession, t: Pick<TranscriptSummary, 'plannerTexts' | 'toolCalls'>): void {
+    if (sess.owed !== 'answer') return;
+    const checklist = foldChecklist(t.plannerTexts, sess.checklist || []);
+    const last = t.toolCalls.at(-1);
+    const step = last ? describeToolStep(last.name, last.args, true) : '';
+    const now = milestoneLine(checklist) ?? step;
+    const said = `${now}|${checklistKey(checklist)}`;
+    if (!now || this._toldProgress.get(threadKey) === said) return;
+    this._toldProgress.set(threadKey, said);
+    this.emit('work-progress', { threadKey, conversationId: sess.conversationId, now, checklist });
+  }
+
   async checkInbox(): Promise<void> {
     if (this._inboxBusy) return;
     this._inboxBusy = true;
@@ -1855,10 +1931,14 @@ export class AntigravityBot extends EventEmitter<BotEvents> {
           sess.inboxMtime = mtime;
           continue;
         }
-        if (t.waitingOnBackground && !t.pendingQuestion) continue;
+        if (t.waitingOnBackground && !t.pendingQuestion) {
+          this._tellProgress(threadKey, sess, t);
+          continue;
+        }
         const client = this.client || (await this.connect({ autoLaunch: false }).catch(() => null));
         const conv = client ? await client.getConversation(sess.conversationId).catch(() => null) : null;
         if (conv?.state?.runState === 'RUN_STATE_RUNNING') {
+          this._tellProgress(threadKey, sess, t);
           // Still working, unless background work is quietly held for the user's OK
           if (Date.now() - mtime < this.timings.inboxMs * 2) continue;
           const found = await this._pendingApproval(sess.conversationId);

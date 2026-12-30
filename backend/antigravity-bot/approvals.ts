@@ -17,6 +17,7 @@
  * category settings (Files, Shell, Mail, Messages, Computer use: Always / Ask / Never), locked
  * credential and control files, and the user's own allow / ask / deny rules on top.
  */
+import { draftLessonNote } from '../../shared/draft-lessons.ts';
 import os from 'node:os';
 import { classifyCommand, classifyMcpCall, classifyToolCall, decide, mcpCommandLine, shellWords, simpleCommands, unsafeToRemember, withoutFileText, DEFAULT_MODES, expandPath } from '../../mcp-server/permissions.mjs';
 import { isAutonomous } from '../../mcp-server/autonomous.mjs';
@@ -518,13 +519,14 @@ export function compareToEdit(line: string, edit: EditedCommand, { windows = fal
 }
 
 /** What the bot is told when Nimbus built the edited command itself. */
-export function editedCommandInstruction(edit: EditedCommand, edited: string): string {
+export function editedCommandInstruction(edit: EditedCommand, edited: string, original = ''): string {
   return [
     'The user edited this before it went out, so the original was NOT run and must not be.',
     'Nimbus has put their text in. Run exactly this command next, copied character for character, with nothing added, removed or reworded. Only this exact command will be let through:',
     `<<<\n${edit.line}\n>>>`,
     `User's text:\n<<<\n${edited}\n>>>`,
-  ].join('\n');
+    draftLessonNote(original, edited),
+  ].filter(Boolean).join('\n');
 }
 
 /** What the bot is told when the user rewrote the draft: the original never runs. */
@@ -534,7 +536,8 @@ export function editedDraftInstruction(original: string, edited: string): string
     'Do the same action again with the user\'s text in place of the original, exactly as written, with no additions, signature or rewording.',
     `Original text:\n<<<\n${original}\n>>>`,
     `User's text:\n<<<\n${edited}\n>>>`,
-  ].join('\n');
+    draftLessonNote(original, edited),
+  ].filter(Boolean).join('\n');
 }
 
 /** Maps a plain chat reply to a decision. Anything else counts as "no, do this instead". */

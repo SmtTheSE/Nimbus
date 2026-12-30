@@ -3,6 +3,8 @@ import type { ChecklistItem, FileAttachment, OrchestrationTrace } from '../types
 export interface ThreadDraft {
   text: string;
   files: FileAttachment[];
+  /** Words picked from the chat that the message is about. */
+  quote?: string;
 }
 
 export interface ThreadRunState {
@@ -35,13 +37,13 @@ export function updateDraftText(
   const cur = drafts[key] ?? EMPTY_DRAFT;
   const text = typeof next === 'function' ? next(cur.text) : next;
   if (text === cur.text) return drafts;
-  if (!text && cur.files.length === 0) {
+  if (!text && cur.files.length === 0 && !cur.quote) {
     if (!(key in drafts)) return drafts;
     const copy = { ...drafts };
     delete copy[key];
     return copy;
   }
-  return { ...drafts, [key]: { text, files: cur.files } };
+  return { ...drafts, [key]: { ...cur, text } };
 }
 
 export function updateDraftFiles(
@@ -52,13 +54,24 @@ export function updateDraftFiles(
   const cur = drafts[key] ?? EMPTY_DRAFT;
   const files = typeof next === 'function' ? next(cur.files) : next;
   if (files === cur.files) return drafts;
-  if (!cur.text && files.length === 0) {
+  if (!cur.text && files.length === 0 && !cur.quote) {
     if (!(key in drafts)) return drafts;
     const copy = { ...drafts };
     delete copy[key];
     return copy;
   }
-  return { ...drafts, [key]: { text: cur.text, files } };
+  return { ...drafts, [key]: { ...cur, files } };
+}
+
+export function updateDraftQuote(drafts: Record<string, ThreadDraft>, key: string, quote: string): Record<string, ThreadDraft> {
+  const cur = drafts[key] ?? EMPTY_DRAFT;
+  if ((cur.quote ?? '') === quote) return drafts;
+  if (!quote && !cur.text && cur.files.length === 0) {
+    const copy = { ...drafts };
+    delete copy[key];
+    return copy;
+  }
+  return { ...drafts, [key]: { text: cur.text, files: cur.files, ...(quote ? { quote } : {}) } };
 }
 
 export function startThreadRun(

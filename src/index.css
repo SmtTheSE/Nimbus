@@ -345,6 +345,76 @@
   to { width: 0; }
 }
 
+@keyframes nimbus-reveal-open {
+  from { grid-template-rows: 0fr; opacity: 0; }
+}
+@keyframes nimbus-reveal-close {
+  to { grid-template-rows: 0fr; opacity: 0; }
+}
+/* Clipped only while it moves, so menus and focus rings inside are never cut off */
+@keyframes nimbus-reveal-clip {
+  from, to { overflow: hidden; }
+}
+
+/* What sits under an opened row (components/Reveal.tsx) */
+.nimbus-reveal { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr; animation: nimbus-reveal-open var(--motion-spring) var(--spring); }
+.nimbus-reveal > div { min-height: 0; min-width: 0; animation: nimbus-reveal-clip var(--motion-spring); }
+.nimbus-reveal[data-state="closing"] { animation: nimbus-reveal-close var(--motion-exit) var(--ease-exit) both; }
+.nimbus-reveal[data-state="closing"] > div { animation: nimbus-reveal-clip var(--motion-exit) both; }
+
+/* Find in chat (components/FindInChat.tsx): drops in from the header, and marks every match in place */
+.nimbus-find { animation: nimbus-pop-in var(--motion-spring) var(--spring) both; transform-origin: top right; }
+.nimbus-find[data-state="closing"] { animation: nimbus-fade-out var(--motion-exit) var(--ease-exit) both; }
+::highlight(nimbus-find) { background-color: rgb(251 188 4 / 0.38); }
+.nimbus-user-bubble::highlight(nimbus-find) { background-color: rgb(255 255 255 / 0.32); }
+::highlight(nimbus-find-now),
+.nimbus-user-bubble::highlight(nimbus-find-now) { background-color: #fbbc04; color: #1f1f1f; }
+
+/* The words a message is about, above it in the bubble */
+.nimbus-bubble-quote {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin: 2px 0 7px;
+  padding-left: 10px;
+  border-left: 3px solid currentColor;
+  font-size: 0.88em;
+  line-height: 1.4;
+  opacity: 0.8;
+}
+
+/* A reaction sits on the top corner of the last bubble of a reply */
+.nimbus-reaction-badge {
+  position: absolute;
+  top: calc(anchor(--bubble top, 0px) - 14px);
+  left: calc(anchor(--bubble right, 0px) - 18px);
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9999px;
+  border: 2px solid var(--bg-canvas);
+  background: var(--bubble-bot-bg);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  animation: nimbus-react var(--motion-bounce) var(--spring-bouncy) both;
+}
+.nimbus-reaction-badge:focus-visible { outline: 2px solid var(--accent); }
+.nimbus-reactions > button { animation: nimbus-react var(--motion-bounce) var(--spring-bouncy) backwards; }
+@keyframes nimbus-react {
+  from { opacity: 0; transform: scale(0.3); }
+}
+
+/* Command palette rows */
+.nimbus-palette-row { display: flex; min-height: 42px; cursor: pointer; align-items: center; gap: 12px; border-radius: 13px; padding: 5px 12px 5px 9px; font-size: 14px; }
+.nimbus-palette-row[aria-selected="true"] { background: var(--bg-hover); }
+.nimbus-palette-icon { display: flex; width: 30px; height: 30px; flex: none; align-items: center; justify-content: center; color: var(--fg-muted); }
+.nimbus-palette-icon > svg.lucide { width: 18px; height: 18px; stroke-width: 1.75; }
+
 /* Utility classes for the shared motions */
 .nimbus-enter-fade { animation: nimbus-fade-in var(--motion-base) var(--ease-enter) both; }
 .nimbus-enter-rise { animation: nimbus-rise-in var(--motion-spring) var(--spring) both; }
@@ -1416,7 +1486,7 @@ dialog.nimbus-dialog::backdrop {
 .nimbus-line-in { animation: nimbus-rise-in var(--motion-spring) var(--spring) 280ms both; }
 
 /* The copy of a sent message on its way from the text box to the chat: it starts as the plain words you
-   typed and turns blue as it lifts off */
+   typed and takes the bot's color as it lifts off */
 .nimbus-user-bubble.nimbus-flying {
   position: fixed;
   top: 0;
@@ -1570,10 +1640,6 @@ body.mode-mascot .nimbus-user-bubble.nimbus-flying { max-width: none; }
   transition: transform 120ms ease-out;
 }
 
-.nimbus-hover-progress {
-  animation: nimbus-spin 2.4s linear infinite;
-}
-
 .animate-nimbus-caret {
   animation: nimbus-caret-pulse 1s ease-in-out infinite;
 }
@@ -1677,7 +1743,6 @@ body.mode-mascot .nimbus-user-bubble.nimbus-flying { max-width: none; }
     transform: none !important;
   }
   .nimbus-rollout,
-  .nimbus-hover-progress,
   .animate-nimbus-msg-in,
   .nimbus-send-rise,
   .nimbus-reply-settle,
@@ -1704,6 +1769,8 @@ body.mode-mascot .nimbus-user-bubble.nimbus-flying { max-width: none; }
   .nimbus-skeleton,
   .landing-drift,
   .nimbus-brand-ring,
+  .nimbus-reveal,
+  .nimbus-reveal > div,
   .nimbus-enter-fade,
   .nimbus-enter-rise,
   .nimbus-enter-pop,

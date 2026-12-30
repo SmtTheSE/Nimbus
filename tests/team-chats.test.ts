@@ -579,3 +579,22 @@ test('a fact one bot finds is told to every other bot and to the final answer', 
   assert.match(chats.pastWork(['ann', 'bob']), /Ann: did /);
   assert.equal(chats.pastWork(['cat-who-never-worked']), '');
 });
+
+test('a check: proof and missing files reach the checker, bigger work goes to another model, small things reach the answer', async () => {
+  const seen: TeamTurn[] = [];
+  const long = `Saved as /Users/x/budget.xlsx. ${'Numbers. '.repeat(400)}`;
+  const t = make((turn) => {
+    const { prompt, who } = turn;
+    if (/Your turn: do p1/.test(prompt)) return { outcome: { kind: 'reply', text: '' }, raw: `In.\n<result>${long}</result>\n<proof>I added it up twice</proof>`, model: 'gemini-4-neon-high' };
+    if (/and you check it/.test(prompt) && /finished p1/.test(prompt)) { seen.push(turn); return { outcome: { kind: 'reply', text: '' }, raw: 'Fine.\n<approve piece="p1">The title has a typo</approve>', model: 'gemini-4-neon-high' }; }
+    return good({ ...turn, who });
+  }, { exists: () => false });
+  const team = t.open();
+  await t.ended(team);
+  assert.equal(seen[0].notModel, 'gemini-4-neon-high');
+  assert.match(seen[0].prompt, /I added it up twice/);
+  assert.match(seen[0].prompt, /not there: \/Users\/x\/budget\.xlsx/);
+  assert.match(t.finals[0].prompt, /The title has a typo/);
+  assert.match(t.finals[0].prompt, /files that are not there/);
+  assert.ok(t.state.threads.find((x) => x.id === team.threadId)!.messages.some((m) => /same model that made it/.test(m.content)), 'never silent about it');
+});

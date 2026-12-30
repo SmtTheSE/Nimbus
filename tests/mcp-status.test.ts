@@ -191,3 +191,25 @@ test('Antigravity MCP rows use the app sign-in check, not an empty environment',
     else delete process.env.SUPABASE_ACCESS_TOKEN;
   }
 });
+
+test('hub: a dropped online server comes back by itself; one that needs a sign-in is left for the person', async () => {
+  const { hub } = hubWithFailingCall(new TypeError('fetch failed'));
+  hub.retryDelaysMs = [5];
+  let tries = 0;
+  (hub as any).openServer = async (s: McpServerConfig) => {
+    tries += 1;
+    const ok = tries === 3;
+    hub.connections.set(s.id, { client: null, transport: null, status: ok ? 'connected' : 'error', transient: !ok, tools: [] });
+    return ok ? { ok } : { ok, error: 'fetch failed' };
+  };
+  await assert.rejects(hub.callTool('remote', 'read', {}, { skipApproval: true }));
+  await until(() => hub.getSnapshot().servers[0].status === 'connected');
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(tries, 3, 'no more tries once it is back');
+
+  const out = hubWithFailingCall(Object.assign(new Error('Unauthorized'), { name: 'UnauthorizedError' }));
+  out.hub.retryDelaysMs = [5];
+  (out.hub as any).openServer = async () => assert.fail('must not retry');
+  await assert.rejects(out.hub.callTool('remote', 'read', {}, { skipApproval: true }));
+  await new Promise((r) => setTimeout(r, 40));
+});

@@ -47,6 +47,8 @@ export interface CatalogEntry {
   connectable: boolean;
   homepage?: string;
   author?: string;
+  /** Its servers in Nimbus, once added (some apps have several). */
+  serverIds?: string[];
 }
 
 interface ConnectorCatalogBridge {
@@ -400,10 +402,9 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
         } else {
           if (res.reloaded === false) showToast({ text: `Bots can use ${entry.name} once the current job ends` });
           await fetchCatalog();
-          // It needs an address or a key first: open its sheet, where those are filled in
-          const snap = await window.nimbus?.getMcpSnapshot?.().catch(() => null);
-          const name = norm(entry.name);
-          if (snap?.servers.some((s) => s.needsSetup && norm(s.name) === name)) setOpenPopover({ id: entry.id, mode: 'details' });
+          // Not ready yet (a sign-in, an address, a key, a missing program): go straight to its sheet, where that is done
+          const now = (await bridge.getConnectorCatalog?.().catch(() => null))?.find((e) => e.id === entry.id);
+          if (now?.status === 'needs-sign-in' || now?.status === 'error') setOpenPopover({ id: entry.id, mode: 'details' });
         }
         return;
       }
@@ -553,7 +554,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
 
         {srv && !(inSheet && (srv.setup?.length || (srv.transport === 'http' && !srv.builtin))) && <McpServerSignIn server={srv} dense />}
 
-        {!srv && entry.source === 'antigravity' && entry.status === 'needs-sign-in' && bridge?.signInConnector && (
+        {!srv && !entry.serverIds?.length && entry.source === 'antigravity' && entry.status === 'needs-sign-in' && bridge?.signInConnector && (
           <button
             type="button"
             disabled={isBusy}
@@ -751,7 +752,7 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
               title={srv?.needsSetup ? 'Needs your details' : entry.status === 'needs-sign-in' ? 'Sign in required' : 'Connection issue'}
               onClick={(e) => {
                 e.stopPropagation();
-                if (srv?.needsSetup) {
+                if (srv?.needsSetup || entry.status === 'needs-sign-in' || !srv) {
                   setOpenPopover({ id: entry.id, mode: 'details' });
                   return;
                 }
@@ -823,6 +824,19 @@ export const ConnectorDirectory: React.FC<ConnectorDirectoryProps> = ({
                   {entry.source !== 'builtin' && <GoogleAppAccounts appId={entry.id.replace(/^(agy:|plugin:)/, '')} label={entry.name} bots={bots} />}
                   {srv?.setup?.length && !isAvailable ? <McpServerSetup key={srv.id} server={srv} /> : null}
                   {srv && srv.transport === 'http' && !srv.builtin && !srv.needsSetup && <WebAppAccounts server={srv} servers={mcp.servers} bots={bots} />}
+                  {/* An app with several servers: each one that still needs something from the person */}
+                  {!srv && !isAvailable && mcp.servers.filter((s) => entry.serverIds?.includes(s.id)).map((s) => (
+                    <div key={s.id} className="space-y-1 pt-1">
+                      <h3 className="text-[13px] font-medium text-fg">{s.name.split(' · ').pop()}</h3>
+                      {s.needsSetup ? <McpServerSetup server={s} /> : s.transport === 'http' ? <WebAppAccounts server={s} servers={mcp.servers} bots={bots} /> : null}
+                      {s.status === 'error' && !s.needsSignIn && !s.needsSetup && (
+                        <div className="flex items-start justify-between gap-3 text-xs leading-relaxed text-fg-muted">
+                          <span>{s.error}</span>
+                          <button type="button" onClick={() => void onReconnectServer(s.id)} className="shrink-0 rounded-md text-fg cursor-pointer hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">Reconnect</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
                   {(() => {
                     const app = giveable.find((a) => a.id === entry.id);
                     if (!app || !bots.length) return null;

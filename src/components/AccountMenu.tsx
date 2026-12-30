@@ -3,6 +3,7 @@ import { Check, ChevronDown, Gauge, KeyRound, LogOut, MoreHorizontal, Plug, Sett
 import type { PlanUsage } from '../../shared/plan-usage.ts';
 import { usedLabel, type EngineAccount } from '../lib/engineAccounts';
 import type { SettingsSection } from './SettingsPage';
+import { Reveal } from './Reveal';
 
 const MORE: { section: SettingsSection; label: string; Icon: LucideIcon }[] = [
   { section: 'mcp', label: 'Connected apps', Icon: Plug },
@@ -188,12 +189,14 @@ export function AccountMenu({ expanded, accounts, usage, onUse, onRefresh, onOpe
             <span className="flex-1">More</span>
             <ChevronDown aria-hidden className={`${icon} transition-transform ${more ? 'rotate-180' : ''}`} />
           </button>
-          {more && MORE.map(({ section, label: name, Icon }) => (
+          <Reveal open={more}>
+            {MORE.map(({ section, label: name, Icon }) => (
             <button key={section} type="button" role="menuitem" onClick={() => settings(section)} className={`${row} pl-9`}>
               <Icon aria-hidden className={icon} />
               <span>{name}</span>
             </button>
           ))}
+          </Reveal>
 
           {current?.signedIn && (
             <>

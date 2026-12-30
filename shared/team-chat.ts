@@ -76,6 +76,16 @@ export interface TeamPiece {
   failures: number;
   /** Bots that already had it. */
   tried: string[];
+  /** How the owner says it was checked. */
+  proof?: string;
+  /** Files the result names that Nimbus did not find on this computer. */
+  missing?: string[];
+  /** The model that made it, so another one can check it. */
+  model?: string;
+  /** What the checker asked to have changed, each time. */
+  sentBack?: string[];
+  /** Small things the checker saw that did not hold it up; the lead puts them right in the answer. */
+  small?: string;
 }
 
 export interface TeamAsk {
@@ -150,6 +160,8 @@ export interface TeamChat {
   question?: { text: string; messageId: string };
   /** What the team found or agreed, told to every bot in every turn. */
   facts?: TeamFact[];
+  /** What the team learned for next time, after something had to be done again. */
+  lessons?: string[];
   /** Times the lead looked at the whole. */
   looks?: number;
   /** Told to a bot in its next turn: what Nimbus did not let it do, and why. */
@@ -293,14 +305,14 @@ export function extractTeam(reply: string): { text: string; plan: TeamPlan | nul
 }
 
 export type TeamMove =
-  | { kind: 'result' | 'blocked' | 'concern' | 'askuser' | 'rename' | 'fact'; text: string }
+  | { kind: 'result' | 'blocked' | 'concern' | 'askuser' | 'rename' | 'fact' | 'proof' | 'lesson'; text: string }
   | { kind: 'ready'; text: string }
   | { kind: 'ask'; to: string; text: string }
   | { kind: 'approve' | 'fix' | 'disagree' | 'retry' | 'accept' | 'drop'; piece: string; text: string }
   | { kind: 'give'; piece: string; to: string; text: string }
   | { kind: 'add'; to: string; title: string; text: string; after: string[]; check: string };
 
-const MOVES = 'result|blocked|ask|approve|fix|disagree|concern|give|retry|accept|drop|add|askuser|rename|fact|ready|pass|say';
+const MOVES = 'result|blocked|ask|approve|fix|disagree|concern|give|retry|accept|drop|add|askuser|rename|fact|proof|lesson|ready|pass|say';
 const CLOSED = new RegExp(`<(${MOVES}|handoff)\\b([^<>]*?)(?:/>|>([\\s\\S]*?)</\\1\\s*>)`, 'gi');
 const OPEN = new RegExp(`<(${MOVES}|handoff)\\b([^<>]*)>([\\s\\S]*?)(?=<(?:${MOVES}|handoff)\\b|$)`, 'gi');
 /** These say it all by themselves: without a closing tag, what follows is ordinary talk. */
@@ -326,6 +338,7 @@ export function parseMoves(reply: string): { say: string; moves: TeamMove[] } {
       case 'concern': if (text) moves.push({ kind: 'concern', text }); break;
       case 'askuser': if (text) moves.push({ kind: 'askuser', text }); break;
       case 'fact': if (text) moves.push({ kind: 'fact', text }); break;
+      case 'proof': case 'lesson': if (text) moves.push({ kind: tag.toLowerCase() as 'proof', text }); break;
       case 'ready': moves.push({ kind: 'ready', text: '' }); break;
       case 'rename': if (text || a.name) moves.push({ kind: 'rename', text: text || a.name }); break;
       // In a team, handing work to another bot is asking it: owners only change on the board
@@ -347,7 +360,7 @@ export function parseMoves(reply: string): { say: string; moves: TeamMove[] } {
 /** A team reply as the user sees it in the bot's own chat: the words and the result, no tags. */
 export function teamVisible(reply: string): string {
   const { say, moves } = parseMoves(reply);
-  const said = moves.flatMap((m) => (m.kind === 'approve' || m.kind === 'accept' || m.kind === 'rename' || m.kind === 'fact' || m.kind === 'ready' ? [] : [m.text])).filter(Boolean);
+  const said = moves.flatMap((m) => (m.kind === 'approve' || m.kind === 'accept' || m.kind === 'rename' || m.kind === 'fact' || m.kind === 'lesson' || m.kind === 'ready' ? [] : [m.text])).filter(Boolean);
   return tidy([say, ...said].filter(Boolean).join('\n\n'));
 }
 
@@ -460,10 +473,12 @@ export function judgePiece(team: TeamChat, limits: TeamLimits, piece: TeamPiece,
   if (verdict === 'approve') {
     piece.status = 'done';
     piece.checked = true;
+    piece.small = text || undefined;
     return yes;
   }
   if (piece.fixes >= limits.maxFixes) return { ...no(`${piece.id} already went back ${limits.maxFixes} times`), tooMany: true };
   piece.fixes += 1;
+  piece.sentBack = [...(piece.sentBack ?? []), oneLine(text, 300)];
   piece.notes.push(text || 'It is not right yet. Check it against the brief.');
   piece.status = 'todo';
   return yes;

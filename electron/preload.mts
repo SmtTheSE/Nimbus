@@ -72,6 +72,7 @@ contextBridge.exposeInMainWorld('nimbusBridge', {
   // Agent Orchestrator & Routines
   runPrompt: (payload: Payload) => ipcRenderer.invoke('nimbus:orchestrator:run', payload),
   cancelRun: (threadId?: string) => ipcRenderer.invoke('nimbus:orchestrator:cancel', threadId),
+  reactToMessage: (threadId: string, messageId: string, reaction: string | null) => ipcRenderer.invoke('nimbus:message:react', threadId, messageId, reaction),
   undoMessageRewrite: (threadId: string, messageId: string) => ipcRenderer.invoke('nimbus:message:undoRewrite', threadId, messageId),
   createRoutine: (payload: Payload) => ipcRenderer.invoke('nimbus:routines:create', payload),
   updateRoutine: (id: string, patch: Payload) => ipcRenderer.invoke('nimbus:routines:update', { id, patch }),
@@ -166,6 +167,7 @@ contextBridge.exposeInMainWorld('nimbusBridge', {
   signInMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:signIn', serverId),
   setMcpServerToken: (serverId: string, token: string) => ipcRenderer.invoke('nimbus:mcp:setToken', { serverId, token }),
   setMcpServerValues: (serverId: string, values: Record<string, string>) => ipcRenderer.invoke('nimbus:mcp:setValues', { serverId, values }),
+  cancelMcpSignIn: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:cancelSignIn', serverId),
   signOutMcpServer: (serverId: string) => ipcRenderer.invoke('nimbus:mcp:signOut', serverId),
   chatgptStatus: () => ipcRenderer.invoke('nimbus:chatgpt:status'),
   chatgptSignIn: () => ipcRenderer.invoke('nimbus:chatgpt:signIn'),
@@ -224,6 +226,9 @@ contextBridge.exposeInMainWorld('nimbusBridge', {
   onVoiceEvent: (cb: (payload: Payload) => void) => subscribe('nimbus:voice:event', cb),
   /** The real path of a dropped or picked file (File.path was removed in Electron 32). */
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
+  keepAttached: (file: string): Promise<string> => ipcRenderer.invoke('nimbus:files:keepAttached', file),
+  /** Pick something on screen. 'studio' gets it back; 'bar' opens the ask bar with it. */
+  pointAtScreen: (into: 'studio' | 'bar') => ipcRenderer.invoke('nimbus:point', into),
   savePasted: (type: string, bytes: Uint8Array) => ipcRenderer.invoke('nimbus:files:savePasted', type, bytes),
   filePreview: (file: string) => ipcRenderer.invoke('nimbus:files:preview', file),
   fileView: (file: string) => ipcRenderer.invoke('nimbus:files:view', file),

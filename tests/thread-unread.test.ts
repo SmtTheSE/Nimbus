@@ -30,7 +30,7 @@ test('background replies stay unread across a restart, independently of the acti
   const reopened = new NimbusStore(dir);
   const state = await reopened.load();
   assert.equal(state.activeThreadId, open.id);
-  assert.deepEqual(state.threads.find((thread) => thread.id === background.id)?.unread, { kind: 'reply', messageId: result.id });
+  assert.deepEqual(state.threads.find((thread) => thread.id === background.id)?.unread, { kind: 'reply', messageId: result.id, firstId: result.id });
 });
 
 test('an acknowledgement for an older reply cannot clear a newer unread result', async (t) => {
@@ -39,7 +39,7 @@ test('an acknowledgement for an older reply cannot clear a newer unread result',
   const first = store.appendMessage(thread.id, { role: 'assistant', content: 'First result.' })!;
   const second = store.appendMessage(thread.id, { role: 'assistant', content: 'New result.' })!;
   assert.equal(store.setThreadUnread(thread.id, false, first.id), false);
-  assert.deepEqual(thread.unread, { kind: 'reply', messageId: second.id });
+  assert.deepEqual(thread.unread, { kind: 'reply', messageId: second.id, firstId: first.id });
   assert.equal(store.setThreadUnread(thread.id, false, second.id), true);
   assert.equal(thread.unread, undefined);
   assert.equal(store.setThreadUnread(thread.id, false, second.id), false);

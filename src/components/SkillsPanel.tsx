@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Trash2, Repeat, Sparkles, Circle, Square, MonitorPlay, Pencil, AlertTriangle } from 'lucide-react';
+import { Trash2, Repeat, Circle, Square, MonitorPlay, Pencil, AlertTriangle } from 'lucide-react';
 import type { BotSkill } from '../types';
 import type { Schedule } from '../../shared/schedule.ts';
 import { SchedulePicker } from './SchedulePicker';
@@ -136,15 +136,14 @@ export function SkillsPanel({ activeThreadId, projectId, onTeachTask, onEditSkil
   };
 
   return (
-    <div className="space-y-2.5 rounded-2xl border border-hairline bg-surface p-3.5">
-      <div className="text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint">Skills ({skills.length})</div>
+    <div className="space-y-3 px-1">
 
-      <div className="space-y-1.5">
+      <div className="divide-y divide-hairline">
         {skills.map((s) => (
-          <div key={s.name} className="space-y-1 rounded-xl border border-hairline bg-raised p-2.5">
+          <div key={s.name} className="space-y-1 py-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate font-mono text-xs font-semibold text-fg">/{s.name.replace(/^nimbus-/, '')}</span>
+                <span className="truncate text-[13px] font-medium text-fg">/{s.name.replace(/^nimbus-/, '')}</span>
                 {typeof s.versionCount === 'number' && s.versionCount > 0 && (
                   <span className="shrink-0 rounded-full bg-surface px-1.5 py-0.5 text-[9.5px] font-medium text-fg-muted">
                     v{s.versionCount}
@@ -192,7 +191,7 @@ export function SkillsPanel({ activeThreadId, projectId, onTeachTask, onEditSkil
                 </button>
               </div>
             </div>
-            <div className="line-clamp-2 text-[11px] leading-snug text-fg-muted">{s.description}</div>
+            <div className="line-clamp-2 text-[12px] leading-snug text-fg-muted">{s.description}</div>
             {promoting === s.name && (
               <div className="space-y-2 pt-2 border-t border-hairline">
                 <SchedulePicker allowReminders={false} onChange={setSchedule} />
@@ -219,50 +218,35 @@ export function SkillsPanel({ activeThreadId, projectId, onTeachTask, onEditSkil
           </div>
         )}
         {!loading && skills.length === 0 && (
-          <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-hairline bg-raised px-3 py-4 text-center">
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-tint text-accent-text">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            <p className="text-[11.5px] leading-snug text-fg-muted">
-              No saved skills yet. Turn any chat into a reusable workflow.
-            </p>
-            <button
-              type="button"
-              onClick={() => (activeThreadId ? capture() : hintInputRef.current?.focus())}
-              disabled={busy}
-              className="rounded-full border border-hairline bg-surface px-3 py-1 text-[11px] font-semibold text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer disabled:opacity-40"
-            >
-              {activeThreadId ? 'Save current chat' : 'Add a note below'}
-            </button>
-          </div>
+          <p className="text-[12.5px] leading-snug text-fg-muted">No skills yet. Save a chat and any bot can do it again.</p>
         )}
       </div>
 
-      <div className="space-y-1.5 border-t border-hairline pt-2">
+      <div className="space-y-2">
         <input
           ref={hintInputRef}
           value={hint}
           onChange={(e) => setHint(e.target.value)}
           placeholder="What is this workflow for? (optional)"
-          className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-2.5 py-1.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+          className="w-full rounded-xl border border-hairline bg-input px-3 py-2 text-[12.5px] text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
         />
         <button
           type="button"
           disabled={!activeThreadId || busy}
           onClick={capture}
-          className="w-full rounded-full bg-accent py-1 text-xs font-semibold text-on-accent hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+          className="w-full rounded-full bg-fg py-2 text-[12.5px] font-medium text-canvas transition hover:opacity-90 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
         >
-          {busy ? 'Writing skill…' : 'Save this thread as a skill'}
+          {busy ? 'Writing skill…' : 'Save this chat as a skill'}
         </button>
-        <div className="flex gap-1.5">
+        <div className="flex gap-1">
           <button
             type="button"
             disabled={busy}
             onClick={toggleRecording}
-            className={`flex flex-1 items-center justify-center gap-1 rounded-full border py-1 text-[11px] font-medium transition cursor-pointer disabled:opacity-40 ${
+            className={`flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[12px] font-medium transition cursor-pointer disabled:opacity-40 ${
               rec.active
-                ? 'border-danger-text/40 bg-danger-tint text-danger-text'
-                : 'border-hairline bg-raised text-fg hover:bg-hover'
+                ? 'bg-danger-tint text-danger-text'
+                : 'text-fg-muted hover:bg-hover hover:text-fg'
             }`}
           >
             {rec.active ? <Square className="h-2.5 w-2.5 fill-current" /> : <Circle className="h-2.5 w-2.5 fill-current text-danger-text" />}
@@ -283,7 +267,7 @@ export function SkillsPanel({ activeThreadId, projectId, onTeachTask, onEditSkil
               disabled={!activeThreadId || busy}
               onClick={draftFromSteps}
               title="Turn this thread's tool steps directly into a SKILL.md"
-              className="flex-1 rounded-full border border-hairline bg-raised py-1 text-[11px] font-medium text-fg hover:bg-hover disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              className="flex-1 rounded-full py-1.5 text-[12px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
             >
               Draft from steps
             </button>
@@ -294,7 +278,7 @@ export function SkillsPanel({ activeThreadId, projectId, onTeachTask, onEditSkil
             type="button"
             disabled={busy}
             onClick={onTeachTask}
-            className="flex w-full items-center justify-center gap-1.5 rounded-full border border-hairline bg-raised py-1 text-[11px] font-medium text-fg hover:bg-hover disabled:opacity-40 cursor-pointer"
+            className="flex w-full items-center justify-center gap-1.5 rounded-full py-1.5 text-[12px] font-medium text-fg-muted transition hover:bg-hover hover:text-fg disabled:opacity-40 cursor-pointer"
           >
             <MonitorPlay className="h-3 w-3 text-accent-text" />
             Teach a task by showing me

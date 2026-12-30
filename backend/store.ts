@@ -1,4 +1,5 @@
 import type { AccountBots } from '../shared/account-access.ts';
+import { DEFAULT_MAX_CONTEXT_TOKENS, OLD_MAX_CONTEXT_TOKENS } from './antigravity-bot/model-switch.ts';
 import { withApps, type AppRef } from '../shared/bot-app-access.ts';
 import fs from 'node:fs/promises';
 import type { PageSnapshot } from '../shared/page-watch.ts';
@@ -53,6 +54,8 @@ export interface Settings {
   selectionShortcut?: string;
   /** Opens the ask bar ready for "show me …"; '' turns it off. */
   showMeShortcut?: string;
+  /** Point at something on screen and ask about it; '' turns it off. */
+  pointShortcut?: string;
   /** ⌘I reads the app, window and page in front as removable chips (default true). */
   hudContext?: boolean;
   /** Show a "while you were away" card when you come back after a while (default true). */
@@ -65,7 +68,7 @@ export interface Settings {
   routinePauseAfterDays?: number;
   antigravityBotModel?: string;
   antigravityTurnTimeoutMs?: number;
-  /** Past this many tokens a bot's Antigravity conversation hands over to a fresh one (default 90k in single-stream mode). */
+  /** Past this many tokens a bot's Antigravity conversation hands over to a fresh one (default 250k). */
   antigravityMaxContextTokens?: number;
   /** Grok Bot style: one continuous chat stream per bot with automatic compaction & topic recall (default true). */
   singleStreamMode?: boolean;
@@ -184,6 +187,9 @@ export interface Message {
   by?: string;
   prWatch?: import('../shared/pr-watch.ts').PrWatchReceipt;
   routineSuggestion?: import('../shared/routine-suggestion.ts').RoutineSuggestion;
+  /** The user's reaction to this reply (shared/reactions.ts), and whether the bot has yet to hear of it. */
+  reaction?: string;
+  reactionNew?: boolean;
   /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
   previousContent?: string;
   rewriteMode?: 'shorter' | 'detail';
@@ -394,7 +400,7 @@ export function createDefaultState(): AppState {
       onboardingCompleted: false,
       silentAntigravity: true,
       desktopNotifications: false,
-      antigravityMaxContextTokens: 90_000,
+      antigravityMaxContextTokens: DEFAULT_MAX_CONTEXT_TOKENS,
       singleStreamMode: true,
     },
     mcpServers: [
@@ -573,6 +579,8 @@ export class NimbusStore {
           },
         },
       };
+      // The old limit started bots over at nearly every message; no screen ever let anyone pick it
+      if (this.state.settings.antigravityMaxContextTokens === OLD_MAX_CONTEXT_TOKENS) this.state.settings.antigravityMaxContextTokens = DEFAULT_MAX_CONTEXT_TOKENS;
       // A saved file with no bots (or a broken list) opens with the default bots, never an app that cannot open
       if (!Array.isArray(this.state.projects) || !this.state.projects.length) {
         this.state.projects = defaults.projects;
@@ -916,6 +924,7 @@ export class NimbusStore {
     for (const message of messages) {
       message.id = uid('msg');
       delete message.routineSuggestion;
+      delete message.reactionNew;
       // Historical approvals are context, not actionable permissions in the new conversation.
       if (message.orchestration && typeof message.orchestration === 'object') {
         const trace = message.orchestration as { runId?: string; antigravity?: Record<string, unknown>; skillReplay?: { revision?: string } };
@@ -985,7 +994,7 @@ export class NimbusStore {
     };
     thread.messages.push(msg);
     if (msg.role === 'assistant' && msg.content.trim() && thread.unread?.kind !== 'manual') {
-      thread.unread = { kind: 'reply', messageId: msg.id };
+      thread.unread = { kind: 'reply', messageId: msg.id, firstId: thread.unread?.firstId ?? thread.unread?.messageId ?? msg.id };
     }
     thread.updatedAt = msg.createdAt;
     if (thread.messages.length === 1 && msg.role === 'user' && (thread.title === 'New Thread' || thread.title.endsWith('Thread 1'))) {
@@ -1011,6 +1020,32 @@ export class NimbusStore {
     thread.updatedAt = new Date().toISOString();
     this.scheduleSave();
     return msg;
+  }
+
+  /** The chat keeps its place in the list: a reaction is not a new message. */
+  setReaction(threadId: string, messageId: string, reaction: string | null): Message | null {
+    const msg = this.state.threads.find((t) => t.id === threadId)?.messages.find((m) => m.id === messageId && m.role === 'assistant');
+    if (!msg) return null;
+    if (reaction) {
+      msg.reaction = reaction;
+      msg.reactionNew = true;
+    } else {
+      delete msg.reaction;
+      delete msg.reactionNew;
+    }
+    this.scheduleSave();
+    return msg;
+  }
+
+  /** Reactions this bot has not heard of yet, oldest first. Each is handed over once. */
+  takeReactions(projectId: string): { reaction: string; content: string }[] {
+    const found = this.state.threads
+      .filter((t) => t.projectId === projectId && !t.team)
+      .flatMap((t) => t.messages.filter((m) => m.reactionNew && m.reaction))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    for (const m of found) delete m.reactionNew;
+    if (found.length) this.scheduleSave();
+    return found.map((m) => ({ reaction: m.reaction!, content: m.content }));
   }
 
   undoMessageRewrite(threadId: string, messageId: string): Message | null {

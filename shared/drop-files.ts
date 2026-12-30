@@ -4,6 +4,8 @@ export interface FileAttachment {
   path?: string;
   size?: number;
   ext?: string;
+  /** Picked on screen, not from a folder. */
+  pointed?: true;
 }
 interface FileLike {
   name: string;
@@ -26,6 +28,10 @@ export function attachmentsFrom(files: ArrayLike<FileLike> | null | undefined, p
     return { name: f.name, path, size: f.size, ext: f.name.split('.').pop()?.toLowerCase() || '' };
   });
 }
+
+/** Files the computer is about to clear away (a fresh screenshot) get a copy that stays. */
+export const keepFiles = (files: FileAttachment[], keep?: (path: string) => Promise<string>): Promise<FileAttachment[]> =>
+  Promise.all(files.map(async (f) => (f.path && keep ? { ...f, path: await keep(f.path).catch(() => f.path) } : f)));
 
 /** The line that tells the bot where the attached files are. */
 export const attachedFilesLine = (files: FileAttachment[]): string =>

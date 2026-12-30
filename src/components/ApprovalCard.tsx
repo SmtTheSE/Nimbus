@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldAlert, Undo2, AlertTriangle } from 'lucide-react';
+import { ShieldAlert, Undo2, AlertTriangle, ChevronRight } from 'lucide-react';
 import type { AntigravityApproval } from '../types';
 import { EDITED_DRAFT_PREFIX } from '../../shared/approval-text.ts';
 
@@ -61,6 +61,23 @@ export function ApprovalCard({ approval, active, disabled, onDecide }: Props) {
   const title = approval.description || (approval.action === 'command' ? 'Run a command' : approval.action);
   const meta = classifyApproval(approval);
 
+  // Settled: one quiet line, with what it was behind a click
+  if (!active || expired) {
+    return (
+      <details className="group mt-2.5 max-w-[460px] px-1 text-[13px] text-fg-muted">
+        <summary className="flex w-fit max-w-full cursor-pointer list-none items-center gap-1.5 rounded-full transition hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent [&::-webkit-details-marker]:hidden">
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0 stroke-[1.75]" aria-hidden />
+          <span className="truncate">{active ? `${title}: expired, not run` : title}</span>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 stroke-[1.75] transition-transform group-open:rotate-90" aria-hidden />
+        </summary>
+        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-subtle px-3 py-2 font-mono text-xs text-fg">
+          {approval.target}
+          {approval.details ? `\n${approval.details}` : ''}
+        </pre>
+      </details>
+    );
+  }
+
   return (
     <div className="animate-nimbus-msg-in mt-3 max-w-[460px] rounded-3xl border border-hairline bg-surface px-4 py-3.5 text-sm text-fg space-y-2.5">
       {/* Header: Eyebrow + Expiry + Title */}
@@ -70,9 +87,7 @@ export function ApprovalCard({ approval, active, disabled, onDecide }: Props) {
             <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-fg-muted stroke-[1.75]" aria-hidden />
             Waiting for your yes
           </span>
-          {active && !expired && (
-            <span className="shrink-0 text-[12px] text-fg-muted tabular-nums">expires in {left}m</span>
-          )}
+          <span className="shrink-0 text-[12px] text-fg-muted tabular-nums">expires in {left}m</span>
         </div>
         <div className="mt-1 flex items-center gap-2 min-w-0">
           <span className="text-[14.5px] font-medium text-fg truncate">{title}</span>
@@ -119,7 +134,7 @@ export function ApprovalCard({ approval, active, disabled, onDecide }: Props) {
       )}
 
       {/* Actions */}
-      {active && !expired && editing ? (
+      {editing ? (
         <div className="space-y-2 pt-0.5">
           <textarea
             autoFocus
@@ -151,7 +166,7 @@ export function ApprovalCard({ approval, active, disabled, onDecide }: Props) {
             <span className="text-xs text-fg-muted">The original is not sent. Your version comes back for a final OK.</span>
           </div>
         </div>
-      ) : active && !expired ? (
+      ) : (
         <div className="flex flex-wrap items-center gap-2 pt-0.5">
           <button
             type="button"
@@ -189,8 +204,6 @@ export function ApprovalCard({ approval, active, disabled, onDecide }: Props) {
             Deny
           </button>
         </div>
-      ) : (
-        <p className="text-xs text-fg-muted">{expired && active ? 'Expired: not run.' : 'Answered.'}</p>
       )}
     </div>
   );

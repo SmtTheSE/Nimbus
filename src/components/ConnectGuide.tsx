@@ -62,6 +62,8 @@ export function ConnectGuide({ server }: { server: McpServerStatus }) {
     setMessage(res.error || 'Sign-in did not finish. Try again.');
   };
 
+  const cancel = () => void api?.cancelMcpSignIn?.(server.id);
+
   const save = async () => {
     if (!api?.setMcpServerToken || !token.trim()) return;
     setChecking(true);
@@ -96,7 +98,10 @@ export function ConnectGuide({ server }: { server: McpServerStatus }) {
         </button>
         {waiting && (
           <p className="animate-nimbus-msg-in text-center text-xs text-fg-muted" role="status">
-            Sign in on the page that opened. Nimbus finishes by itself.
+            Sign in on the page that opened. Nimbus finishes by itself.{' '}
+            <button type="button" className="rounded-md text-fg underline-offset-2 hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" onClick={cancel}>
+              Cancel
+            </button>
           </p>
         )}
         {message && <p className="text-xs leading-relaxed text-fg-muted" role="status">{message}</p>}

@@ -176,6 +176,8 @@ export interface AntigravityTurnInfo {
   model?: string | null;
   tokens: { input: number; output: number; cacheRead: number };
   pending?: boolean;
+  /** What a job still going in the background is on right now. */
+  now?: string;
   landed?: boolean;
   question?: boolean;
   /** An outward-facing action Antigravity is holding until the user allows or denies it. */
@@ -269,6 +271,8 @@ export interface AntigravityBotStatus {
   sessions: number;
   watching: number;
   usageToday: { input: number; output: number; cacheRead: number; turns: number };
+  /** Tokens each bot used looking for ideas on its own: local day, then bot id. */
+  checkUsage?: Record<string, Record<string, number>>;
 }
 
 export interface TopicDividerMeta {
@@ -346,6 +350,9 @@ export interface ThreadMessage {
   /** Inline divider for compaction checkpoints or topic/project boundaries. */
   kind?: 'compaction' | 'topic-break';
   topicMeta?: TopicDividerMeta;
+  /** The user's reaction to this reply (shared/reactions.ts), and whether the bot has yet to hear of it. */
+  reaction?: string;
+  reactionNew?: boolean;
   /** Previous content before an in-place Shorter / More detail rewrite (supports Undo). */
   previousContent?: string;
   rewriteMode?: 'shorter' | 'detail';
@@ -391,6 +398,14 @@ export interface LeadJob {
   createdAt: string;
   finishedAt: string | null;
 }
+/** How often and about what bots check in on their own (backend/initiative.ts). */
+export interface CheckInSettings {
+  enabled: boolean;
+  at: string;
+  maxPerBotPerDay: number;
+  wishes?: string;
+}
+
 export interface HandoffSettings {
   enabled: boolean;
   maxDepth: number;
@@ -450,7 +465,7 @@ export interface Offer {
   action: string;
   why: string;
   createdAt: string;
-  status: 'open' | 'accepted' | 'dismissed';
+  status: 'open' | 'accepted' | 'dismissed' | 'expired';
   decidedAt: string | null;
   threadId?: string | null;
 }
@@ -546,6 +561,8 @@ export interface ConnectorCatalogEntry {
   status: 'connected' | 'off' | 'available' | 'needs-sign-in' | 'error';
   connectable: boolean;
   homepage?: string;
+  /** Its servers in Nimbus, once added (some apps have several). */
+  serverIds?: string[];
 }
 
 export interface AntigravityIntegration {
@@ -623,6 +640,8 @@ export interface NimbusSettings {
   /** Highlight text in any app and press this to ask about it (default CommandOrControl+Shift+E; '' = off). */
   selectionShortcut?: string;
   showMeShortcut?: string;
+  /** Point at something on screen and ask about it; '' turns it off. */
+  pointShortcut?: string;
   /** ⌘I reads the app, window and page in front as removable chips (default true). */
   hudContext?: boolean;
   /** Show a "while you were away" card when you come back after a while (default true). */
@@ -656,6 +675,7 @@ export interface HotkeyStatus {
   studioShortcut: { accelerator: string; registered: boolean };
   selectionShortcut?: { accelerator: string; registered: boolean };
   showMeShortcut?: { accelerator: string; registered: boolean };
+  pointShortcut?: { accelerator: string; registered: boolean };
 }
 
 export interface Routine {
@@ -670,6 +690,8 @@ export interface Routine {
   lastStatus: RoutineRunStatus | string | null;
   runCount: number;
   createdAt: string;
+  /** When it was last switched on. */
+  enabledAt?: string | null;
   /** Skill this routine runs, if it was made from one. */
   skill?: string;
   pinnedSkill?: import('../shared/teach-types.ts').SkillVersionEntry;
@@ -846,6 +868,8 @@ export interface NimbusBridge {
     rewriteMode?: 'shorter' | 'detail';
   }) => Promise<{ ok: boolean; error?: string; threadId: string; assistantMsg?: ThreadMessage | null; trace: OrchestrationTrace }>;
   cancelRun: (threadId?: string) => Promise<CancelRunResult>;
+  /** React to a bot's reply; null takes the reaction back. */
+  reactToMessage?: (threadId: string, messageId: string, reaction: string | null) => Promise<ThreadMessage | null>;
   undoMessageRewrite?: (threadId: string, messageId: string) => Promise<ThreadMessage | null>;
   createRoutine: (payload: { name: string; prompt: string; projectId?: string; schedule: Schedule; enabled?: boolean }) => Promise<Routine>;
   updateRoutine: (id: string, patch: Partial<Routine>) => Promise<Routine>;
@@ -915,6 +939,7 @@ export interface NimbusBridge {
   signInMcpServer: (serverId: string) => Promise<{ ok: boolean; error?: string; pasteToken?: boolean; snapshot: McpSnapshot }>;
   setMcpServerToken: (serverId: string, token: string) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
   setMcpServerValues?: (serverId: string, values: Record<string, string>) => Promise<{ ok: boolean; error?: string; snapshot: McpSnapshot }>;
+  cancelMcpSignIn?: (serverId: string) => Promise<void>;
   signOutMcpServer: (serverId: string) => Promise<McpSnapshot>;
   chatgptStatus?: () => Promise<ChatgptAccount>;
   chatgptSignIn?: () => Promise<{ ok: boolean; error?: string; account: ChatgptAccount | null }>;
@@ -952,7 +977,7 @@ export interface NimbusBridge {
   openPrivacyPane: (pane: 'accessibility' | 'screen' | 'input' | 'microphone' | 'disk' | 'automation') => Promise<boolean>;
   resetPrivacyPermission?: (pane: 'accessibility' | 'screen' | 'input' | 'microphone') => Promise<boolean>;
   relaunchApp?: () => Promise<boolean>;
-  updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string; selectionShortcut?: string; showMeShortcut?: string }) => Promise<HotkeyStatus>;
+  updateHotkeys: (payload: { globalShortcut?: string; studioShortcut?: string; selectionShortcut?: string; showMeShortcut?: string; pointShortcut?: string }) => Promise<HotkeyStatus>;
   setLaunchAtLogin: (enabled: boolean) => Promise<{ openAtLogin: boolean }>;
   toggleMascot: (visible?: boolean) => Promise<boolean>;
   openStudio: () => Promise<boolean>;
@@ -973,6 +998,9 @@ export interface NimbusBridge {
   saveFile?: (file: string) => Promise<{ ok: true; path: string } | { ok: false; error?: string; canceled?: boolean }>;
   /** A local image as a data URL for showing inline, or null when it can't be shown. */
   imagePreview?: (file: string) => Promise<string | null>;
+  /** A file in the temp folder is copied into Nimbus data; returns the path to use. */
+  keepAttached?: (file: string) => Promise<string>;
+  pointAtScreen?: (into: 'studio' | 'bar') => Promise<void | { ok: true; file: FileAttachment; context: import('../shared/desktop-context.ts').DesktopContext | null } | { ok: false; cancelled?: true; error?: string }>;
   savePasted?: (type: string, bytes: Uint8Array) => Promise<{ ok: true; path: string; name: string; size: number } | { ok: false; error: string }>;
   /** Starts OS dictation (macOS) or returns the key to press. */
   startDictation: () => Promise<{ started: boolean; hint?: string }>;
@@ -1014,6 +1042,8 @@ export interface NimbusBridge {
   /** Omit projectId for the shared "about me" memory. */
   getMemory: (projectId?: string) => Promise<BotMemory>;
   setMemory: (text: string, expectedHash: string, projectId?: string) => Promise<MemorySave>;
+  getInitiative: () => Promise<{ settings: CheckInSettings }>;
+  setInitiative: (patch: Partial<CheckInSettings>) => Promise<CheckInSettings>;
   listOffers: () => Promise<Offer[]>;
   acceptOffer: (id: string) => Promise<unknown>;
   dismissOffer: (id: string) => Promise<Offer | null>;
@@ -1028,7 +1058,7 @@ export interface NimbusBridge {
   onMascotState: (cb: (ms: MascotState) => void) => () => void;
   onAntigravityUsage: (cb: (u: { threadKey: string; tokens: AntigravityTurnInfo['tokens']; totals: AntigravityBotStatus['usageToday'] }) => void) => () => void;
   onApprovalRequest: (cb: (req: PendingApproval) => void) => () => void;
-  onMascotCommandToggle: (cb: (payload: { open?: boolean; context?: import('../shared/desktop-context.ts').DesktopContext | null; mode?: 'showme' }) => void) => () => void;
+  onMascotCommandToggle: (cb: (payload: { open?: boolean; context?: import('../shared/desktop-context.ts').DesktopContext | null; mode?: 'showme'; pointed?: FileAttachment; notice?: string }) => void) => () => void;
   /** Puts the text on the clipboard and pastes it into the app you were in when you pressed ⌘I or the selection hotkey. */
   pasteBack?: (text: string) => Promise<{ ok: boolean; error?: string; app?: string }>;
   copyText?: (text: string) => Promise<boolean>;

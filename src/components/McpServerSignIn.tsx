@@ -140,6 +140,11 @@ export const McpServerSignIn: React.FC<{ server: McpServerStatus; dense?: boolea
         <button type="button" onClick={() => setTokenOpen((v) => !v)} disabled={busy !== null} className={button} aria-expanded={tokenOpen}>
           Paste a token
         </button>
+        {busy === 'browser' && api?.cancelMcpSignIn && (
+          <button type="button" onClick={() => void api.cancelMcpSignIn?.(server.id)} className={button}>
+            Cancel
+          </button>
+        )}
       </div>
       {tokenOpen && (
         <form

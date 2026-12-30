@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { BackgroundRunnerStatus } from '../types';
+import { Switch } from './settings/ui';
 
 /** Opt-in: keep routines and background results going while the Nimbus app is closed (macOS login agent). */
 export function BackgroundRunnerToggle() {
@@ -12,26 +13,25 @@ export function BackgroundRunnerToggle() {
 
   if (!status?.supported) return null;
   return (
-    <label className="flex items-start gap-2 text-[11px] leading-snug text-fg-muted">
-      <input
-        type="checkbox"
+    <div className="flex items-center justify-between gap-3 px-1">
+      <div className="min-w-0 leading-snug">
+        <div className="text-[13px] font-medium text-fg">Keep working when Nimbus is closed</div>
+        <p className="mt-0.5 text-[12px] text-fg-muted">Routines still run on time.</p>
+        {status.detail && <p className="mt-0.5 text-[12px] text-danger-text">{status.detail}</p>}
+      </div>
+      <Switch
+        label="Keep working when Nimbus is closed"
         disabled={busy}
         checked={status.installed}
-        onChange={async (e) => {
+        onChange={async (on) => {
           setBusy(true);
           try {
-            setStatus(await window.nimbus!.setBackgroundRunner(e.target.checked));
+            setStatus(await window.nimbus!.setBackgroundRunner(on));
           } finally {
             setBusy(false);
           }
         }}
-        className="mt-0.5 cursor-pointer accent-accent"
       />
-      <span>
-        Keep working when Nimbus is closed
-        <span className="block text-[10.5px] text-fg-faint">Runs routines and delivers results in the background; checks every 5 minutes.</span>
-        {status.detail && <span className="block text-[10.5px] text-danger-text">{status.detail}</span>}
-      </span>
-    </label>
+    </div>
   );
 }

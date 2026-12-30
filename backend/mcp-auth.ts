@@ -16,7 +16,7 @@ import http from 'node:http';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { auth } from '@modelcontextprotocol/sdk/client/auth.js';
+import { auth, extractWWWAuthenticateParams } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientProvider, OAuthDiscoveryState } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { renameRetryingSync } from './durable-file.ts';
@@ -24,6 +24,7 @@ import { renameRetryingSync } from './durable-file.ts';
 export const MCP_AUTH_FILE = 'mcp-auth.json';
 /** How long the browser sign-in waits for the person before giving up. */
 export const SIGN_IN_TIMEOUT_MS = 5 * 60 * 1000;
+export const SIGN_IN_CANCELLED = 'Sign-in was cancelled.';
 
 export interface McpCredential {
   /** A token the person pasted. Wins over OAuth tokens. */
@@ -200,8 +201,15 @@ export class NimbusOAuthProvider implements OAuthClientProvider {
       redirect_uris: [this.redirectUrl],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
-      token_endpoint_auth_method: 'none',
+      token_endpoint_auth_method: this.authMethod(),
     };
+  }
+
+  /** How Nimbus proves itself when it swaps the code: with no secret where the server allows it, else its way. */
+  private authMethod(): string {
+    const known = this.vault.get(this.url)?.discovery?.authorizationServerMetadata?.token_endpoint_auth_methods_supported;
+    if (!known?.length || known.includes('none')) return 'none';
+    return ['client_secret_post', 'client_secret_basic'].find((m) => known.includes(m)) ?? 'none';
   }
 
   state(): string {
@@ -261,6 +269,27 @@ export class NimbusOAuthProvider implements OAuthClientProvider {
   }
 }
 
+/**
+ * What the server itself says about signing in: where its details are, and which permissions to ask for.
+ * Without the permissions some servers sign the person in and then refuse every call.
+ */
+async function signInHints(serverUrl: string, headers?: Record<string, string>): Promise<{ resourceMetadataUrl?: URL; scope?: string }> {
+  try {
+    const res = await fetch(serverUrl, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'nimbus-orchestrator', version: '1.0.0' } } }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    void res.body?.cancel().catch(() => {});
+    if (res.status !== 401) return {};
+    const { resourceMetadataUrl, scope } = extractWWWAuthenticateParams(res);
+    return { ...(resourceMetadataUrl ? { resourceMetadataUrl } : {}), ...(scope ? { scope } : {}) };
+  } catch {
+    return {};
+  }
+}
+
 export type SignInResult = { ok: true } | { ok: false; error: string; pasteToken?: boolean };
 
 const DONE_PAGE = (ok: boolean, text: string) => signInPage({ ok, text });
@@ -275,7 +304,7 @@ export async function signInWithBrowser(
   vault: McpCredentialVault,
   serverUrl: string,
   openBrowser: (url: URL) => void | Promise<void>,
-  { timeoutMs = SIGN_IN_TIMEOUT_MS, serverName, vaultUrl = serverUrl }: { timeoutMs?: number; serverName?: string; vaultUrl?: string } = {},
+  { timeoutMs = SIGN_IN_TIMEOUT_MS, serverName, vaultUrl = serverUrl, headers, signal }: { timeoutMs?: number; serverName?: string; vaultUrl?: string; headers?: Record<string, string>; signal?: AbortSignal } = {},
 ): Promise<SignInResult> {
   if (!credentialKey(serverUrl)) return { ok: false, error: 'Sign-in needs an http(s) server URL.' };
 
@@ -302,25 +331,45 @@ export async function signInWithBrowser(
     listener.listen(0, '127.0.0.1', () => resolve());
   });
   const port = (listener.address() as AddressInfo).port;
-  const redirectUrl = `http://127.0.0.1:${port}/callback`;
+  let redirectUrl = `http://127.0.0.1:${port}/callback`;
   const timer = setTimeout(() => settle({ error: 'Sign-in timed out. Try again.' }), timeoutMs);
 
+  const cancel = () => settle({ error: SIGN_IN_CANCELLED });
+  signal?.addEventListener('abort', cancel, { once: true });
+
   try {
-    vault.update(vaultUrl, { redirectUrl });
-    const provider = new NimbusOAuthProvider(vault, vaultUrl, { redirectUrl, openBrowser, serverName });
+    // What an earlier try learned about the server may be out of date: look again
+    vault.update(vaultUrl, { redirectUrl, discovery: undefined });
+    const hints = await signInHints(serverUrl, headers);
+    const make = () => new NimbusOAuthProvider(vault, vaultUrl, { redirectUrl, openBrowser: (url) => (signal?.aborted ? undefined : openBrowser(url)), serverName });
+    let provider = make();
     expectedState = provider.state();
-    const first = await auth(provider, { serverUrl });
-    if (first === 'AUTHORIZED') return { ok: true };
-    const reply = await answered;
-    if (!reply.code) return { ok: false, error: reply.error || 'Sign-in did not finish.' };
-    const second = await auth(provider, { serverUrl, authorizationCode: reply.code });
-    if (second !== 'AUTHORIZED') return { ok: false, error: 'The server did not accept the sign-in.' };
-    vault.update(vaultUrl, { verifier: undefined });
+    let first: Awaited<ReturnType<typeof auth>>;
+    try {
+      first = await auth(provider, { serverUrl, ...hints });
+    } catch (err) {
+      // Some servers take "localhost" but not 127.0.0.1 (both are this computer)
+      if (!/redirect/i.test(`${(err as { errorCode?: string })?.errorCode ?? ''} ${(err as Error)?.message ?? ''}`)) throw err;
+      redirectUrl = `http://localhost:${port}/callback`;
+      vault.update(vaultUrl, { redirectUrl, client: undefined });
+      provider = make();
+      expectedState = provider.state();
+      first = await auth(provider, { serverUrl, ...hints });
+    }
+    if (first !== 'AUTHORIZED') {
+      const reply = await answered;
+      if (!reply.code) return { ok: false, error: reply.error || 'Sign-in did not finish.' };
+      const second = await auth(provider, { serverUrl, authorizationCode: reply.code, ...hints });
+      if (second !== 'AUTHORIZED') return { ok: false, error: 'The server did not accept the sign-in.' };
+    }
+    // A pasted token goes first when Nimbus connects, so an old one would hide this sign-in
+    vault.update(vaultUrl, { verifier: undefined, bearer: undefined });
     return { ok: true };
   } catch (err) {
     return { ok: false, error: (err as Error)?.message || String(err) };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
     listener.close();
   }
 }

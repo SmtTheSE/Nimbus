@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Cpu, Folder, Gauge, MonitorPlay, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
+import { ArrowUp, Check, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock, CornerDownRight, Cpu, Folder, Gauge, MonitorPlay, MousePointer2, Paperclip, Pause, Pencil, Play, Plus, Sparkles, Square, X } from 'lucide-react';
 import { DictateButton, type VoicePhase } from './DictateButton';
 import type { BotSkill, FileAttachment, TeachSessionStatus } from '../types';
 import { matchSlashSuggestions } from '../../shared/skill-slash.ts';
@@ -14,6 +14,9 @@ interface Props {
   /** Files pasted with no text (a screenshot, a copied picture). */
   onPasteFiles?: (files: File[]) => void;
   onRemoveFile: (index: number) => void;
+  /** Words picked from the chat that this message is about. */
+  quote?: string;
+  onRemoveQuote?: () => void;
   running: boolean;
   /** Show a Stop control even when the composer is free (background lead run). */
   canStop?: boolean;
@@ -35,6 +38,8 @@ interface Props {
   onModelChange?: (id: string) => void;
   driveConnected?: boolean;
   onTakeScreenshot?: () => void;
+  /** Pick something on screen for this message. */
+  onPoint?: () => void;
   onAttachFolder?: () => void;
   seasonalEffects?: boolean;
   sendShakeCount?: number;
@@ -54,6 +59,7 @@ const isMacPlatform = typeof navigator !== 'undefined' && /mac/i.test(navigator.
 interface AttachMenuProps {
   driveConnected?: boolean;
   onPickFiles: () => void;
+  onPoint?: () => void;
   onTakeScreenshot: () => void;
   onAddFolder: () => void;
   onFromGoogleDrive: () => void;
@@ -83,6 +89,7 @@ function RecordIcon({ className }: { className?: string; 'aria-hidden'?: boolean
 function AttachMenu({
   driveConnected = false,
   onPickFiles,
+  onPoint,
   onAddFolder,
   onFromGoogleDrive,
   onUseSkill,
@@ -123,11 +130,12 @@ function AttachMenu({
     }[] = [
       { id: 'files', label: 'Attach files', icon: Paperclip, action: onPickFiles },
     ];
+    if (onPoint) list.push({ id: 'point', label: 'Point at the screen', icon: MousePointer2, action: onPoint });
     if (onTeachTask) {
       list.push({ id: 'teach', label: teachingActive ? 'Stop teaching' : 'Teach a task', icon: teachingActive ? Square : RecordIcon, action: onTeachTask });
     }
     return list;
-  }, [onPickFiles, onTeachTask, teachingActive]);
+  }, [onPickFiles, onPoint, onTeachTask, teachingActive]);
 
   useEffect(() => {
     if (!open) return;
@@ -318,6 +326,8 @@ export function Composer({
   onFiles,
   onPasteFiles,
   onRemoveFile,
+  quote,
+  onRemoveQuote,
   running,
   canStop,
   backgroundStatusText,
@@ -334,6 +344,7 @@ export function Composer({
   onModelChange,
   driveConnected = false,
   onTakeScreenshot,
+  onPoint,
   onAttachFolder,
   sendShakeCount = 0,
   onTeachTask,
@@ -545,6 +556,11 @@ export function Composer({
             event.target.value = '';
           }}
         />
+        {quote && <div className="nimbus-enter-rise mb-1.5 flex items-start gap-2 pl-3 pr-1 pt-0.5">
+          <span aria-hidden className="w-[3px] shrink-0 self-stretch rounded-full bg-accent" />
+          <span aria-label="Asking about" className="line-clamp-2 min-w-0 flex-1 py-1 text-[13px] leading-snug text-fg-muted [overflow-wrap:anywhere]">{quote}</span>
+          <button type="button" aria-label="Remove the quoted words" onClick={onRemoveQuote} className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg ${focus}`}><X aria-hidden className="h-3.5 w-3.5" /></button>
+        </div>}
         {files.length > 0 && <ul aria-label="Attachments" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
           {files.map((file, index) => <li key={`${file.name}-${index}`} className="flex max-w-full items-center gap-1.5 rounded-full border border-hairline bg-surface py-1 pl-2.5 pr-1 text-xs text-fg">
             <Paperclip aria-hidden className="h-3.5 w-3.5 shrink-0 text-fg-muted" /><span className="max-w-44 truncate" title={file.name}>{file.name}</span>
@@ -558,6 +574,7 @@ export function Composer({
               <AttachMenu
                 driveConnected={driveConnected}
                 onPickFiles={() => fileRef.current?.click()}
+                onPoint={onPoint}
                 onTakeScreenshot={() => {
                   if (onTakeScreenshot) {
                     onTakeScreenshot();

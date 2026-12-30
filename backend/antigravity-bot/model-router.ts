@@ -118,6 +118,8 @@ export interface RouteInput {
   hasAttachments?: boolean;
   /** The kind of work is already known (a turn in a team job): the words are not read for it. */
   route?: Route;
+  /** A check of work this model made: pick one of another kind when there is one. */
+  notModel?: string;
   /** Model ids this Antigravity lists; empty or missing means not known yet. */
   available?: string[];
 }
@@ -233,8 +235,34 @@ function withQuota(model: string, exhausted: string[], ladder: string[]): { mode
   return pick ? { model: pick, note: ' · quota fallback' } : { model, note: '' };
 }
 
+/** Another model for a turn whose own is too busy to answer: the nearest in strength, the stronger one on a tie. */
+export function standInModel(model: string, available: readonly string[], tried: readonly string[] = []): string | null {
+  const near = available
+    .filter((m) => m !== model && !tried.includes(m) && m in STRENGTH)
+    .sort((a, b) => Math.abs(strengthOf(a) - strengthOf(model)) - Math.abs(strengthOf(b) - strengthOf(model)) || strengthOf(b) - strengthOf(a));
+  return near[0] ?? null;
+}
+
+/** "gemini-4-neon-high" and "gemini-4-neon-xhigh" are one kind: they see and miss the same things. */
+export const modelKind = (model: string): string => model.replace(/-(?:low|medium|high|xhigh)$/, '');
+
+/** A model of another kind, about as strong as `wanted` and never a weak one, to check what `author` made. Null when there is none. */
+export function secondOpinion(author: string, wanted: string, available: readonly string[] = [], exhausted: readonly string[] = []): string | null {
+  const other = available
+    .filter((m) => /^gemini-/.test(m) && m in STRENGTH && strengthOf(m) >= 3 && modelKind(m) !== modelKind(author) && !exhausted.includes(m) && !/orchestrator/.test(m))
+    .sort((a, b) => Math.abs(strengthOf(a) - strengthOf(wanted)) - Math.abs(strengthOf(b) - strengthOf(wanted)) || strengthOf(b) - strengthOf(a));
+  return other[0] ?? null;
+}
+
 /** Decides the model for one turn. */
 export function routeTurn(input: RouteInput): RouteDecision {
+  const decision = pickModel(input);
+  if (!input.notModel || input.pinnedModel || modelKind(decision.model) !== modelKind(input.notModel)) return decision;
+  const model = secondOpinion(input.notModel, decision.model, input.available, input.exhausted);
+  return model ? { ...decision, model, newConversation: true, reason: `${ROUTE_LABEL[decision.route]} · second opinion`, signals: [...decision.signals, 'second-opinion'] } : decision;
+}
+
+function pickModel(input: RouteInput): RouteDecision {
   const has = (model: string): string => availableModel(model, input.available);
   const ladder = [...new Set(LADDER.map(has))];
   const used = input.exhausted || [];

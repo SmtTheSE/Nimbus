@@ -54,8 +54,13 @@ export type ConversationPlan =
   | { kind: 'continue'; modelChanged: boolean }
   | { kind: 'fresh'; why: 'first-turn' | 'model-not-settable' | 'context-full' };
 
-/** Past this many tokens a conversation is handed over to a fresh one at the next turn. */
-export const DEFAULT_MAX_CONTEXT_TOKENS = 160_000;
+/**
+ * Past this many tokens a conversation is handed over to a fresh one at the next turn. One ordinary
+ * turn already reads 60k to 140k, so a lower limit starts the bot over at almost every message.
+ */
+export const DEFAULT_MAX_CONTEXT_TOKENS = 250_000;
+/** The default until now, saved in everyone's settings without being chosen. */
+export const OLD_MAX_CONTEXT_TOKENS = 90_000;
 
 /** A sane cap from settings: 60k to 900k, anything else means the default. */
 export function maxContextTokens(value: unknown): number {

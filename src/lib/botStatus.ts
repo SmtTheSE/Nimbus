@@ -29,14 +29,20 @@ export function lastTurnMessage(thread: Thread): ThreadMessage | undefined {
     !m.aside && (m.role === 'user' || (m.role === 'assistant' && !m.handoff && m.kind !== 'compaction')));
 }
 
+/** The message of a long job that is still going in the background, if there is one. */
+export function backgroundJob(thread: Pick<Thread, 'messages'> | null | undefined, now = Date.now()): ThreadMessage | undefined {
+  // Not simply the last message: "still on it" answers come after it
+  const m = thread?.messages.findLast((x) => x.role === 'assistant' && Boolean(x.orchestration?.antigravity?.conversationId));
+  const ag = m?.orchestration?.antigravity;
+  // Background work that has not come back in hours is not shown as working for good
+  return m && ag?.pending && !ag.cancelled && !ag.failed && now - Date.parse(m.createdAt) < STALE_PENDING_MS ? m : undefined;
+}
+
 /** A thread's state from its own messages, plus whether a turn is running in it now. */
 export function threadStatus(thread: Thread, running: boolean): BotStatus {
   const last = lastTurnMessage(thread);
-  const ag = last?.role === 'assistant' ? last.orchestration?.antigravity : undefined;
   if (!running && replyNeedsUser(last)) return 'waiting';
-  // Background work that has not come back in hours is not shown as working for good
-  const fresh = !last?.createdAt || Date.now() - Date.parse(last.createdAt) < STALE_PENDING_MS;
-  if (running || (ag?.pending && !ag.cancelled && !ag.failed && fresh)) return 'working';
+  if (running || backgroundJob(thread)) return 'working';
   return 'idle';
 }
 

@@ -1,3 +1,10 @@
+import { botsWork } from '../shared/bots-work.ts';
+import { splitQuote } from '../shared/quote.ts';
+import { waysRoundNote, withConnectLink } from '../shared/ways-round.ts';
+import { knowledgeNote } from '../shared/knowledge.ts';
+import { ghCliToken } from './github-token.ts';
+import { decisionFromText } from './antigravity-bot/approvals.ts';
+import { reactionNote } from '../shared/reactions.ts';
 import { CORRECTION_NOTE, isCorrection, newLessons } from '../shared/learning.ts';
 import { collectOutputFiles, type TurnWork } from './output-files.ts';
 import { conversationDir } from './antigravity-bot/ls-client.ts';
@@ -16,9 +23,9 @@ import crypto from 'node:crypto';
 import { callLLMWithTools } from './llm-providers.ts';
 import type { LlmMessage } from './llm-providers.ts';
 import { discoverAntigravityCustomizations } from './antigravity-pro.ts';
-import { findMissingConnector } from '../shared/connector-hints.ts';
+import { findMissingConnector, type ConnectorHint } from '../shared/connector-hints.ts';
 import { AntigravityBot, BotError } from './antigravity-bot/bot.ts';
-import type { AntigravityBotOptions, Approval, ChecklistItem, TokenCounts, WorkLandedEvent } from './antigravity-bot/bot.ts';
+import type { AntigravityBotOptions, Approval, ChecklistItem, TokenCounts, WorkLandedEvent, WorkProgressEvent } from './antigravity-bot/bot.ts';
 import { foldChecklist, looseChecklist, milestoneLine, stripChecklist } from './antigravity-bot/checklist.ts';
 import { buildFollowUpMessage, buildOpeningMessage, buildPersonaPreamble } from './antigravity-bot/persona.ts';
 import { isSilentReply } from './antigravity-bot/ls-client.ts';
@@ -64,7 +71,7 @@ import { WorkflowRecorder } from './workflow-recorder.ts';
 import { CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE, DEFAULT_CLOUD_PERSONA, plainFailureMessage } from '../shared/voice.ts';
 import { plainReply } from '../shared/plain-reply.ts';
 import { findDisallowedJargon, buildJargonRewritePrompt } from '../shared/jargon.ts';
-import { asksForProgress, missedChat, NO_ANSWER_NUDGE, pendingConversation, recentChat } from '../shared/chat-context.ts';
+import { asksAfterJob, asksForProgress, missedChat, NO_ANSWER_NUDGE, pendingConversation, recentChat } from '../shared/chat-context.ts';
 import { describeToolStep, plainProgressLabel } from '../shared/humanize-tool.ts';
 import { openingLine } from '../shared/progress-line.ts';
 import { splitUpdates } from '../shared/updates.ts';
@@ -203,6 +210,8 @@ export interface AntigravityTraceInfo {
   pending: boolean;
   question?: boolean;
   approval: Approval | null;
+  /** What a job still going in the background is on right now. */
+  now?: string;
   silent?: boolean;
   routing?: TurnRouting | null;
   landed?: boolean;
@@ -308,7 +317,7 @@ export interface RunPromptOptions {
   /** Set when another bot handed this prompt over; stored on the prompt's message. */
   handoff?: HandoffNote;
   /** A turn in a team job: what the prompt's message shows, and the kind of work for the model pick. */
-  team?: { id: string; label: string; route: Route };
+  team?: { id: string; label: string; route: Route; notModel?: string };
   /** The lead's one answer to the user at the end of this team job. */
   teamFinal?: string;
   /** Files another bot made, shown under this turn's reply. */
@@ -401,6 +410,11 @@ export const AGENT_ROSTER: AgentInfo[] = [
   },
 ];
 
+/** How long a message waits for an app of the user's to come back before the bot looks for another way. */
+const RECONNECT_MS = 8000;
+/** Command-line engines get the chat as text each time, so theirs is summed up sooner. */
+const CLI_CONTEXT_TOKENS = 90_000;
+
 function assignAgentForTool(serverId: string, toolName: string): AgentInfo {
   if (serverId !== 'nimbus-os-control') return AGENT_ROSTER[3]; // MCP Connector
   if (['os_fs_list', 'os_fs_read', 'os_fs_write', 'os_fs_search', 'os_shell_exec', 'os_search_files'].includes(toolName)) {
@@ -410,13 +424,6 @@ function assignAgentForTool(serverId: string, toolName: string): AgentInfo {
 }
 
 function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[], prepNote = ''): string {
-  const notesText = (project.knowledgeNotes || [])
-    .map((n) => `### Note: ${n.title}\n${n.content}`)
-    .join('\n\n');
-  const pinnedText = (project.pinnedPaths || []).length
-    ? `\nPinned reference paths (optional — you can still access anywhere on disk):\n${project.pinnedPaths.map((p) => `- ${p}`).join('\n')}`
-    : '\nNo locked workspace folder is required; operate freely across any path the user mentions.';
-
   const toolSummary = tools.map((t) => `- ${t.fullName}: ${t.description || t.name}`).join('\n');
 
   return [
@@ -425,8 +432,6 @@ function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[
     prepNote,
     `Active Project: "${project.name}"`,
     project.instructions ? `Project Instructions:\n${project.instructions}` : '',
-    notesText ? `Project Knowledge:\n${notesText}` : '',
-    pinnedText,
     `\nQuality Control Protocol:`,
     `1. Prefer calling real MCP tools rather than guessing OS state or file contents.`,
     `2. For coding tasks, inspect files first, make clean edits, and verify results (syntax, tests, or git status) when relevant.`,
@@ -507,6 +512,7 @@ export class NimbusOrchestrator extends EventEmitter {
       deliverRoutineResult: (event) => this._onRoutineWorkLanded(event),
     });
     this.agBot.on('work-landed', (ev) => this._onWorkLanded(ev));
+    this.agBot.on('work-progress', (ev) => this._onWorkProgress(ev));
     this.reports = new ReportStore(store.dataDir);
     this.recorder = new WorkflowRecorder();
     this.handoffs = new Handoffs({
@@ -541,14 +547,14 @@ export class NimbusOrchestrator extends EventEmitter {
     });
     this.teams = new TeamChats({
       store,
-      run: async ({ prompt, label, route, teamId, projectId, threadId }) => {
+      run: async ({ prompt, label, route, notModel, teamId, projectId, threadId }) => {
         // The user may be talking to the bot in this chat
         if (!(await this._whenFree(threadId))) return { outcome: { kind: 'failed', error: 'That bot was busy on something else for too long.' }, raw: '' };
         // Stopped, or given to someone else, while it waited
         const team = this.teams.get(teamId);
         if (team?.status !== 'active' || !team.jobs.some((j) => team.workThreads[j.botId] === threadId)) return { outcome: { kind: 'failed', error: 'The team moved on.' }, raw: '' };
-        const res = await this.runPrompt({ prompt, projectId, threadId, source: 'team', team: { id: teamId, label, route } });
-        return { outcome: handoffOutcome(res), raw: res.ok ? res.raw ?? '' : '' };
+        const res = await this.runPrompt({ prompt, projectId, threadId, source: 'team', team: { id: teamId, label, route, notModel } });
+        return { outcome: handoffOutcome(res), raw: res.ok ? res.raw ?? '' : '', model: (res.ok && res.trace.antigravity?.model) || undefined };
       },
       final: async ({ team, prompt, files }) => {
         const threadId = team.originThreadId;
@@ -674,6 +680,14 @@ export class NimbusOrchestrator extends EventEmitter {
     const running = (): boolean => Boolean(turn && !turn.stopped && this._runsMap().get(thread.id) === turn.trace);
     const userMsg = this.store.appendMessage(thread.id, { role: 'user', content: prompt, aside: true });
     this.emit('work:updated');
+    // "yes" or "no" while the one job running waits on the one card there is: that is the answer to it
+    const [card, ...others] = this.mcpHub.pendingApprovals?.values() ?? [];
+    const said = card && !others.length && this._runsMap().size === 1 && running() ? decisionFromText(prompt) : null;
+    if (said && said.decision !== 'always' && !said.instruction && !said.editedDraft && !asksToStop(prompt) && this.mcpHub.resolveApproval(card.id, said.decision === 'once' ? 'allow' : 'deny')) {
+      const assistantMsg = this.store.appendMessage(thread.id, { role: 'assistant', content: said.decision === 'once' ? 'OK, going ahead.' : 'OK, I won’t do that.', aside: true });
+      this.emit('work:updated');
+      return { ok: true, pending: true, threadId: thread.id, userMsg, assistantMsg, trace: trace ?? undefined } as RunPromptResult;
+    }
     const request = turn?.request || this.leadGoals.get(thread.id) || '';
     const job = this._jobSoFar(thread, request, trace, turn?.text);
     const plain = plainFollowUp(job, prompt);
@@ -1128,7 +1142,7 @@ export class NimbusOrchestrator extends EventEmitter {
     // "what's 15% of 240", "5 km in miles", "time in Tokyo", "days until Christmas": answered at once, no model turn
     const quick = !resumingHeldTurn && !rewriteOnly && USER_SOURCES.has(source) && userMsg ? quickAnswer(prompt) : null;
     // "progress?" while a job runs: said at once, without disturbing it
-    const status = !resumingHeldTurn && !rewriteOnly && userTurn && userMsg && asksForProgress(prompt) && pendingConversation(thread.messages)
+    const status = !resumingHeldTurn && !rewriteOnly && userTurn && userMsg && asksAfterJob(prompt) && pendingConversation(thread.messages)
       ? await this.agBot?.progressOf?.(thread.id).catch(() => null) ?? null
       : null;
     const watched = quick ?? status ?? (!resumingHeldTurn && !rewriteOnly && USER_SOURCES.has(source) && userMsg && this.routineFromChat ? await this.routineFromChat({ prompt, projectId: project.id, threadId: thread.id }).catch(() => null) : null);
@@ -1216,7 +1230,8 @@ export class NimbusOrchestrator extends EventEmitter {
     let activeSkillName: string | null = null;
     try {
       const allowedServers = project.enabledServerIds?.length ? project.enabledServerIds : null;
-      const availableTools: HubTool[] = rewriteOnly ? [] : this.mcpHub.getAllTools(allowedServers).filter((t) => this._serverOpen(project, t.serverId));
+      const openTools = (): HubTool[] => rewriteOnly ? [] : this.mcpHub.getAllTools(allowedServers).filter((t) => this._serverOpen(project, t.serverId));
+      let availableTools = openTools();
 
       // 1. Sub-100ms Local Natural-Language Daily & Coding Router (never touches slow cloud!)
       const instantReply = resuming || resumingHeldTurn || rewriteOnly || source === 'collect' || source === 'team' ? null : await tryFastLocalCommand({
@@ -1327,25 +1342,31 @@ export class NimbusOrchestrator extends EventEmitter {
         effectivePrompt += `\n\nThis routine updates a linked Nimbus report. Refresh the facts and return exactly one complete report block. ${REPORT_TURN_NOTE}`;
       }
       if (requiredConversationId) effectivePrompt += '\n\nContinue the held step. Verify the status of any earlier actions before trying them again.';
+      const ownWords = splitQuote(prompt).text;
       // A lead may put a team on a job that is too big for one bot; while one works, it knows where it stands
       const mayOpenTeam = collect && userMsg !== null && !thread.team && !resumingHeldTurn && !rewriteOnly && !activeSkillName && !trace.routineRunId && instantReply === null &&
-        (USER_SOURCES.has(source) || source === 'remote') && !prompt.trimStart().startsWith('/') && !isShortQuestion(prompt) && !wantsOneBot(prompt) && this.handoffs.targetsFor(project.id).length >= 2;
+        (USER_SOURCES.has(source) || source === 'remote') && !prompt.trimStart().startsWith('/') && !isShortQuestion(ownWords) && !wantsOneBot(ownWords) && this.handoffs.targetsFor(project.id).length >= 2;
       const teamBusy = rewriteOnly || thread.team ? '' : this.teams.noteFor(thread.id);
-      const big = mayOpenTeam && !teamBusy && looksBigJob(prompt);
+      const big = mayOpenTeam && !teamBusy && looksBigJob(ownWords);
       const teamWork = teamBusy || (mayOpenTeam ? teamNote(this.handoffs.targetsFor(project.id), big, this.teams.pastWork(this.store.getState().projects.filter((p) => p.id !== project.id).map((p) => p.id))) : '');
       const corrected = !rewriteOnly && userTurn && thread.messages.some((m) => m.role === 'assistant') && isCorrection(prompt);
-      const leadNote = [teamWork, rewriteOnly ? '' : note, corrected ? CORRECTION_NOTE : ''].filter(Boolean).join('\n');
+      const reactions = userTurn && !rewriteOnly && instantReply === null && !thread.team ? reactionNote(this.store.takeReactions(project.id)) : '';
+      const leadNote = [teamWork, rewriteOnly ? '' : note, corrected ? CORRECTION_NOTE : '', reactions].filter(Boolean).join('\n');
       // Splitting a big job well is thinking work, even when the words ask for a build
       const route = team?.route ?? (teamFinal || big ? 'deep' as const : undefined);
       const handoffTargets = rewriteOnly || thread.team ? [] : this.handoffs.targetsFor(project.id);
+      const keptNote = rewriteOnly ? '' : knowledgeNote(project);
       const bareFanout = !resumingHeldTurn && instantReply === null && !slashSkill && /^\/fanout\s*$/i.test(prompt.trim());
       const fanoutCmd = !resumingHeldTurn && instantReply === null && !slashSkill && !bareFanout ? parseFanoutCommand(prompt) : null;
 
       // A job the person typed for an app that is not connected (Gmail, Sheets, Slack…): say so with a
       // connect link. Hand-offs and routines run as they are; their own errors say what failed.
       const missing = !resumingHeldTurn && !rewriteOnly && instantReply === null && !bareFanout && !fanoutCmd && USER_SOURCES.has(source)
-        ? await this._connectedNames(project).then((names) => findMissingConnector(effectivePrompt, names)).catch(() => null)
+        ? await this._missingApp(project, effectivePrompt).catch(() => null)
         : null;
+      // The connection may have come back just now
+      availableTools = openTools();
+      const appNote = missing ? waysRoundNote(missing, { ghCli: missing.service.id === 'github' && Boolean(ghCliToken()) }) : '';
 
       // Intelligence Layers 1 & 2 (Grok Bot single-stream compaction, topic-shift isolation & contextual recall)
       let recalledContext = '';
@@ -1372,7 +1393,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
         // Provider-agnostic token-cap auto-compaction for CLI & direct LLM loops (Antigravity also hooks rollover)
         if (!isHolding && settings.provider !== 'antigravity-pro') {
-          const cap = maxContextTokens(settings.antigravityMaxContextTokens ?? 90_000);
+          const cap = Math.min(maxContextTokens(settings.antigravityMaxContextTokens), CLI_CONTEXT_TOKENS);
           const uncompacted = activeUncompactedSpan(
             (thread.messages || []).filter((m) => m.id !== userMsg?.id && m.id !== steered.message?.id),
           );
@@ -1408,7 +1429,19 @@ export class NimbusOrchestrator extends EventEmitter {
             // Memory bank read failure never blocks a live turn
           }
         }
-        recalledContext = [essentialBlock, searchableMemBlock, topicsBlock].filter(Boolean).join('\n');
+        // Asked about its teammates: what they really did, from their own chats
+        const mates = userTurn && !thread.team ? this.handoffs.targetsFor(project.id) : [];
+        const othersBlock = mates.length
+          ? botsWork({
+              prompt,
+              selfId: project.id,
+              bots: this.store.getState().projects.filter((p) => mates.includes(p.name)),
+              threads: this.store.getState().threads,
+              isWorking: (id) => id !== thread.id && this._runsMap().has(id),
+              now: Date.now(),
+            })
+          : '';
+        recalledContext = [essentialBlock, searchableMemBlock, topicsBlock, othersBlock].filter(Boolean).join('\n');
       }
 
       const continueWithSteers = (): boolean => {
@@ -1429,9 +1462,6 @@ export class NimbusOrchestrator extends EventEmitter {
         finalReply = instantReply;
       } else if (!continuing && bareFanout) {
         finalReply = `Try \`/fanout <topic>\` or \`/fanout task 1; task 2; task 3\` (up to 4 parallel read-only tracks).`;
-      } else if (!continuing && missing) {
-        finalReply = missing.reply;
-        this.setMascotState({ mood: 'idle', statusText: `Connect ${missing.service.label}`, activeTool: null });
       } else if (!continuing && fanoutCmd) {
         // Optional parallel read-only fan-out: runs up to MAX_FANOUT isolated read-only workers concurrently
         // and merges their findings while keeping Nimbus's human checkpoint before any outward write.
@@ -1554,8 +1584,8 @@ export class NimbusOrchestrator extends EventEmitter {
         const cliBotName = project.name || 'Nimbus';
         const cliPrior = (thread.messages || []).filter((message) => message.id !== userMsg?.id && message.id !== steered.message?.id && message.handoff?.relay !== 'pending');
         const cliConnected = this._connectedApps(project, []);
-        const cliExtra = rewriteOnly ? '' : [this._accountsNote(project), connectNote(CONNECT_APPS.filter((a) => !cliConnected.has(a))), this._vaultNote(project)].filter(Boolean).join('\n');
-        const cliPrep = [prepNote, cliExtra, leadNote, recalledContext].filter(Boolean).join('\n');
+        const cliExtra = rewriteOnly ? '' : [this._accountsNote(project), connectNote(CONNECT_APPS.filter((a) => !cliConnected.has(a))), this._waitingAppsNote(), this._vaultNote(project)].filter(Boolean).join('\n');
+        const cliPrep = [prepNote, cliExtra, keptNote, appNote, leadNote, recalledContext].filter(Boolean).join('\n');
         let cliPrompt = effectivePrompt;
         if (!rewriteOnly) {
           if (!existingSessionId) {
@@ -1796,10 +1826,11 @@ export class NimbusOrchestrator extends EventEmitter {
           // Template text names bots by the template's names; the user's names are used instead
           instructions: withOwnNames(project.instructions || '', renamedBots(this.store.getState().projects)),
           integrations: activeIntegrations,
-          accountsNote: rewriteOnly ? '' : [this._accountsNote(project), connectNote(CONNECT_APPS.filter((a) => !agyConnected.has(a))), this._vaultNote(project), leadNote].filter(Boolean).join('\n'),
+          accountsNote: rewriteOnly ? '' : [this._accountsNote(project), connectNote(CONNECT_APPS.filter((a) => !agyConnected.has(a))), this._waitingAppsNote(), this._vaultNote(project), keptNote, appNote, leadNote].filter(Boolean).join('\n'),
           scope: project.scope?.length ? project.scope : null,
           handoffTargets,
           route,
+          notModel: team?.notModel,
           handoffRoles: rewriteOnly || thread.team ? {} : this.handoffs.rolesFor(project.id),
           recalledContext: rewriteOnly ? '' : recalledContext,
           onBeforeRollover: rewriteOnly
@@ -1922,6 +1953,7 @@ export class NimbusOrchestrator extends EventEmitter {
           model: agyRes.model,
           tokens: agyRes.tokens,
           pending: agyRes.pending,
+          ...(agyRes.now ? { now: agyRes.now } : {}),
           question: Boolean(agyRes.question),
           approval: agyRes.approval || null,
           silent: Boolean(agyRes.silent),
@@ -1941,7 +1973,7 @@ export class NimbusOrchestrator extends EventEmitter {
           (settings.provider !== 'local' && Boolean((settings.apiKeys as unknown as Record<string, string | undefined>)?.[settings.provider]));
 
         if (hasLlmKey) {
-          const prepNote = [await this._prepNote(project, thread, availableTools), leadNote, recalledContext].filter(Boolean).join('\n');
+          const prepNote = [await this._prepNote(project, thread, availableTools), keptNote, appNote, leadNote, recalledContext].filter(Boolean).join('\n');
           finalReply = await this._runAutonomousLlmLoop({
             prompt: effectivePrompt,
             thread,
@@ -1959,6 +1991,7 @@ export class NimbusOrchestrator extends EventEmitter {
 
       if (continueWithSteers()) continue;
       if (steered.interrupted && !steered.stopped) finalReply = currentText;
+      if (missing && !trace.antigravity?.approval) finalReply = withConnectLink(finalReply, missing);
       // What the bot wrote, before any clean-up: its file tags and paths are read from here
       botReply = work?.reply || finalReply;
       // Quality Guardian verification pass
@@ -2323,6 +2356,17 @@ export class NimbusOrchestrator extends EventEmitter {
       settle(false);
       this.handoffs.landed(threadId, this._outcome(threadId, { kind: 'reply', text: answers.map((a) => a.text).join('\n\n') }));
     }
+  }
+
+  /** A long job is still going: its message says what it is on now, in place, with no new message. */
+  _onWorkProgress({ threadKey, conversationId, now, checklist }: WorkProgressEvent): void {
+    const thread = this.store.getState().threads.find((t) => t.id === threadKey);
+    const trace = thread?.messages.findLast((m) => (m.orchestration as OrchestrationTrace | null | undefined)?.antigravity?.conversationId === conversationId)?.orchestration as OrchestrationTrace | undefined;
+    if (!trace?.antigravity?.pending) return;
+    if (now) trace.antigravity.now = now;
+    if (checklist.length) trace.checklist = checklist.map((item) => ({ ...item, content: plainProgressLabel(item.content, item.status !== 'completed') }));
+    this.store.scheduleSave();
+    this.emit('work:updated');
   }
 
   /**
@@ -2898,6 +2942,13 @@ export class NimbusOrchestrator extends EventEmitter {
     return apps;
   }
 
+  /** Apps the user added but has not signed in to yet: the bot says so instead of failing or guessing. */
+  _waitingAppsNote(): string {
+    const waiting = this.mcpHub.waitingApps?.() ?? [];
+    if (!waiting.length) return '';
+    return `Added in Nimbus but not signed in yet, so you cannot use them now: ${waiting.slice(0, 12).join(', ')}. If the user asks for something one of these does, say in one line that it needs a sign-in in Settings → Connected apps, and do what you can without it.`;
+  }
+
   _accountsNote(project: OrchestratorProject): string {
     const all = this.googleStatus?.().accounts ?? [];
     if (!all.length) return '';
@@ -2960,6 +3011,31 @@ export class NimbusOrchestrator extends EventEmitter {
   }
 
   /** Names, ids and URLs of every connected MCP server and Antigravity integration this bot may use. */
+  /**
+   * The app this message needs that nothing connected covers. One that is set up but not up right now (still
+   * starting, or its connection dropped) is reconnected first: that is Nimbus's job, not the user's.
+   */
+  async _missingApp(project: OrchestratorProject, prompt: string): Promise<ConnectorHint | null> {
+    const hint = findMissingConnector(prompt, await this._connectedNames(project));
+    if (!hint) return null;
+    const down = this.mcpHub.getSnapshot().servers.filter((s) => s.enabled && s.status !== 'connected' && [s.name, s.id, s.url || ''].some((n) => hint.service.covers.test(n)) && this._serverOpen(project, s.id));
+    if (!down.length) return hint;
+    const saved = this.store.getState().mcpServers;
+    const tries = down.map(async (s) => {
+      // One that is connecting already only needs a moment
+      if (s.status !== 'connecting') {
+        const rec = saved.find((r) => r.id === s.id);
+        if (rec) await this.mcpHub.connectServer(rec);
+        return;
+      }
+      for (let i = 0; i < 40 && this.mcpHub.getSnapshot().servers.find((x) => x.id === s.id)?.status === 'connecting'; i++) await new Promise((r) => setTimeout(r, 200));
+    });
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([Promise.allSettled(tries), new Promise((r) => { timer = setTimeout(r, RECONNECT_MS); })]);
+    clearTimeout(timer);
+    return findMissingConnector(prompt, await this._connectedNames(project));
+  }
+
   async _connectedNames(project: OrchestratorProject): Promise<string[]> {
     const names: string[] = [];
     for (const s of this.mcpHub.getSnapshot().servers) {

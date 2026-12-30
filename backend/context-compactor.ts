@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { isNudge } from '../shared/chat-context.ts';
 import path from 'node:path';
 import type { Message, Thread, TopicDividerMeta } from './store.ts';
 import { clipMiddle } from './antigravity-bot/handover.ts';
@@ -194,23 +195,27 @@ export function distillMessagesDeterministic(
 ): DistilledTopic {
   const users = messages.filter((m) => m.role === 'user' && String(m.content || '').trim());
   const assistants = messages.filter((m) => m.role === 'assistant' && String(m.content || '').trim());
+  // "go on" and "again" say nothing about what the chat was about
+  const telling = users.filter((m) => !isNudge(m.content || ''));
+  const goal = telling[0] ?? users[0];
   const rawTopic =
     opts.explicitTitle?.trim() ||
-    firstSentence(users[0]?.content || '', 64) ||
+    (!telling.length && opts.fallbackTitle?.trim()) ||
+    firstSentence(goal?.content || '', 64) ||
     opts.fallbackTitle?.trim() ||
     'General work';
   const topic = rawTopic.replace(/[\r\n#]+/g, ' ').trim().slice(0, 72) || 'General work';
 
   const summaryParts: string[] = [];
   if (users.length) {
-    summaryParts.push(`Goal: ${firstSentence(users[0].content, 180)}`);
+    summaryParts.push(`Goal: ${firstSentence(goal.content, 180)}`);
   }
-  if (users.length > 2) {
-    const mid = users[Math.floor(users.length / 2)];
+  if (telling.length > 2) {
+    const mid = telling[Math.floor(telling.length / 2)];
     summaryParts.push(`Follow-up: ${firstSentence(mid.content, 140)}`);
   }
   if (users.length > 1) {
-    summaryParts.push(`Latest ask: ${firstSentence(users[users.length - 1].content, 160)}`);
+    summaryParts.push(`Latest ask: ${firstSentence((telling.length > 1 ? telling : users).at(-1)!.content, 160)}`);
   }
   if (assistants.length) {
     summaryParts.push(`Latest outcome: ${firstSentence(assistants[assistants.length - 1].content, 200)}`);

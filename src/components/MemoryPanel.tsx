@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useState } from "react";
 import { ChevronRight, Plus, RefreshCw, Sparkles, Trash2 } from "lucide-react";
+import { Reveal } from './Reveal';
 import type { MemoryBankEntry, MemorySelectionState, TopicCard } from "../types";
 const LIMITS = { about: 4000, bot: 6000 };
 const PRIMARY =
@@ -91,7 +92,7 @@ function MemoryEditor({
           <ChevronRight aria-hidden className={`w-3.5 h-3.5 shrink-0 text-fg-faint transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
         </span>
       </button>
-      {open && <div id={`${id}-panel`} aria-labelledby={`${id}-toggle`} className="px-2.5 pb-3.5 pt-1">
+      <Reveal open={open} id={`${id}-panel`} aria-labelledby={`${id}-toggle`} className="px-2.5 pb-3.5 pt-1">
       <div className="space-y-1.5">
         <label
           htmlFor={id}
@@ -136,7 +137,7 @@ function MemoryEditor({
           </button>
         </div>
       </div>
-      </div>}
+      </Reveal>
     </div>
   );
 }
@@ -266,8 +267,7 @@ function SavedFactsSection({ projectId }: { projectId: string }) {
           <ChevronRight aria-hidden className={`w-3.5 h-3.5 shrink-0 text-fg-faint transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
         </span>
       </button>
-      {open && (
-        <div id={`${id}-panel`} aria-labelledby={`${id}-toggle`} className="px-2.5 pb-3.5 pt-1 space-y-2.5">
+      <Reveal open={open} id={`${id}-panel`} aria-labelledby={`${id}-toggle`} className="px-2.5 pb-3.5 pt-1 space-y-2.5">
           {selection && (
             <div className="space-y-1">
               <div className="flex items-center justify-between text-[10.5px] text-fg-faint">
@@ -368,8 +368,7 @@ function SavedFactsSection({ projectId }: { projectId: string }) {
               ))}
             </div>
           )}
-        </div>
-      )}
+      </Reveal>
     </div>
   );
 }
@@ -417,8 +416,7 @@ function TopicsMemorySection({ projectId }: { projectId: string }) {
           <ChevronRight aria-hidden className={`w-3.5 h-3.5 shrink-0 text-fg-faint transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
         </span>
       </button>
-      {open && (
-        <div id={`${id}-panel`} aria-labelledby={`${id}-toggle`} className="px-2.5 pb-3.5 pt-1 space-y-2">
+      <Reveal open={open} id={`${id}-panel`} aria-labelledby={`${id}-toggle`} className="px-2.5 pb-3.5 pt-1 space-y-2">
           <p className="text-[10.5px] text-fg-faint">
             Past projects and compacted checkpoints recalled automatically when you bring them up.
           </p>
@@ -442,8 +440,7 @@ function TopicsMemorySection({ projectId }: { projectId: string }) {
               ))}
             </div>
           )}
-        </div>
-      )}
+      </Reveal>
     </div>
   );
 }

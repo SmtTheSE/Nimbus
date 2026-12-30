@@ -39,18 +39,24 @@ import { BotMentions } from './BotMentions';
 import { Glide } from './Glide';
 import { withoutUncheckedNote } from '../../shared/old-notes.ts';
 import { SentBubble } from './SentBubble';
+import { FindInChat } from './FindInChat';
+import { QuoteSelection } from './QuoteSelection';
+import { ReactionBadge, ReactionRow } from './Reactions';
+import { cleanQuote, splitQuote, withQuote } from '../../shared/quote.ts';
+import { readAloud, stopReading, useReading } from '../lib/readAloud';
 import { WorkingRow } from './WorkingRow';
 import { workScene } from '../../shared/work-scene.ts';
 import { isFlying, launchMessage } from '../lib/sendFlight';
 import { TeamBoard, TeamCluster, TeamLink, TeamMessages, TeamOpenedLine, TeamTitle } from './TeamChatView';
 import { groupThreads, teamLine, teamLinkLabel, teamLive } from '../lib/teamView';
 import { handoffLines, handoffStatus, handoffWords, resolveUnifiedBotStream } from '../lib/handoffLines';
-import { botStatus, lastTurnMessage } from '../lib/botStatus';
+import { backgroundJob, botStatus, lastTurnMessage } from '../lib/botStatus';
 import { clearSent, showSent, useLiveText, useQuietLiveRuns, useWorkingThreads } from '../lib/useLiveRuns';
 import {
   draftKeyFor,
   getDraft,
   updateDraftFiles,
+  updateDraftQuote,
   updateDraftText,
   type ThreadDraft,
 } from '../lib/threadSessions';
@@ -75,6 +81,7 @@ import {
   MessageSquare,
   Pin,
   X,
+  Inbox,
   Search,
   Monitor,
   Plug,
@@ -82,10 +89,23 @@ import {
   Pencil,
   MoreHorizontal,
   ArrowDown,
+  ArrowUp,
+  CalendarClock,
+  ChartColumn,
+  Files,
   CornerDownLeft,
   CornerDownRight,
   GitBranch,
   Undo2,
+  Volume2,
+  Square,
+  Reply,
+  Palette,
+  Smile,
+  Zap,
+  Briefcase,
+  History,
+  Eraser,
   GripVertical,
   Sparkles,
 } from 'lucide-react';
@@ -124,9 +144,9 @@ import type {
 import { engineChoices, engineOf, switchEngine } from '../lib/engines';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
 import { DraggableMascot } from './DraggableMascot';
-import { assignCharacters, setMascotLook, useAllMascotLooks, useMascotLook } from '../mascot/looks';
+import { assignCharacters, setMascotLook, useAllMascotLooks, useChatColors, useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
-import { attachmentsFrom, attachedFilesLine } from '../../shared/drop-files';
+import { attachmentsFrom, attachedFilesLine, keepFiles } from '../../shared/drop-files';
 import { RightInspector, type InspectorTab } from './RightInspector';
 import { RoutineSuggestionCard } from './RoutineSuggestionCard';
 import { AddMcpModal, NewProjectModal } from './Modals';
@@ -145,6 +165,9 @@ import { FinishedStepsChip } from './OrchestrationCard';
 import { LearnedLine } from './LearnedLine';
 import { sourcesOf } from '../../shared/sources.ts';
 import { ShareBotDialog } from './ShareBotDialog';
+import { Overview, type OverviewTab } from './Overview';
+import { StillWorking } from './StillWorking';
+import { openIdeas, waitingItems } from '../lib/forYou';
 import { SOLID, Stage, ownColorOf } from './BotGallery';
 import { BotLibraryModal, type BotsTab } from './BotLibraryModal';
 import { MascotCustomizer } from './MascotCustomizer';
@@ -298,6 +321,9 @@ function formatRunningElapsed(startedAt?: number, now = Date.now()): string {
   const hrs = Math.floor(mins / 60);
   return `Running · ${hrs}h`;
 }
+
+/** An approval button's answer, as a line in the chat instead of a message you never typed. */
+const ANSWERED: Record<string, string> = { 'Allow once': 'You allowed this once', 'Always allow': 'You always allow this', Deny: 'You said no' };
 
 const NO_NAMES: ReadonlySet<string> = new Set();
 /** A bot nobody has talked to for this long naps in the list. */
@@ -547,6 +573,8 @@ export const StudioApp: React.FC = () => {
   const [confirmBulkDeleteBots, setConfirmBulkDeleteBots] = useState(false);
   const [bulkDeletingBots, setBulkDeletingBots] = useState(false);
   const [botRunStartedAt, setBotRunStartedAt] = useState<Record<string, number>>({});
+  const waitingCountRef = useRef(0);
+  const [overviewTab, setOverviewTab] = useState<OverviewTab | null>(null);
   const [runNowTick, setRunNowTick] = useState(() => Date.now());
   const [draggingBotId, setDraggingBotId] = useState<string | null>(null);
   const [dragOverPinnedId, setDragOverPinnedId] = useState<string | null>(null);
@@ -556,7 +584,7 @@ export const StudioApp: React.FC = () => {
   const [msgMenuUp, setMsgMenuUp] = useState(false);
   const toggleMsgMenu = (id: string, button: HTMLElement) => {
     const floor = scrollContainerRef.current?.getBoundingClientRect().bottom ?? window.innerHeight;
-    setMsgMenuUp(floor - button.getBoundingClientRect().bottom < 200);
+    setMsgMenuUp(floor - button.getBoundingClientRect().bottom < 290);
     setOpenMsgMenuId((cur) => (cur === id ? null : id));
   };
   const [pendingThreadIds, setPendingThreadIds] = useState<Set<string>>(new Set());
@@ -1124,6 +1152,7 @@ export const StudioApp: React.FC = () => {
   // The empty-chat home, header, composer, and rail reflect each bot's customized mascot look and name.
   const allMascotLooks = useAllMascotLooks();
   const activeLook = useMascotLook(activeBot?.id);
+  const chatColors = useChatColors(activeBot?.id);
   const displayNameOf = (bot: { id: string; name: string }) => allMascotLooks[bot.id]?.name || bot.name;
   const commitBotRename = async (bot: { id: string; name: string }) => {
     const cur = renamingBot;
@@ -1159,6 +1188,19 @@ export const StudioApp: React.FC = () => {
   const groupThread = activeThread?.team?.role === 'group' ? activeThread : undefined;
   const activeTeamLive = Boolean(groupThread && teamLive(activeTeam));
   const unreadReplyId = activeThread?.unread?.kind === 'reply' ? activeThread.unread.messageId : undefined;
+  const firstUnreadId = activeThread?.unread?.kind === 'reply' ? activeThread.unread.firstId ?? activeThread.unread.messageId : undefined;
+  // Where the replies you have not seen start: kept while this chat stays open, since opening it marks them read.
+  // A reply that lands while you are watching is not new to you.
+  const [newFrom, setNewFrom] = useState<{ messageId: string; several: boolean } | null>(null);
+  const [newAbove, setNewAbove] = useState(false);
+  const lastSeenThreadRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const opened = lastSeenThreadRef.current !== activeThreadId;
+    lastSeenThreadRef.current = activeThreadId;
+    if (opened) setNewAbove(false);
+    if (firstUnreadId && (opened || !document.hasFocus())) setNewFrom({ messageId: firstUnreadId, several: firstUnreadId !== unreadReplyId });
+    else if (opened) setNewFrom(null);
+  }, [activeThreadId, firstUnreadId, unreadReplyId]);
   useEffect(() => {
     if (!activeThreadId || !unreadReplyId || settingsOpen) return;
     const readVisibleReply = () => {
@@ -1201,6 +1243,14 @@ export const StudioApp: React.FC = () => {
   ) => {
     setDraftsByKey((cur) => updateDraftFiles(cur, key, next));
   };
+  const setQuote = (quote: string, key = activeDraftKey) => setDraftsByKey((cur) => updateDraftQuote(cur, key, quote));
+  const askAbout = (text: string) => {
+    setQuote(cleanQuote(text));
+    requestAnimationFrame(() => composerRef.current?.focus());
+  };
+  const readingId = useReading();
+  useEffect(() => stopReading, [activeThread?.id]);
+  const [find, setFind] = useState({ open: false, key: 0 });
   const isThreadRunning = (threadId?: string | null) =>
     Boolean(
       threadId &&
@@ -1227,7 +1277,7 @@ export const StudioApp: React.FC = () => {
   const botLiveLine = (threadId: string | null): string => {
     if (!threadId) return '';
     const run = runsByThread[threadId] ?? backgroundRuns[threadId];
-    if (!run?.running) return '';
+    if (!run?.running) return backgroundJob(threadsById.get(threadId))?.orchestration?.antigravity?.now ?? '';
     const request = threadsById.get(threadId)?.messages.findLast((m) => m.role === 'user');
     const prompt = request?.handoff?.event === 'received'
       ? handoffWords(request.content, request.handoff)
@@ -1361,6 +1411,17 @@ export const StudioApp: React.FC = () => {
     const nextThreadId = waitingThreadId ?? unreadByBot.get(id)?.id ?? loadLastThreadsByBot()[id];
     setState(await window.nimbus.setActive(id, nextThreadId));
   };
+  /** To the bot above or below in the list, in the order it is on screen; round again at either end. */
+  const stepBotRef = useRef<(step: 1 | -1) => void>(() => {});
+  stepBotRef.current = (step) => {
+    const ids = [...document.querySelectorAll<HTMLElement>('[data-bot-row-btn]')].map((el) => el.dataset.botRowBtn!);
+    if (!ids.length || creatingThread) return;
+    const at = activeThread?.team?.role === 'group' ? -1 : ids.indexOf(activeBot?.id ?? '');
+    const next = ids[at < 0 ? (step > 0 ? 0 : ids.length - 1) : (at + step + ids.length) % ids.length];
+    if (next === activeBot?.id && at >= 0) return;
+    void switchBot(next).catch(() => showToast('Could not open this bot. Try again.'));
+    document.querySelector(`[data-bot-row-btn="${CSS.escape(next)}"]`)?.scrollIntoView({ block: 'nearest' });
+  };
   const createChat = async () => {
     if (creatingThread || !window.nimbus || !activeBot) return;
     if (singleStreamMode && window.nimbus.startNewTopic) {
@@ -1460,18 +1521,40 @@ export const StudioApp: React.FC = () => {
           setBotContextMenu(null);
           return;
         }
+        if (document.querySelector('.nimbus-msg-menu')) return;
         if (historyOpen) {
           event.preventDefault();
           setHistoryOpen(false);
+        } else if (drawerTab) {
+          event.preventDefault();
+          setDrawerTab(null);
         }
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        if (document.querySelector('[aria-modal="true"], dialog[open]') || settingsOpen) return;
+        event.preventDefault();
+        stepBotRef.current(event.key === 'ArrowUp' ? -1 : 1);
         return;
       }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       const key = event.key.toLowerCase();
+      if (key === 'e' && event.shiftKey) {
+        if (document.querySelector('[aria-modal="true"], dialog[open]') || settingsOpen) return;
+        event.preventDefault();
+        setOverviewTab(waitingCountRef.current ? 'for-you' : 'files');
+        return;
+      }
       if (key === 'b' && !event.shiftKey) {
         event.preventDefault();
         if (document.querySelector('[aria-modal="true"], dialog[open]')) return;
         toggleRailExpanded();
+        return;
+      }
+      if (key === 'f' && !event.shiftKey) {
+        if (document.querySelector('[aria-modal="true"], dialog[open]') || settingsOpen) return;
+        event.preventDefault();
+        openFind();
         return;
       }
       if (key === 'j' && !event.shiftKey) {
@@ -1503,7 +1586,9 @@ export const StudioApp: React.FC = () => {
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [activeBot?.id, creatingThread, historyPinned, historyOpen, botContextMenu, toggleRailExpanded, singleStreamMode]);
+  // openFind changes every render; it reads only the chat on screen, which is listed here
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBot?.id, activeThread?.id, activeThread?.messages.length, settingsOpen, drawerTab, creatingThread, historyPinned, historyOpen, botContextMenu, toggleRailExpanded, singleStreamMode]);
 
   useEffect(() => {
     const narrow = window.matchMedia('(max-width: 1279px)');
@@ -1514,9 +1599,9 @@ export const StudioApp: React.FC = () => {
 
   useEffect(() => {
     if (!panelTarget || drawerTab !== 'agents') return;
-    const heading = Array.from(inspectorRef.current?.querySelectorAll<HTMLElement>('h2, h3, div') || [])
-      .find((element) => element.textContent?.trim().toLowerCase().startsWith(panelTarget === 'skills' ? 'skills (' : '24/7 bot routines') && element.children.length === 0);
-    if (heading) { heading.tabIndex = -1; heading.scrollIntoView({ block: 'start' }); heading.focus({ preventScroll: true }); }
+    const heading = Array.from(inspectorRef.current?.querySelectorAll<HTMLElement>('button span') || [])
+      .find((element) => element.textContent?.trim().toLowerCase() === panelTarget)?.closest('button');
+    if (heading) { heading.scrollIntoView({ block: 'start' }); heading.focus({ preventScroll: true }); }
     setPanelTarget(null);
   }, [panelTarget, drawerTab]);
 
@@ -1550,6 +1635,13 @@ export const StudioApp: React.FC = () => {
     if (el) fromBottomRef.current = el.scrollHeight - el.scrollTop;
     setShownMessages({ threadId: activeThread?.id, count });
   };
+  /** Finding looks through the whole chat, so the older messages join first. */
+  const openFind = () => {
+    if (!unifiedStream.messages.length) return;
+    if (shownCount < unifiedStream.messages.length) showOlder(unifiedStream.messages.length);
+    setFind((f) => ({ open: true, key: f.key + 1 }));
+  };
+  useEffect(() => { setFind((f) => (f.open ? { ...f, open: false } : f)); }, [activeThread?.id]);
   // What you are reading stays where it is while older messages appear above it
   React.useLayoutEffect(() => {
     const el = scrollContainerRef.current;
@@ -1572,6 +1664,7 @@ export const StudioApp: React.FC = () => {
     const nearBottom = distFromBottom <= 120;
     stickToBottomRef.current = nearBottom;
     setShowLatestBtn(!nearBottom);
+    if (!nearBottom) setNewAbove(false);
   };
 
   // Opening a chat always jumps to the bottom and resumes following. Done before paint, so the
@@ -1613,6 +1706,33 @@ export const StudioApp: React.FC = () => {
     target.focus({ preventScroll: true });
   }, [activeThread?.id, drawerTab, scrollToBottom, shownCount]);
 
+  // New replies that start above what is on screen get a way up to where they begin
+  useEffect(() => {
+    if (!newFrom) return;
+    const timer = window.setTimeout(() => {
+      const box = scrollContainerRef.current;
+      const el = document.getElementById(`message-${newFrom.messageId}`);
+      const further = !el && unifiedStream.messages.some((m) => m.id === newFrom.messageId);
+      setNewAbove(Boolean(box && stickToBottomRef.current && (further || (el && el.getBoundingClientRect().top < box.getBoundingClientRect().top - 8))));
+    }, 300);
+    return () => window.clearTimeout(timer);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newFrom]);
+  const jumpToNew = () => {
+    if (!newFrom || !activeThread) return;
+    setNewAbove(false);
+    stickToBottomRef.current = false;
+    bottomFollower.stop();
+    const target = document.getElementById(`message-${newFrom.messageId}`);
+    if (target) {
+      target.scrollIntoView({ block: 'start', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+      target.focus({ preventScroll: true });
+    } else {
+      workResult.current = { threadId: activeThread.id, messageId: newFrom.messageId };
+      setShownMessages({ threadId: activeThread.id, count: Infinity });
+    }
+  };
+
   // Follow new turns smoothly only when user is near the bottom.
   useEffect(() => {
     if (!stickToBottomRef.current) return;
@@ -1650,7 +1770,15 @@ export const StudioApp: React.FC = () => {
   const attachFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
     const added = attachmentsFrom(fileList, (f) => window.nimbus!.pathForFile(f as unknown as File));
-    setPendingFiles((prev) => [...prev, ...added]);
+    void keepFiles(added, window.nimbus?.keepAttached).then((kept) => setPendingFiles((prev) => [...prev, ...kept]));
+    composerRef.current?.focus();
+  };
+
+  /** Something picked on screen joins this message as a picture. */
+  const pointAtScreen = async () => {
+    const res = await window.nimbus?.pointAtScreen?.('studio');
+    if (res?.ok) setPendingFiles((prev) => [...prev, res.file]);
+    else if (res?.error) pushToast({ tone: 'warning', text: res.error });
     composerRef.current?.focus();
   };
 
@@ -1673,7 +1801,10 @@ export const StudioApp: React.FC = () => {
       if (saved?.ok) added.push({ name: saved.name, path: saved.path, size: saved.size, ext: saved.name.split('.').pop()?.toLowerCase() || '' });
       else pushToast({ tone: 'warning', text: why || (saved && !saved.ok ? saved.error : 'Pasting images needs the Nimbus app.') });
     }
-    if (added.length) setPendingFiles((prev) => [...prev, ...added]);
+    if (added.length) {
+      const kept = await keepFiles(added, window.nimbus?.keepAttached);
+      setPendingFiles((prev) => [...prev, ...kept]);
+    }
     composerRef.current?.focus();
   };
 
@@ -1722,7 +1853,9 @@ export const StudioApp: React.FC = () => {
     const targetThreadId = overrideThreadId ?? unifiedStream.replyTargetThreadId ?? activeThread?.id;
     const targetDraftKey = overrideThreadId ? draftKeyFor(overrideThreadId, targetProjectId) : activeDraftKey;
     const targetDraft = getDraft(draftsByKey, targetDraftKey);
-    const rawText = (customText ?? targetDraft.text).trim();
+    const quote = customText || preserveDraft ? '' : targetDraft.quote ?? '';
+    const typed = (customText ?? targetDraft.text).trim();
+    const rawText = typed || quote ? withQuote(typed || 'What about this?', quote) : '';
     const attachedFiles = preserveDraft ? [] : targetDraft.files;
     if (
       (!rawText && attachedFiles.length === 0) ||
@@ -1743,6 +1876,7 @@ export const StudioApp: React.FC = () => {
     }
     if (!customText && !preserveDraft) {
       setPromptInput('', targetDraftKey);
+      setQuote('', targetDraftKey);
     }
     if (!preserveDraft) setPendingFiles([], targetDraftKey);
     // Shown at once, as the saved message will show it: the files first, then the words
@@ -1767,7 +1901,10 @@ export const StudioApp: React.FC = () => {
       });
       if (!result.ok) throw new Error(result.error || 'The reply failed');
     } catch (err: any) {
-      if (!customText && !preserveDraft) setPromptInput((current) => current || rawText, targetDraftKey);
+      if (!customText && !preserveDraft) {
+        setPromptInput((current) => current || typed, targetDraftKey);
+        if (quote) setQuote(quote, targetDraftKey);
+      }
       if (!preserveDraft && attachedFiles.length > 0) {
         setPendingFiles((current) => [...attachedFiles, ...current], targetDraftKey);
       }
@@ -1824,10 +1961,13 @@ export const StudioApp: React.FC = () => {
     const threadId = liveRunThreadId ?? activeThread?.id;
     const key = activeDraftKey;
     const files = pendingFiles;
-    const text = promptInput.trim();
+    const typed = promptInput.trim();
+    const quote = activeDraft.quote ?? '';
+    const text = typed || quote ? withQuote(typed || 'What about this?', quote) : '';
     if (!threadId || !window.nimbus || (!text && !files.length)) return;
     launchMessage(text, composerRef.current);
     setPromptInput('', key);
+    setQuote('', key);
     setPendingFiles([], key);
     stickToBottomRef.current = true;
     setShowLatestBtn(false);
@@ -1835,7 +1975,8 @@ export const StudioApp: React.FC = () => {
       const res = await window.nimbus.runPrompt({ prompt: `${attachedFilesLine(files)}${text || 'Look at the attached file(s).'}`.trim(), projectId: activeBot?.id, threadId, source: 'studio' });
       if (!res.ok) throw new Error(res.error || '');
     } catch {
-      setPromptInput((cur) => cur || text, key);
+      setPromptInput((cur) => cur || typed, key);
+      if (quote) setQuote(quote, key);
       setPendingFiles((cur) => [...files, ...cur], key);
       showActionError('That message didn’t get through. Try again.');
     }
@@ -1844,6 +1985,12 @@ export const StudioApp: React.FC = () => {
   const handleStop = () => {
     const threadId = liveRunThreadId ?? activeThread?.id;
     window.nimbus?.cancelRun(threadId).then((res) => { if (res?.message) showToast(res.message); }).catch(() => showToast('Could not stop the reply. Try again.'));
+  };
+
+  const react = (threadId: string | undefined, messageId: string, reaction: string | null) => {
+    const call = threadId && window.nimbus?.reactToMessage?.(threadId, messageId, reaction);
+    if (!call) return;
+    call.then((msg) => { if (!msg) showToast('This reply is no longer in the chat.'); }).catch(() => showToast('Could not save your reaction. Try again.'));
   };
 
   const handleBranch = async (messageId: string) => {
@@ -2168,33 +2315,44 @@ export const StudioApp: React.FC = () => {
     if (thread) void selectChat(thread).catch(() => showToast('Could not open the chat. Try again.'));
     else showToast('This chat is no longer available.');
   };
+  const waitingForYou = waitingItems(state.threads, busyThreads);
+  const ideas = openIdeas(state.offers ?? [], new Set(state.projects.map((p) => p.id)));
+  waitingCountRef.current = waitingForYou.length + ideas.length;
+  const longJob = isLive ? undefined : backgroundJob(activeThread);
   const isEmptyChat = messages.length === 0 && !optimisticUserText && !isRunning;
+  const mod = isMac ? '⌘' : 'Ctrl ';
   const commands: PaletteCommand[] = [
-    { id: 'new', label: singleStreamMode ? 'New topic' : 'New chat', detail: 'Ctrl+Shift+O', disabled: creatingThread, run: createChat },
+    { id: 'new', icon: <Sparkles />, label: singleStreamMode ? 'New topic' : 'New chat', keys: isMac ? '⇧⌘O' : 'Ctrl Shift O', disabled: creatingThread, run: createChat },
+    ...(isEmptyChat ? [] : [{ id: 'find', icon: <Search />, label: 'Find in chat', keys: `${mod}F`, run: openFind }]),
+    ...state.projects.map((bot) => ({ id: `bot:${bot.id}`, group: 'Bots', icon: <BotAvatar botId={bot.id} accent={bot.accent} status="idle" size={30} />, label: displayNameOf(bot), current: bot.id === activeBot.id, disabled: creatingThread, run: () => switchBot(bot.id) })),
+    { id: 'for-you', group: 'Go to', icon: <Inbox />, label: 'For you', detail: waitingForYou.length ? `${waitingForYou.length} waiting` : undefined, run: () => setOverviewTab('for-you') },
+    { id: 'all-files', group: 'Go to', icon: <Files />, label: 'Files from all bots', run: () => setOverviewTab('files') },
+    { id: 'schedule', group: 'Go to', icon: <CalendarClock />, label: 'Schedule', run: () => setOverviewTab('schedule') },
+    { id: 'usage-by-bot', group: 'Go to', icon: <ChartColumn />, label: 'Usage by bot', run: () => setOverviewTab('usage') },
+    { id: 'work', group: 'Go to', icon: <Briefcase />, label: 'Work', run: () => openPanel('work') },
+    { id: 'routines', group: 'Go to', icon: <Zap />, label: 'Routines', run: () => { openPanel('agents'); setPanelTarget('routines'); } },
+    { id: 'skills', group: 'Go to', icon: <LayoutGrid />, label: 'Skills', run: () => { openPanel('agents'); setPanelTarget('skills'); } },
+    { id: 'mcp', group: 'Go to', icon: <Plug />, label: 'Connected apps', run: () => openPanel('mcp') },
+    { id: 'history', group: 'Go to', icon: <History />, label: 'History', run: () => openPanel('history') },
+    { id: 'settings', group: 'Go to', icon: <Settings />, label: 'Settings', run: () => setSettingsOpen(true) },
+    { id: 'mascot', group: 'Change', icon: <Smile />, label: `${botDisplayName}'s look`, run: () => { setMascotPopoverBotId(activeBot.id); } },
+    { id: 'theme', group: 'Change', icon: <Palette />, label: 'Light or dark', run: () => { themePickerRef.current?.querySelector<HTMLButtonElement>('[data-theme-trigger]')?.click(); } },
     ...(singleStreamMode && activeThread && window.nimbus?.compactThread
       ? [
           {
             id: 'compact',
-            label: 'Compact chat context',
-            detail: 'Distill & trim window',
+            group: 'Change',
+            icon: <Eraser />,
+            label: 'Free up chat memory',
             disabled: creatingThread || isRunning,
             run: async () => {
               if (!activeThread || !window.nimbus?.compactThread) return;
               const res = await window.nimbus.compactThread(activeThread.id);
-              showToast(res?.compacted ? `Compacted ${res.compactedMessages || 0} messages into memory.` : 'Nothing to compact yet.');
+              showToast(res?.compacted ? `${res.compactedMessages || 0} older messages are now a short summary for the bot. You still see them all.` : 'Nothing to free up yet.');
             },
           },
         ]
       : []),
-    ...state.projects.map((bot) => ({ id: `bot:${bot.id}`, label: `Switch bot: ${displayNameOf(bot)}`, detail: 'Bot', disabled: creatingThread, run: () => switchBot(bot.id) })),
-    { id: 'theme', label: 'Change theme', detail: 'System / Light / Dark', run: () => { themePickerRef.current?.querySelector<HTMLButtonElement>('[data-theme-trigger]')?.click(); } },
-    { id: 'mascot', label: 'Customize mascot', detail: botDisplayName, run: () => { setMascotPopoverBotId(activeBot.id); } },
-    { id: 'skills', label: 'Open Skills', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('skills'); } },
-    { id: 'routines', label: 'Open Routines', detail: 'Panel', run: () => { openPanel('agents'); setPanelTarget('routines'); } },
-    { id: 'work', label: 'Open Work', detail: 'Panel', run: () => openPanel('work') },
-    { id: 'history', label: 'Open bot history', detail: botDisplayName, run: () => openPanel('history') },
-    { id: 'mcp', label: 'Connected apps', detail: 'Panel', run: () => openPanel('mcp') },
-    { id: 'settings', label: 'Open Settings', detail: 'Panel', run: () => setSettingsOpen(true) },
   ];
 
   return (
@@ -2429,6 +2587,7 @@ export const StudioApp: React.FC = () => {
                       .catch(() => showToast('Could not open this bot. Try again.'));
                   }}
                   onKeyDown={isPinnedRow && !q ? (e) => {
+                    if (e.metaKey || e.ctrlKey) return; // with ⌘ or Ctrl too, it goes to the next bot
                     if (e.altKey && e.key === 'ArrowUp') {
                       e.preventDefault();
                       movePinnedByDelta(bot.id, -1);
@@ -2794,6 +2953,21 @@ export const StudioApp: React.FC = () => {
           <UpdateNotice expanded={railExpanded} onNote={showToast} />
           <button
             type="button"
+            onClick={() => setOverviewTab(waitingForYou.length || ideas.length ? 'for-you' : 'files')}
+            title="Overview"
+            aria-label={waitingForYou.length ? `Overview, ${waitingForYou.length} waiting for you` : 'Overview'}
+            className={`relative text-fg-muted hover:text-fg hover:bg-hover flex items-center transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer shrink-0 ${
+              railExpanded ? 'w-full h-10 rounded-[13px] px-2.5 gap-[13px] justify-start' : 'w-10 h-10 rounded-full justify-center'
+            }`}
+          >
+            <span className={`flex shrink-0 justify-center ${railExpanded ? 'w-[50px]' : ''}`}><Inbox aria-hidden className="h-[18px] w-[18px] stroke-[1.75]" /></span>
+            {railExpanded && <span className="min-w-0 flex-1 truncate text-left text-[14px] font-medium">Overview</span>}
+            {waitingForYou.length > 0 && (
+              <span key={waitingForYou.length} aria-hidden className={`nimbus-enter-pop flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-1 text-[11px] font-semibold tabular-nums text-on-accent ${railExpanded ? '' : 'absolute -right-0.5 -top-0.5'}`}>{waitingForYou.length}</span>
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setBotsInitialTab('library');
               setLibraryOpen(true);
@@ -3038,7 +3212,7 @@ export const StudioApp: React.FC = () => {
       )}
 
       {/* CHAT CANVAS */}
-      <main className="flex-1 flex flex-col min-w-0 relative bg-canvas overflow-hidden">
+      <main style={chatColors} className="flex-1 flex flex-col min-w-0 relative bg-canvas overflow-hidden">
         <SeasonalBackdrop enabled={seasonalEffects} paused={isRunning} />
         <AwayRecapCard
           recap={awayRecap}
@@ -3213,6 +3387,17 @@ export const StudioApp: React.FC = () => {
 
         {groupThread && activeTeam && <TeamBoard key={activeTeam.id} team={activeTeam} bots={state.projects} nameOf={displayNameOf} onOpenThread={openThread} />}
 
+        <FindInChat
+          open={find.open}
+          focusKey={find.key}
+          onClose={() => { setFind((f) => ({ ...f, open: false })); composerRef.current?.focus({ preventScroll: true }); }}
+          listRef={messageListRef}
+          scrollerRef={scrollContainerRef}
+          signal={`${activeThread?.id} ${messages.length} ${shownCount} ${isRunning}`}
+          onSearch={() => { bottomFollower.stop(); stickToBottomRef.current = false; }}
+        />
+        <QuoteSelection listRef={messageListRef} onQuote={askAbout} />
+
         {/* MESSAGE STREAM (hidden on the empty state, where the composer is centred) */}
         <div
           ref={scrollContainerRef}
@@ -3299,7 +3484,6 @@ export const StudioApp: React.FC = () => {
               const ag = msg.orchestration?.antigravity;
               const notes = [
                 msg.proactive ? 'Follow-up' : '',
-                ag?.pending ? 'Finishing in the background' : '',
                 ag?.question ? 'Waiting for your reply' : '',
                 ag?.approval ? 'Waiting for your OK' : '',
               ].filter(Boolean);
@@ -3333,9 +3517,16 @@ export const StudioApp: React.FC = () => {
                       {formatTimeDivider(msg.createdAt)}
                     </div>
                   )}
+                  {newFrom?.several && newFrom.messageId === msg.id && (
+                    <div role="separator" aria-label="New replies" className="my-3 flex items-center gap-3 text-[12px] font-medium text-accent-text">
+                      <span aria-hidden className="h-px flex-1 bg-accent/25" />New<span aria-hidden className="h-px flex-1 bg-accent/25" />
+                    </div>
+                  )}
 
                   {msg.role === 'system' && msg.kind === 'topic-break' ? (
                     <div className="my-5 text-center text-[12.5px] text-fg-muted">{msg.topicMeta?.topicTitle ? `New topic: ${msg.topicMeta.topicTitle}` : 'New topic'}</div>
+                  ) : msg.role === 'user' && prev?.orchestration?.antigravity?.approval && ANSWERED[msg.content.trim()] ? (
+                    <div className={`text-center text-[12.5px] text-fg-muted ${entranceFor(msg)}`}>{ANSWERED[msg.content.trim()]}</div>
                   ) : msg.role === 'user' ? (
                     <div className={`group/msg relative flex flex-col items-end gap-2 ${entranceFor(msg)}`}>
                       {attachedCards.map((f, i) => (
@@ -3396,7 +3587,9 @@ export const StudioApp: React.FC = () => {
                                 onClick={() => {
                                   setOpenMsgMenuId(null);
                                   if (userActionsDisabled || isThreadRunning(activeThread?.id)) return;
-                                  setPromptInput(displayContent);
+                                  const said = splitQuote(displayContent);
+                                  setPromptInput(said.text);
+                                  setQuote(said.quote);
                                   composerRef.current?.focus();
                                 }}
                                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg hover:bg-hover disabled:opacity-45 cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
@@ -3534,10 +3727,11 @@ export const StudioApp: React.FC = () => {
                           );
                         })()}
                       </div>
+                      {!replyStillWorking && msg.reaction && <ReactionBadge value={msg.reaction} onRemove={() => react(unifiedStream.messageThreadIds.get(msg.id) ?? activeThread?.id, msg.id, null)} />}
                       {!replyStillWorking && <div
                         role="toolbar"
                         aria-label="Reply actions"
-                        data-open={openMsgMenuId === msg.id || copiedMsgId === msg.id || undefined}
+                        data-open={openMsgMenuId === msg.id || copiedMsgId === msg.id || readingId === msg.id || undefined}
                         data-side="right"
                         className="nimbus-msg-actions"
                       >
@@ -3554,6 +3748,11 @@ export const StudioApp: React.FC = () => {
                             <Copy className="h-4 w-4 stroke-[1.75]" aria-hidden />
                           )}
                         </button>
+                        {readingId === msg.id && (
+                          <button type="button" onClick={stopReading} title="Stop reading" aria-label="Stop reading" className="nimbus-reply-action-btn text-accent-text">
+                            <Square className="h-3.5 w-3.5 fill-current stroke-[1.75]" aria-hidden />
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={isRunning || !prevUserPrompt}
@@ -3583,7 +3782,16 @@ export const StudioApp: React.FC = () => {
                               data-up={msgMenuUp || undefined}
                               className="nimbus-msg-menu"
                             >
-                              <div className="px-2.5 pb-1 pt-1.5 text-[11.5px] text-fg-muted">{[formatTimeDivider(msg.createdAt), ...notes].join(' · ')}</div>
+                              <ReactionRow value={msg.reaction} onReact={(r) => { setOpenMsgMenuId(null); react(unifiedStream.messageThreadIds.get(msg.id) ?? activeThread?.id, msg.id, r); }} />
+                              <div className="px-2.5 pb-1 pt-0.5 text-[11.5px] text-fg-muted">{[formatTimeDivider(msg.createdAt), ...notes].join(' · ')}</div>
+                              <button type="button" role="menuitem" onClick={() => { setOpenMsgMenuId(null); askAbout(displayContent); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                                <Reply className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" aria-hidden />
+                                <span>Reply</span>
+                              </button>
+                              <button type="button" role="menuitem" onClick={() => { setOpenMsgMenuId(null); if (readingId === msg.id) stopReading(); else readAloud(msg.id, displayContent, showToast); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-fg hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                                {readingId === msg.id ? <Square className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" aria-hidden /> : <Volume2 className="h-3.5 w-3.5 stroke-[1.75] text-fg-muted" aria-hidden />}
+                                <span>{readingId === msg.id ? 'Stop reading' : 'Read aloud'}</span>
+                              </button>
                               {msg.previousContent !== undefined && activeThread?.id && (
                                 <button
                                   type="button"
@@ -3707,6 +3915,13 @@ export const StudioApp: React.FC = () => {
               );
             })}
 
+            {longJob && (
+              <StillWorking
+                now={longJob.orchestration?.antigravity?.now}
+                checklist={longJob.orchestration?.checklist}
+                since={activeThread?.messages.slice(0, activeThread.messages.indexOf(longJob)).findLast((m) => m.role === 'user')?.createdAt ?? longJob.createdAt}
+              />
+            )}
             {/* Optimistic instant user chip — hidden once backend saves the run's user message or any user message after last assistant matches */}
             {(() => {
               if (!optimisticUserText) return null;
@@ -3797,6 +4012,18 @@ export const StudioApp: React.FC = () => {
               : 'relative z-10 shrink-0 px-6 sm:px-10 pb-5 pt-2 bg-transparent'
           }
         >
+          {newAbove && !showLatestBtn && !isEmptyChat && (
+            <div className="pointer-events-none absolute -top-16 left-0 right-0 z-20 flex h-16 items-end justify-center pb-2.5">
+              <button
+                type="button"
+                onClick={jumpToNew}
+                className="nimbus-enter-pop pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full border border-hairline bg-surface px-3 text-xs font-medium text-fg shadow-md transition hover:bg-hover active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+              >
+                <ArrowUp className="h-3.5 w-3.5 stroke-[1.75]" aria-hidden />
+                <span>Jump to new</span>
+              </button>
+            </div>
+          )}
           {showLatestBtn && !isEmptyChat && !/^\/[\w-]*$/.test(promptInput) && (
             <div
               data-latest-fade="true"
@@ -3935,9 +4162,12 @@ export const StudioApp: React.FC = () => {
               files={pendingFiles}
               onFiles={attachFiles}
               onPasteFiles={(files) => void pasteFiles(files)}
+              quote={activeDraft.quote}
+              onRemoveQuote={() => setQuote('')}
               onRemoveFile={(index) => setPendingFiles((files) => files.filter((_, i) => i !== index))}
               driveConnected={driveConnected}
               onTakeScreenshot={handleTakeScreenshot}
+              onPoint={window.nimbus?.pointAtScreen ? () => void pointAtScreen() : undefined}
               running={isRunning}
               canStop={activeTeamLive || Boolean(activeThread?.id && backgroundThreads.has(activeThread.id))}
               backgroundStatusText={(() => {
@@ -4098,6 +4328,19 @@ export const StudioApp: React.FC = () => {
       <ToastStack />
       <PhoneMascotSync bots={state.projects} />
       {reportPresence.mounted && shownReportId && <ReportViewer id={shownReportId} closing={reportPresence.closing} onClose={() => setReportId(null)} onToast={showToast} />}
+      <Overview
+        tab={overviewTab}
+        onTab={setOverviewTab}
+        onClose={() => setOverviewTab(null)}
+        threads={state.threads}
+        routines={state.routines || []}
+        waiting={waitingForYou}
+        ideas={ideas}
+        bots={state.projects}
+        nameOf={displayNameOf}
+        onOpen={(threadId, messageId) => void openWorkChat(threadId, messageId)}
+        onOpenRoutines={(botId) => void switchBot(botId).then(() => { openPanel('agents'); setPanelTarget('routines'); }, () => showToast('Could not open this bot. Try again.'))}
+      />
       <ShareBotDialog
         bot={state.projects.find((p) => p.id === shareBotId) || null}
         routines={state.routines || []}

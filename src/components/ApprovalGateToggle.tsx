@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { ApprovalGateStatus } from '../types';
+import { Switch } from './settings/ui';
 
 /**
  * Turns the approval gate on or off. On = Nimbus's hook is added to Antigravity's hooks.json, so the
@@ -34,52 +35,38 @@ export function ApprovalGateToggle() {
   };
 
   return (
-    <div className="space-y-2.5 rounded-2xl border border-hairline bg-surface p-3.5">
-      <label className="flex items-start gap-2 text-[11px] leading-snug text-fg-muted">
-        <input
-          type="checkbox"
+    <div className="space-y-3 px-1">
+      <div className="flex items-center justify-between gap-3 leading-snug">
+        <span>
+          <span className="block text-[13px] font-medium text-fg">Ask before sending, sharing or publishing</span>
+          <span className="block mt-0.5 text-[12px] text-fg-muted">
+            Invites, file sharing, publishing, git push and deleting a lot at once wait for your OK.
+          </span>
+          {!status.installed && <span className="block text-[12px] font-medium text-warning-text">Off: the bot can do these on its own.</span>}
+          {status.error && <span className="block text-[12px] text-danger-text">{status.error}</span>}
+        </span>
+        <Switch
+          label="Ask before sending, sharing or publishing"
           disabled={busy}
           checked={status.installed}
-          onChange={async (e) => {
+          onChange={async (on) => {
             setBusy(true);
             try {
-              setStatus(await window.nimbus!.setApprovalGate(e.target.checked));
+              setStatus(await window.nimbus!.setApprovalGate(on));
             } finally {
               setBusy(false);
             }
           }}
-          className="mt-0.5 cursor-pointer accent-accent"
         />
-        <span>
-          <span className="font-semibold">Ask before sending, sharing or publishing</span>
-          <span className="block text-[10.5px] text-fg-muted">
-            Applies your computer permissions to everything the bot does in Antigravity, and holds calendar invites, Drive sharing, git push, publishing and bulk deletes for your OK. Only the bot's conversations; your own Antigravity work is unaffected.
-          </span>
-          {!status.installed && <span className="block text-[10.5px] font-medium text-warning-text">Off: the bot can do these on its own.</span>}
-          {status.error && <span className="block text-[10.5px] text-danger-text">{status.error}</span>}
-        </span>
-      </label>
+      </div>
 
       {/* One-click Developer / Git full access toggle */}
-      <div className="flex items-center justify-between gap-2 pl-5 pt-1 border-t border-hairline">
-        <span className="text-[10.5px] text-fg-muted">
-          Let the bot push code to GitHub without asking
-        </span>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={toggleGitPushAccess}
-          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-medium transition cursor-pointer ${
-            gitPushAllowed
-              ? 'bg-accent text-on-accent'
-              : 'border border-hairline bg-raised text-fg hover:bg-hover'
-          }`}
-        >
-          {gitPushAllowed ? 'Allowed ✓' : 'Allow'}
-        </button>
+      <div className="flex items-center justify-between gap-3 border-t border-hairline pt-3">
+        <span className="text-[13px] font-medium text-fg">Push code to GitHub without asking</span>
+        <Switch label="Push code to GitHub without asking" disabled={busy} checked={gitPushAllowed} onChange={() => void toggleGitPushAccess()} />
       </div>
       {allowed.length > 0 && (
-        <div className="pl-5 text-[10.5px] text-fg-muted">
+        <div className="text-[12px] text-fg-muted">
           <button type="button" onClick={() => setShowRules(!showRules)} className="underline">
             {allowed.length} always-allowed {allowed.length === 1 ? 'action' : 'actions'}
           </button>

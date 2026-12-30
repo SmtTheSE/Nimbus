@@ -13,7 +13,7 @@ async function tempDir(): Promise<string> {
 test('createDefaultState initializes singleStreamMode and primaryThreadId for every bot', () => {
   const state = createDefaultState();
   assert.equal(state.settings.singleStreamMode, true);
-  assert.equal(state.settings.antigravityMaxContextTokens, 90_000);
+  assert.equal(state.settings.antigravityMaxContextTokens, 250_000);
   for (const proj of state.projects) {
     assert.ok(proj.primaryThreadId, `project ${proj.id} should have primaryThreadId`);
     assert.ok(
@@ -92,6 +92,8 @@ test('recentChat enforces hard isolation across topic-break and uses checkpoint 
     { role: 'system', content: 'Topic break', kind: 'topic-break' as const, topicMeta: { topicTitle: 'Project Beta' } },
     { role: 'user', content: 'Start Project Beta database schema' },
     { role: 'assistant', content: 'Created users table.' },
+    { role: 'user', content: 'And orders' },
+    { role: 'assistant', content: 'Orders is in, with a link to users.' },
     {
       role: 'system',
       content: 'Compacted earlier work',
@@ -105,5 +107,6 @@ test('recentChat enforces hard isolation across topic-break and uses checkpoint 
   assert.ok(!ctx.includes('Project Alpha'), 'must never leak Project Alpha across topic-break');
   assert.ok(!ctx.includes('Start Project Beta database schema'), 'pre-compaction raw turns should be replaced by checkpoint');
   assert.ok(ctx.includes('Project Beta uses Postgres with users and orders tables.'), 'must include compaction checkpoint');
+  assert.ok(ctx.includes('Orders is in, with a link to users.'), 'the last words before the checkpoint stay, so "it" still points somewhere');
   assert.ok(ctx.includes('Now add the invoices table'), 'must include post-compaction turns');
 });

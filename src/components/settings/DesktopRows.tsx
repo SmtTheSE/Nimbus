@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import type { NimbusSettings } from '../../types';
 import { DEFAULT_SELECTION_SHORTCUT } from '../../../shared/desktop-context.ts';
 import { DEFAULT_SHOW_ME_SHORTCUT, SHOW_ME_SHORTCUTS } from '../../../shared/show-me.ts';
+import { DEFAULT_POINT_SHORTCUT, POINT_SHORTCUTS } from '../../../shared/point.ts';
 import { GroupTitle, SelectMenu, SettingRow, Switch, groupClass, type SelectMenuOption } from './ui';
 
 const keyLabel = (accel: string, isMac: boolean) =>
@@ -24,6 +25,8 @@ export function DesktopRows({ settings, isMac, save }: { settings: NimbusSetting
   const [taken, setTaken] = useState(false);
   const [showMeKey, setShowMeKey] = useState<string>(settings.showMeShortcut ?? DEFAULT_SHOW_ME_SHORTCUT);
   const [showMeTaken, setShowMeTaken] = useState(false);
+  const [pointKey, setPointKey] = useState<string>(settings.pointShortcut ?? DEFAULT_POINT_SHORTCUT);
+  const [pointTaken, setPointTaken] = useState(false);
 
   useEffect(() => {
     setAtLogin(Boolean(settings.launchAtLogin));
@@ -31,7 +34,8 @@ export function DesktopRows({ settings, isMac, save }: { settings: NimbusSetting
     setAwayRecap(settings.awayRecap !== false);
     setShortcut(settings.selectionShortcut ?? DEFAULT_SELECTION_SHORTCUT);
     setShowMeKey(settings.showMeShortcut ?? DEFAULT_SHOW_ME_SHORTCUT);
-  }, [settings.launchAtLogin, settings.hudContext, settings.awayRecap, settings.selectionShortcut, settings.showMeShortcut]);
+    setPointKey(settings.pointShortcut ?? DEFAULT_POINT_SHORTCUT);
+  }, [settings.pointShortcut, settings.launchAtLogin, settings.hudContext, settings.awayRecap, settings.selectionShortcut, settings.showMeShortcut]);
 
   const options: SelectMenuOption[] = [
     ...SHORTCUTS.map((a) => ({ value: a, label: keyLabel(a, isMac) })),
@@ -39,6 +43,8 @@ export function DesktopRows({ settings, isMac, save }: { settings: NimbusSetting
   ];
   const summon = isMac ? '⌘I' : 'Ctrl+I';
   const showMeOptions: SelectMenuOption[] = [...SHOW_ME_SHORTCUTS.map((a) => ({ value: a, label: keyLabel(a, isMac) })), { value: 'off', label: 'Off' }];
+
+  const pointOptions: SelectMenuOption[] = [...POINT_SHORTCUTS.map((a) => ({ value: a, label: keyLabel(a, isMac) })), { value: 'off', label: 'Off' }];
 
   return (
     <div className="space-y-2">
@@ -71,6 +77,23 @@ export function DesktopRows({ settings, isMac, save }: { settings: NimbusSetting
               setShortcut(value);
               void window.nimbus?.updateHotkeys({ selectionShortcut: value }).then((st) => {
                 setTaken(Boolean(value) && st?.selectionShortcut?.registered === false);
+              });
+            }}
+          />
+        </SettingRow>
+        <SettingRow
+          label="Point at the screen"
+          hint={pointTaken ? 'Another app already uses that shortcut. Pick a different one.' : 'Click anything, or drag round it, to ask about it.'}
+        >
+          <SelectMenu
+            label="Point at the screen shortcut"
+            value={pointKey || 'off'}
+            options={pointOptions}
+            onChange={(next) => {
+              const value = next === 'off' ? '' : next;
+              setPointKey(value);
+              void window.nimbus?.updateHotkeys({ pointShortcut: value }).then((st) => {
+                setPointTaken(Boolean(value) && st?.pointShortcut?.registered === false);
               });
             }}
           />

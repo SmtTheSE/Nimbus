@@ -1,4 +1,5 @@
 import { copyText } from '../lib/copyText';
+import { KnowledgePanel } from './KnowledgePanel';
 import { MadeByBotsShelf } from './MadeByBotsShelf';
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -16,7 +17,7 @@ import {
   Radio,
   Activity,
   StickyNote,
-  Pin,
+  BookOpen,
   Plus,
   ArrowRight,
 } from 'lucide-react';
@@ -47,6 +48,7 @@ import { PermissionsPanel } from './PermissionsPanel';
 import { BackgroundRunnerToggle } from './BackgroundRunnerToggle';
 import { TeamworkPanel, BotActivityPanel } from './TeamworkPanel';
 import { MemoryPanel } from './MemoryPanel';
+import { Reveal } from './Reveal';
 import { WorkPanel } from './WorkPanel';
 import { BotHistoryPanel } from './BotHistoryPanel';
 import type { PrWatch } from '../../shared/pr-watch.ts';
@@ -55,8 +57,7 @@ import { controlClass } from './settings/ui';
 export type InspectorTab = 'mcp' | 'explorer' | 'agents' | 'brain' | 'work' | 'history';
 
 type VisibleTab = Exclude<InspectorTab, 'brain'>;
-type BotRowId = 'skills' | 'teamwork' | 'memory' | 'activity' | 'routines' | 'safety' | 'gateway';
-type FilesRowId = 'notes' | 'pinned';
+type BotRowId = 'skills' | 'teamwork' | 'memory' | 'knowledge' | 'activity' | 'routines' | 'safety' | 'gateway';
 type SettingsSectionId =
   | 'account'
   | 'bots'
@@ -180,7 +181,7 @@ export const RightInspector: React.FC<Props> = ({
     history: null,
   });
 
-  const visibleTab: VisibleTab = activeTab === 'brain' ? 'explorer' : activeTab;
+  const visibleTab: VisibleTab = activeTab === 'brain' ? 'agents' : activeTab;
 
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!onWidthChange) return;
@@ -264,22 +265,16 @@ export const RightInspector: React.FC<Props> = ({
   const fileRequest = useRef(0);
   const [filePaging, setFilePaging] = useState(false);
   const [fsStatus, setFsStatus] = useState('');
+  const [fsFailed, setFsFailed] = useState(false);
   const [fsLoading, setFsLoading] = useState(false);
-  const [openFilesRow, setOpenFilesRow] = useState<FilesRowId | null>(() => (activeTab === 'brain' ? 'notes' : null));
-  const notesRowRef = useRef<HTMLDivElement>(null);
+  const knowRowRef = useRef<HTMLDivElement>(null);
 
-  const [noteTitle, setNoteTitle] = useState('');
-  const [noteContent, setNoteContent] = useState('');
-  const [pinPathDraft, setPinPathDraft] = useState('');
   const [rtnName, setRtnName] = useState('');
   const [rtnPrompt, setRtnPrompt] = useState('');
   const [rtnSchedule, setRtnSchedule] = useState<Schedule | null>(null);
   const rtnNameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setNoteTitle('');
-    setNoteContent('');
-    setPinPathDraft('');
     setRtnName('');
     setRtnPrompt('');
     setRtnSchedule(null);
@@ -287,24 +282,27 @@ export const RightInspector: React.FC<Props> = ({
 
   useEffect(() => {
     if (activeTab === 'brain') {
-      setOpenFilesRow('notes');
+      setOpenBotRow('knowledge');
       requestAnimationFrame(() => {
-        notesRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        knowRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       });
     }
   }, [activeTab]);
 
   const loadDirectory = async (dirPath: string) => {
     setFsLoading(true);
-    setFsStatus('Loading…');
+    setFsFailed(false);
+    setFsStatus('');
     try {
       const res = await onCallTool('nimbus-os-control', 'os_fs_list', { dirPath, showHidden: false });
       if (res?.parsed?.items) {
         setCurrentDir(res.parsed.path);
         setDirItems(res.parsed.items);
-        setFsStatus(`${res.parsed.count} items`);
+        setFsStatus(res.parsed.count ? `${res.parsed.count} ${res.parsed.count === 1 ? 'item' : 'items'}` : '');
       } else {
-        setFsStatus(res?.text || 'Unable to list directory');
+        setFsStatus('This folder could not be opened.');
+        setDirItems([]);
+        setFsFailed(true);
       }
     } catch (e: any) {
       setFsStatus(e?.message || 'Error');
@@ -314,7 +312,7 @@ export const RightInspector: React.FC<Props> = ({
   };
 
   useEffect(() => {
-    if ((activeTab === 'explorer' || activeTab === 'brain') && dirItems.length === 0) {
+    if (activeTab === 'explorer' && dirItems.length === 0) {
       loadDirectory('~');
     }
   }, [activeTab]);
@@ -378,16 +376,11 @@ export const RightInspector: React.FC<Props> = ({
     setOpenBotRow((prev) => (prev === id ? null : id));
   };
 
-  const toggleFilesRow = (id: FilesRowId) => {
-    setOpenFilesRow((prev) => (prev === id ? null : id));
-  };
-
   const skillsSummary = skillCount === null ? 'Loading…' : skillCount > 0 ? String(skillCount) : 'None';
   const teamworkSummary = handoffEnabled === null ? 'Team' : handoffEnabled ? 'On' : 'Off';
   const routinesSummary = String(routines.length);
   const gatewaySummary = gateway?.baseUrl ? 'On' : 'Off';
-  const notesCount = project.knowledgeNotes?.length || 0;
-  const pinnedCount = project.pinnedPaths?.length || 0;
+  const keptCount = (project.knowledgeNotes?.length || 0) + (project.pinnedPaths?.length || 0);
 
   return (
     <>
@@ -422,7 +415,7 @@ export const RightInspector: React.FC<Props> = ({
           }}
           className={`relative z-10 shrink-0 flex items-center justify-between gap-2 bg-surface pl-4 app-drag ${isMac ? 'pr-3' : ''}`}
         >
-          <span className="min-w-0 truncate text-[13px] font-medium text-fg">Inspector</span>
+          <span className="min-w-0 truncate text-[13px] font-medium text-fg">Details</span>
           <button
             type="button"
             onClick={onClose}
@@ -538,8 +531,7 @@ export const RightInspector: React.FC<Props> = ({
                       />
                     </span>
                   </button>
-                  {openBotRow === 'skills' && (
-                    <div className="px-1.5 pb-3.5 pt-1">
+                  <Reveal open={openBotRow === 'skills'} className="px-1.5 pb-3.5 pt-1">
                       <SkillsPanel
                         activeThreadId={activeThreadId}
                         projectId={project?.id}
@@ -547,8 +539,7 @@ export const RightInspector: React.FC<Props> = ({
                         onEditSkill={onEditSkill}
                         skillsVersion={skillsVersion}
                       />
-                    </div>
-                  )}
+                  </Reveal>
                 </div>
 
                 {/* Teamwork */}
@@ -572,14 +563,33 @@ export const RightInspector: React.FC<Props> = ({
                       />
                     </span>
                   </button>
-                  {openBotRow === 'teamwork' && (
-                    <div className="px-1.5 pb-3.5 pt-1">
+                  <Reveal open={openBotRow === 'teamwork'} className="px-1.5 pb-3.5 pt-1">
                       <TeamworkPanel projectId={project?.id} botName={project?.name || 'This bot'} />
-                    </div>
-                  )}
+                  </Reveal>
                 </div>
 
-                {(['memory', 'activity'] as const).map(row => <div key={row}><button type="button" aria-expanded={openBotRow === row} onClick={() => toggleBotRow(row)} className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"><span className="flex items-center gap-2.5 min-w-0 text-[13px] font-medium text-fg">{row === 'memory' ? <StickyNote className="w-4 h-4 text-fg-muted shrink-0" /> : <Activity className="w-4 h-4 text-fg-muted shrink-0" />}{row === 'memory' ? 'Memory' : 'Activity'}</span><ChevronRight className={`h-3.5 w-3.5 shrink-0 text-fg-faint transition-transform ${openBotRow === row ? 'rotate-90' : ''}`} /></button>{openBotRow === row && <div className="px-1.5 pb-3 pt-1">{row === 'memory' ? <MemoryPanel projectId={project.id} botName={project.name} /> : <BotActivityPanel projectId={project.id} />}</div>}</div>)}
+                {/* Knowledge */}
+                <div ref={knowRowRef}>
+                  <button
+                    type="button"
+                    aria-expanded={openBotRow === 'knowledge'}
+                    onClick={() => toggleBotRow('knowledge')}
+                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <BookOpen className="w-4 h-4 text-fg-muted shrink-0" />
+                      <span className="text-[13px] font-medium text-fg truncate">Knowledge</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 shrink-0">
+                      <span className="text-[11.5px] text-fg-muted">{keptCount || 'None'}</span>
+                      <ChevronRight className={`w-3.5 h-3.5 text-fg-faint transition-transform ${openBotRow === 'knowledge' ? 'rotate-90' : ''}`} />
+                    </span>
+                  </button>
+                  <Reveal open={openBotRow === 'knowledge'} className="pb-3.5 pt-1">
+                    <KnowledgePanel key={project.id} project={project} onUpdate={onUpdateProject} onOpenPath={(path) => { onTabChange('explorer'); void loadDirectory(path); }} />
+                  </Reveal>
+                </div>
+                {(['memory', 'activity'] as const).map(row => <div key={row}><button type="button" aria-expanded={openBotRow === row} onClick={() => toggleBotRow(row)} className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"><span className="flex items-center gap-2.5 min-w-0 text-[13px] font-medium text-fg">{row === 'memory' ? <StickyNote className="w-4 h-4 text-fg-muted shrink-0" /> : <Activity className="w-4 h-4 text-fg-muted shrink-0" />}{row === 'memory' ? 'Memory' : 'Activity'}</span><ChevronRight className={`h-3.5 w-3.5 shrink-0 text-fg-faint transition-transform ${openBotRow === row ? 'rotate-90' : ''}`} /></button><Reveal open={openBotRow === row} className="px-1.5 pb-3 pt-1">{row === 'memory' ? <MemoryPanel projectId={project.id} botName={project.name} /> : <BotActivityPanel projectId={project.id} />}</Reveal></div>)}
                 {/* Routines */}
                 <div>
                   <button
@@ -601,8 +611,7 @@ export const RightInspector: React.FC<Props> = ({
                       />
                     </span>
                   </button>
-                  {openBotRow === 'routines' && (
-                    <div className="px-1.5 pb-3.5 pt-1.5 space-y-3">
+                  <Reveal open={openBotRow === 'routines'} className="px-1.5 pb-3.5 pt-1.5 space-y-3">
                       <BackgroundRunnerToggle />
                       {routineError && <p role="alert" className="text-xs text-danger-text">{routineError}</p>}
                       {deletingRoutine && (
@@ -633,22 +642,7 @@ export const RightInspector: React.FC<Props> = ({
                           ))}
                         </div>
                       ) : (
-                        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-hairline bg-raised/50 px-3 py-4 text-center">
-                          <span className="flex h-8 w-8 items-center justify-center rounded-full bg-accent-tint text-accent-text">
-                            <Clock className="h-4 w-4" />
-                          </span>
-                          <p className="text-[11.5px] text-fg-muted">No routines yet — schedule a recurring check.</p>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setShowNewRoutine(true);
-                              requestAnimationFrame(() => rtnNameInputRef.current?.focus());
-                            }}
-                            className="rounded-full border border-hairline bg-surface px-3 py-1 text-[11px] font-semibold text-fg transition hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer"
-                          >
-                            Create routine
-                          </button>
-                        </div>
+                        <p className="px-1 text-[12.5px] text-fg-muted">Nothing scheduled yet.</p>
                       )}
 
                       <div className="pt-1 border-t border-hairline">
@@ -705,13 +699,12 @@ export const RightInspector: React.FC<Props> = ({
                               }}
                               className="w-full rounded-full bg-accent px-4 py-2 text-xs font-semibold text-on-accent transition hover:opacity-90 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                             >
-                              + Save Routine
+                              Save routine
                             </button>
                           </div>
                         )}
                       </div>
-                    </div>
-                  )}
+                  </Reveal>
                 </div>
 
                 {/* Safety */}
@@ -735,12 +728,10 @@ export const RightInspector: React.FC<Props> = ({
                       />
                     </span>
                   </button>
-                  {openBotRow === 'safety' && (
-                    <div className="px-1.5 pb-3.5 pt-1.5 space-y-2.5">
+                  <Reveal open={openBotRow === 'safety'} className="px-1.5 pb-3.5 pt-1.5 space-y-2.5">
                       <PermissionsPanel />
                       <ApprovalGateToggle />
-                    </div>
-                  )}
+                  </Reveal>
                 </div>
 
                 {/* Gateway (only if gateway is present) */}
@@ -765,8 +756,7 @@ export const RightInspector: React.FC<Props> = ({
                         />
                       </span>
                     </button>
-                    {openBotRow === 'gateway' && (
-                      <div className="px-1.5 pb-3.5 pt-1.5 space-y-2.5">
+                    <Reveal open={openBotRow === 'gateway'} className="px-1.5 pb-3.5 pt-1.5 space-y-2.5">
                         {gateway.baseUrl ? (
                           <>
                             <div className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1 font-mono text-[10.5px] text-fg-muted">
@@ -806,8 +796,7 @@ export const RightInspector: React.FC<Props> = ({
                         ) : (
                           <div className="text-[11.5px] text-fg-muted">Gateway is not running.</div>
                         )}
-                      </div>
-                    )}
+                    </Reveal>
                   </div>
                 )}
               </div>
@@ -826,42 +815,40 @@ export const RightInspector: React.FC<Props> = ({
             </div>
           )}
 
-          {(activeTab === 'explorer' || activeTab === 'brain') && (
+          {activeTab === 'explorer' && (
             <div className="space-y-4">
               <MadeByBotsShelf onOpenFile={path => { void openFileItem(path); }} />
               {/* Folder browser */}
               <div className="space-y-3">
-                <div className="text-[11.5px] text-fg-muted">
-                  Browse and edit your files.
-                </div>
                 <div className="flex gap-1.5">
                   <input
                     value={currentDir}
                     onChange={(e) => setCurrentDir(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && loadDirectory(currentDir)}
-                    className="flex-1 rounded-xl border-[0.8px] border-hairline bg-input px-3 py-1.5 font-mono text-[11px] text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
+                    aria-label="Folder"
+                    className="min-w-0 flex-1 rounded-full border border-hairline bg-input px-3.5 py-1.5 text-[12.5px] text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
                   />
                   <button
                     type="button"
                     onClick={() => loadDirectory(currentDir)}
-                    className="rounded-xl bg-accent hover:opacity-90 px-3 text-xs font-semibold text-on-accent cursor-pointer"
+                    className="rounded-full bg-fg px-3.5 text-[12.5px] font-medium text-canvas transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                   >
                     Go
                   </button>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {['~', '~/Desktop', '~/Documents', '~/Downloads'].map((p) => (
+                <div className="-mx-1 flex flex-wrap gap-0.5">
+                  {[['~', 'Home'], ['~/Desktop', 'Desktop'], ['~/Documents', 'Documents'], ['~/Downloads', 'Downloads']].map(([p, name]) => (
                     <button
                       key={p}
                       type="button"
                       onClick={() => loadDirectory(p)}
-                      className="rounded-full border border-hairline bg-surface hover:bg-hover px-2.5 py-0.5 font-mono text-[10px] text-fg-muted cursor-pointer"
+                      className="rounded-full px-2.5 py-1 text-[12px] text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
                     >
-                      {p}
+                      {name}
                     </button>
                   ))}
                 </div>
-                {fsStatus && <div className="text-[10px] font-mono text-fg-faint">{fsStatus}</div>}
+                {fsStatus && <div role="status" className="text-[12px] text-fg-muted">{fsStatus}</div>}
 
                 {openFile ? (
                   <div className="rounded-2xl border border-hairline bg-surface overflow-hidden">
@@ -906,19 +893,7 @@ export const RightInspector: React.FC<Props> = ({
                 ) : fsLoading ? (
                   <Skeleton lines={4} label="Loading files" />
                 ) : dirItems.length === 0 ? (
-                  <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-hairline bg-surface px-4 py-5 text-center">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-full bg-subtle text-fg-muted">
-                      <Folder className="h-4 w-4" />
-                    </span>
-                    <p className="text-xs text-fg-muted">This folder is empty.</p>
-                    <button
-                      type="button"
-                      onClick={() => loadDirectory('~')}
-                      className="rounded-full border border-hairline bg-raised px-3.5 py-1 text-xs font-medium text-fg transition hover:bg-hover cursor-pointer"
-                    >
-                      Open Home (~)
-                    </button>
-                  </div>
+                  !fsFailed && <p className="text-[12.5px] text-fg-muted">This folder is empty.</p>
                 ) : (
                   <div className="space-y-0.5">
                     {dirItems.map((item) => (
@@ -947,154 +922,6 @@ export const RightInspector: React.FC<Props> = ({
                 )}
               </div>
 
-              {/* Hairline-divided folded rows: Notes & Pinned folders */}
-              <div className="-mx-1.5 space-y-0.5">
-                {/* Notes */}
-                <div ref={notesRowRef}>
-                  <button
-                    type="button"
-                    aria-expanded={openFilesRow === 'notes'}
-                    onClick={() => toggleFilesRow('notes')}
-                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <StickyNote className="w-4 h-4 text-fg-muted shrink-0" />
-                      <span className="text-[13px] font-medium text-fg truncate">Notes</span>
-                    </span>
-                    <span className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11.5px] text-fg-muted">{notesCount > 0 ? String(notesCount) : 'None'}</span>
-                      <ChevronRight
-                        className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
-                          openFilesRow === 'notes' ? 'rotate-90' : ''
-                        }`}
-                      />
-                    </span>
-                  </button>
-                  {openFilesRow === 'notes' && (
-                    <div className="px-1.5 pb-3.5 pt-1.5 space-y-2.5">
-                      {(project.knowledgeNotes || []).map((n) => (
-                        <div key={n.id} className="rounded-xl border border-hairline bg-raised p-2.5 text-xs space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-fg">{n.title}</span>
-                            <button
-                              type="button"
-                              aria-label={`Delete note ${n.title}`}
-                              onClick={() =>
-                                onUpdateProject({
-                                  knowledgeNotes: project.knowledgeNotes.filter((x) => x.id !== n.id),
-                                })
-                              }
-                              className="text-fg-faint hover:text-danger-text cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                          <p className="text-[11px] text-fg-muted">{n.content}</p>
-                        </div>
-                      ))}
-                      <input
-                        value={noteTitle}
-                        onChange={(e) => setNoteTitle(e.target.value)}
-                        placeholder="Note title"
-                        className="w-full rounded-xl border-[0.8px] border-hairline bg-input px-3 py-1.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-                      />
-                      <textarea
-                        value={noteContent}
-                        onChange={(e) => setNoteContent(e.target.value)}
-                        rows={2}
-                        placeholder="Shared project context…"
-                        className="w-full rounded-xl border-[0.8px] border-hairline bg-input p-2.5 text-xs text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!noteTitle.trim() || !noteContent.trim()) return;
-                          onUpdateProject({
-                            knowledgeNotes: [
-                              ...(project.knowledgeNotes || []),
-                              { id: `note_${Date.now()}`, title: noteTitle.trim(), content: noteContent.trim() },
-                            ],
-                          });
-                          setNoteTitle('');
-                          setNoteContent('');
-                        }}
-                        className="rounded-full border border-hairline bg-surface hover:bg-hover px-3 py-1 text-xs font-medium text-fg cursor-pointer"
-                      >
-                        + Add Note
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* Pinned folders */}
-                <div>
-                  <button
-                    type="button"
-                    aria-expanded={openFilesRow === 'pinned'}
-                    onClick={() => toggleFilesRow('pinned')}
-                    className="w-full flex min-h-[38px] items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2.5 min-w-0">
-                      <Pin className="w-4 h-4 text-fg-muted shrink-0" />
-                      <span className="text-[13px] font-medium text-fg truncate">Pinned folders</span>
-                    </span>
-                    <span className="flex items-center gap-1.5 shrink-0">
-                      <span className="text-[11.5px] text-fg-muted">{pinnedCount > 0 ? String(pinnedCount) : 'None'}</span>
-                      <ChevronRight
-                        className={`w-3.5 h-3.5 text-fg-faint transition-transform ${
-                          openFilesRow === 'pinned' ? 'rotate-90' : ''
-                        }`}
-                      />
-                    </span>
-                  </button>
-                  {openFilesRow === 'pinned' && (
-                    <div className="px-1.5 pb-3.5 pt-1.5 space-y-2">
-                      <div className="flex gap-1.5">
-                        <input
-                          value={pinPathDraft}
-                          onChange={(e) => setPinPathDraft(e.target.value)}
-                          placeholder="Optional path, e.g. ~/Projects"
-                          className="flex-1 rounded-xl border-[0.8px] border-hairline bg-input px-2.5 py-1.5 font-mono text-[11px] text-fg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent-tint"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!pinPathDraft.trim()) return;
-                            onUpdateProject({ pinnedPaths: [...(project.pinnedPaths || []), pinPathDraft.trim()] });
-                            setPinPathDraft('');
-                          }}
-                          className="rounded-xl border border-hairline bg-surface hover:bg-hover px-3 text-xs font-medium text-fg cursor-pointer"
-                        >
-                          Pin
-                        </button>
-                      </div>
-                      {(project.pinnedPaths || []).map((p) => (
-                        <div
-                          key={p}
-                          className="flex items-center justify-between gap-2 text-[11px] font-mono text-fg-muted bg-raised border border-hairline px-2.5 py-1.5 rounded-lg"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => loadDirectory(p)}
-                            className="truncate text-left hover:text-fg transition cursor-pointer"
-                            title={`Open ${p}`}
-                          >
-                            {p}
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Unpin ${p}`}
-                            onClick={() => onUpdateProject({ pinnedPaths: project.pinnedPaths.filter((x) => x !== p) })}
-                            className="text-fg-faint hover:text-danger-text shrink-0 cursor-pointer"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
             </div>
           )}
         </div>

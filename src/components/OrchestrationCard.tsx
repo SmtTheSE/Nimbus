@@ -5,6 +5,7 @@ import type { MascotMood, OrchestrationTrace, TraceStep } from '../types';
 import type { MascotLook } from '../mascot/looks';
 import { describeToolStep, isBareCloudAck } from '../../shared/humanize-tool';
 import { liveProgressLine } from '../../shared/progress-line';
+import { Reveal } from './Reveal';
 
 /** Placeholder words the backend sends when it has nothing specific: the live line replaces them. */
 const GENERIC_STATUS = /^(thinking|working|working on it|working on the next step|looking into it|on it|busy)[.…]*$/i;
@@ -171,7 +172,7 @@ export const FinishedStepsChip: React.FC<{ trace?: OrchestrationTrace | null }> 
           className={`h-3 w-3 shrink-0 transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-90' : ''}`}
         />
       </button>
-      {open && (
+      <Reveal open={open}>
         <ul
           data-what-it-did-list="true"
           aria-label="Steps taken"
@@ -200,7 +201,7 @@ export const FinishedStepsChip: React.FC<{ trace?: OrchestrationTrace | null }> 
             );
           })}
         </ul>
-      )}
+      </Reveal>
     </div>
   );
 };

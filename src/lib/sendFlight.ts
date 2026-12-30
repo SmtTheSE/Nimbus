@@ -69,7 +69,9 @@ export function landMessage(bubble: HTMLElement | null, content: string): void {
   ghost.setAttribute('aria-hidden', 'true');
   ghost.inert = true;
   ghost.classList.add('nimbus-flying');
-  Object.assign(ghost.style, { visibility: 'visible', width: `${first.width}px` });
+  // It flies outside the chat, so it takes the chat's colours with it
+  const { backgroundColor, color } = getComputedStyle(bubble);
+  Object.assign(ghost.style, { visibility: 'visible', width: `${first.width}px`, backgroundColor, color });
   document.body.appendChild(ghost);
   f.ghost = ghost;
 

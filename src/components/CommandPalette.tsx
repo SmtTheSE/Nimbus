@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { Search, X } from "lucide-react";
+import { Keyboard, MessageSquare, Search } from "lucide-react";
 import type { Project, Thread } from "../types";
 import { searchThreads, threadTitle, type ThreadMetadata } from "../threadMeta";
 import { ShortcutsHelp } from "./ShortcutsHelp";
@@ -7,7 +7,14 @@ import { ShortcutsHelp } from "./ShortcutsHelp";
 export interface PaletteCommand {
   id: string;
   label: string;
+  /** Section it is listed under; none for what comes first. */
+  group?: string;
+  icon?: React.ReactNode;
+  /** Its shortcut, as written on this computer. */
+  keys?: string;
   detail?: string;
+  /** The bot already open. */
+  current?: boolean;
   disabled?: boolean;
   run: () => void | Promise<void>;
 }
@@ -46,16 +53,20 @@ export function CommandPalette({
       {
         id: "keyboard-shortcuts",
         label: "Keyboard shortcuts",
-        detail: "Ctrl / ⌘ + /",
+        group: "Change",
+        icon: <Keyboard />,
+        keys: window.nimbus?.platform === "darwin" ? "⌘/" : "Ctrl /",
         run: () => setHelpOpen(true),
       },
     ].filter((c) =>
       words.every((w) =>
-        `${c.label} ${c.detail || ""}`.toLocaleLowerCase().includes(w),
+        `${c.label} ${c.group || ""}`.toLocaleLowerCase().includes(w),
       ),
     ),
-    ...searchThreads(threads, metadata, query).map((t) => ({
+    ...searchThreads(threads, metadata, query).slice(0, words.length ? 30 : 5).map((t) => ({
       id: `chat:${t.id}`,
+      group: "Chats",
+      icon: <MessageSquare />,
       label: threadTitle(t, metadata[t.id]),
       detail: `${projects.find((p) => p.id === t.projectId)?.name || "Chat"}${metadata[t.id]?.archived ? " · Archived" : ""}`,
       disabled,
@@ -119,10 +130,10 @@ export function CommandPalette({
         onClick={(e) => {
           if (e.target === e.currentTarget) onClose();
         }}
-        className="fixed inset-0 m-auto w-[min(36rem,calc(100vw-2rem))] max-h-[75vh] overflow-hidden rounded-2xl border border-hairline bg-surface p-0 text-fg shadow-xl backdrop:bg-fg/20"
+        className="nimbus-palette fixed inset-x-0 top-[14vh] bottom-auto m-auto w-[min(34rem,calc(100vw-2rem))] overflow-hidden rounded-[22px] border border-hairline bg-surface p-0 text-fg shadow-2xl backdrop:bg-black/25"
       >
-        <div className="flex items-center gap-3 border-b border-hairline px-4 py-3">
-          <Search aria-hidden className="h-5 w-5 shrink-0 text-fg-muted" />
+        <div className="flex h-14 items-center gap-3 px-5">
+          <Search aria-hidden className="h-[18px] w-[18px] shrink-0 stroke-[1.75] text-fg-muted" />
           <input
             ref={inputRef}
             role="combobox"
@@ -138,8 +149,8 @@ export function CommandPalette({
               setQuery(e.target.value);
               setIndex(0);
             }}
-            placeholder="Search commands and chats…"
-            className="min-w-0 flex-1 bg-transparent py-1 text-base text-fg placeholder:text-fg-muted focus:outline-none"
+            placeholder="Search bots, chats and actions"
+            className="min-w-0 flex-1 bg-transparent py-1 text-[15px] text-fg placeholder:text-fg-muted focus:outline-none"
             onKeyDown={(e) => {
               if (e.nativeEvent.isComposing) return;
               if (e.key === "Enter") {
@@ -163,47 +174,47 @@ export function CommandPalette({
               }
             }}
           />
-          <button
-            type="button"
-            aria-label="Close command palette"
-            onClick={onClose}
-            className="rounded-full p-1.5 text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-          >
-            <X aria-hidden className="h-4 w-4" />
-          </button>
         </div>
         <div
           id={listId}
           role="listbox"
           aria-label="Commands and chats"
-          className="max-h-[50vh] overflow-y-auto p-2"
+          className="max-h-[min(54vh,30rem)] overflow-y-auto px-2 pb-2"
         >
           {results.map((c, i) => (
-            <div
-              key={c.id}
-              id={`${listId}-${i}`}
-              role="option"
-              aria-selected={i === selected}
-              aria-disabled={c.disabled}
-              onMouseMove={() => setIndex(i)}
-              onClick={() => choose(c)}
-              className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm ${i === selected ? "bg-accent-tint" : ""} ${c.disabled ? "opacity-50" : ""}`}
-            >
-              <span className="min-w-0 truncate font-medium">{c.label}</span>
-              <span className="max-w-40 shrink-0 truncate text-xs text-fg-muted">
-                {c.detail}
-              </span>
-            </div>
+            <React.Fragment key={c.id}>
+              {c.group && c.group !== results[i - 1]?.group && (
+                <div aria-hidden className="px-3 pb-1 pt-3 text-xs text-fg-muted">
+                  {c.group}
+                </div>
+              )}
+              <div
+                id={`${listId}-${i}`}
+                role="option"
+                aria-selected={i === selected}
+                aria-disabled={c.disabled}
+                onMouseMove={() => setIndex(i)}
+                onClick={() => choose(c)}
+                className={`nimbus-palette-row ${c.disabled ? "opacity-50" : ""}`}
+              >
+                <span aria-hidden className="nimbus-palette-icon">
+                  {c.icon}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{c.label}</span>
+                {(c.keys || c.detail || c.current) && (
+                  <span className="max-w-40 shrink-0 truncate text-xs text-fg-muted">
+                    {c.keys || c.detail || "Open now"}
+                  </span>
+                )}
+              </div>
+            </React.Fragment>
           ))}
         </div>
         {!results.length && (
-          <p role="status" className="px-5 py-6 text-sm text-fg-muted">
-            No matching commands or chats.
+          <p role="status" className="px-5 pb-6 pt-2 text-sm text-fg-muted">
+            Nothing matches “{query.trim()}”.
           </p>
         )}
-        <div className="border-t border-hairline px-4 py-2 text-xs text-fg-muted">
-          Arrow keys to browse · Enter to choose · Esc to close
-        </div>
       </dialog>
     </>
   );

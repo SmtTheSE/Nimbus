@@ -40,6 +40,13 @@ function line(m: ChatMessage, max: number): string {
   return `${m.role === 'user' ? 'User' : 'You'}: ${cut}${files.length ? `\n[files: ${files.join(', ')}]` : ''}`;
 }
 
+/** "go on", "again", "ok": moves the work along without saying what it is. */
+export function isNudge(text: string): boolean {
+  const s = String(text || '').trim().toLowerCase().replace(/[’`]/g, "'").replace(/[\s?!.]+$/, '');
+  if (s.length > 60) return false;
+  return s.length < 3 || /^(?:(?:ok|okay|yes|yep|yeah|no|sure|please|pls|bro|and|now|just) ?)*(?:go on|go ahead|go|continue|carry on|keep going|do (?:it|that|this)|(?:do |try )?(?:it )?again|next|more|done|thanks?|thank you|hi|hello|hey|allow once|always allow|deny)?(?: (?:again|now|please|bro))*$/.test(s) || asksForProgress(s);
+}
+
 const RECENT = 12;
 const POST_COMPACT_RECENT = 8;
 
@@ -74,6 +81,8 @@ export function recentChat(messages: readonly ChatMessage[]): string {
       .slice(compactIdx + 1)
       .filter((m) => m.role === 'user' || m.role === 'assistant')
       .slice(-POST_COMPACT_RECENT);
+    // Just compacted: the summary alone loses the words "it" and "that one" point at
+    if (after.length < 4) after.unshift(...activeSpan.slice(0, compactIdx).filter((m) => m.role === 'user' || m.role === 'assistant').slice(after.length - 4));
     const parts: string[] = [];
     if (summary) parts.push(`[Earlier compacted checkpoint]: ${summary}`);
     for (let i = 0; i < after.length; i++) {
@@ -114,7 +123,16 @@ export function missedChat(messages: readonly ChatMessage[], conversationId: str
 export function asksForProgress(prompt: string): boolean {
   const p = String(prompt || '').trim().toLowerCase().replace(/[’`]/g, "'").replace(/[\s?!.]+$/, '');
   if (!p || p.length > 60) return false;
+  // "done" without a question mark tells the bot something: a sign-in finished, a step taken
+  if (/^(?:done|finished|ready)$/.test(p) && !String(prompt).includes('?')) return false;
+  if (/^(?:why |is |it |it's |its |this |are |you |you're |still |what |what's |doing |taking )+(?:so |too |that )(?:long|slow)$|^taking (?:so |too )?long$|^what are you doing(?: (?:so long|now|right now))?$|^(?:have |did )?you (?:stop(?:ped)?|finish(?:ed)?|done|stuck)(?: (?:working|yet|it|now))*$|^(?:are you )?(?:stuck|still there|there)$/.test(p)) return true;
   return /^(?:(?:hey|so|and|ok|okay|bro|any|what'?s|what is|give me)[ ,]+)*(?:the |your |an? )?(?:progress|status|updates?|eta)(?: (?:now|yet|so far|please|update|report|bro))*$|^(?:are you |r u |is it |is that |you )?(?:done|finished|ready|still working|still on it)(?: (?:yet|now|bro|on it))*$|^how(?:'s| is|s) (?:it|that|this|everything) (?:going|coming(?: along)?|doing)(?: (?:so far|now|bro))*$|^how (?:far|long)(?: (?:along|more|left|are you|is it|until it's done))*$/.test(p);
+}
+
+/** While a job is running, these ask for it too: "go on", "have you finished downloading". */
+export function asksAfterJob(prompt: string): boolean {
+  const p = String(prompt || '').trim().toLowerCase().replace(/[\s?!.]+$/, '');
+  return asksForProgress(prompt) || /^(?:go on|continue|carry on|keep going|(?:have|did) you (?:finish(?:ed)?|done)(?: \w+){0,3})$/.test(p);
 }
 
 /** The conversation still working on this chat's last job, if one is. */

@@ -1,7 +1,7 @@
 import { MentionText } from './BotMentions';
 import { copyText } from '../lib/copyText.ts';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Check, ExternalLink, ChevronDown, ChevronUp, ChartColumn } from 'lucide-react';
+import { Copy, Check, ExternalLink, ChevronDown, ChevronUp, ChartColumn, WrapText } from 'lucide-react';
 
 const openLink = (e: React.MouseEvent, url: string) => {
   e.preventDefault();
@@ -98,10 +98,17 @@ function renderInline(text: string): React.ReactNode[] {
 }
 
 const COLLAPSE_LINES = 20;
+const WRAP_KEY = 'nimbus.wrapCode';
 
 const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => {
   const [copied, setCopied] = useState(false);
+  const [wrap, setWrap] = useState(() => { try { return localStorage.getItem(WRAP_KEY) === '1'; } catch { return false; } });
+  const toggleWrap = () => {
+    try { localStorage.setItem(WRAP_KEY, wrap ? '0' : '1'); } catch { /* Kept for this block only */ }
+    setWrap(!wrap);
+  };
   const lines = code.split('\n');
+  const hasLongLine = lines.some((l) => l.length > 72);
   const isLong = lines.length > COLLAPSE_LINES;
   const [expanded, setExpanded] = useState(false);
   const shownCode = isLong && !expanded ? lines.slice(0, COLLAPSE_LINES).join('\n') : code;
@@ -117,6 +124,19 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
     <div className="my-2 overflow-hidden rounded-[10px] border border-hairline bg-canvas">
       <div className="flex items-center justify-between border-b border-hairline bg-raised px-3.5 py-1.5 text-xs text-fg-muted">
         <span className="font-mono uppercase tracking-wider">{lang || 'text'}</span>
+        <span className="flex items-center">
+        {hasLongLine && (
+          <button
+            type="button"
+            aria-pressed={wrap}
+            aria-label="Wrap lines"
+            title="Wrap lines"
+            onClick={toggleWrap}
+            className={`inline-flex items-center rounded-full px-2 py-1 transition hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-tint cursor-pointer ${wrap ? 'text-accent-text' : 'text-fg-muted'}`}
+          >
+            <WrapText aria-hidden className="h-3.5 w-3.5 stroke-[1.75]" />
+          </button>
+        )}
         <button
           type="button"
           onClick={copy}
@@ -125,8 +145,9 @@ const CodeBlock: React.FC<{ lang: string; code: string }> = ({ lang, code }) => 
           {copied ? <Check className="w-3.5 h-3.5 stroke-[1.75] text-success-text" /> : <Copy className="w-3.5 h-3.5 stroke-[1.75]" />}
           <span>{copied ? 'Copied' : 'Copy'}</span>
         </button>
+        </span>
       </div>
-      <pre className="overflow-x-auto p-3.5 font-mono text-[13px] leading-relaxed text-fg">
+      <pre className={`p-3.5 font-mono text-[13px] leading-relaxed text-fg ${wrap ? 'whitespace-pre-wrap [overflow-wrap:anywhere]' : 'overflow-x-auto'}`}>
         <code>{shownCode}</code>
       </pre>
       {isLong && (

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Check } from 'lucide-react';
 import type { Offer } from '../types';
 
 /**
@@ -21,18 +22,16 @@ export function OfferChoices({ ids, offers }: { ids: readonly string[]; offers: 
       setBusy(null);
     }
   };
-  const pill = 'shrink-0 rounded-full px-3 py-1 text-[12.5px] transition disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer';
-  // Titles are questions ("Review open PR #15?"); the row reads as an item with Yes / Not now beside it
-  const label = (title: string) => title.replace(/[?？]\s*$/, '');
+  const pill = 'shrink-0 rounded-full px-3.5 py-1.5 text-[13px] font-medium transition disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer';
   return (
     <div className="mt-3 animate-nimbus-msg-in">
-      <div role="list" className="max-w-[560px] divide-y divide-hairline rounded-2xl border border-hairline bg-surface px-4">
+      <div role="list" className="max-w-[560px] divide-y divide-hairline rounded-3xl border border-hairline bg-surface pl-4 pr-3">
         {list.map((o) => (
-          <div key={o.id} role="listitem" aria-label={o.title} className="flex items-center gap-2 py-2.5">
-            <span className={`min-w-0 flex-1 text-[13.5px] leading-snug ${o.status === 'open' ? 'text-fg' : 'text-fg-muted'}`}>{label(o.title)}</span>
+          <div key={o.id} role="listitem" aria-label={o.title} className="flex items-center gap-1.5 py-3">
+            <span className={`mr-2 min-w-0 flex-1 text-[14px] leading-snug ${o.status === 'open' ? 'text-fg' : 'text-fg-muted'}`}>{o.title}</span>
             {o.status === 'open' ? (
               <>
-                <button type="button" aria-label={`Yes: ${o.title}`} className={`${pill} border border-hairline text-fg hover:bg-hover`} disabled={busy === o.id} onClick={() => void decide(o.id, true)}>
+                <button type="button" aria-label={`Yes: ${o.title}`} className={`${pill} bg-fg text-canvas hover:opacity-90`} disabled={busy === o.id} onClick={() => void decide(o.id, true)}>
                   Yes
                 </button>
                 <button type="button" aria-label={`Not now: ${o.title}`} className={`${pill} text-fg-muted hover:bg-hover hover:text-fg`} disabled={busy === o.id} onClick={() => void decide(o.id, false)}>
@@ -40,7 +39,10 @@ export function OfferChoices({ ids, offers }: { ids: readonly string[]; offers: 
                 </button>
               </>
             ) : (
-              <span className="shrink-0 text-[12px] text-fg-faint">{o.status === 'accepted' ? 'On it' : 'Skipped'}</span>
+              <span role="status" className="nimbus-enter-pop inline-flex shrink-0 items-center gap-1.5 px-2 text-[12.5px] text-fg-muted">
+                {o.status === 'accepted' && <Check aria-hidden className="h-3.5 w-3.5 text-success-text" />}
+                {o.status === 'accepted' ? 'On it' : o.status === 'expired' ? 'Expired' : 'Skipped'}
+              </span>
             )}
           </div>
         ))}

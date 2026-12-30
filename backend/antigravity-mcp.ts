@@ -550,15 +550,18 @@ function pluginDataRoot(roots: AntigravityMcpRoots): string {
   return path.join(path.dirname(path.resolve(roots.configDir)), 'plugin_data');
 }
 
+/** Set on a server only Nimbus can start here; McpHub.bridgeTools hands its tools to the bots. */
+export const NIMBUS_RUNS_IT = 'NIMBUS_RUNS_IT';
+
 async function resolveAgyNode(command: string, roots: AntigravityMcpRoots): Promise<{ command: string; env: Record<string, string> }> {
   const base = path.basename(command).toLowerCase();
   if (base !== 'agy-node' && base !== 'agy-node.exe') return { command, env: {} };
-  if (roots.agyNodePath === null) return { command: 'node', env: {} };
   if (roots.agyNodePath) return { command: roots.agyNodePath, env: { ELECTRON_RUN_AS_NODE: '1' } };
-  for (const candidate of agyNodeCandidates()) {
+  for (const candidate of roots.agyNodePath === null ? [] : agyNodeCandidates()) {
     if (await exists(candidate)) return { command: candidate, env: { ELECTRON_RUN_AS_NODE: '1' } };
   }
-  return { command: 'node', env: {} };
+  // No Antigravity app: the engine has no agy-node either, so bots use the copy Nimbus runs
+  return { command: 'node', env: { [NIMBUS_RUNS_IT]: '1' } };
 }
 
 /**
@@ -604,6 +607,8 @@ export async function readMcpServers(pluginDirPath: string): Promise<[string, Ra
     path.join(pluginDirPath, 'mcp_config.json'),
     path.join(pluginDirPath, '.antigravity-plugin', 'mcp_config.json'),
     path.join(pluginDirPath, 'gemini-extension.json'),
+    path.join(pluginDirPath, 'mcp.json'),
+    path.join(pluginDirPath, '.mcp.json'),
   ];
   for (const file of candidates) {
     const servers = await readServerMap(file);

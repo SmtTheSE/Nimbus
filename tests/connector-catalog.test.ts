@@ -227,7 +227,7 @@ test('a Google plugin a Nimbus account covers is connected even when the engine 
   } finally { await f.fake.close(); }
 });
 
-test("Nimbus's own copy of an Antigravity server decides its row only when bots use that copy", async () => {
+test('a row says connected only when its server answers: signed out, missing program and broken all show', async () => {
   const f = await fixture();
   try {
     await f.plugin('dart', {}, { dart: { command: 'dart', args: ['mcp-server'] } });
@@ -239,16 +239,19 @@ test("Nimbus's own copy of an Antigravity server decides its row only when bots 
     f.store.upsertMcpServer({ id: dartId, name: 'Dart', transport: 'stdio', command: 'dart', enabled: true });
     f.store.upsertMcpServer({ id: figmaId, name: 'Figma', transport: 'http', url: 'https://mcp.figma.example/mcp', enabled: true });
     f.store.upsertMcpServer({ id: brokenId, name: 'Broken', transport: 'stdio', command: 'node', enabled: true });
-    // Nimbus's PATH lacks dart and its copy of Figma got a 401: the engine runs its own copy of both
     f.hub.connections.set(dartId, { client: null, transport: null, status: 'error', error: 'Dart needs dart', missingProgram: true, tools: [] });
     f.hub.connections.set(figmaId, { client: null, transport: null, status: 'error', error: 'Figma needs a sign-in', needsSignIn: true, tools: [] });
     f.hub.connections.set(brokenId, { client: null, transport: null, status: 'error', error: 'SyntaxError in x.mjs', tools: [] });
     const catalog = new ConnectorCatalog(f.store, f.hub, () => {}, f.roots);
     let byId = new Map((await catalog.get()).map((r) => [r.id, r]));
-    assert.equal(byId.get('agy:dart')?.status, 'connected');
-    assert.equal(byId.get('agy:figma')?.status, 'connected');
-    assert.equal(byId.get('agy:broken')?.status, 'error', 'a server that fails to start fails in the engine too');
-    // Once Nimbus holds Figma's sign-in, bots use Nimbus's copy: its 401 is the truth
+    assert.equal(byId.get('agy:dart')?.status, 'error', 'the program it needs is not on this computer');
+    assert.equal(byId.get('agy:figma')?.status, 'needs-sign-in');
+    assert.deepEqual(byId.get('agy:figma')?.serverIds, [figmaId], 'the screen finds its server by id, whatever its name');
+    assert.equal(byId.get('agy:broken')?.status, 'error');
+    f.hub.connections.set(brokenId, { client: null, transport: null, status: 'connected', tools: [] });
+    byId = new Map((await catalog.get()).map((r) => [r.id, r]));
+    assert.equal(byId.get('agy:broken')?.status, 'connected');
+    // A saved sign-in the server no longer takes needs a new one
     f.hub.vault.setBearer('https://mcp.figma.example/mcp', 'expired-token');
     byId = new Map((await catalog.get()).map((r) => [r.id, r]));
     assert.equal(byId.get('agy:figma')?.status, 'needs-sign-in');

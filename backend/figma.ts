@@ -50,6 +50,8 @@ export async function figmaLoginOf(token: string, fetchFn: typeof fetch = fetch)
  * apps it has not approved. Said in words, with what to do, instead of the raw reply.
  */
 export function registrationRefused(message: string, serverName = 'This server'): string | null {
+  // No way for a new app to introduce itself: only a key works
+  if (/does not support dynamic client registration/i.test(message)) return `${serverName} doesn't offer browser sign-in to apps like Nimbus yet. If it gives you an API key or access token, paste it here.`;
   if (!/HTTP 40[13]\b/.test(message) || !/Invalid OAuth error response|Forbidden|not allowed|unauthorized_client|invalid_client_metadata/i.test(message)) return null;
   return `${serverName} only lets apps on its own list sign in, and it refused Nimbus. If ${serverName} offers an API key or token, paste it here instead.`;
 }

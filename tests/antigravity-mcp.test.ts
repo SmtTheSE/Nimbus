@@ -362,6 +362,7 @@ test('agy-node becomes the Antigravity Helper and keeps ELECTRON_RUN_AS_NODE', a
     const fallback = await antigravityHubSpecs({ ...roots, agyNodePath: null });
     assert.equal(fallback[0]?.command, 'node');
     assert.equal(fallback[0]?.env.ELECTRON_RUN_AS_NODE, undefined);
+    assert.equal(fallback[0]?.env.NIMBUS_RUNS_IT, '1', 'without the Antigravity app only Nimbus can start it');
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
@@ -401,6 +402,21 @@ test('an enabled supabase plugin with no token is marked needs a sign-in', async
     assert.equal(spec?.headers.Authorization, undefined);
     assert.equal(spec?.headers['X-Source-Name'], 'antigravity-plugin');
     assert.equal(spec?.cwd, '');
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a plugin that keeps its server list in mcp.json is read like the others (Cobrief)', async () => {
+  const { root, roots } = await fixture();
+  try {
+    await writePlugin(roots, 'cobrief', { displayName: 'Cobrief' }, {});
+    const dir = path.join(roots.configDir, 'plugins', 'cobrief');
+    await fs.rm(path.join(dir, 'mcp_config.json'), { force: true });
+    await fs.writeFile(path.join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { cobrief: { type: 'streamable-http', url: 'https://mcp.cobrief.example/mcp' } } }));
+    const spec = (await antigravityHubSpecs(roots)).find((s) => s.id === agyHubId('cobrief', 'cobrief'));
+    assert.equal(spec?.transport, 'http');
+    assert.equal(spec?.url, 'https://mcp.cobrief.example/mcp');
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

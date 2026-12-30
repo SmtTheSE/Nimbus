@@ -107,19 +107,20 @@ export class ConnectorCatalog {
       const enabled = installed.has(pluginId) && pluginIsEnabled(config?.plugins?.[pluginId], manifest);
       let status: ConnectorCatalogEntry['status'] = !installed.has(pluginId) ? 'available' : enabled ? 'connected' : 'off';
       if (enabled && auth && pluginAuthState(auth, pluginId) === 'needs-sign-in' && !google.has(pluginId)) status = 'needs-sign-in';
+      const serverIds: string[] = [];
       for (const [serverName, raw] of servers) {
         const hubId = agyHubId(pluginId, serverName);
         represented.add(hubId);
-        // Nimbus's own copy decides only when bots use it: Antigravity's engine runs its own copy (with its
-        // own sign-in and PATH) unless Nimbus holds this server's sign-in (McpHub.bridgeTools)
+        // What Nimbus's own connection says is the truth: the engine reports no sign-in for these servers
+        // (only for Google's own plugins), and it looks for programs on the same PATH
         const server = live.get(hubId);
-        const hubDecides = Boolean(server?.signIn || server?.setup?.length);
+        serverIds.push(hubId);
         const url = raw.url || raw.serverUrl || raw.httpUrl || '';
         // It cannot start anywhere until the person fills in its address or key
         if (enabled && server?.needsSetup) status = 'needs-sign-in';
-        else if (enabled && server?.needsSignIn && hubDecides) status = 'needs-sign-in';
-        else if (enabled && server?.status === 'error' && status !== 'needs-sign-in' && (hubDecides || (!server.needsSignIn && !server.missingProgram))) status = 'error';
-        else if (enabled && (!server || !hubDecides) && url && signInBlocked(url, raw.headers, name)) status = 'needs-sign-in';
+        else if (enabled && server?.needsSignIn) status = 'needs-sign-in';
+        else if (enabled && server?.status === 'error' && status !== 'needs-sign-in') status = 'error';
+        else if (enabled && server?.status !== 'connected' && url && signInBlocked(url, raw.headers, name)) status = 'needs-sign-in';
       }
       const source = plugin.source;
       const connectable = installed.has(pluginId) || Boolean(source?.type === 'archive' && source.url && allowedPluginArchiveUrl(source.url) && /^[a-f0-9]{64}$/i.test(source.sha256 || ''));
@@ -127,6 +128,7 @@ export class ConnectorCatalog {
       const rawLogo = pickLogoField(manifest) || pickLogoField(plugin);
       if (rawLogo) this.queueLogo({ id, raw: rawLogo, fallback: pickLogoField(plugin), dir });
       return { id, name, description: summary(details), details, keywords, source: 'antigravity', status, connectable,
+        ...(serverIds.length ? { serverIds } : {}),
         section: status === 'connected' ? 'Connected' : sectionFor(marketplace, name, [...keywords, plugin.category || manifest?.category || '']),
         ...(this.logos.has(id) ? { logo: this.logos.get(id) } : {}),
         ...(plugin.homepage || manifest?.homepage ? { homepage: plugin.homepage || manifest?.homepage } : {}),

@@ -119,6 +119,17 @@ const SCENARIOS: Record<string, Scenario> = {
   // Outlives the turn, then stops without a word
   longsilent: [{ planner: { content: '<update>This one takes a while.</update>', tools: [{ name: 'read_file', args: { Path: '/a' } }] } }, { wait: 500 }, { tool: { content: 'log' } }, { idle: true }],
   quiet: [{ planner: { content: '[silent]' } }, { idle: true }],
+  // Works in steps, long after its turn ended
+  slowsteps: [
+    { planner: { content: '<checklist>\n- [x] a | Find desks\n- [>] b | Read reviews\n- [ ] c | Build the sheet\n</checklist>', tools: [{ name: 'read_file', args: { Path: '/a' } }] } },
+    { wait: 500 },
+    { tool: { content: 'ok' } },
+    { planner: { content: '<checklist>\n- [x] a | Find desks\n- [x] b | Read reviews\n- [>] c | Build the sheet\n</checklist>', tools: [{ name: 'read_file', args: { Path: '/b' } }] } },
+    { wait: 500 },
+    { tool: { content: 'ok' } },
+    { planner: { content: 'The sheet is ready.' } },
+    { idle: true },
+  ],
   slow: [{ wait: 600 }, { planner: { content: 'Finally done: exported 1,240 rows.' } }, { idle: true }],
   // Keeps running until cancelled, so a cancel always lands first, even on a slow runner
   long: [{ hold: true }],
@@ -354,6 +365,12 @@ test('a normal turn streams tool calls and returns the final reply with token us
   assert.deepEqual(res.checklist, [], 'a one-step job does not grow a checklist out of the tool call');
   assert.equal(res.tokens.input, 200);
   assert.equal((await bot.status()).usageToday.turns, 1);
+  // A chat's turn is counted from the chat; a check for ideas has no chat, so it is kept per bot
+  assert.deepEqual((await bot.status()).checkUsage, {});
+  await turn(bot, 'initiative:inbox', 'anything new?');
+  const [used] = Object.values((await bot.status()).checkUsage);
+  assert.deepEqual(Object.keys(used), ['inbox']);
+  assert.ok(used.inbox > 0);
 });
 
 test('a finished answer can offer next steps: they come back as a list and never show in the reply', async () => {
@@ -525,6 +542,22 @@ test('a turn that outlives its timeout is finished by the inbox instead of being
   const ev = await waitFor(() => landed.find((e) => e.threadKey === 't9'));
   assert.match(ev.text, /exported 1,240 rows/);
   bot.stopInbox();
+});
+
+test('a long job says what it is on after its turn ended, once per change, until the result lands', async () => {
+  const bot = makeBot();
+  const told: { threadKey: string; now: string; checklist: { status: string }[] }[] = [];
+  const landed: LandedEvent[] = [];
+  bot.on('work-progress', (e) => told.push(e));
+  bot.on('work-landed', (e) => landed.push(e));
+  const res = await turn(bot, 't-steps', 'compare desks #scenario:slowsteps', { turnTimeoutMs: 150, userWaiting: true });
+  assert.equal(res.pending, true);
+  assert.match(res.text, /Done so far: find desks\. Now I'm on: read reviews\..*I'll message you here/);
+  assert.equal(res.now, 'Read reviews');
+  bot.startInbox();
+  await waitFor(() => landed.find((e) => e.threadKey === 't-steps'));
+  bot.stopInbox();
+  assert.deepEqual(told.map((e) => e.now), ['Build the sheet']);
 });
 
 test('if a follow-up cannot be delivered, the bot starts a fresh conversation instead of failing', async () => {

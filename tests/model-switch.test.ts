@@ -39,12 +39,12 @@ test('a chat keeps its conversation; only an Antigravity that cannot switch mode
 
 test('a conversation past the cap hands over at the next turn, never while something is held', () => {
   const base = { conversationId: 'c', currentModel: 'a', model: 'a', canSetModel: true };
-  assert.deepEqual(planConversation({ ...base, contextTokens: 159_999 }), { kind: 'continue', modelChanged: false });
-  assert.deepEqual(planConversation({ ...base, contextTokens: 160_000 }), { kind: 'fresh', why: 'context-full' });
+  assert.deepEqual(planConversation({ ...base, contextTokens: 249_999 }), { kind: 'continue', modelChanged: false });
+  assert.deepEqual(planConversation({ ...base, contextTokens: 250_000 }), { kind: 'fresh', why: 'context-full' });
   assert.deepEqual(planConversation({ ...base, contextTokens: 470_000, holding: true }), { kind: 'continue', modelChanged: false }, 'an approval or question is answered where it was asked');
   assert.deepEqual(planConversation({ ...base, contextTokens: 90_000, maxContext: 80_000 }), { kind: 'fresh', why: 'context-full' });
   assert.deepEqual(planConversation({ ...base }), { kind: 'continue', modelChanged: false }, 'size unknown: keep going');
   assert.equal(maxContextTokens(undefined), DEFAULT_MAX_CONTEXT_TOKENS);
   assert.equal(maxContextTokens(10), DEFAULT_MAX_CONTEXT_TOKENS);
-  assert.equal(maxContextTokens(250_000), 250_000);
+  assert.equal(maxContextTokens(300_000), 300_000);
 });

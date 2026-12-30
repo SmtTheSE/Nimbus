@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { DEFAULT_POINT_SHORTCUT } from "../../shared/point.ts";
 
 export function ShortcutsHelp({
   open,
@@ -10,13 +11,13 @@ export function ShortcutsHelp({
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const mod = window.nimbus?.platform === "darwin" ? "⌘" : "Ctrl";
-  const [globalKeys, setGlobalKeys] = useState({ popup: `${mod} + I`, studio: `${mod} + Shift + I` });
+  const [globalKeys, setGlobalKeys] = useState({ popup: `${mod} + I`, studio: `${mod} + Shift + I`, point: '' });
   useEffect(() => {
     if (!open) return;
     let live = true;
     const format = (value: string) => value.replace(/CommandOrControl|CmdOrCtrl/gi, mod).replace(/\+/g, " + ");
     window.nimbus?.getBootstrap().then(({ state }) => {
-      if (live) setGlobalKeys({ popup: format(state.settings?.globalShortcut || `${mod}+I`), studio: format(state.settings?.studioShortcut || `${mod}+Shift+I`) });
+      if (live) setGlobalKeys({ popup: format(state.settings?.globalShortcut || `${mod}+I`), studio: format(state.settings?.studioShortcut || `${mod}+Shift+I`), point: format(state.settings?.pointShortcut ?? DEFAULT_POINT_SHORTCUT).replace('Control', mod === '⌘' ? '⌃' : 'Ctrl').replace('Alt', mod === '⌘' ? '⌥' : 'Alt') });
     }).catch(() => {});
     return () => { live = false; };
   }, [open, mod]);
@@ -36,6 +37,7 @@ export function ShortcutsHelp({
         ["Send message", "Enter"],
         ["New line", "Shift + Enter"],
         ["New topic", `${mod} + Shift + O`],
+        ["Find in chat", `${mod} + F`],
         ["Command palette", `${mod} + K`],
         ["Browse commands or skills", "↑ / ↓ · Enter"],
       ],
@@ -44,6 +46,7 @@ export function ShortcutsHelp({
       "Bots",
       [
         ["Show bot list", `${mod} + B`],
+        ["Previous / next bot", `${mod} + ${mod === "⌘" ? "⌥" : "Alt"} + ↑ / ↓`],
         ["Reorder pinned bot", "Alt + ↑ / ↓"],
         ["Switch bot in popup", "Ctrl + Tab"],
         ["Previous bot in popup", "Ctrl + Shift + Tab"],
@@ -52,9 +55,11 @@ export function ShortcutsHelp({
     [
       "Panels",
       [
+        ["Overview of all bots", `${mod} + Shift + E`],
         ["Show inspector", `${mod} + .`],
         ["Open floating popup", globalKeys.popup],
         ["Open Studio", globalKeys.studio],
+        ...(globalKeys.point ? [["Point at the screen", globalKeys.point]] : []),
         ["Command palette", `${mod} + P`],
         ["Keyboard shortcuts", `${mod} + /`],
         ["Close panel or menu", "Esc"],
@@ -72,7 +77,7 @@ export function ShortcutsHelp({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 m-auto w-[min(28rem,calc(100vw-2rem))] max-h-[80vh] overflow-y-auto rounded-2xl border border-hairline bg-surface p-5 text-fg shadow-xl backdrop:bg-fg/20"
+      className="fixed inset-0 m-auto w-[min(28rem,calc(100vw-2rem))] max-h-[80vh] overflow-y-auto rounded-2xl border border-hairline bg-surface p-5 text-fg shadow-xl backdrop:bg-black/25"
     >
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-lg font-semibold">Keyboard shortcuts</h2>

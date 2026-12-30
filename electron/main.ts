@@ -1,3 +1,4 @@
+import { isReaction } from '../shared/reactions.ts';
 import { StateFeed, slimMessage, slimTrace } from '../shared/state-sync.ts';
 import { accountOpenTo, appIsOff, googleKey } from '../shared/account-access.ts';
 import { cleanAppRequest } from '../shared/bot-app-access.ts';
@@ -78,6 +79,8 @@ import { PhoneRemote } from '../backend/remote/index.ts';
 import { isWebLink } from '../shared/sources.ts';
 import { registerFilePreviews, registerMediaScheme } from './file-previews.ts';
 import { imagePreview, savePastedImage } from '../backend/pasted.ts';
+import { keepAttached } from '../backend/kept-files.ts';
+import { runAppCommand } from '../backend/app-commands.ts';
 import { takeOverLock } from '../backend/runner-lock.ts';
 import { existsSync } from 'node:fs';
 import { readFile, rm, writeFile } from 'node:fs/promises';
@@ -95,6 +98,8 @@ import type { SettingsPatch } from '../backend/store.ts';
 import { startDrivingOverlay } from './driving-overlay.ts';
 import { createShowMe } from './show-me-overlay.ts';
 import { DEFAULT_SHOW_ME_SHORTCUT, plainCloudSvg } from '../shared/show-me.ts';
+import { DEFAULT_POINT_SHORTCUT, pictureName } from '../shared/point.ts';
+import { isPointing, pointAtScreen } from './point.ts';
 import { dataKey, keySealer, layeredSealer, macKeyStore } from '../backend/data-key.ts';
 import { GoogleAccounts } from '../backend/google-accounts.ts';
 import { Vault, VAULT_FILE, type SecureFormInput } from '../backend/vault.ts';
@@ -146,6 +151,7 @@ export interface HotkeyStatus {
   selectionShortcut?: HotkeyBinding;
   /** Opens the ask bar ready for "show me …". Empty accelerator: off. */
   showMeShortcut?: HotkeyBinding;
+  pointShortcut?: HotkeyBinding;
 }
 
 export interface PermissionsStatus {
@@ -398,6 +404,17 @@ function registerGlobalShortcuts(): HotkeyStatus {
   }
   const showMeShortcut = { accelerator: showMeAccel, registered: showMeReg };
 
+  const pointAccel = settings.pointShortcut ?? DEFAULT_POINT_SHORTCUT;
+  let pointReg = false;
+  try {
+    if (pointAccel && ![mascotAccel, studioAccel, selectionAccel, showMeAccel].includes(pointAccel)) {
+      pointReg = globalShortcut.register(pointAccel, () => void pointAndAsk());
+    }
+  } catch (err) {
+    console.warn('[nimbus] point shortcut failed:', err);
+  }
+  const pointShortcut = { accelerator: pointAccel, registered: pointReg };
+
   // Always keep Option+Space / Alt+Space as a zero-conflict backup if primary didn't register
   if (!mascotReg) {
     try {
@@ -408,6 +425,7 @@ function registerGlobalShortcuts(): HotkeyStatus {
           studioShortcut: { accelerator: studioAccel, registered: studioReg },
           selectionShortcut,
           showMeShortcut,
+          pointShortcut,
         };
         teachOverlay?.reregisterHotkeys();
         return hotkeyStatus;
@@ -422,6 +440,7 @@ function registerGlobalShortcuts(): HotkeyStatus {
     studioShortcut: { accelerator: studioAccel, registered: studioReg },
     selectionShortcut,
     showMeShortcut,
+    pointShortcut,
   };
   teachOverlay?.reregisterHotkeys();
   return hotkeyStatus;
@@ -468,6 +487,59 @@ async function summonWithContext(selection: boolean, mode?: 'showme'): Promise<v
   } finally {
     summoning = false;
   }
+}
+
+interface PointedFile { name: string; path: string; size: number; ext: string }
+type PointResult = { ok: true; file: PointedFile; context: DesktopContext | null } | { ok: false; cancelled?: true; error?: string };
+
+/** Lets the user pick something on screen (electron/point.ts) and saves the picture like a pasted one. */
+async function pointOnce(): Promise<PointResult> {
+  if (isPointing()) return { ok: false, cancelled: true };
+  if (['recording', 'paused'].includes(teachRecorder.status().state)) return { ok: false, error: 'Finish teaching first, then point at something.' };
+  if (studioWindow && !studioWindow.isDestroyed() && studioWindow.isVisible() && studioWindow.isFullScreen() && studioWindow.isFocused()) return { ok: false, error: 'Leave full screen first, so your other apps can be seen.' };
+  if (process.platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') !== 'granted') {
+    // Asking for a picture is what lists Nimbus there
+    await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => []);
+    void shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
+    return { ok: false, error: 'To see what you point at, turn on Nimbus under Screen Recording, then try again.' };
+  }
+  const state = store.getState();
+  const accent = state.projects.find((p) => p.id === state.activeProjectId)?.accent || '#3186ff';
+  const res = await pointAtScreen({
+    accent,
+    // See-through rather than hidden: hiding would change which app is in front
+    hide: () => {
+      const mine = [studioWindow, mascotWindow].filter((w): w is BrowserWindow => Boolean(w && !w.isDestroyed() && w.isVisible()));
+      for (const w of mine) w.setOpacity(0);
+      return () => { for (const w of mine) if (!w.isDestroyed()) w.setOpacity(1); };
+    },
+  });
+  if (!res.ok) return res;
+  // "Paste back" goes to the app that was pointed at, not the one before it
+  lastPasteTarget = res.window ? { app: res.window.app, pid: res.window.pid, ...(process.platform === 'win32' ? { hwnd: res.window.id } : {}), at: Date.now() } : null;
+  try {
+    const saved = savePastedImage(path.join(store.dataDir, 'pasted'), 'image/png', new Uint8Array(res.png));
+    // The file says what it shows, so the bot knows too
+    const what = pictureName(res.context?.app ?? res.name, res.context?.windowTitle);
+    const named = saved.path.replace(/\.png$/, ` of ${what}.png`);
+    let file = saved.path;
+    try {
+      fs.renameSync(saved.path, named);
+      file = named;
+    } catch {
+      /* the plain name does */
+    }
+    return { ok: true, file: { name: `${what}.png`, path: file, size: saved.size, ext: 'png' }, context: res.context };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message };
+  }
+}
+
+/** The shortcut, the tray and the ask bar: what was picked opens the bar with it. */
+async function pointAndAsk(): Promise<void> {
+  const res = await pointOnce();
+  if (res.ok) summonMascotHud(false, res.context, undefined, { pointed: res.file });
+  else if (res.error) summonMascotHud(false, null, undefined, { notice: res.error });
 }
 
 /** The latest "while you were away" card, until you dismiss it or the next one replaces it. */
@@ -616,6 +688,7 @@ const mcpHub = new McpHub(store);
 // Status rows count every credential a connect would send, not only environment keys
 useSignInCheck((url, headers, name) => mcpHub.signInBlocked(url, headers, name));
 const orchestrator = new NimbusOrchestrator(store, mcpHub);
+mcpHub.log = (level, msg, data) => orchestrator.agBot.log[level](msg, data);
 const reportSharing = new ReportSharing(orchestrator.reports, store.dataDir);
 const ask = antigravityAsk(orchestrator.agBot, () => store.getState().projects);
 const routines = new RoutineScheduler(store, orchestrator, {
@@ -630,8 +703,32 @@ const routines = new RoutineScheduler(store, orchestrator, {
   approvalGateOn: async () => (await approvalHookStatus()).installed,
 });
 const lists = new ListStore(store.dataDir);
+/** What the user can have done to Nimbus itself by asking in a chat (shared/app-words.ts). */
+const appControls = {
+  otherWork: (threadId: string) => [...orchestrator.activeRuns.keys()].filter((id) => id !== threadId).length,
+  restart: () => {
+    if (restartTimer) return;
+    // The reply is posted first; a job still running is left to finish
+    restartTimer = setInterval(() => {
+      if (!orchestrator.activeRuns.size) {
+        clearInterval(restartTimer);
+        void relaunchApp();
+      }
+    }, 1500);
+  },
+  speed: (model: 'auto' | 'fast' | 'max') => { store.updateSettings({ model }); stateChanged(); },
+  notifications: (on: boolean) => { store.updateSettings({ desktopNotifications: on }); stateChanged(); },
+  mascot: (on: boolean) => { toggleMascotVisibility(on); },
+  checkins: (patch: { enabled?: boolean; at?: string }) => { const { at } = initiative.setSettings(patch); stateChanged(); return at; },
+};
+let restartTimer: NodeJS.Timeout | undefined;
+async function relaunchApp(): Promise<void> {
+  await saveAndStop(); // app.exit skips before-quit: save first
+  app.relaunch();
+  app.exit(0);
+}
 // Reminders, routines, page watches and lists said in words: set up by Nimbus itself, with no model turn
-orchestrator.routineFromChat = async ({ prompt, projectId, threadId }) => (await routines.fromWords(prompt, projectId, threadId)) ?? lists.fromWords(prompt);
+orchestrator.routineFromChat = async ({ prompt, projectId, threadId }) => (await routines.fromWords(prompt, projectId, threadId)) ?? initiative.wishFromWords(prompt, threadId) ?? lists.fromWords(prompt) ?? runAppCommand(prompt, threadId, appControls);
 const initiative = new Initiative({
   store,
   ask,
@@ -1252,6 +1349,10 @@ function createSystemTray(): void {
         label: `Quick Command (${formatAccelLabel(settings.globalShortcut || 'CommandOrControl+I')})`,
         click: () => summonMascotHud(),
       },
+      {
+        label: settings.pointShortcut === '' ? 'Point at Something' : `Point at Something (${formatAccelLabel(settings.pointShortcut || DEFAULT_POINT_SHORTCUT)})`,
+        click: () => void pointAndAsk(),
+      },
       ...(settings.showMeShortcut === ''
         ? []
         : [
@@ -1327,7 +1428,7 @@ function toggleMascotVisibility(explicit?: boolean): boolean {
   return target;
 }
 
-function summonMascotHud(toggle = false, context: DesktopContext | null = null, mode?: 'showme'): void {
+function summonMascotHud(toggle = false, context: DesktopContext | null = null, mode?: 'showme', extra: { pointed?: PointedFile; notice?: string } = {}): void {
   mascotSummonedAt = Date.now();
   bringAppToFront();
   if (!mascotWindow || mascotWindow.isDestroyed()) {
@@ -1337,7 +1438,7 @@ function summonMascotHud(toggle = false, context: DesktopContext | null = null, 
     setMascotIgnoreMouse(false);
     mascotWindow!.show();
     mascotWindow!.focus();
-    mascotWindow!.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true, ...(context ? { context } : {}), ...(mode ? { mode } : {}) });
+    mascotWindow!.webContents.send('nimbus:mascot:toggleHud', toggle ? {} : { open: true, ...(context ? { context } : {}), ...(mode ? { mode } : {}), ...extra });
   });
 }
 
@@ -2181,19 +2282,18 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('nimbus:app:relaunch', async () => {
-    await saveAndStop(); // app.exit skips before-quit: save first
-    app.relaunch();
-    app.exit(0);
+    await relaunchApp();
     return true;
   });
 
-  ipcMain.handle('nimbus:hotkeys:update', (_e: IpcMainInvokeEvent, { globalShortcut: gs, studioShortcut: ss, selectionShortcut: sel, showMeShortcut: sm }: { globalShortcut?: string; studioShortcut?: string; selectionShortcut?: string; showMeShortcut?: string }) => {
+  ipcMain.handle('nimbus:hotkeys:update', (_e: IpcMainInvokeEvent, { globalShortcut: gs, studioShortcut: ss, selectionShortcut: sel, showMeShortcut: sm, pointShortcut: pt }: { globalShortcut?: string; studioShortcut?: string; selectionShortcut?: string; showMeShortcut?: string; pointShortcut?: string }) => {
     store.updateSettings({
       ...(gs ? { globalShortcut: gs } : {}),
       ...(ss ? { studioShortcut: ss } : {}),
       // '' switches the selection hotkey off
       ...(typeof sel === 'string' && sel.length <= 60 ? { selectionShortcut: sel } : {}),
       ...(typeof sm === 'string' && sm.length <= 60 ? { showMeShortcut: sm } : {}),
+      ...(typeof pt === 'string' && pt.length <= 60 ? { pointShortcut: pt } : {}),
     });
     const status = registerGlobalShortcuts();
     stateChanged();
@@ -2623,6 +2723,13 @@ function registerIpc(): void {
 
   ipcMain.handle('nimbus:orchestrator:cancel', (_e: IpcMainInvokeEvent, threadId?: string) => orchestrator.cancelActiveRun(threadId));
 
+  ipcMain.handle('nimbus:message:react', (_e: IpcMainInvokeEvent, threadId: unknown, messageId: unknown, reaction: unknown) => {
+    if (typeof threadId !== 'string' || typeof messageId !== 'string' || (reaction !== null && !isReaction(reaction))) throw new Error('Choose a reply and a reaction.');
+    const msg = store.setReaction(threadId, messageId, reaction);
+    stateChanged();
+    return msg;
+  });
+
   ipcMain.handle('nimbus:message:undoRewrite', (_e: IpcMainInvokeEvent, threadId: string, messageId: string) => {
     const msg = store.undoMessageRewrite(threadId, messageId);
     stateChanged();
@@ -2726,6 +2833,8 @@ function registerIpc(): void {
     if (res.ok) bringAppToFront();
     return { ...res, snapshot: mcpHub.getSnapshot() };
   });
+
+  ipcMain.handle('nimbus:mcp:cancelSignIn', (_e: IpcMainInvokeEvent, serverId: unknown) => mcpHub.cancelSignIn(String(serverId)));
 
   ipcMain.handle('nimbus:mcp:setToken', async (_e: IpcMainInvokeEvent, { serverId, token }: { serverId: string; token: string }) => {
     const res = await mcpHub.setServerToken(String(serverId), typeof token === 'string' ? token : '');
@@ -2928,6 +3037,11 @@ function registerIpc(): void {
     if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) return;
     placeMascotWindow(mascotWindow, x, y);
   });
+
+  ipcMain.handle('nimbus:files:keepAttached', (_e: IpcMainInvokeEvent, file: unknown) => (typeof file === 'string' && path.isAbsolute(file) ? keepAttached(path.join(store.dataDir, 'attached'), file) : file));
+
+  // Point and ask: Studio gets the picture back for its own message, the ask bar opens again with it
+  ipcMain.handle('nimbus:point', (_e: IpcMainInvokeEvent, into: unknown) => (into === 'studio' ? pointOnce() : pointAndAsk()));
 
   // An image pasted into the chat: saved in Nimbus data and attached like a dropped file
   ipcMain.handle('nimbus:files:savePasted', (_e: IpcMainInvokeEvent, type: unknown, bytes: unknown) => {
@@ -3259,6 +3373,7 @@ app.whenReady().then(async () => {
       initiative.tick().catch(() => {});
       if (runnerLock?.ok) orchestrator.prFollowThrough.tick().catch(() => {});
       orchestrator.agBot.checkInbox().catch(() => {});
+      mcpHub.retryNow();
     }, 5000);
   });
 

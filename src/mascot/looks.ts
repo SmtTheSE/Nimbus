@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { MASCOT_SHAPES, isShapeId, type MascotShapeId } from './shapes';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { chatColorVars } from '../lib/chatColor';
+import { MASCOT_SHAPES, SHAPES_BY_ID, isShapeId, type MascotShapeId } from './shapes';
 
 /**
  * Per-bot mascot look, saved per machine in localStorage['nimbus.mascot'] as { [botId]: MascotLook }.
@@ -181,6 +182,13 @@ export function useMascotLook(botId: string | undefined): MascotLook | undefined
     };
   }, [botId]);
   return look;
+}
+
+/** A bot's chat in its own colour, the one its mascot shows. Style for whatever holds the chat; follows the look live. */
+export function useChatColors(botId: string | undefined): CSSProperties {
+  const look = useMascotLook(botId);
+  const color = look?.color ?? SHAPES_BY_ID[look?.shape ?? characterOf(botId)].color;
+  return useMemo(() => chatColorVars(color) as CSSProperties, [color]);
 }
 
 /** Live map of all per-bot mascot looks (re-reads on same-window and cross-window changes). */

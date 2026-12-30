@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import { DetailRow } from './settings/ui';
 import type { WorkspaceReport, WorkspaceService } from '../types';
 
-const CARD = 'rounded-2xl border border-hairline bg-surface p-3.5 space-y-2.5';
-const TITLE = 'text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint';
-const BUTTON = 'rounded-full border border-hairline bg-raised px-3 py-1 text-[11px] font-medium text-fg transition hover:bg-hover disabled:opacity-40 cursor-pointer';
+const BUTTON = 'rounded-full border border-hairline bg-surface px-3 py-1.5 text-[12px] font-medium text-fg transition hover:bg-hover disabled:opacity-40 cursor-pointer';
 
 const STATE: Record<WorkspaceService['state'], { dot: string; text: string }> = {
   ready: { dot: 'bg-success', text: 'Ready' },
@@ -39,15 +38,23 @@ export function WorkspaceCard({ projectId }: { projectId?: string }) {
   }, [projectId]);
 
   if (!window.nimbus?.checkWorkspace) return null; // older main process
+  const [open, setOpen] = useState(false);
+  const ready = report?.services.filter((s) => s.state === 'ready').length ?? 0;
+  const waiting = report ? report.services.length - ready : 0;
   const signedOut = report?.services.some((s) => s.state === 'signed-out');
 
   return (
-    <div className={CARD}>
-      <div className={TITLE}>Google Workspace</div>
+    <DetailRow
+      label="Google Workspace"
+      status={error ? 'Could not check' : !report ? 'Checking…' : !waiting ? 'Ready' : ready ? `${ready} of ${report.services.length} ready` : 'Not set up'}
+      statusTone={error ? 'danger' : 'muted'}
+      open={open}
+      onToggle={() => setOpen(!open)}
+    >
       {report && (
-        <ul className="space-y-1.5">
+        <ul className="space-y-2.5">
           {report.services.map((s) => (
-            <li key={s.id} className="text-[11.5px] text-fg">
+            <li key={s.id} className="text-[12.5px] text-fg">
               <div className="flex items-center gap-2">
                 <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATE[s.state].dot}`} aria-hidden />
                 <span className="shrink-0 font-medium">{s.label}</span>
@@ -59,7 +66,7 @@ export function WorkspaceCard({ projectId }: { projectId?: string }) {
                   {s.signedInVia === 'antigravity' ? ' · in Antigravity' : ''}
                 </span>
               </div>
-              {s.next && <div className="pl-3.5 text-[10.5px] leading-snug text-fg-muted">{s.next}</div>}
+              {s.next && <div className="pl-3.5 text-[12px] leading-snug text-fg-muted">{s.next}</div>}
             </li>
           ))}
         </ul>
@@ -74,9 +81,9 @@ export function WorkspaceCard({ projectId }: { projectId?: string }) {
           </button>
         )}
       </div>
-      <div className="text-[10.5px] text-fg-faint" aria-live="polite">
+      <div className="text-[12px] text-fg-faint" aria-live="polite">
         {error ? <span className="text-danger-text">{error}</span> : report?.via === 'antigravity' ? `Checked in Antigravity (${report.tokens.toLocaleString()} plan tokens).` : 'Free check on this computer.'}
       </div>
-    </div>
+    </DetailRow>
   );
 }

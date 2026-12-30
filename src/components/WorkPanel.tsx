@@ -1,4 +1,5 @@
-import { ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, GitPullRequest } from 'lucide-react';
+import { Reveal } from './Reveal';
 import { useMemo, useState } from 'react';
 import type { Handoff, LeadJob, Routine, Thread } from '../types';
 import { isOpenRoutineRun, mailNeedsReconnect, routineNeedsAttention } from '../../shared/routine-run.ts';
@@ -23,6 +24,7 @@ interface Props {
 
 export function WorkPanel({ routines, watches, threads, jobs, handoffs, onOpenChat, onOpenConnections, onWatchPullRequest }: Props) {
   const [url, setUrl] = useState('');
+  const [watching, setWatching] = useState(false);
   const [readiness, setReadiness] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
@@ -151,9 +153,15 @@ export function WorkPanel({ routines, watches, threads, jobs, handoffs, onOpenCh
   ];
   return (
     <div className="space-y-5">
-      <details className="rounded-xl border border-hairline px-3 py-2.5">
-        <summary className="cursor-pointer text-sm font-medium text-fg">Watch a pull request</summary>
-        <form className="mt-3 space-y-2" onSubmit={async (event) => {
+      <div className="-mx-1.5">
+        <button type="button" aria-expanded={watching} onClick={() => setWatching((v) => !v)}
+          className="flex min-h-[38px] w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors duration-150 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer">
+          <GitPullRequest className="h-4 w-4 shrink-0 text-fg-muted" aria-hidden />
+          <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">Watch a pull request</span>
+          <ChevronRight className={`h-3.5 w-3.5 shrink-0 text-fg-faint transition-transform ${watching ? 'rotate-90' : ''}`} aria-hidden />
+        </button>
+        <Reveal open={watching} className="px-2.5 pb-2 pt-1">
+        <form className="space-y-3" onSubmit={async (event) => {
           event.preventDefault();
           if (saving || !url.trim()) return;
           setSaving(true);
@@ -167,27 +175,28 @@ export function WorkPanel({ routines, watches, threads, jobs, handoffs, onOpenCh
           }
         }}>
           <label className="block space-y-1 text-xs text-fg-muted">
-            <span>GitHub pull request URL</span>
+            <span>GitHub link</span>
             <input type="url" value={url} required onChange={(event) => setUrl(event.target.value)} maxLength={512}
               placeholder="https://github.com/owner/repo/pull/123"
-              className="w-full rounded-lg border border-hairline bg-input px-2 py-1.5 text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" />
+              className="w-full rounded-xl border border-hairline bg-input px-3 py-2 text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" />
           </label>
           <label className="block space-y-1 text-xs text-fg-muted">
             <span>Report when</span>
             <select value={readiness ? 'readiness' : 'checks'} onChange={(event) => setReadiness(event.target.value === 'readiness')}
-              className="w-full rounded-lg border border-hairline bg-input px-2 py-1.5 text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+              className="w-full rounded-xl border border-hairline bg-input px-3 py-2 text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
               <option value="readiness">Ready for review and merge</option>
               <option value="checks">CI checks pass</option>
             </select>
           </label>
           <button type="submit" disabled={saving || !url.trim()}
-            className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-on-accent disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+            className="rounded-full bg-fg px-3.5 py-1.5 text-[12.5px] font-medium text-canvas transition hover:opacity-90 disabled:opacity-40 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
             {saving ? 'Starting…' : 'Start watch'}
           </button>
           {notice && <p role="status" className="break-words text-xs text-fg-muted">{notice}</p>}
         </form>
-      </details>
-      {!runs.length && !watches.length && !receipts.size && !delegated.length && !signIns.length && !pausedMail.length && <p className="text-sm text-fg-muted">Routine runs, delegated work and GitHub watches appear here.</p>}
+        </Reveal>
+      </div>
+      {!runs.length && !watches.length && !receipts.size && !delegated.length && !signIns.length && !pausedMail.length && <p className="px-1 text-[12.5px] leading-snug text-fg-muted">Nothing running. Routines, team work and pull requests show up here.</p>}
       {recoveryNotice && <p role="status" className="text-xs text-fg-muted">{recoveryNotice}</p>}
       {sections.filter(({ items }) => items.length > 0).map(({ title, items }) => (
         <section key={title} aria-label={title}>

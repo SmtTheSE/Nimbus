@@ -16,7 +16,7 @@ import { isAutonomous } from '../mcp-server/autonomous.mjs';
 import { readSignInPause } from '../mcp-server/sign-in-pause.mjs';
 import { getDataDir } from './store.ts';
 import type { McpServerConfig, McpServerInput, NimbusStore, SafetyMode } from './store.ts';
-import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage } from './antigravity-mcp.ts';
+import { NIMBUS_OWN_MCP_NAMES, antigravityHubSpecs, explainMcpConnectError, httpAuthForConnect, isUnauthorizedMessage, NIMBUS_RUNS_IT } from './antigravity-mcp.ts';
 import { McpCredentialVault, NimbusOAuthProvider, accountUrl, credentialKey, SignInNeededError, bearerHeader, hasAuthHeader, signInWithBrowser } from './mcp-auth.ts';
 import type { SignInResult } from './mcp-auth.ts';
 import { ghCliToken, githubClientId, githubDeviceSignIn, githubLoginOf, GITHUB_TOKEN_PAGE, GITHUB_TOKEN_STEPS, isGithubMcpUrl, withGithubToolsets } from './github-token.ts';
@@ -93,6 +93,10 @@ export interface McpConnection {
   needsSetup?: boolean;
   /** The program the server runs is not on this computer (or not on Nimbus's PATH). */
   missingProgram?: boolean;
+  /** A dropped line or a server having trouble, not something the person has to fix. */
+  transient?: boolean;
+  /** Runs on Nimbus's own Node because the computer has none, so the engine cannot start it. */
+  ownRuntime?: boolean;
   /** Set while Nimbus itself closes it, so the close is not taken for a crash. */
   closing?: boolean;
   tools: HubTool[];
@@ -119,9 +123,16 @@ export function isConnectionLost(err: unknown): boolean {
   return code === -32000 || /connection closed|not connected|ECONNREFUSED|ECONNRESET|EPIPE|socket hang up|fetch failed/i.test(message);
 }
 
+/** Trouble that usually passes by itself: no network, a dropped line, a server that is busy or down. */
+export function isTransientError(err: unknown): boolean {
+  const status = httpStatusOf(err);
+  if (status) return status >= 500 || status === 429 || status === 408;
+  return isConnectionLost(err) || /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|timed? ?out/i.test((err as Error | null)?.message || String(err));
+}
+
 /** What a row says once a connected server stops answering. */
 export function stoppedMessage(serverName: string): string {
-  return `${serverName} stopped answering. Click Reconnect to start it again.`;
+  return `${serverName} stopped answering. Nimbus is trying again, or click Reconnect.`;
 }
 
 export type ApprovalDecision = 'allow' | 'allow_session' | 'deny';
@@ -233,6 +244,12 @@ export class McpHub extends EventEmitter {
   sessionAllowSet: Set<string>;
   /** Sign-ins for HTTP servers, kept by Nimbus. */
   vault: McpCredentialVault;
+  /** Where connection trouble is written down (never a token). Set by the app. */
+  log: ((level: 'info' | 'warn', msg: string, data: Record<string, unknown>) => void) | null = null;
+  /** Waits before a dropped connection is tried again by itself; the last one repeats. */
+  retryDelaysMs = [5_000, 20_000, 60_000, 5 * 60_000];
+  private readonly retries = new Map<string, { tries: number; timer: ReturnType<typeof setTimeout> | null }>();
+  private readonly signIns = new Map<string, AbortController>();
 
   constructor(store: NimbusStore, vault?: McpCredentialVault) {
     super();
@@ -294,7 +311,54 @@ export class McpHub extends EventEmitter {
   }
 
   async connectServer(saved: McpServerInput & { id: string }): Promise<ConnectResult> {
-    await this.disconnectServer(saved.id);
+    const res = await this.openServer(saved);
+    const conn = this.connections.get(saved.id);
+    if (res.ok) this.stopRetrying(saved.id);
+    else {
+      const later = conn?.transient ? this.retryLater(saved.id) : false;
+      if (!later) this.stopRetrying(saved.id);
+      this.log?.('warn', 'connector did not connect', { id: saved.id, name: saved.name, error: res.error, needsSignIn: Boolean(conn?.needsSignIn), needsSetup: Boolean(conn?.needsSetup), retrying: later });
+    }
+    return res;
+  }
+
+  /** Tries a dropped server again by itself. A local program that keeps failing is left alone after three tries. */
+  private retryLater(serverId: string): boolean {
+    const server = this.store.getState().mcpServers?.find((s) => s.id === serverId);
+    if (!server?.enabled) return false;
+    const now = this.retries.get(serverId) ?? { tries: 0, timer: null };
+    if (now.timer) clearTimeout(now.timer);
+    if (server.transport !== 'http' && now.tries >= 3) return false;
+    const wait = this.retryDelaysMs[Math.min(now.tries, this.retryDelaysMs.length - 1)];
+    const timer = setTimeout(() => {
+      const next = this.store.getState().mcpServers?.find((s) => s.id === serverId);
+      const conn = this.connections.get(serverId);
+      if (next?.enabled && conn?.status === 'error') void this.connectServer(next).catch(() => {});
+    }, wait);
+    timer.unref?.();
+    this.retries.set(serverId, { tries: now.tries + 1, timer });
+    return true;
+  }
+
+  private stopRetrying(serverId: string): void {
+    const now = this.retries.get(serverId);
+    if (now?.timer) clearTimeout(now.timer);
+    this.retries.delete(serverId);
+  }
+
+  /** The network is back or the computer woke up: servers waiting for their next try go now. */
+  retryNow(): void {
+    for (const [id, r] of this.retries) {
+      if (!r.timer) continue;
+      clearTimeout(r.timer);
+      r.timer = null;
+      const server = this.store.getState().mcpServers?.find((s) => s.id === id);
+      if (server?.enabled && this.connections.get(id)?.status === 'error') void this.connectServer(server).catch(() => {});
+    }
+  }
+
+  private async openServer(saved: McpServerInput & { id: string }): Promise<ConnectResult> {
+    await this.closeServer(saved.id);
     if (saved.setup?.length) this.vault.reload();
     const missing = missingFields(saved.setup || [], this.setupValues(saved));
     if (missing.length) {
@@ -319,6 +383,7 @@ export class McpHub extends EventEmitter {
       });
 
       let transport: Transport;
+      let ownRuntime = Boolean(serverConfig.env?.[NIMBUS_RUNS_IT]);
       if (serverConfig.transport === 'http') {
         const plan = this.httpCredentials(serverConfig.url || '', serverConfig.headers, serverConfig.name, serverConfig.account);
         if (plan.blocked) {
@@ -354,6 +419,7 @@ export class McpHub extends EventEmitter {
           this.emit('status', this.getSnapshot());
           return { ok: false, error: launch.missing };
         }
+        if (!serverConfig.builtin && launch.env.ELECTRON_RUN_AS_NODE) ownRuntime = true;
         transport = new StdioClientTransport({
           command: launch.command,
           args: resolvedArgs,
@@ -367,7 +433,9 @@ export class McpHub extends EventEmitter {
       client.onclose = () => {
         const conn = this.connections.get(serverConfig.id);
         if (!conn || conn.client !== client || conn.closing || conn.status !== 'connected') return;
-        this.connections.set(serverConfig.id, { client: null, transport: null, status: 'error', error: stoppedMessage(serverConfig.name || serverConfig.id), tools: [] });
+        this.connections.set(serverConfig.id, { client: null, transport: null, status: 'error', error: stoppedMessage(serverConfig.name || serverConfig.id), transient: true, tools: [] });
+        this.retryLater(serverConfig.id);
+        this.log?.('warn', 'connector stopped', { id: serverConfig.id, name: serverConfig.name });
         this.emit('status', this.getSnapshot());
       };
       await client.connect(transport);
@@ -384,6 +452,7 @@ export class McpHub extends EventEmitter {
         client,
         transport,
         status: 'connected',
+        ...(ownRuntime ? { ownRuntime } : {}),
         tools: enrichedTools,
       });
       this.emit('status', this.getSnapshot());
@@ -434,6 +503,7 @@ export class McpHub extends EventEmitter {
         error,
         needsSignIn,
         missingProgram,
+        transient: !needsSignIn && !missingProgram && isTransientError(err),
         tools: [],
       });
       this.emit('status', this.getSnapshot());
@@ -509,7 +579,13 @@ export class McpHub extends EventEmitter {
       const connected = await this.connectServer(saved!.enabled ? saved! : this.store.upsertMcpServer({ ...saved!, enabled: true }));
       if (connected.ok) return { ok: true };
     }
-    const res = await signInWithBrowser(this.vault, server.url, openBrowser, { serverName: server.name, vaultUrl: accountUrl(server) });
+    // Pressing Sign in again starts over instead of waiting for the page that was closed
+    this.cancelSignIn(serverId);
+    const mine = new AbortController();
+    this.signIns.set(serverId, mine);
+    const res = await signInWithBrowser(this.vault, server.url, openBrowser, { serverName: server.name, vaultUrl: accountUrl(server), headers: server.headers, signal: mine.signal })
+      .finally(() => { if (this.signIns.get(serverId) === mine) this.signIns.delete(serverId); });
+    this.log?.(res.ok ? 'info' : 'warn', res.ok ? 'connector signed in' : 'connector sign-in failed', { id: serverId, name: server.name, ...(res.ok ? {} : { error: res.error }) });
     if (!res.ok && figmaServer && registrationRefused(res.error)) {
       await openBrowser(new URL(FIGMA_TOKEN_PAGE));
       return { ok: false, error: FIGMA_TOKEN_STEPS, pasteToken: true };
@@ -520,6 +596,17 @@ export class McpHub extends EventEmitter {
       if (!connected.ok) return { ok: false, error: connected.error || 'Signed in, but the server still refused.' };
     }
     return { ok: true };
+  }
+
+  /** Stops waiting for the browser. */
+  cancelSignIn(serverId: string): void {
+    this.signIns.get(serverId)?.abort();
+    this.signIns.delete(serverId);
+  }
+
+  /** Apps that are added but signed out or missing details, for the bots to say so plainly. */
+  waitingApps(): string[] {
+    return this.getSnapshot().servers.filter((s) => s.enabled && !s.builtin && (s.needsSignIn || s.needsSetup)).map((s) => s.name);
   }
 
   /** Save (or clear, with '') a pasted token for one HTTP server, then reconnect it. */
@@ -540,11 +627,17 @@ export class McpHub extends EventEmitter {
       const who = await this.figmaLogin(token);
       if (!who.ok) return who;
     }
+    const before = this.vault.get(accountUrl(server))?.bearer;
     this.vault.setBearer(accountUrl(server), token);
     if (!token.trim()) return server.enabled ? this.connectServer(saved!) : { ok: true };
     // Signing in means "use it": a server that was off is turned on
     const on = saved!.enabled ? saved! : this.store.upsertMcpServer({ ...saved!, enabled: true });
-    return this.connectServer(on);
+    const res = await this.connectServer(on);
+    if (res.ok || !this.connections.get(serverId)?.needsSignIn) return res;
+    // Refused: a wrong token is never kept, or it would stand in the way of the next sign-in
+    this.vault.setBearer(accountUrl(server), before ?? '');
+    await this.connectServer(on);
+    return { ok: false, error: `${server.name || 'The server'} did not accept that token. Check that you copied all of it, or make a new one.` };
   }
 
   /** Where the Figma app's desktop server listens (replaced in tests). */
@@ -592,6 +685,11 @@ export class McpHub extends EventEmitter {
   }
 
   async disconnectServer(serverId: string): Promise<void> {
+    this.stopRetrying(serverId);
+    await this.closeServer(serverId);
+  }
+
+  private async closeServer(serverId: string): Promise<void> {
     const existing = this.connections.get(serverId);
     if (existing) existing.closing = true;
     if (existing?.client) {
@@ -635,7 +733,7 @@ export class McpHub extends EventEmitter {
       const server = servers.get(tool.serverId);
       if (!server || server.builtin) continue;
       const fromAntigravity = server.id.startsWith('agy-') || /imported from antigravity/i.test(server.description || '');
-      if (fromAntigravity && !server.setup?.length && !(server.transport === 'http' && server.url && this.vault.kind(accountUrl(server)))) continue;
+      if (fromAntigravity && !this.connections.get(server.id)?.ownRuntime && !server.setup?.length && !(server.transport === 'http' && server.url && this.vault.kind(accountUrl(server)))) continue;
       out.push({
         name: bridgeToolName(tool.serverId, tool.name),
         serverId: tool.serverId,
@@ -779,10 +877,13 @@ export class McpHub extends EventEmitter {
       client: null,
       transport: null,
       status: 'error',
+      transient: !signIn,
       error: signIn ? (err instanceof SignInNeededError ? message : explainMcpConnectError(message, name, server?.url, 401)) : stoppedMessage(name),
       needsSignIn: signIn,
       tools: [],
     });
+    if (!signIn) this.retryLater(serverId);
+    this.log?.('warn', signIn ? 'connector signed out' : 'connector stopped', { id: serverId, name });
     this.emit('status', this.getSnapshot());
   }
 
@@ -843,6 +944,10 @@ export class McpHub extends EventEmitter {
     const specs = await antigravityHubSpecs();
     const wanted = new Set(specs.map((spec) => spec.id));
     await Promise.allSettled(specs.map(async (spec) => {
+      // Adding one app must not cut off the others: a working, unchanged server stays as it is
+      const old = this.store.getState().mcpServers.find((s) => s.id === spec.id);
+      const same = (k: 'command' | 'args' | 'url' | 'headers' | 'env' | 'cwd') => JSON.stringify(old?.[k] ?? '') === JSON.stringify(spec[k] ?? '');
+      if (old?.enabled && this.connections.get(spec.id)?.status === 'connected' && (['command', 'args', 'url', 'headers', 'env', 'cwd'] as const).every(same)) return;
       const rec = this.store.upsertMcpServer({
         id: spec.id,
         name: spec.name,

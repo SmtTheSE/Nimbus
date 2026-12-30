@@ -4,10 +4,9 @@ import type { UpdateStatus } from '../types';
 const UPDATING_NOTE = 'Nimbus is updating and opens again by itself in about a minute.';
 const onWindows = (): boolean => (window.nimbus?.platform ?? (/Windows/i.test(navigator.userAgent) ? 'win32' : '')) === 'win32';
 
-const TITLE = 'text-[10.5px] font-semibold uppercase tracking-wider text-fg-faint';
-const ROW = 'flex items-center justify-between gap-3 py-2 text-xs';
-const LINK = 'shrink-0 text-[11.5px] font-medium text-fg-muted transition hover:text-fg disabled:opacity-40 cursor-pointer';
-const PRIMARY = 'shrink-0 rounded-full bg-fg px-3 py-1 text-[11.5px] font-medium text-canvas transition hover:opacity-90 disabled:opacity-40 cursor-pointer';
+const ROW = 'flex items-center justify-between gap-3 py-2 text-[var(--d-ui-text)] font-medium';
+const LINK = 'shrink-0 text-[12px] font-medium text-fg-muted transition hover:text-fg disabled:opacity-40 cursor-pointer';
+const PRIMARY = 'shrink-0 rounded-full bg-fg px-3.5 py-1.5 text-[12.5px] font-medium text-canvas transition hover:opacity-90 disabled:opacity-40 cursor-pointer';
 
 /** An IPC failure from an older main process, without Electron's "Error invoking remote method" wrapper. */
 export function plainError(err: unknown): string {
@@ -78,8 +77,7 @@ export function UpdateCard() {
   const error = status?.state === 'error' ? status.error : status?.state === 'available' ? status.error : undefined;
 
   return (
-    <div className="rounded-2xl border border-hairline bg-surface px-3.5 py-2.5">
-      <div className={`${TITLE} pb-1`}>Updates</div>
+    <div className="px-[var(--d-pad-x)] py-1">
       <div aria-live="polite">
         {!status && <div className={`${ROW} text-fg-muted`}>Checking for updates…</div>}
 
@@ -120,7 +118,7 @@ export function UpdateCard() {
           </div>
         )}
         {status?.state === 'ready' && status.asksAgain && (
-          <div className="pb-2 text-[11px] leading-snug text-fg-muted">macOS will ask again for Accessibility and Screen Recording, because this version is signed differently.</div>
+          <div className="pb-2 text-[12px] leading-snug text-fg-muted">macOS will ask again for Accessibility and Screen Recording, because this version is signed differently.</div>
         )}
 
         {status?.state === 'error' && (
@@ -132,7 +130,7 @@ export function UpdateCard() {
           </div>
         )}
       </div>
-      {(note || error) && <div className="pb-1.5 text-[11px] leading-snug text-fg-muted">{note || error}</div>}
+      {(note || error) && <div className="pb-1.5 text-[12px] leading-snug text-fg-muted">{note || error}</div>}
     </div>
   );
 }

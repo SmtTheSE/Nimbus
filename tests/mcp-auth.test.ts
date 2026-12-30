@@ -44,7 +44,8 @@ function httpServer(id: string, url: string, extra: Partial<McpServerConfig> = {
  * A remote MCP server that needs a sign-in, like Figma or Supabase: protected-resource metadata,
  * an authorization server with dynamic client registration and PKCE, and one tool behind a bearer check.
  */
-async function startProtectedServer(opts: { staticToken?: string; refuseRegistration?: boolean } = {}) {
+async function startProtectedServer(opts: { staticToken?: string; refuseRegistration?: boolean; noRegistration?: boolean; authMethods?: string[]; localhostOnly?: boolean; scope?: string } = {}) {
+  const seen: { registered: any[]; scope: string | null; secret: string | null } = { registered: [], scope: null, secret: null };
   const codes = new Map<string, { challenge: string; clientId: string; redirect: string }>();
   const accessTokens = new Set<string>(opts.staticToken ? [opts.staticToken] : []);
   const clients = new Map<string, string[]>();
@@ -67,11 +68,11 @@ async function startProtectedServer(opts: { staticToken?: string; refuseRegistra
         issuer: base,
         authorization_endpoint: `${base}/authorize`,
         token_endpoint: `${base}/token`,
-        registration_endpoint: `${base}/register`,
+        ...(opts.noRegistration ? {} : { registration_endpoint: `${base}/register` }),
         response_types_supported: ['code'],
         grant_types_supported: ['authorization_code', 'refresh_token'],
         code_challenge_methods_supported: ['S256'],
-        token_endpoint_auth_methods_supported: ['none'],
+        token_endpoint_auth_methods_supported: opts.authMethods ?? ['none'],
       });
     }
     if (url.pathname === '/register' && req.method === 'POST' && opts.refuseRegistration) {
@@ -80,14 +81,17 @@ async function startProtectedServer(opts: { staticToken?: string; refuseRegistra
     }
     if (url.pathname === '/register' && req.method === 'POST') {
       const meta = JSON.parse(await readBody());
+      seen.registered.push(meta);
+      if (opts.localhostOnly && !String(meta.redirect_uris[0]).startsWith('http://localhost:')) return json(400, { error: 'invalid_redirect_uri', error_description: 'redirect_uri must be https or localhost' });
       const clientId = `client_${crypto.randomBytes(4).toString('hex')}`;
       clients.set(clientId, meta.redirect_uris);
-      return json(201, { ...meta, client_id: clientId });
+      return json(201, { ...meta, client_id: clientId, ...(meta.token_endpoint_auth_method === 'none' ? {} : { client_secret: 'shh' }) });
     }
     if (url.pathname === '/authorize') {
       const clientId = url.searchParams.get('client_id') || '';
       const redirect = url.searchParams.get('redirect_uri') || '';
       if (!clients.get(clientId)?.includes(redirect)) return json(400, { error: 'invalid_redirect' });
+      seen.scope = url.searchParams.get('scope');
       const code = crypto.randomBytes(8).toString('hex');
       codes.set(code, { challenge: url.searchParams.get('code_challenge') || '', clientId, redirect });
       const back = new URL(redirect);
@@ -98,6 +102,8 @@ async function startProtectedServer(opts: { staticToken?: string; refuseRegistra
     }
     if (url.pathname === '/token' && req.method === 'POST') {
       const form = new URLSearchParams(await readBody());
+      seen.secret = form.get('client_secret');
+      if (opts.authMethods && !opts.authMethods.includes('none') && seen.secret !== 'shh') return json(401, { error: 'invalid_client' });
       const entry = codes.get(form.get('code') || '');
       const challenge = crypto.createHash('sha256').update(form.get('code_verifier') || '').digest('base64url');
       if (!entry || entry.challenge !== challenge || entry.redirect !== form.get('redirect_uri')) return json(400, { error: 'invalid_grant' });
@@ -109,7 +115,7 @@ async function startProtectedServer(opts: { staticToken?: string; refuseRegistra
     if (url.pathname === '/mcp') {
       const auth = String(req.headers.authorization || '');
       if (!accessTokens.has(auth.replace(/^Bearer /, ''))) {
-        return json(401, { error: 'invalid_token' }, { 'WWW-Authenticate': `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` });
+        return json(401, { error: 'invalid_token' }, { 'WWW-Authenticate': `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"${opts.scope ? `, scope="${opts.scope}"` : ''}` });
       }
       const mcp = new McpServer({ name: 'protected', version: '1.0.0' });
       mcp.tool('whoami', 'Says who you are', async () => ({ content: [{ type: 'text', text: 'signed-in user' }] }));
@@ -124,7 +130,7 @@ async function startProtectedServer(opts: { staticToken?: string; refuseRegistra
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url: `${base}/mcp`, close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
+  return { url: `${base}/mcp`, seen, close: () => new Promise<void>((r) => { server.closeAllConnections(); server.close(() => r()); }) };
 }
 
 /** Plays the person in the browser: follows the sign-in page's redirect back to Nimbus's loopback. */
@@ -230,7 +236,8 @@ test('hub: a pasted token connects, and is never written into the server config'
     assert.equal(JSON.stringify(store.getState().mcpServers).includes('pasted-key'), false);
     const wrong = await hub.setServerToken('postman', 'wrong');
     assert.equal(wrong.ok, false);
-    assert.equal(hub.getSnapshot().servers[0].needsSignIn, true);
+    assert.match((wrong as { error: string }).error, /did not accept that token/);
+    assert.equal(hub.getSnapshot().servers[0].status, 'connected', 'the token that worked is kept');
   } finally {
     await hub.shutdown();
     await remote.close();
@@ -515,4 +522,73 @@ test("Figma: with the Figma app's desktop server on, Sign in goes there and open
     await hub.shutdown();
     await new Promise<void>((r) => { desktop.closeAllConnections(); desktop.close(() => r()); });
   }
+});
+
+/** One server and a hub that knows it, cleaned up afterwards. */
+async function withServer(name: string, opts: Parameters<typeof startProtectedServer>[0], run: (hub: McpHub, remote: Awaited<ReturnType<typeof startProtectedServer>>) => Promise<void>) {
+  const remote = await startProtectedServer(opts);
+  const hub = new McpHub(fakeStore(await tempDir('nimbus-hub-new-user-'), [httpServer(name, remote.url)]));
+  try {
+    await run(hub, remote);
+  } finally {
+    await hub.shutdown();
+    await remote.close();
+  }
+}
+
+test('sign-in: an app that takes no new apps says so in words and asks for a key', () =>
+  withServer('MongoDB', { noRegistration: true }, async (hub) => {
+    const res = (await hub.signInServer('MongoDB', () => assert.fail('no page should open'))) as { ok: boolean; error?: string; pasteToken?: boolean };
+    assert.equal(res.ok, false);
+    assert.equal(res.pasteToken, true);
+    assert.match(res.error!, /^MongoDB doesn't offer browser sign-in to apps like Nimbus yet/);
+  }));
+
+test('sign-in: an app that wants a client secret gets one, and the permissions it names are asked for', () =>
+  withServer('Harness', { authMethods: ['client_secret_post'], scope: 'read write' }, async (hub, remote) => {
+    assert.deepEqual(await hub.signInServer('Harness', fakeBrowser), { ok: true });
+    assert.equal(remote.seen.registered[0].token_endpoint_auth_method, 'client_secret_post');
+    assert.equal(remote.seen.secret, 'shh');
+    assert.equal(remote.seen.scope, 'read write');
+  }));
+
+test('sign-in: an app that refuses 127.0.0.1 is asked again with localhost', () =>
+  withServer('Strict', { localhostOnly: true }, async (hub, remote) => {
+    assert.deepEqual(await hub.signInServer('Strict', fakeBrowser), { ok: true });
+    assert.equal(remote.seen.registered.length, 2);
+  }));
+
+test('sign-in: can be cancelled, and pressing it again starts over', () =>
+  withServer('Linear', {}, async (hub) => {
+    let opened!: () => void;
+    const open = new Promise<void>((r) => { opened = r; });
+    const first = hub.signInServer('Linear', () => opened());
+    await open;
+    hub.cancelSignIn('Linear');
+    assert.deepEqual(await first, { ok: false, error: 'Sign-in was cancelled.' });
+    assert.deepEqual(await hub.signInServer('Linear', fakeBrowser), { ok: true });
+  }));
+
+test('sign-in: signing in replaces an old pasted token, and trouble is written down without secrets', () =>
+  withServer('Linear', {}, async (hub, remote) => {
+    const lines: string[] = [];
+    hub.log = (level, msg, data) => lines.push(JSON.stringify({ level, msg, ...data }));
+    hub.vault.setBearer(remote.url, 'old-secret-token');
+    await hub.connectServer(httpServer('Linear', remote.url));
+    assert.deepEqual(hub.waitingApps(), ['Linear']);
+    assert.deepEqual(await hub.signInServer('Linear', fakeBrowser), { ok: true });
+    assert.equal(hub.getSnapshot().servers[0].status, 'connected');
+    assert.deepEqual(hub.waitingApps(), []);
+    assert.match(lines.join('\n'), /connector did not connect[\s\S]*connector signed in/);
+    assert.doesNotMatch(lines.join('\n'), /old-secret-token|at_/);
+  }));
+
+test('bridgeTools: a plugin server only Nimbus can start is offered to the bots', async () => {
+  const s = { ...httpServer('agy-science-viewer', ''), transport: 'stdio' } as McpServerConfig;
+  const hub = new McpHub(fakeStore(await tempDir('nimbus-bridge-own-'), [s]));
+  const tools = [{ name: 'view', description: 'View', inputSchema: { type: 'object' as const }, serverId: s.id, serverName: s.id, fullName: 'x__view', risk: 'safe' as const }];
+  hub.connections.set(s.id, { client: null, transport: null, status: 'connected', tools });
+  assert.equal(hub.bridgeTools().length, 0, 'the engine runs its own copy');
+  hub.connections.set(s.id, { client: null, transport: null, status: 'connected', tools, ownRuntime: true });
+  assert.equal(hub.bridgeTools().length, 1);
 });

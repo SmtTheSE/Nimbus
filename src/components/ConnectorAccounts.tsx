@@ -6,6 +6,7 @@ import { BotMascot } from './BotAvatar';
 import { TokenPaste, useDeviceCodeMessage } from './McpServerSignIn';
 import { GithubConnect, isGithubServer } from './GithubConnect';
 import { ConnectGuide } from './ConnectGuide';
+import { Reveal } from './Reveal';
 
 /**
  * The Accounts part of a connector's sheet in Settings → Connected apps. Google plugins sign in in Nimbus
@@ -78,8 +79,7 @@ function AccountRow({ accountKey, bots, access, save, startOpen = false, title, 
         )}
         <ChevronDown className={`h-4 w-4 shrink-0 text-fg-faint transition-transform motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} aria-hidden />
       </button>
-      {open && (
-        <div role="group" aria-label={`Bots that can use ${title}`} className="pb-4 pt-1">
+      <Reveal open={open} role="group" aria-label={`Bots that can use ${title}`} className="pb-4 pt-1">
           {option('every', every, () => save(accountKey, every ? [] : null), <span className="flex-1">Every bot</span>)}
           {bots.map((b) =>
             option(
@@ -93,8 +93,7 @@ function AccountRow({ accountKey, bots, access, save, startOpen = false, title, 
             ),
           )}
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1 px-3 pt-3">{children}</div>
-        </div>
-      )}
+      </Reveal>
     </div>
   );
 }
@@ -180,7 +179,7 @@ export function GoogleAppAccounts({ appId, label, bots }: { appId: string; label
   }
 
   return (
-    <Frame message={failed ? 'Could not save that. Try again.' : message || (app.ready ? null : `Open ${label} once in Antigravity first.`)}>
+    <Frame message={failed ? 'Could not save that. Try again.' : message || (app.ready ? null : `Add ${label} first, then sign in.`)}>
       {using.map((a) => (
         <AccountRow key={a.email} accountKey={googleKey(a.email)} bots={bots} access={access} save={save} startOpen={added === a.email} title={a.email}>
           {confirm === a.email ? (
@@ -259,6 +258,9 @@ export function WebAppAccounts({ server, servers, bots }: { server: McpServerSta
   const github = isGithubServer(server);
   const main = family.find((s) => !s.account) || server;
 
+  // The app's own server is down or broken: its reason is shown on the sheet, and signing in would not help
+  if (!github && main.status === 'error' && !main.needsSignIn && !main.signIn) return null;
+
   // Nothing connected yet: the guided connect flow instead of an empty account list
   if (!github && !family.some((s) => s.signIn && !s.needsSignIn) && !(main.status === 'connected' && !main.needsSignIn)) {
     return <ConnectGuide key={main.id} server={main} />;
@@ -291,6 +293,11 @@ export function WebAppAccounts({ server, servers, bots }: { server: McpServerSta
             {!signedIn && !ghMain && (
               <button type="button" className={`${link} text-fg`} onClick={() => void signIn(s)} disabled={busy !== null}>
                 {busy === s.id ? 'Waiting for your browser…' : 'Sign in'}
+              </button>
+            )}
+            {busy === s.id && api?.cancelMcpSignIn && (
+              <button type="button" className={link} onClick={() => void api.cancelMcpSignIn?.(s.id)}>
+                Cancel
               </button>
             )}
             {!signedIn && !ghMain && pasteFor !== s.id && (
