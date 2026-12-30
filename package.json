@@ -34,7 +34,7 @@
     "test:packaged": "node scripts/check-packaged-app.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "agbot": "node scripts/agbot.ts",
-    "test:bot": "node --test tests/*.test.ts tests/*.test.mjs",
+    "test:bot": "node --import ./tests/helpers/patient-cleanup.ts --test tests/*.test.ts tests/*.test.mjs",
     "test": "npm run test:bot && npm run test:mcp",
     "runner": "node scripts/nimbus-runner.ts",
     "approval-gate": "npm run build:node --silent && node dist-node/scripts/approval-gate.js",
