@@ -109,6 +109,7 @@ test('Shorter rewrite replaces assistant reply in place with Undo and creates no
       'shorter',
     )!;
     const runner = Object.assign(Object.create(NimbusOrchestrator.prototype), {
+      messageQueue: { snapshot: (threadId: string) => ({ threadId, paused: false, items: [] }) },
       store,
       emit: () => true,
       setMascotState: () => {},
@@ -160,6 +161,7 @@ test('one-time jargon rewrite runs quietly once and falls back to cleaned origin
     let rewriteCalls = 0;
 
     const runner = Object.assign(Object.create(NimbusOrchestrator.prototype), {
+      messageQueue: { snapshot: (threadId: string) => ({ threadId, paused: false, items: [] }) },
       store,
       emit: () => true,
       setMascotState: () => {},

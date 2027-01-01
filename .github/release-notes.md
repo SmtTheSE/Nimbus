@@ -1,11 +1,12 @@
 ## What's new
 
-- **Connected apps you can rely on.** An app now says "Connected" only when it really answers. Adding one takes you straight to the next step, whether that is a sign-in, an address or a key. Sign-in works with more apps and can be cancelled, a wrong token is caught, and dropped connections come back by themselves. When an app does not let Nimbus sign in, it says so and asks for a key instead.
-- **Teams that check their work.** When several bots share a big job, another bot checks each piece, Nimbus makes sure the files are really there, and the lead remembers what to do better next time.
-- **Point at your screen.** Press ⌃⌥J (Ctrl+Alt+J on Windows), then click or drag over anything to ask about it. macOS asks for Screen Recording the first time.
-- **Easier to follow.** An overview of what your bots are doing, all their files in one place, search inside a chat, quotes, reactions, read aloud, and chats in each bot's own colour.
-- **Bots that finish the job.** They pick up your habits, answer every part of a request, and try another way when the first one fails.
-- **Sidebar and mail.** Drag a bot to pin or unpin it, and use several Gmail accounts for mail routines and daily suggestions.
+- **Bots that follow up.** Mention an interview or a trip and your bot remembers it, then asks how it went, once. When a bot says it will get back to you, it does. See them or switch them off in the bot's side panel, under Teamwork, Follow-ups.
+- **More like talking to a person.** Bots notice when you are stressed, in a hurry or happy, know the people you mention, and keep their memory tidy.
+- **Easier to read.** Your messages sit on a soft tint of the bot's colour with normal text, and file names and commands stand out.
+- **A clearer Apps panel.** What needs you comes first, with one Sign in button and simple on and off switches.
+- **A friendlier start.** New chats open with your bot and a few ideas made for it.
+- **Smoother.** Switching between bots, chats and tabs glides instead of jumping.
+- **Messages sent mid-job are kept.** If Nimbus closes before a busy bot gets to your message, the bot shows it when Nimbus opens again and asks if you still want it done.
 
 ## Download
 

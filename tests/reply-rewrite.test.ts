@@ -74,6 +74,7 @@ test('actual orchestrator bypasses executable routing for quoted bot mentions an
     projects: [{ id: 'chosen-bot', name: 'Chosen' }, { id: 'other-bot', name: 'Other' }],
   };
   const runner = Object.assign(Object.create(NimbusOrchestrator.prototype), {
+    messageQueue: { snapshot: (threadId: string) => ({ threadId, paused: false, items: [] }) },
     store: {
       getState: () => state,
       updateSettings: () => assert.fail('must not change settings'),
@@ -103,6 +104,7 @@ test('actual orchestrator bypasses executable routing for quoted bot mentions an
 test('normal user bot mentions still reach handoff routing', async () => {
   let routed = '';
   const runner = Object.assign(Object.create(NimbusOrchestrator.prototype) as NimbusOrchestrator, {
+    messageQueue: { snapshot: (threadId: string) => ({ threadId, paused: false, items: [] }) },
     store: {
       getState: () => ({ settings: { provider: 'local' }, activeThreadId: 't', threads: [{ id: 't', projectId: 'p', messages: [] }], projects: [{ id: 'p' }] }),
       appendMessage: () => ({ id: 'user' }),
@@ -136,6 +138,7 @@ test('delayed rewritten text stays inert after reload, later turns and repeated 
   })) as Thread;
   const posted: Message[] = [];
   const runner = Object.assign(Object.create(NimbusOrchestrator.prototype), {
+    messageQueue: { snapshot: (threadId: string) => ({ threadId, paused: false, items: [] }) },
     store: {
       getState: () => ({ threads: [thread] }),
       appendMessage: (threadId: string, message: Partial<Message>) => {
