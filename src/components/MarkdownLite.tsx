@@ -64,7 +64,7 @@ function renderInline(text: string): React.ReactNode[] {
     }
     if (/^https?:\/\//.test(part)) {
       return (
-        <a key={idx} href={part} onClick={(e) => openLink(e, part)} className={`${LINK_CLASS} break-all`}>
+        <a key={idx} href={part} onClick={(e) => openLink(e, part)} className={`${LINK_CLASS} [overflow-wrap:anywhere]`}>
           {part}
         </a>
       );
@@ -435,39 +435,41 @@ export const MarkdownLite: React.FC<{ content: string; streaming?: boolean; whol
     <div className="nimbus-density-transition text-fg space-y-2" style={{ fontFamily: 'var(--d-chat-font)', fontSize: 'var(--d-text, 15px)', lineHeight: 'var(--d-leading, 1.52)' }}>
       <StreamingWords.Provider value={streaming}>
         <Foldable fold={!streaming && !whole}>
-          <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-1">{blocks}</div>
+          <div className="space-y-2 [&>*:has(+.nimbus-next-action)]:!mb-1">
+            {blocks}
+            {imageLinks.length > 0 && (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {imageLinks.map((img) => (
+                  <button
+                    key={img.url}
+                    type="button"
+                    onClick={(e) => openLink(e, img.url)}
+                    className="overflow-hidden rounded-xl border border-hairline bg-raised hover:opacity-90 transition cursor-pointer"
+                  >
+                    <img src={img.url} alt={img.host} className="h-24 max-w-[180px] object-cover" loading="lazy" />
+                  </button>
+                ))}
+              </div>
+            )}
+            {webLinks.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {webLinks.map((link) => (
+                  <a
+                    key={link.url}
+                    href={link.url}
+                    title={link.url}
+                    onClick={(e) => openLink(e, link.url)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-raised px-2.5 py-1 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg transition"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 stroke-[1.75] text-accent-text" />
+                    <span className="max-w-[160px] truncate">{link.host}</span>
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
         </Foldable>
       </StreamingWords.Provider>
-      {imageLinks.length > 0 && (
-        <div className="flex flex-wrap gap-2 pt-1">
-          {imageLinks.map((img) => (
-            <button
-              key={img.url}
-              type="button"
-              onClick={(e) => openLink(e, img.url)}
-              className="overflow-hidden rounded-xl border border-hairline bg-raised hover:opacity-90 transition cursor-pointer"
-            >
-              <img src={img.url} alt={img.host} className="h-24 max-w-[180px] object-cover" loading="lazy" />
-            </button>
-          ))}
-        </div>
-      )}
-      {webLinks.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 pt-1">
-          {webLinks.map((link) => (
-            <a
-              key={link.url}
-              href={link.url}
-              title={link.url}
-              onClick={(e) => openLink(e, link.url)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-raised px-2.5 py-1 text-xs font-medium text-fg-muted hover:bg-hover hover:text-fg transition"
-            >
-              <ExternalLink className="h-3.5 w-3.5 stroke-[1.75] text-accent-text" />
-              <span className="max-w-[160px] truncate">{link.host}</span>
-            </a>
-          ))}
-        </div>
-      )}
     </div>
   );
 });

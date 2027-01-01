@@ -49,3 +49,10 @@ test('paragraph grouping preserves lists, headings, quotes, tables and fenced co
 test('"•" lines, which plain replies use, are a list too', () => {
   assert.match(render('Done:\n• One\n• Two'), /<ul[^>]*><li[^>]*>One<\/li><li[^>]*>Two<\/li><\/ul>/);
 });
+
+test('preview link chips stay inside the foldable wrapper and inline URLs wrap cleanly', () => {
+  const html = render('Check https://github.com/EsteriT for details.');
+  assert.match(html, /data-reply-fold="open"[\s\S]*github\.com[\s\S]*<\/div><\/div>$/);
+  assert.match(html, /\[overflow-wrap:anywhere\]/);
+  assert.doesNotMatch(html, /\bbreak-all\b/);
+});
