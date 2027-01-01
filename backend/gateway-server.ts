@@ -41,6 +41,8 @@ export interface GatewayRunResult {
 
 /** The slice of the orchestrator the gateway uses (defined here so the gateway does not depend on its internals). */
 export interface GatewayOrchestrator extends EventEmitter {
+  /** Takes what the bot's os_follow_up tool noted. */
+  followThrough?: Pick<import('./follow-through.ts').FollowThrough, 'fromTool'> | null;
   getMascotState(): unknown;
   getAntigravityBotStatus(): Promise<unknown>;
   resetAntigravityThread(threadId: string): Promise<unknown>;
@@ -431,6 +433,17 @@ export class NimbusGatewayServer {
         const thread = state.threads.find((t) => t.id === running) ?? null;
         const projectId = thread?.projectId || state.activeProjectId;
         const out = this.routines.reminderFromTool({ when: String(body.when || ''), text: String(body.text || ''), projectId, threadId: thread?.id });
+        return this._sendJson(res, out.ok ? 200 : 400, { ok: out.ok, text: out.text, error: out.ok ? undefined : out.text });
+      }
+
+      // The bot's os_follow_up tool: something coming up for the user, asked about afterwards
+      if (req.method === 'POST' && p === '/api/follow-ups') {
+        const body = await this._readJson(req);
+        const keeper = this.orchestrator.followThrough;
+        if (!keeper) return this._sendJson(res, 400, { ok: false, error: 'Follow-ups need the Nimbus app open.' });
+        const running = [...(this.orchestrator.activeRuns?.keys?.() ?? [])].at(-1);
+        const thread = this.store.getState().threads.find((t) => t.id === running);
+        const out = keeper.fromTool({ about: String(body.about || ''), ask: String(body.ask || ''), when: String(body.when || ''), projectId: thread?.projectId ?? '', threadId: thread?.id });
         return this._sendJson(res, out.ok ? 200 : 400, { ok: out.ok, text: out.text, error: out.ok ? undefined : out.text });
       }
 

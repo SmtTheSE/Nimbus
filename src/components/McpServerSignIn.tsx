@@ -69,7 +69,7 @@ export const TokenPaste: React.FC<{ server: McpServerStatus; onDone: (error: str
  * Sign-in controls for one HTTP MCP server, all inside Nimbus: a browser sign-in, or a pasted token.
  * Shown under a server card when the server refused for lack of a sign-in, or once Nimbus holds one.
  */
-export const McpServerSignIn: React.FC<{ server: McpServerStatus; dense?: boolean }> = ({ server, dense = false }) => {
+export const McpServerSignIn: React.FC<{ server: McpServerStatus; dense?: boolean; /** In a list: the app's logo and name. Sign in goes on the same line, the token below the name. */ row?: { logo: React.ReactNode; name: React.ReactNode; menu?: React.ReactNode } }> = ({ server, dense = false, row }) => {
   const [busy, setBusy] = useState<'browser' | 'token' | 'signout' | null>(null);
   const [tokenOpen, setTokenOpen] = useState(false);
   const [token, setToken] = useState('');
@@ -131,8 +131,24 @@ export const McpServerSignIn: React.FC<{ server: McpServerStatus; dense?: boolea
     );
   }
 
+  const waiting = busy === 'browser' && Boolean(api?.cancelMcpSignIn);
   return (
     <div className="space-y-1.5">
+      {row ? (
+        <div className="flex items-center gap-3">
+          {row.logo}
+          <div className="min-w-0 flex-1">
+            {row.name}
+            <button type="button" onClick={() => setTokenOpen((v) => !v)} disabled={busy !== null} aria-expanded={tokenOpen} className="block rounded text-[12px] leading-snug text-fg-muted transition hover:text-fg cursor-pointer disabled:cursor-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+              {busy === 'browser' ? 'Waiting for your browser…' : 'Or paste a token'}
+            </button>
+          </div>
+          {row.menu}
+          <button type="button" onClick={() => void (waiting ? api?.cancelMcpSignIn?.(server.id) : signIn())} disabled={busy !== null && !waiting} aria-label={`${waiting ? 'Cancel signing in to' : 'Sign in to'} ${server.name}`} className={`h-8 shrink-0 rounded-full px-4 text-[13px] font-medium transition active:scale-[0.97] cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${waiting ? 'bg-raised text-fg hover:bg-hover' : 'bg-fg text-canvas hover:opacity-90'}`}>
+            {waiting ? 'Cancel' : 'Sign in'}
+          </button>
+        </div>
+      ) : (
       <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" onClick={() => void signIn()} disabled={busy !== null} className={primary}>
           {busy === 'browser' ? 'Waiting for browser…' : 'Sign in'}
@@ -146,9 +162,10 @@ export const McpServerSignIn: React.FC<{ server: McpServerStatus; dense?: boolea
           </button>
         )}
       </div>
+      )}
       {tokenOpen && (
         <form
-          className="flex items-center gap-1.5"
+          className={`flex items-center gap-1.5 ${row ? 'pl-11' : ''}`}
           onSubmit={(e) => {
             e.preventDefault();
             void saveToken();
@@ -168,7 +185,7 @@ export const McpServerSignIn: React.FC<{ server: McpServerStatus; dense?: boolea
           </button>
         </form>
       )}
-      {message && <div className={`${text} text-fg-muted`} role="status">{message}</div>}
+      {message && <div className={`${row ? 'pl-11 text-[12px] leading-snug' : text} text-fg-muted`} role="status">{message}</div>}
     </div>
   );
 };

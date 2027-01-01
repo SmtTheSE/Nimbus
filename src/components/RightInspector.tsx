@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { Skeleton } from './Skeleton';
 import { InspectorMcpView } from './InspectorMcpView';
+import { TabPill } from './SwitchMotion';
 import type {
   AgentProfile,
   AntigravityStatus,
@@ -430,7 +431,7 @@ export const RightInspector: React.FC<Props> = ({
         {/* One soft segmented bar: Apps · Bot · Work · History · Files */}
         <div className="relative z-10 shrink-0 bg-surface px-3 pb-3">
           <div className="min-w-0">
-            <div className="flex w-full items-center gap-0.5 rounded-full bg-subtle p-0.5" role="tablist" aria-label="Inspector sections">
+            <div className="relative isolate flex w-full items-center gap-0.5 rounded-full bg-subtle p-0.5" role="tablist" aria-label="Inspector sections">
               {VISIBLE_TABS.map((t, idx) => {
                 const isSelected = visibleTab === t.id;
                 return (
@@ -447,7 +448,7 @@ export const RightInspector: React.FC<Props> = ({
                     onKeyDown={(e) => handleTabKeyDown(e, idx)}
                     className={`min-w-0 flex-1 whitespace-nowrap rounded-full px-1 py-1.5 text-[12.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${
                       isSelected
-                        ? 'bg-surface text-fg shadow-[0_1px_2px_rgba(0,0,0,0.08)]'
+                        ? 'text-fg'
                         : 'text-fg-muted hover:text-fg'
                     }`}
                   >
@@ -455,6 +456,7 @@ export const RightInspector: React.FC<Props> = ({
                   </button>
                 );
               })}
+              <TabPill selected={visibleTab ?? ''} tab={() => (visibleTab ? tabRefs.current[visibleTab] : null)} className="-z-10 bg-surface shadow-[0_1px_2px_rgba(0,0,0,0.08)]" />
             </div>
           </div>
         </div>

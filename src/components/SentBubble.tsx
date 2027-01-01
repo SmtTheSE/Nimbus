@@ -12,7 +12,7 @@ export function SentBubble({ text }: { text: string }) {
   return (
     <div ref={ref} className="nimbus-density-transition nimbus-user-bubble min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]" style={TEXT}>
       {said.quote && <span className="nimbus-bubble-quote">{said.quote}</span>}
-      {said.text}
+      {said.text.split(/`([^`\n]+)`/).map((part, i) => (i % 2 ? <code key={i} className="font-mono">{part}</code> : part))}
     </div>
   );
 }

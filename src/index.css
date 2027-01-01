@@ -366,7 +366,6 @@
 .nimbus-find { animation: nimbus-pop-in var(--motion-spring) var(--spring) both; transform-origin: top right; }
 .nimbus-find[data-state="closing"] { animation: nimbus-fade-out var(--motion-exit) var(--ease-exit) both; }
 ::highlight(nimbus-find) { background-color: rgb(251 188 4 / 0.38); }
-.nimbus-user-bubble::highlight(nimbus-find) { background-color: rgb(255 255 255 / 0.32); }
 ::highlight(nimbus-find-now),
 .nimbus-user-bubble::highlight(nimbus-find-now) { background-color: #fbbc04; color: #1f1f1f; }
 
@@ -418,6 +417,13 @@
 /* Utility classes for the shared motions */
 .nimbus-enter-fade { animation: nimbus-fade-in var(--motion-base) var(--ease-enter) both; }
 .nimbus-enter-rise { animation: nimbus-rise-in var(--motion-spring) var(--spring) both; }
+/* A tab's content arrives from the side its tab is on */
+.nimbus-enter-side { --from-x: 0px; animation: nimbus-side-in var(--motion-spring) var(--spring) both; }
+.nimbus-enter-side[data-from="right"] { --from-x: 18px; }
+.nimbus-enter-side[data-from="left"] { --from-x: -18px; }
+@keyframes nimbus-side-in {
+  from { opacity: 0; transform: translateX(var(--from-x)); }
+}
 .nimbus-enter-pop { animation: nimbus-pop-in var(--motion-spring) var(--spring) both; }
 .nimbus-enter-pop-up { animation: nimbus-pop-up var(--motion-spring) var(--spring) both; transform-origin: bottom center; }
 
@@ -1385,6 +1391,16 @@ dialog.nimbus-dialog::backdrop {
 .nimbus-user-bubble {
   background: var(--bubble-user-bg);
   color: var(--bubble-user-fg);
+}
+
+/* File names and commands in your own words */
+.nimbus-user-bubble code {
+  border-radius: 6px;
+  padding: 1px 5px;
+  font-size: 0.9em;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 
 .nimbus-bot-bubble {

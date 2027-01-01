@@ -37,6 +37,7 @@ import { HandoffLine, type LineBot } from './HandoffLine';
 import { HandoffTalk, talkBots } from './HandoffTalk';
 import { BotMentions } from './BotMentions';
 import { Glide } from './Glide';
+import { ChatArrival, SelectionGlide } from './SwitchMotion';
 import { withoutUncheckedNote } from '../../shared/old-notes.ts';
 import { SentBubble } from './SentBubble';
 import { FindInChat } from './FindInChat';
@@ -83,9 +84,7 @@ import {
   X,
   Inbox,
   Search,
-  Monitor,
   Plug,
-  AppWindow,
   Pencil,
   MoreHorizontal,
   ArrowDown,
@@ -143,7 +142,7 @@ import type {
 } from '../types';
 import { engineChoices, engineOf, switchEngine } from '../lib/engines';
 import { CloudMascotAvatar } from './CloudMascotAvatar';
-import { DraggableMascot } from './DraggableMascot';
+import { ChatIntro, ChatStarters } from './ChatIntro';
 import { assignCharacters, setMascotLook, useAllMascotLooks, useChatColors, useMascotLook } from '../mascot/looks';
 import { MarkdownLite } from './MarkdownLite';
 import { attachmentsFrom, attachedFilesLine, keepFiles } from '../../shared/drop-files';
@@ -443,6 +442,9 @@ const AttachmentCard: React.FC<{ file: FileAttachment }> = ({ file }) => {
 const MESSAGES_AT_FIRST = 16;
 const MESSAGES_MORE = 24;
 
+/** The row of the bot or group on screen, in the bot list. */
+const currentBotRow = (list: HTMLElement): HTMLElement | null => list.querySelector<HTMLElement>('[aria-current="true"]');
+
 export const StudioApp: React.FC = () => {
   const [state, setState] = useState<NimbusState | null>(null);
   const [bootstrapError, setBootstrapError] = useState('');
@@ -501,8 +503,6 @@ export const StudioApp: React.FC = () => {
   const { runs: runsByThread, background: backgroundRuns } = useQuietLiveRuns();
   const inFlightThreadsRef = useRef<Set<string>>(new Set());
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-  const [petIndex, setPetIndex] = useState(0);
-  const [heroDragging, setHeroDragging] = useState(false);
   const [botOrder, setBotOrder] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('nimbus.botOrder.v1');
@@ -2293,13 +2293,6 @@ export const StudioApp: React.FC = () => {
         ? 'listening'
         : 'idle';
 
-  const petGreetings = [
-    `Ready whenever you are!`,
-    `Hey there — what should we tackle?`,
-    `Hehe, all ears!`,
-    `Drop a file or ask me anything.`,
-  ];
-
   const handleCopyMessage = async (msgId: string, content: string) => {
     if (!(await copyText(content))) {
       pushToast({ text: 'Could not copy. Select the text and copy it instead.', tone: 'danger' });
@@ -2933,6 +2926,7 @@ export const StudioApp: React.FC = () => {
                   Nothing matches “{botSearch.trim()}”
                 </div>
               )}
+              <SelectionGlide selected={activeThread?.team?.role === 'group' ? activeThread.id : activeBot?.id ?? ''} list={() => botListRef.current} row={currentBotRow} />
               <Glide
                 scope={`${q} ${railExpanded} ${showAllRecentBots}`}
                 signal={[...pinnedBots, ...recentRows].map((x) => x.id).join(' ')}
@@ -4045,102 +4039,7 @@ export const StudioApp: React.FC = () => {
             </div>
           )}
           <div className="max-w-[760px] mx-auto space-y-2">
-            {isEmptyChat && (
-              <div className="flex flex-col items-center text-center pb-[41px] animate-nimbus-msg-in">
-                <div className="relative">
-                  <div
-                    aria-hidden
-                    className="nimbus-brand-glow pointer-events-none absolute -inset-6 rounded-full"
-                  />
-                  <div className="relative">
-                    <DraggableMascot
-                      mode="spring-back"
-                      maxRadius={120}
-                      ariaLabel={`Drag or click ${botDisplayName}`}
-                      onDragStart={() => setHeroDragging(true)}
-                      onDragEnd={(info) => {
-                        setHeroDragging(false);
-                        if (info.distance >= 28) {
-                          const msg = petGreetings[petIndex % petGreetings.length];
-                          setPetIndex((i) => i + 1);
-                          showToast(msg);
-                        }
-                      }}
-                    >
-                      <CloudMascotAvatar
-                        mood={heroDragging ? 'speaking' : effectiveMascotMood}
-                        size={108}
-                        interactive
-                        hovered={heroDragging}
-                        accent={accent}
-                        look={activeLook}
-                        seed={activeBot.id}
-                      />
-                    </DraggableMascot>
-                  </div>
-                </div>
-                <h1 className="mt-4 text-2xl font-semibold tracking-tight text-fg">
-                  {new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 18 ? 'Good afternoon' : 'Good evening'}. What should {botShortName} do?
-                </h1>
-                <p className="mt-1.5 max-w-lg text-[13.5px] text-fg-muted leading-relaxed">
-                  <span className="font-medium text-fg">{botDisplayName}</span>
-                  {activeBotJob && (
-                    <>
-                      <span aria-hidden className="mx-1.5 text-fg-faint">·</span>
-                      <span>{activeBotJob}</span>
-                    </>
-                  )}
-                </p>
-
-                {/* Suggestion cards with icons (V1) */}
-                <div className="grid w-full max-w-xl grid-cols-1 gap-2 pt-5 sm:grid-cols-2">
-                  {[
-                    {
-                      label: 'See what’s on my screen',
-                      sub: 'Summarize open windows and tabs',
-                      prompt: 'Take a quick look at my screen and summarize what I have open.',
-                      Icon: Monitor,
-                    },
-                    {
-                      label: 'Check connected apps',
-                      sub: 'See your connected apps',
-                      prompt: 'Which apps are connected right now?',
-                      Icon: Plug,
-                    },
-                    {
-                      label: 'Organize my open apps',
-                      sub: 'List running apps and windows',
-                      prompt: 'List my running apps and open windows.',
-                      Icon: AppWindow,
-                    },
-                    {
-                      label: 'Summarize a file',
-                      sub: 'Drop any PDF, doc, or sheet here',
-                      prompt: 'Help me summarize a document on my Desktop.',
-                      Icon: FileText,
-                    },
-                  ].map((card) => {
-                    const Icon = card.Icon;
-                    return (
-                      <button
-                        key={card.label}
-                        type="button"
-                        onClick={() => sendPrompt(card.prompt)}
-                        className="flex items-start gap-3 rounded-2xl border border-hairline bg-surface p-3 text-left transition hover:bg-hover hover:border-fg-faint/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent active:scale-[0.98] cursor-pointer"
-                      >
-                        <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-raised text-accent-text">
-                          <Icon className="h-4 w-4 stroke-[1.75]" aria-hidden />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block text-sm font-medium text-fg truncate">{card.label}</span>
-                          <span className="block text-xs text-fg-muted truncate">{card.sub}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            {isEmptyChat && <ChatIntro botId={activeBot.id} botName={botDisplayName} job={activeBotJob} mood={effectiveMascotMood} accent={accent} look={activeLook} />}
             <div
               onMouseDownCapture={(e) => {
                 if (historyOpen && composerRef.current && (e.target === composerRef.current || composerRef.current.contains(e.target as Node))) {
@@ -4222,8 +4121,10 @@ export const StudioApp: React.FC = () => {
               skillsVersion={skillsVersion}
             />
             </div>
+            {isEmptyChat && !promptInput && !cannotAnswer && <ChatStarters botId={activeBot.id} templateId={activeBot.templateId} onPick={(prompt) => { setPromptInput(prompt); composerRef.current?.focus({ preventScroll: true }); }} />}
           </div>
         </div>
+        <ChatArrival chat={activeThread?.id} target={messageListRef} place={() => { const row = botListRef.current && currentBotRow(botListRef.current); return row ? row.offsetTop : null; }} />
         <Glide
           scope={activeThread?.id}
           signal={`${messages.length} ${isRunning} ${Boolean(optimisticUserText)} ${Boolean(liveStreamText)}`}

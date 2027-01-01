@@ -1042,6 +1042,10 @@ export interface NimbusBridge {
   /** Omit projectId for the shared "about me" memory. */
   getMemory: (projectId?: string) => Promise<BotMemory>;
   setMemory: (text: string, expectedHash: string, projectId?: string) => Promise<MemorySave>;
+  /** What is coming up for you that a bot will ask about (backend/follow-through.ts). */
+  getFollowUps?: () => Promise<{ on: boolean; waiting: import('../shared/follow-through.ts').FollowUp[] }>;
+  setFollowUps?: (on: boolean) => Promise<boolean>;
+  removeFollowUp?: (id: string) => Promise<void>;
   getInitiative: () => Promise<{ settings: CheckInSettings }>;
   setInitiative: (patch: Partial<CheckInSettings>) => Promise<CheckInSettings>;
   listOffers: () => Promise<Offer[]>;

@@ -17,6 +17,10 @@ class FakeOrchestrator extends EventEmitter {
   prompts: string[] = [];
   activeRuns = new Map<string, unknown>([['t9', {}]]);
   agBot = { skills: { list: async () => [] } };
+  noted: unknown[] = [];
+  followThrough = {
+    fromTool: (f: { when: string }) => (this.noted.push(f), f.when === 'whenever' ? { ok: false, text: 'That time could not be read.' } : { ok: true, text: 'Noted.' }),
+  };
   getMascotState() {
     return { mood: 'idle' };
   }
@@ -229,6 +233,15 @@ test('the bot\'s reminder tool sets a reminder in the chat the bot is answering'
   assert.equal(bad.status, 400);
   assert.equal(bad.body.error, 'Could not read "whenever" as a moment.');
   assert.equal((await call('POST', '/api/reminders', { headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+});
+
+test('the bot\'s follow-up tool notes what to ask about, in the chat it is answering', async () => {
+  const auth = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+  const ok = await call('POST', '/api/follow-ups', { headers: auth, body: JSON.stringify({ about: 'the interview', ask: 'How did it go?', when: 'friday at 3pm' }) });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(orchestrator.noted.at(-1), { about: 'the interview', ask: 'How did it go?', when: 'friday at 3pm', projectId: 'p2', threadId: 't9' });
+  assert.equal((await call('POST', '/api/follow-ups', { headers: auth, body: JSON.stringify({ about: 'x', ask: 'y', when: 'whenever' }) })).status, 400);
+  assert.equal((await call('POST', '/api/follow-ups', { headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
 });
 
 test('the bot\'s list tool reads and changes the user\'s lists', async () => {

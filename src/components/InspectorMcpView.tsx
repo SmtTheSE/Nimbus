@@ -1,4 +1,3 @@
-import { Skeleton } from './Skeleton';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
@@ -27,7 +26,8 @@ import type {
 import { ConnectorLogo } from './ConnectorLogo';
 import { McpServerSignIn } from './McpServerSignIn';
 import { formatDisplayName } from './ConnectorDirectory';
-import { Segmented, SelectMenu } from './settings/ui';
+import { Glide } from './Glide';
+import { Segmented, SelectMenu, Switch } from './settings/ui';
 
 interface UnifiedRow {
   key: string;
@@ -40,7 +40,9 @@ interface UnifiedRow {
   manageable: boolean;
   busy: boolean;
   searchText: string;
-  onPrimaryAction?: () => void;
+  onPrimaryAction?: () => void | Promise<void>;
+  /** What its switch covers. None: it has no switch, only the menu. */
+  scope?: 'every bot' | 'this bot';
   primaryHint?: string;
   primaryActionLabel?: string;
   server?: McpServerStatus;
@@ -50,6 +52,9 @@ interface UnifiedRow {
 }
 
 const SEARCH_THRESHOLD = 8;
+const HEADING = 'mb-1 text-[12.5px] font-medium text-fg-muted';
+const ROW_BUTTON = 'h-8 shrink-0 rounded-full bg-raised px-3.5 text-[13px] font-medium text-fg transition hover:bg-hover active:scale-[0.97] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+const ROUND = 'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
 const TIER_INFO: Record<'auto' | 'fast' | 'max', { label: string; caption: string }> = {
   auto: { label: 'Auto', caption: 'Chooses how much time to spend.' },
@@ -72,6 +77,15 @@ function cleanAppName(raw: string): string {
   }
   if (/^nimbus hub\b/i.test(trimmed)) return 'Nimbus Hub';
   return formatDisplayName(trimmed.replace(/\s*\(servers added in nimbus\)\s*/i, '').trim());
+}
+
+/** "Supabase (Work)" and "Papers · dataset_viewer": the app, then which one in plain words. */
+function splitName(name: string): { title: string; detail: string } {
+  const m = /^(.+?)\s*(?:·\s*(.+)|\(([^()]+)\))$/.exec(name);
+  if (!m) return { title: name, detail: '' };
+  if (m[3]) return { title: m[1], detail: /^built-?in$/i.test(m[3]) ? '' : m[3] };
+  const words = m[2].replace(/[_-]+/g, ' ').replace(/\s*\b(mcp|server)\b/gi, '').trim();
+  return { title: m[1], detail: words.charAt(0).toUpperCase() + words.slice(1) };
 }
 
 function cleanSubtitle(parts: Array<string | undefined | null | false>): string {
@@ -129,7 +143,11 @@ export const InspectorMcpView: React.FC<Props> = ({
   const [toolOutput, setToolOutput] = useState<string | null>(null);
   const [toolBusy, setToolBusy] = useState(false);
 
+  /** Switches you just moved: they show your choice at once, while it is being saved. */
+  const [wanted, setWanted] = useState<Record<string, boolean>>({});
+
   const rootRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!menuOpen && !rowMenuKey) return;
@@ -166,7 +184,7 @@ export const InspectorMcpView: React.FC<Props> = ({
       const next = new Set(project.disabledIntegrationIds || []);
       if (enable) next.delete(integrationId);
       else next.add(integrationId);
-      void onUpdateProject({ disabledIntegrationIds: Array.from(next) });
+      return onUpdateProject({ disabledIntegrationIds: Array.from(next) });
     },
     [project.disabledIntegrationIds, onUpdateProject]
   );
@@ -238,12 +256,10 @@ export const InspectorMcpView: React.FC<Props> = ({
         busy: mcpBusyId === srv.id || srv.status === 'connecting',
         searchText: `${displayName} ${srv.name} ${srv.id} ${srv.transport} server mcp`.toLowerCase(),
         onPrimaryAction: () => {
-          if (state === 'error') {
-            void onReconnectServer(srv.id);
-          } else {
-            void onToggleServer(srv.id, !srv.enabled);
-          }
+          if (state === 'error') return onReconnectServer(srv.id);
+          return onToggleServer(srv.id, !srv.enabled);
         },
+        scope: srv.builtin ? undefined : 'every bot',
         primaryHint: state === 'connected' ? 'Click to pause' : 'Click to enable',
         primaryActionLabel: state === 'connected' ? 'Pause' : 'Enable',
         server: srv,
@@ -303,16 +319,12 @@ export const InspectorMcpView: React.FC<Props> = ({
         searchText: `${displayName} ${opt.name} ${opt.category} ${matchedInt?.category || ''} ${opt.transport}`.toLowerCase(),
         onPrimaryAction: () => {
           if (!opt.connected) {
-            if (opt.manageable) void onSetAntigravityMcp(opt.id, true);
-            else void onRegisterAntigravity();
-            return;
+            return opt.manageable ? onSetAntigravityMcp(opt.id, true) : onRegisterAntigravity();
           }
-          if (matchedInt) {
-            toggleBotIntegration(matchedInt.id, pausedForBot);
-          } else if (opt.manageable) {
-            void onSetAntigravityMcp(opt.id, false);
-          }
+          if (matchedInt) return toggleBotIntegration(matchedInt.id, pausedForBot);
+          if (opt.manageable) return onSetAntigravityMcp(opt.id, false);
         },
+        scope: opt.connected && matchedInt ? 'this bot' : undefined,
         primaryHint:
           state === 'connected'
             ? matchedInt
@@ -370,6 +382,7 @@ export const InspectorMcpView: React.FC<Props> = ({
         busy: false,
         searchText: `${displayName} ${item.name} ${item.category || ''} ${item.cli || ''} plugin`.toLowerCase(),
         onPrimaryAction: () => toggleBotIntegration(item.id, pausedForBot),
+        scope: item.connected ? 'this bot' : undefined,
         primaryHint: state === 'connected' ? 'Click to turn off for this bot' : 'Click to enable',
         primaryActionLabel: state === 'connected' ? 'Turn off for this bot' : 'Enable',
       });
@@ -390,29 +403,24 @@ export const InspectorMcpView: React.FC<Props> = ({
     toggleBotIntegration,
   ]);
 
-  const connectedRows = useMemo(
-    () => rows.filter((r) => r.state === 'connected' || r.state === 'needs-sign-in' || r.state === 'error'),
-    [rows]
-  );
-  const availableRows = useMemo(
-    () => rows.filter((r) => r.state === 'available' || r.state === 'paused'),
-    [rows]
-  );
+  // What waits for you, what your bots can use (on or off), and what you could add
+  const q = query.trim().toLowerCase();
+  const { waiting, yours, more } = useMemo(() => {
+    const shown = q ? rows.filter((r) => r.searchText.includes(q)) : rows;
+    const needsYou = (r: UnifiedRow) => r.state === 'needs-sign-in' || r.state === 'error';
+    return {
+      waiting: shown.filter(needsYou),
+      yours: shown.filter((r) => r.state === 'connected' || r.state === 'paused'),
+      more: shown.filter((r) => r.state === 'available'),
+    };
+  }, [rows, q]);
+  const moreOpen = showAvailable || Boolean(q);
 
-  const showSearch = connectedRows.length + availableRows.length > SEARCH_THRESHOLD;
-  const trimmedQuery = showSearch ? query.trim().toLowerCase() : '';
-
-  const filteredConnected = useMemo(() => {
-    if (!trimmedQuery) return connectedRows;
-    return connectedRows.filter((r) => r.searchText.includes(trimmedQuery));
-  }, [connectedRows, trimmedQuery]);
-
-  const filteredAvailable = useMemo(() => {
-    if (!trimmedQuery) return availableRows;
-    return availableRows.filter((r) => r.searchText.includes(trimmedQuery));
-  }, [availableRows, trimmedQuery]);
-
-  const availableExpanded = showAvailable || Boolean(trimmedQuery && filteredAvailable.length > 0);
+  const flip = (row: UnifiedRow, on: boolean) => {
+    setWanted((w) => ({ ...w, [row.key]: on }));
+    void Promise.resolve(row.onPrimaryAction?.()).catch(() => {}).finally(() =>
+      setWanted((w) => { const { [row.key]: _done, ...rest } = w; return rest; }));
+  };
   const allTools = useMemo(() => mcp.servers.flatMap((s) => s.tools || []), [mcp.servers]);
 
   const runDirectTool = async () => {
@@ -496,174 +504,109 @@ export const InspectorMcpView: React.FC<Props> = ({
   );
 
   const renderRow = (row: UnifiedRow) => {
-    const hasExtraMenu = Boolean(row.onReconnect || row.onRemove || row.onDisconnectGlobal);
-    const hasConnectedMenu = Boolean((row.manageable && row.onPrimaryAction) || hasExtraMenu);
+    const { title, detail } = splitName(row.name);
+    const on = wanted[row.key] ?? row.state === 'connected';
+    const off = (row.state === 'connected' || row.state === 'paused') && !on;
+    const noSwitch = !row.scope && row.state === 'connected' && row.manageable && Boolean(row.onPrimaryAction);
+    const hasMenu = noSwitch || Boolean(row.onReconnect || row.onRemove || row.onDisconnectGlobal);
     const isMenuOpen = rowMenuKey === row.key;
+    const note = row.state === 'error'
+      ? 'Could not connect'
+      : row.state === 'needs-sign-in'
+        ? 'Needs a sign-in'
+        : row.scope && off
+          ? `Off for ${row.scope}`
+          : row.builtin ? 'Built in' : '';
 
-    if (row.state === 'connected') {
-      return (
-        <div key={row.key} className="relative">
-          <button
-            type="button"
-            disabled={!hasConnectedMenu}
-            title={row.subtitle}
-            aria-haspopup={hasConnectedMenu ? 'menu' : undefined}
-            aria-expanded={hasConnectedMenu ? isMenuOpen : undefined}
-            onClick={() => {
-              if (!hasConnectedMenu) return;
-              setMenuOpen(false);
-              setRowMenuKey((cur) => (cur === row.key ? null : row.key));
-            }}
-            className="group flex w-full items-center justify-between gap-2.5 rounded-xl px-2 py-2 text-left hover:bg-hover/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer disabled:cursor-default disabled:hover:bg-transparent"
-          >
-            <span className="flex items-center gap-2.5 min-w-0 flex-1">
-              <ConnectorLogo name={row.name} logo={row.logo} builtin={row.builtin} size={22} />
-              <span className="text-sm text-fg truncate">{row.name}</span>
-            </span>
-            {row.busy ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-fg-muted shrink-0" aria-label="Syncing" />
-            ) : (
-              <span
-                className="h-2 w-2 rounded-full bg-success shrink-0"
-                title="Connected"
-                aria-label="Connected"
-              />
-            )}
-          </button>
+    const logo = <span className={`shrink-0 transition-opacity ${row.scope && off ? 'opacity-45' : ''}`}><ConnectorLogo name={row.name} logo={row.logo} builtin={row.builtin} size={32} /></span>;
+    const name = <span className={`block truncate text-[14px] leading-5 transition-colors ${row.scope && off ? 'text-fg-muted' : 'text-fg'}`} title={row.name}>{title}</span>;
+    const menu = hasMenu && (
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          aria-label={`More actions for ${row.name}`}
+          aria-haspopup="menu"
+          aria-expanded={isMenuOpen}
+          onClick={() => { setMenuOpen(false); setRowMenuKey((cur) => (cur === row.key ? null : row.key)); }}
+          className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-fg-muted transition hover:bg-hover hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer ${isMenuOpen ? 'bg-hover text-fg' : 'opacity-0 group-hover:opacity-100'}`}
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+        {isMenuOpen && renderRowMenu(row, noSwitch)}
+      </div>
+    );
 
-          {isMenuOpen && hasConnectedMenu && renderRowMenu(row, true)}
-        </div>
-      );
+    // The app's own sign-in, on its line: one button that signs in
+    const canSignIn = row.state === 'needs-sign-in' && row.server && !row.server.needsSetup && row.server.transport === 'http' && row.server.url;
+    if (canSignIn) {
+      return <li key={row.key} data-app-row className="group py-2"><McpServerSignIn server={row.server!} row={{ logo, name, menu }} /></li>;
     }
 
+    const second = [detail, note].filter(Boolean).join(' · ');
     return (
-      <div key={row.key} className="relative">
-        <div
-          title={row.subtitle}
-          className="group flex items-center justify-between gap-2 rounded-xl hover:bg-hover/60 transition"
-        >
-          <button
-            type="button"
-            disabled={row.busy || !row.onPrimaryAction}
-            onClick={() => row.onPrimaryAction?.()}
-            className="flex min-h-[38px] items-center gap-2.5 min-w-0 flex-1 rounded-xl px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer disabled:cursor-default"
-          >
-            <span className={row.state === 'available' || row.state === 'paused' ? 'opacity-80 transition-opacity group-hover:opacity-100' : ''}>
-              <ConnectorLogo name={row.name} logo={row.logo} builtin={row.builtin} size={22} />
-            </span>
-            <span className="text-sm text-fg truncate">{row.name}</span>
-          </button>
-
-          <div className="flex items-center gap-1 pr-2 shrink-0">
-            {hasExtraMenu && (
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-label={`More actions for ${row.name}`}
-                  aria-haspopup="menu"
-                  aria-expanded={isMenuOpen}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMenuOpen(false);
-                    setRowMenuKey((cur) => (cur === row.key ? null : row.key));
-                  }}
-                  className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer ${
-                    isMenuOpen ? 'opacity-100 bg-hover text-fg' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
-                  }`}
-                >
-                  <MoreHorizontal className="h-3.5 w-3.5" />
-                </button>
-                {isMenuOpen && renderRowMenu(row, false)}
-              </div>
-            )}
-
-            {row.busy ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-raised px-2.5 py-1 text-[11.5px] font-medium text-fg-muted">
-                <Loader2 className="h-3 w-3 animate-spin" />
-                <span>Syncing</span>
-              </span>
-            ) : row.state === 'error' ? (
-              <button
-                type="button"
-                onClick={row.onPrimaryAction}
-                className="inline-flex items-center gap-1 rounded-full bg-danger-tint px-3 py-1 text-[11.5px] font-medium text-danger-text hover:opacity-90 transition cursor-pointer"
-              >
-                Retry
-              </button>
-            ) : row.state === 'needs-sign-in' ? (
-              <button
-                type="button"
-                onClick={row.onPrimaryAction}
-                className="inline-flex items-center gap-1 rounded-full bg-warning-tint px-3 py-1 text-[11.5px] font-medium text-warning-text hover:opacity-90 transition cursor-pointer"
-              >
-                Sign in
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={!row.manageable}
-                title={row.primaryHint}
-                aria-pressed="false"
-                onClick={row.onPrimaryAction}
-                className="inline-flex items-center justify-center rounded-full bg-raised hover:bg-hover px-3 py-1 text-[11.5px] font-medium text-fg transition active:scale-[0.97] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {row.state === 'paused' ? 'Enable' : 'Connect'}
-              </button>
-            )}
+      <li key={row.key} data-app-row className="group py-2">
+        <div className="flex min-h-9 items-center gap-3">
+          {logo}
+          <div className="min-w-0 flex-1">
+            {name}
+            {second && <span className="block truncate text-[12px] leading-snug text-fg-muted">{second}</span>}
           </div>
+          {menu}
+          {row.busy && <Loader2 className="h-4 w-4 shrink-0 animate-spin text-fg-muted" aria-label="Connecting" />}
+          {row.state === 'error' ? (
+            !row.busy && <button type="button" onClick={() => void row.onPrimaryAction?.()} className={ROW_BUTTON}>Try again</button>
+          ) : row.state === 'needs-sign-in' ? (
+            !row.server?.needsSetup && <button type="button" onClick={() => void (onOpenConnectorsDirectory ? onOpenConnectorsDirectory() : row.onPrimaryAction?.())} className={ROW_BUTTON}>Sign in</button>
+          ) : row.scope ? (
+            <Switch label={`${row.name} for ${row.scope}`} checked={on} disabled={row.busy} onChange={(next) => flip(row, next)} />
+          ) : row.state === 'available' && !row.busy ? (
+            <button type="button" disabled={!row.manageable} title={row.primaryHint} onClick={() => void row.onPrimaryAction?.()} className={ROW_BUTTON}>Connect</button>
+          ) : null}
         </div>
-
-        {/* Inline sign-in / error details only when a server actually needs attention */}
-        {row.server && (row.server.needsSignIn || row.server.error) && (
-          <div className="pl-[34px] pb-2 pr-1 space-y-1.5">
-            {row.server.error && (
-              <div
-                className={`text-[11px] leading-snug break-words ${
-                  row.server.needsSignIn ? 'text-fg-muted' : 'font-mono text-danger-text'
-                }`}
-              >
-                {row.server.error}
-              </div>
-            )}
-            <McpServerSignIn server={row.server} dense />
-          </div>
-        )}
-      </div>
+        {row.server?.needsSetup
+          ? <div className="pl-11 pt-1.5"><McpServerSignIn server={row.server} dense /></div>
+          : row.state === 'error' && row.server?.error && <p className="line-clamp-3 pl-11 pt-0.5 text-[12px] leading-snug text-fg-muted [overflow-wrap:anywhere]" title={row.server.error}>{row.server.error}</p>}
+      </li>
     );
   };
 
+  const nothing = !waiting.length && !yours.length && !more.length;
   return (
     <div ref={rootRef} className="space-y-6">
-      {mcp.servers.some(server => server.status === 'connecting') && <Skeleton avatar lines={2} label="Connecting apps" />}
-      {/* 1. Speed tier segmented control + actions menu */}
-      <section className="space-y-1.5" aria-label="Speed tier">
-        <div className="flex items-center justify-between gap-2">
-          <Segmented
-            label="Speed tier"
-            value={currentTier}
-            options={[
-              { value: 'auto', label: TIER_INFO.auto.label, hint: TIER_INFO.auto.caption },
-              { value: 'fast', label: TIER_INFO.fast.label, hint: TIER_INFO.fast.caption },
-              { value: 'max', label: TIER_INFO.max.label, hint: TIER_INFO.max.caption },
-            ]}
-            onChange={(tier) => void onSelectAntigravityTier(tier)}
-          />
-
-          <div className="relative shrink-0">
-            <button
-              type="button"
-              aria-label="More app actions"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              onClick={() => {
-                setRowMenuKey(null);
-                setMenuOpen((v) => !v);
-              }}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
-            >
-              <MoreHorizontal className="h-4 w-4" />
-            </button>
-
+      {/* 1. Find, add, and the rest in a menu */}
+      <div className="flex items-center gap-1.5">
+        {rows.length > SEARCH_THRESHOLD ? (
+          <div className="relative min-w-0 flex-1">
+            <Search aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 stroke-[1.75] text-fg-muted" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search apps"
+              aria-label="Search apps"
+              className="h-9 w-full rounded-full bg-raised pl-10 pr-9 text-[13.5px] text-fg placeholder:text-fg-muted transition focus:outline-none focus:ring-2 focus:ring-accent"
+            />
+            {query && (
+              <button type="button" onClick={() => setQuery('')} aria-label="Clear search" className="absolute right-1.5 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full text-fg-muted transition hover:bg-hover hover:text-fg cursor-pointer">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        ) : <span className="flex-1 text-[14px] font-medium text-fg">Apps</span>}
+        <button type="button" aria-label="Add an app" title="Add an app" onClick={() => (onOpenConnectorsDirectory ?? onOpenAddMcp)()} className={ROUND}>
+          <Plus className="h-[18px] w-[18px] stroke-[1.75]" />
+        </button>
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            aria-label="More app actions"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => { setRowMenuKey(null); setMenuOpen((v) => !v); }}
+            className={ROUND}
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
             {menuOpen && (
               <div
                 role="menu"
@@ -725,106 +668,61 @@ export const InspectorMcpView: React.FC<Props> = ({
                 )}
               </div>
             )}
-          </div>
         </div>
+      </div>
 
-        <p
-          className="truncate text-[11.5px] text-fg-muted leading-snug"
-          title={TIER_INFO[currentTier].caption}
-        >
-          {TIER_INFO[currentTier].caption}
-        </p>
+      {/* 2. The apps */}
+      <div ref={listRef} className="space-y-6">
+        {waiting.length > 0 && (
+          <section aria-label="Needs you">
+            <h3 className={HEADING}>Needs you</h3>
+            <ul>{waiting.map(renderRow)}</ul>
+          </section>
+        )}
+        {yours.length > 0 && (
+          <section aria-label="Your apps">
+            <h3 className={HEADING}>Your apps</h3>
+            <ul>{yours.map(renderRow)}</ul>
+          </section>
+        )}
+        {more.length > 0 && (
+          <section aria-label="More apps">
+            <button type="button" aria-expanded={moreOpen} onClick={() => setShowAvailable((v) => !v)} className={`${HEADING} -ml-1 flex items-center gap-1 rounded-full px-1 transition hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent cursor-pointer`}>
+              More apps
+              <span>{more.length}</span>
+              <ChevronRight aria-hidden className={`h-3.5 w-3.5 transition-transform ${moreOpen ? 'rotate-90' : ''}`} />
+            </button>
+            {moreOpen && <ul className="nimbus-enter-rise">{more.map(renderRow)}</ul>}
+          </section>
+        )}
+        {nothing && (
+          <div className="py-6 text-center text-[13px] text-fg-muted">
+            {q ? <>No app matches “{query.trim()}”.</> : 'No apps yet.'}
+            <button type="button" onClick={() => (onOpenConnectorsDirectory ?? onOpenAddMcp)()} className={`${ROW_BUTTON} mx-auto mt-3 block`}>Find apps</button>
+          </div>
+        )}
+      </div>
+      <Glide scope={q} signal={[...waiting, ...yours, ...(moreOpen ? more : [])].map((r) => `${r.key}:${r.state}`).join(' ')} items={() => [...(listRef.current?.querySelectorAll('[data-app-row]') ?? [])]} />
+
+      {/* 3. How long bots think */}
+      <section aria-label="Speed" className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="text-[14px] leading-5 text-fg">Speed</h3>
+          <p className="text-[12px] leading-snug text-fg-muted">{TIER_INFO[currentTier].caption}</p>
+        </div>
+        <Segmented
+          label="Speed"
+          value={currentTier}
+          options={[
+            { value: 'auto', label: TIER_INFO.auto.label, hint: TIER_INFO.auto.caption },
+            { value: 'fast', label: TIER_INFO.fast.label, hint: TIER_INFO.fast.caption },
+            { value: 'max', label: TIER_INFO.max.label, hint: TIER_INFO.max.caption },
+          ]}
+          onChange={(tier) => void onSelectAntigravityTier(tier)}
+        />
       </section>
 
-      {/* 2. Connected apps + Add an app + N more available */}
-      <section className="space-y-2.5" aria-label="Connected apps">
-        {showSearch && (
-          <div className="relative flex items-center">
-            <Search className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-fg-faint" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search apps…"
-              aria-label="Search apps"
-              className="w-full rounded-full border border-transparent bg-raised py-1.5 pl-9 pr-8 text-xs text-fg placeholder:text-fg-faint transition focus:border-hairline focus:bg-surface focus:outline-none"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                aria-label="Clear search"
-                className="absolute right-2 inline-flex h-5 w-5 items-center justify-center rounded-full text-fg-muted hover:bg-hover hover:text-fg transition cursor-pointer"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Connected apps list */}
-        {filteredConnected.length > 0 ? (
-          <div className="space-y-0.5 -mx-2">
-            {filteredConnected.map(renderRow)}
-          </div>
-        ) : !trimmedQuery ? (
-          <p className="py-2 text-xs text-fg-muted">No apps connected yet.</p>
-        ) : null}
-
-        {/* Empty search state */}
-        {trimmedQuery && filteredConnected.length === 0 && filteredAvailable.length === 0 && (
-          <div className="py-6 text-center space-y-2">
-            <p className="text-xs text-fg-muted">No apps matching &ldquo;{query.trim()}&rdquo;.</p>
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              className="inline-flex items-center rounded-full bg-raised hover:bg-hover px-3 py-1 text-xs font-medium text-fg transition cursor-pointer"
-            >
-              Clear search
-            </button>
-          </div>
-        )}
-
-        {/* Actions below connected list */}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <button
-            type="button"
-            onClick={() => {
-              if (onOpenConnectorsDirectory) onOpenConnectorsDirectory();
-              else onOpenAddMcp();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-full bg-raised hover:bg-hover px-3 py-1.5 text-xs font-medium text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5 text-fg-muted" />
-            <span>Add an app</span>
-          </button>
-
-          {filteredAvailable.length > 0 && (
-            <button
-              type="button"
-              aria-expanded={availableExpanded}
-              onClick={() => setShowAvailable((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-fg-muted hover:bg-hover/60 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent transition cursor-pointer"
-            >
-              <span>{filteredAvailable.length} more available</span>
-              {availableExpanded ? (
-                <ChevronDown className="h-3.5 w-3.5 text-fg-faint" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5 text-fg-faint" />
-              )}
-            </button>
-          )}
-        </div>
-
-        {/* Expanded Available list */}
-        {availableExpanded && filteredAvailable.length > 0 && (
-          <div className="space-y-0.5 -mx-2 pt-1 border-t border-hairline/50">
-            {filteredAvailable.map(renderRow)}
-          </div>
-        )}
-      </section>
-
-      {/* 3. Collapsed Advanced section (Tool console) */}
+      {/* 4. Collapsed Advanced section (Tool console) */}
       <section aria-label="Advanced">
         <button
           type="button"

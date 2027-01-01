@@ -1,3 +1,4 @@
+import type { FollowUp } from '../shared/follow-through.ts';
 import type { AccountBots } from '../shared/account-access.ts';
 import { DEFAULT_MAX_CONTEXT_TOKENS, OLD_MAX_CONTEXT_TOKENS } from './antigravity-bot/model-switch.ts';
 import { withApps, type AppRef } from '../shared/bot-app-access.ts';
@@ -74,6 +75,8 @@ export interface Settings {
   singleStreamMode?: boolean;
   /** Daily "Want me to…?" scan (backend/initiative.ts). Missing means the defaults. */
   initiative?: InitiativeSettings;
+  /** Bots ask how things you mentioned went, and come back when they said they would (default on). */
+  followThrough?: boolean;
   /** Bots passing work to each other (backend/handoffs.ts). Missing means the defaults. */
   handoffs?: HandoffSettings;
 }
@@ -324,6 +327,8 @@ export interface AppState {
   /** "Want me to…?" offers from the daily Initiative scan. */
   offers?: Offer[];
   initiative?: InitiativeState;
+  /** What is coming up for the user that a bot will ask about (backend/follow-through.ts). */
+  followUps?: FollowUp[];
   /** Hand-offs between bots, newest last (the last 200). */
   handoffs?: Handoff[];
   /** Bots allowed on each signed-in account (shared/account-access.ts). */

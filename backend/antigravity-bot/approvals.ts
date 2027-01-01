@@ -222,7 +222,7 @@ export function approvalVerdict(approval: Pick<PendingApproval, 'action' | 'targ
 
 /** Nimbus OS tools that send nothing anywhere and touch nothing outside Nimbus: they show you something, or keep your reminders and lists.
  * The Vault's tools ask by themselves where you said so, and always before a card. */
-const HARMLESS_NIMBUS_TOOLS = new Set(['os_notify', 'os_reminder_set', 'os_show_me', 'os_google_read', 'os_list', 'os_vault_list', 'os_vault_sign_in', 'os_vault_new_login', 'os_vault_card', 'os_system_info', 'os_list_apps', 'os_list_windows']);
+const HARMLESS_NIMBUS_TOOLS = new Set(['os_notify', 'os_reminder_set', 'os_follow_up', 'os_show_me', 'os_google_read', 'os_list', 'os_vault_list', 'os_vault_sign_in', 'os_vault_new_login', 'os_vault_card', 'os_system_info', 'os_list_apps', 'os_list_windows']);
 
 /** "nimbus-os-control/os_notify" and the like. A rule of yours that says "ask" or "deny" still wins. */
 export function isHarmlessNimbusTool(target: string): boolean {

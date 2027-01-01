@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import type { Offer, Project } from '../types';
 import type { WaitingItem } from '../lib/forYou';
 import { BotAvatar } from './BotAvatar';
+import { Glide } from './Glide';
 import { plainError } from './UpdateCard';
 
 const FIRST = 5;
@@ -18,6 +19,7 @@ export function ForYou({ waiting, ideas, bots, nameOf, onOpen }: {
   onOpen: (threadId: string, messageId?: string) => void;
 }) {
   const [all, setAll] = useState(false);
+  const ideaList = useRef<HTMLUListElement>(null);
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState('');
 
@@ -60,7 +62,7 @@ export function ForYou({ waiting, ideas, bots, nameOf, onOpen }: {
             <h3 className={`${heading} flex-1`}>Ideas from your bots</h3>
             {ideas.length > 1 && <button type="button" disabled={busy.size > 0} onClick={() => void decide(ideas.map((o) => o.id), false)} className={`rounded-full px-2 text-[12.5px] text-fg-muted transition hover:text-fg disabled:opacity-50 ${FOCUS}`}>Clear all</button>}
           </div>
-          <ul>
+          <ul ref={ideaList}>
             {shown.map((o) => (
               <li key={o.id} className="flex items-start gap-3 px-2 py-3">
                 {face(o.projectId)}
@@ -75,6 +77,8 @@ export function ForYou({ waiting, ideas, bots, nameOf, onOpen }: {
               </li>
             ))}
           </ul>
+          {/* The ones below move up when you answer one */}
+          <Glide signal={shown.map((o) => o.id).join(' ')} items={() => [...(ideaList.current?.children ?? [])]} />
           {ideas.length > shown.length && <button type="button" onClick={() => setAll(true)} className={`ml-[50px] rounded-full px-2.5 py-1.5 text-[13px] text-fg-muted transition hover:bg-hover hover:text-fg ${FOCUS}`}>Show {ideas.length - shown.length} more</button>}
         </section>
       )}

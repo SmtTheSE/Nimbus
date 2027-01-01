@@ -9,6 +9,7 @@ import { ForYou } from './ForYou';
 import { useModalRef } from './Modals';
 import { showToast } from './Toast';
 import { plainError } from './UpdateCard';
+import { TabPill } from './SwitchMotion';
 import { Switch } from './settings/ui';
 
 export type OverviewTab = 'for-you' | 'files' | 'schedule' | 'usage';
@@ -42,6 +43,11 @@ export function Overview({ tab, onTab, onClose, waiting, ideas, bots, threads, r
   const [shown, setShown] = useState<OverviewTab>('for-you');
   useEffect(() => { if (tab) setShown(tab); }, [tab]);
   const current = tab ?? shown;
+  // A tab to the right comes in from the right
+  const order = OVERVIEW_TABS.findIndex((t) => t.id === current);
+  const place = useRef({ order, side: '' });
+  if (place.current.order !== order) place.current = { order, side: order > place.current.order ? 'right' : 'left' };
+  const { side } = place.current;
   const tabRefs = useRef(new Map<OverviewTab, HTMLButtonElement>());
   const botName = (id: string) => { const b = bots.find((x) => x.id === id); return b ? nameOf(b) : 'Removed bot'; };
   const face = (id: string, size = 32) => <BotAvatar botId={id} accent={bots.find((b) => b.id === id)?.accent} status="idle" size={size} />;
@@ -60,7 +66,7 @@ export function Overview({ tab, onTab, onClose, waiting, ideas, bots, threads, r
       {/* One height for every tab, so the sheet never jumps as you move between them */}
       <div className="flex h-[min(660px,82vh)] flex-col text-fg">
         <div className="flex items-center gap-2 px-4 pb-3 pt-4">
-          <div role="tablist" aria-label="Overview" onKeyDown={moveTab} className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto">
+          <div role="tablist" aria-label="Overview" onKeyDown={moveTab} className="relative isolate flex min-w-0 flex-1 gap-0.5 overflow-x-auto">
             {OVERVIEW_TABS.map((t) => (
               <button
                 key={t.id}
@@ -72,16 +78,18 @@ export function Overview({ tab, onTab, onClose, waiting, ideas, bots, threads, r
                 aria-controls="overview-panel"
                 tabIndex={current === t.id ? 0 : -1}
                 onClick={() => onTab(t.id)}
-                className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[14px] font-medium transition active:scale-[0.97] ${FOCUS} focus-visible:ring-inset ${current === t.id ? 'bg-raised text-fg' : 'text-fg-muted hover:text-fg'}`}
+                className={`flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[14px] font-medium transition active:scale-[0.97] ${FOCUS} focus-visible:ring-inset ${current === t.id ? 'text-fg' : 'text-fg-muted hover:text-fg'}`}
               >
                 {t.label}
                 {t.id === 'for-you' && waiting.length > 0 && <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-1 text-[11px] font-semibold tabular-nums text-on-accent">{waiting.length}</span>}
               </button>
             ))}
+            {/* After the tabs, so they are there when it measures them */}
+            <TabPill selected={current} tab={() => tabRefs.current.get(current)} className="-z-10 bg-raised" />
           </div>
           <button type="button" aria-label="Close" onClick={onClose} className={`rounded-full p-1.5 text-fg-muted transition hover:bg-hover hover:text-fg ${FOCUS}`}><X size={16} aria-hidden /></button>
         </div>
-        <div key={current} id="overview-panel" role="tabpanel" aria-labelledby={`overview-tab-${current}`} className="nimbus-enter-rise min-h-0 flex-1 overflow-y-auto px-4 pb-5 pt-1">
+        <div key={current} id="overview-panel" role="tabpanel" aria-labelledby={`overview-tab-${current}`} data-from={side} className="nimbus-enter-side min-h-0 flex-1 overflow-y-auto px-4 pb-5 pt-1">
           {current === 'for-you' && <ForYou waiting={waiting} ideas={ideas} bots={bots} nameOf={nameOf} onOpen={go} />}
           {current === 'files' && <FileLibrary threads={threads} nameOf={botName} columns="grid-cols-2 sm:grid-cols-3" empty="Files your bots make appear here." onOpenChat={go} />}
           {current === 'schedule' && <Schedule routines={routines} face={face} botName={botName} onOpen={(botId) => { onClose(); onOpenRoutines(botId); }} />}

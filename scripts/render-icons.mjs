@@ -8,7 +8,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const jobs = [
   ['assets/tray.svg', 'assets/tray.png', 18], ['assets/tray.svg', 'assets/tray@2x.png', 36],
   ['assets/tray.svg', 'assets/tray-win.png', 16], ['assets/tray.svg', 'assets/tray-win@2x.png', 32],
-  ['build/icon.svg', 'assets/icon.png', 512],
+  ['build/icon.svg', 'assets/icon.png', 512], ['assets/tray.svg', 'assets/favicon.png', 180],
 ];
 
 app.dock?.hide();

@@ -74,6 +74,7 @@ import { defaultMailSource } from '../backend/mail-source.ts';
 import { BOT_TEAMS } from '../shared/bot-teams.ts';
 import { introMessages, firstNameOf } from '../shared/intro.ts';
 import { Initiative } from '../backend/initiative.ts';
+import { FollowThrough } from '../backend/follow-through.ts';
 import { NimbusGatewayServer } from '../backend/gateway-server.ts';
 import { PhoneRemote } from '../backend/remote/index.ts';
 import { isWebLink } from '../shared/sources.ts';
@@ -728,7 +729,7 @@ async function relaunchApp(): Promise<void> {
   app.exit(0);
 }
 // Reminders, routines, page watches and lists said in words: set up by Nimbus itself, with no model turn
-orchestrator.routineFromChat = async ({ prompt, projectId, threadId }) => (await routines.fromWords(prompt, projectId, threadId)) ?? initiative.wishFromWords(prompt, threadId) ?? lists.fromWords(prompt) ?? runAppCommand(prompt, threadId, appControls);
+orchestrator.routineFromChat = async ({ prompt, projectId, threadId }) => (await routines.fromWords(prompt, projectId, threadId)) ?? followThrough.fromWords(prompt) ?? initiative.wishFromWords(prompt, threadId) ?? lists.fromWords(prompt) ?? runAppCommand(prompt, threadId, appControls);
 const initiative = new Initiative({
   store,
   ask,
@@ -753,6 +754,16 @@ const initiative = new Initiative({
     return store.getState().projects.find((p) => !p.initiativeMuted && p.templateId && leads.has(p.templateId))?.id ?? null;
   },
 });
+// What is coming up for you, and what a bot said it would come back to
+const followThrough = new FollowThrough({
+  store,
+  say: (f, text) => orchestrator.checkIn(f, text),
+  later: ({ name, prompt, projectId, threadId, at }) => void routines.create({ name, prompt, projectId, threadId, schedule: { kind: 'once', at, remind: false }, enabled: true }),
+  busy: (threadId) => orchestrator.activeRuns.has(threadId),
+  changed: () => stateChanged(),
+  log: (msg) => console.warn(`[follow-through] ${msg}`),
+});
+orchestrator.followThrough = followThrough;
 let runnerLock: Awaited<ReturnType<typeof takeOverLock>> | null = null;
 // Keep the Mac awake while a routine runs, so a scheduled job is not cut off halfway
 let routineBlocker: number | null = null;
@@ -1725,6 +1736,9 @@ function registerIpc(): void {
     stateChanged();
     return offer;
   });
+  ipcMain.handle('nimbus:followups:get', () => ({ on: followThrough.on(), waiting: followThrough.waiting() }));
+  ipcMain.handle('nimbus:followups:set', (_e: IpcMainInvokeEvent, on: boolean) => followThrough.setOn(Boolean(on)));
+  ipcMain.handle('nimbus:followups:remove', (_e: IpcMainInvokeEvent, id: string) => followThrough.remove(String(id)));
   ipcMain.handle('nimbus:initiative:get', () => ({ settings: initiative.settings(), state: store.getState().initiative ?? null }));
   ipcMain.handle('nimbus:initiative:set', (_e: IpcMainInvokeEvent, patch: unknown) => initiative.setSettings(patch));
   ipcMain.handle('nimbus:initiative:scanNow', () => initiative.scan());
@@ -3333,6 +3347,7 @@ app.whenReady().then(async () => {
     if (runnerLock?.ok) orchestrator.teams.resume(); // team jobs go on where they were
     routines.start();
     initiative.start();
+    followThrough.start();
     startDesktopWatch();
     if (runnerLock?.ok) orchestrator.prFollowThrough.start();
 
@@ -3520,6 +3535,7 @@ function saveAndStop(): Promise<void> {
       { name: 'shortcuts', run: () => globalShortcut.unregisterAll() },
       { name: 'routines', run: () => routines.stop() },
       { name: 'initiative', run: () => initiative.stop() },
+      { name: 'follow-through', run: () => followThrough.stop() },
       { name: 'PR watches', run: () => orchestrator.prFollowThrough.stop() },
       { name: 'bots', run: () => orchestrator.agBot.stopAll() },
       { name: 'bot state', run: () => orchestrator.agBot.flush() },

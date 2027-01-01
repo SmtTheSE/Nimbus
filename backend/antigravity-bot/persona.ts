@@ -1,3 +1,4 @@
+import { MANNER_RULE } from '../../shared/manner.ts';
 import { FOLLOW_UP_RULE } from '../../shared/chat-context.ts';
 import { FILE_RULE } from '../../shared/output-files.ts';
 import { CLOUD_VOICE_RULE, CLOUD_VOICE_EXAMPLES, PREP_VOICE_RULE, RESEARCH_FIRST_RULE } from '../../shared/voice.ts';
@@ -174,6 +175,7 @@ export function buildPersonaPreamble({
     CLOUD_VOICE_RULE,
     RESEARCH_FIRST_RULE,
     CLOUD_VOICE_EXAMPLES,
+    MANNER_RULE,
     `- ${PREP_VOICE_RULE}`,
     `- ${FILE_RULE}`,
     FOLLOW_UP_RULE,

@@ -1,6 +1,8 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { AutonomousState, CheckInSettings, HandoffSettings, LeadJob, Offer } from '../types';
 import { roadmapProgress, statusLabel, type Roadmap, type TaskStatus } from '../../shared/tasks.ts';
+import type { FollowUp } from '../../shared/follow-through.ts';
+import { Glide } from './Glide';
 import { WorkspaceCard } from './WorkspaceCard';
 import { UpdateCard } from './UpdateCard';
 import { DetailRow, Segmented, Switch } from './settings/ui';
@@ -127,6 +129,52 @@ function CheckInsRow() {
         />
       </div>
       {error && <p className="text-[12px] text-danger-text">{error}</p>}
+    </DetailRow>
+  );
+}
+
+/** What bots keep in mind for you: they ask how it went, or come back when they said they would. */
+function FollowUpsRow() {
+  const [kept, setKept] = useState<{ on: boolean; waiting: FollowUp[] } | null>(null);
+  const [error, setError] = useState('');
+  const [open, setOpen] = useState(false);
+  const rows = useRef<HTMLUListElement>(null);
+  const load = () => window.nimbus?.getFollowUps?.().then(setKept).catch(() => setKept(null));
+  useEffect(() => {
+    void load();
+    return window.nimbus?.onStateUpdate(() => void load());
+  }, []);
+  if (!kept) return null;
+  const act = (what: Promise<unknown> | undefined) => {
+    setError('');
+    void Promise.resolve(what).then(load, (err: Error) => setError(err.message || 'That did not go through. Try again.'));
+  };
+  const when = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+  return (
+    <DetailRow
+      label="Follow-ups"
+      status={!kept.on ? 'Off' : kept.waiting.length ? `On · ${kept.waiting.length} coming up` : 'On'}
+      statusTone={kept.on ? 'accent' : 'muted'}
+      open={open}
+      onToggle={() => setOpen(!open)}
+      trailing={<Switch label="Bots ask how things went" checked={kept.on} onChange={(on) => act(window.nimbus?.setFollowUps?.(on))} />}
+    >
+      <p className="text-[12px] leading-snug text-fg-muted">Mention an interview, exam or trip and your bot asks how it went. Never at night or while you are busy.</p>
+      {kept.waiting.length > 0 && (
+        <ul ref={rows}>
+          {kept.waiting.map((f) => (
+            <li key={f.id} className="nimbus-enter-rise flex items-center gap-2 py-1.5">
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[13px] text-fg" title={f.quote}>{f.about.charAt(0).toUpperCase() + f.about.slice(1)}</span>
+                <span className="block text-[12px] text-fg-muted">Asks {when.format(new Date(f.at))}</span>
+              </span>
+              <button type="button" aria-label={`Do not ask about ${f.about}`} onClick={() => act(window.nimbus?.removeFollowUp?.(f.id))} className={QUIET}>Remove</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <Glide signal={kept.waiting.map((f) => f.id).join(' ')} items={() => [...(rows.current?.children ?? [])]} />
+      {error && <p role="alert" className="text-[12px] text-danger-text">{error}</p>}
     </DetailRow>
   );
 }
@@ -336,5 +384,5 @@ export function TeamworkPanel({ projectId }: { projectId?: string; botName: stri
 }
 /** Existing activity controls stay available outside Teamwork. */
 export function BotActivityPanel({ projectId }: { projectId?: string }) {
-  return <div className={GROUP}>{projectId && <OfferList projectId={projectId} />}<CheckInsRow /><AwayRow /><WorkspaceCard projectId={projectId} /><UpdateCard /></div>;
+  return <div className={GROUP}>{projectId && <OfferList projectId={projectId} />}<CheckInsRow /><FollowUpsRow /><AwayRow /><WorkspaceCard projectId={projectId} /><UpdateCard /></div>;
 }

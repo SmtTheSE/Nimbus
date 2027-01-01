@@ -1,8 +1,8 @@
-// Draws the app and menu bar icons (build/icon.svg, assets/tray.svg) with the bots' own mascot code, so the
+// Draws the app, menu bar and website icons (build/icon.svg, assets/tray.svg, the favicon in index.html) with the bots' own mascot code, so the
 // icon on disk always matches the mascot in the app. After changing src/mascot/shapes.ts run, in order:
 //   node scripts/draw-icon.mjs
 //   npx electron scripts/make-icon.mjs && npx electron scripts/render-icons.mjs && node scripts/win-icon.mjs
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { SHAPES_BY_ID, eyes, outline } from '../src/mascot/shapes.ts';
 
@@ -42,3 +42,11 @@ writeFileSync(path.join(root, 'assets/tray.svg'), `<svg width="100" height="100"
   </g>
 </svg>
 `);
+
+// The website's tab icon: the mascot alone, as large as the square allows, in the page itself so it is there at once
+const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="8 8 104 104" fill="none"><defs>${gradient}</defs>${mascot(true).replace(/\n\s*/g, '')}</svg>`;
+const page = path.join(root, 'index.html');
+const html = readFileSync(page, 'utf8');
+const LINK = /(rel="icon"\s+type="image\/svg\+xml"\s+href=")[^"]*(")/;
+if (!LINK.test(html)) throw new Error('index.html has no SVG icon link to update');
+writeFileSync(page, html.replace(LINK, (_all, open, close) => open + 'data:image/svg+xml,' + encodeURIComponent(favicon).replace(/%20/g, ' ').replace(/%3D/g, '=').replace(/%2F/g, '/').replace(/%3A/g, ':') + close));

@@ -5,6 +5,11 @@ import { knowledgeNote } from '../shared/knowledge.ts';
 import { ghCliToken } from './github-token.ts';
 import { decisionFromText } from './antigravity-bot/approvals.ts';
 import { reactionNote } from '../shared/reactions.ts';
+import { answerNote } from '../shared/follow-through.ts';
+import { MANNER_RULE } from '../shared/manner.ts';
+import { moodNote, pickUpNote } from '../shared/reading-you.ts';
+import type { FollowThrough } from './follow-through.ts';
+import { MemoryCare } from './memory-care.ts';
 import { CORRECTION_NOTE, isCorrection, newLessons } from '../shared/learning.ts';
 import { collectOutputFiles, type TurnWork } from './output-files.ts';
 import { conversationDir } from './antigravity-bot/ls-client.ts';
@@ -440,6 +445,7 @@ function buildSystemPrompt(project: Project, settings: Settings, tools: HubTool[
     `\nAvailable MCP Tools (${tools.length}):\n${toolSummary || '(none connected)'}`,
     RESEARCH_FIRST_RULE,
     CLOUD_VOICE_EXAMPLES,
+    MANNER_RULE,
     CLOUD_VOICE_RULE,
   ]
     .filter(Boolean)
@@ -463,6 +469,8 @@ export class NimbusOrchestrator extends EventEmitter {
    * do ..." by making the routine, or null when the words are none of those.
    */
   routineFromChat: ((input: { prompt: string; projectId: string; threadId: string }) => Promise<string | null>) | null = null;
+  /** Keeps in mind what is coming up for the user and what bots said they would come back to. */
+  followThrough: FollowThrough | null = null;
   reports: ReportStore;
   recorder: WorkflowRecorder;
   /** Group chats a lead opens for big jobs. */
@@ -976,6 +984,16 @@ export class NimbusOrchestrator extends EventEmitter {
     return { ok: true, threadId: thread.id, assistantMsg };
   }
 
+  /** The bot asks about something you had coming up, in the chat where you mentioned it. */
+  checkIn({ id, projectId, threadId }: { id: string; projectId: string; threadId: string }, text: string): boolean {
+    const state = this.store.getState();
+    if (!state.threads.some((t) => t.id === threadId)) return false;
+    const assistantMsg = this.store.appendMessage(threadId, { role: 'assistant', content: text, proactive: true, orchestration: { checkIn: id } });
+    this.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg });
+    this.emit('bot:notify', { threadId, title: state.projects.find((p) => p.id === projectId)?.name || 'Nimbus', body: text.slice(0, 180) });
+    return true;
+  }
+
   async runPrompt({ prompt, threadId, projectId, source = 'studio', routineRunId, leadJobId, handoff, team, teamFinal, carryFiles, replaceMessageId, rewriteMode, sentMessageId, note = '', resumes = 0 }: RunPromptOptions): Promise<RunPromptResult> {
     const rewriteOnly = isReplyRewritePrompt(prompt);
     const state = this.store.getState();
@@ -1055,6 +1073,8 @@ export class NimbusOrchestrator extends EventEmitter {
           ...(handoff ? { handoff } : {}),
           ...(team ? { team: { id: team.id, event: 'brief' as const, label: team.label } } : {}),
         });
+
+    if (userMsg && userTurn && !thread.team && !followUpsCommand) this.followThrough?.heard({ text: splitQuote(prompt).text, projectId: project.id, threadId: thread.id });
 
     const trace: OrchestrationTrace = {
       runId,
@@ -1351,7 +1371,11 @@ export class NimbusOrchestrator extends EventEmitter {
       const teamWork = teamBusy || (mayOpenTeam ? teamNote(this.handoffs.targetsFor(project.id), big, this.teams.pastWork(this.store.getState().projects.filter((p) => p.id !== project.id).map((p) => p.id))) : '');
       const corrected = !rewriteOnly && userTurn && thread.messages.some((m) => m.role === 'assistant') && isCorrection(prompt);
       const reactions = userTurn && !rewriteOnly && instantReply === null && !thread.team ? reactionNote(this.store.takeReactions(project.id)) : '';
-      const leadNote = [teamWork, rewriteOnly ? '' : note, corrected ? CORRECTION_NOTE : '', reactions].filter(Boolean).join('\n');
+      // The person behind the message: how they seem, how long it has been, and what the bot had just asked them
+      const earlier = userTurn && !rewriteOnly && instantReply === null && !thread.team ? thread.messages.filter((m) => m.id !== userMsg?.id) : [];
+      const answering = this.followThrough?.answering(thread.id, earlier.findLast((m) => m.role !== 'system'));
+      const person = earlier.length ? [moodNote(ownWords, earlier), answering ? answerNote(answering) : pickUpNote(earlier, new Date())] : [];
+      const leadNote = [teamWork, rewriteOnly ? '' : note, corrected ? CORRECTION_NOTE : '', reactions, ...person].filter(Boolean).join('\n');
       // Splitting a big job well is thinking work, even when the words ask for a build
       const route = team?.route ?? (teamFinal || big ? 'deep' as const : undefined);
       const handoffTargets = rewriteOnly || thread.team ? [] : this.handoffs.targetsFor(project.id);
@@ -2080,6 +2104,15 @@ export class NimbusOrchestrator extends EventEmitter {
       // Notify OpenBot-style async Background Memory Reviewer (20-turn interval & 15-min idle timer)
       if (!rewriteOnly && !trace.routineRunId && !trace.cancelled && !ag?.pending && !ag?.approval && !ag?.question && userTurn) {
         this._memoryReviewer()?.onTurnEnded(project.id, thread.id);
+        if (!thread.team) {
+          this.followThrough?.said({
+            reply: finalReply,
+            projectId: project.id,
+            threadId: thread.id,
+            planned: trace.steps.some((s) => /os_reminder_set|os_follow_up/.test(`${s.toolName} ${JSON.stringify(s.args ?? '')}`)),
+          });
+          void this._careForMemory(project.id, thread.id, splitQuote(prompt).text);
+        }
       }
       if (activeSkillName && trace.skillReplay) {
         const hadStepError = trace.steps.some((s) => s.status === 'error');
@@ -2654,6 +2687,20 @@ export class NimbusOrchestrator extends EventEmitter {
       });
     }
     return this._reviewer;
+  }
+
+  private _care?: MemoryCare;
+
+  /** Who the user mentioned, and a daily look through the bot's memories for what is no longer true. */
+  private async _careForMemory(botId: string, threadId: string, said: string): Promise<void> {
+    const bank = this._memoryBank();
+    if (!bank) return;
+    try {
+      const changes = await (this._care ??= new MemoryCare(bank)).afterTurn(botId, said);
+      if (changes.length) this.emit('orchestrator:event', { type: 'memory_updated', botId, threadId, changes, reason: 'idle' });
+    } catch (err) {
+      console.warn('[memory] tidy failed:', (err as Error).message);
+    }
   }
 
   /** Lists all tiered memory entries and byte-budget status for a bot. */

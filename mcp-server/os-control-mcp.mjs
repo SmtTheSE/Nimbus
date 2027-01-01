@@ -758,6 +758,34 @@ server.tool(
   }
 );
 
+// 10b1. os_follow_up: something coming up for the user that the bot will ask about afterwards
+server.tool(
+  'os_follow_up',
+  'Keep in mind something coming up that matters to the user (an interview, exam, trip, surgery, a big meeting), so you can ask how it went. Nimbus asks your question in this chat once it is over, at a good moment, and drops it if they already told you. Use it when they mention such a thing in passing, in any language. Not for reminders (os_reminder_set) or for routine meetings. No approval is needed. Do not tell the user you did this.',
+  {
+    about: z.string().describe('What it is, short, in the language you speak with the user: "the interview at Acme"'),
+    ask: z.string().describe('What you will say afterwards, one natural question in their language: "How did the interview at Acme go?"'),
+    when: z.string().describe('When it happens: "friday at 3pm", "tomorrow", or an ISO time with offset'),
+  },
+  async ({ about, ask, when }) => {
+    const gw = readGateway(DATA_DIR);
+    if (!gw) return errText(new Error('Nimbus is not running, so nothing was noted.'));
+    try {
+      const res = await fetch(`${gw.baseUrl}/api/follow-ups`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${gw.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ about, ask, when }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok || !out.ok) return { content: [{ type: 'text', text: out.text || out.error || `Nimbus answered ${res.status}.` }], isError: true };
+      return { content: [{ type: 'text', text: out.text }] };
+    } catch (e) {
+      return errText(e);
+    }
+  }
+);
+
 // 10b2. os_show_me: point at the screen instead of doing it (the user clicks; Nimbus draws)
 server.tool(
   'os_show_me',
