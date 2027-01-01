@@ -3290,6 +3290,7 @@ app.whenReady().then(async () => {
   runnerLock = await takeOverLock(getDataDir(), 'app');
   if (!runnerLock.ok) console.warn('[nimbus] could not take the runner lock; holder:', runnerLock.holder);
   await store.load();
+  await orchestrator.messageQueue.load();
   giveBotsTheirPlaybooks(store);
   if (store.recovery) {
     // Say so plainly: the damaged file was set aside, never overwritten, so it can still be recovered
@@ -3305,6 +3306,7 @@ app.whenReady().then(async () => {
   canOpenStudio = true;
   // A chat run cut off when Nimbus last stopped (crash, force quit, restart): its thread says so, and the job goes on once everything is up
   orchestrator.reportInterruptedRuns(Boolean(runnerLock?.ok));
+  await orchestrator.reportRecoveredFollowUps();
   const studio = createStudioWindow();
   createSystemTray();
   registerGlobalShortcuts();

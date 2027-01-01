@@ -39,6 +39,7 @@ import { splitSignIn } from '../shared/sign-in.ts';
 import { hashText } from '../mcp-server/memory-file.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { MessageQueueStore } from './message-queue.ts';
 import { RESUMED_NOTE, RunLedger, interruptedNote, resumable, type LedgerEntry } from './run-ledger.ts';
 import { resumeAfterRestart } from './antigravity-bot/carry-on.ts';
 import type { LiveRun } from '../shared/live-run.ts';
@@ -489,11 +490,15 @@ export class NimbusOrchestrator extends EventEmitter {
 
   /** `botOptions` adjusts the Antigravity Bot (tests pass fast timings). */
   readonly prFollowThrough: PrFollowThrough;
+  /** Invisible crash-safe durability store for mid-run follow-ups (<dataDir>/message-queue.json). */
+  readonly messageQueue: MessageQueueStore;
+  #followUpDrainLocks = new Set<string>();
 
   constructor(store: NimbusStore, mcpHub: McpHub, botOptions: Partial<AntigravityBotOptions> = {}, teamOptions?: Pick<TeamDeps, 'limits' | 'tickMs' | 'now'>) {
     super();
     this.store = store;
     this.mcpHub = mcpHub;
+    this.messageQueue = new MessageQueueStore(store.dataDir);
     this.prFollowThrough = new PrFollowThrough(store, (threadId, assistantMsg) => {
       this.emit('orchestrator:event', { type: 'proactive_message', threadId, assistantMsg, watchUpdate: true });
       if (store.getState().settings.desktopNotifications) {
@@ -713,8 +718,18 @@ export class NimbusOrchestrator extends EventEmitter {
       this.cancelActiveRun(thread.id);
       pending = false;
     } else if (answer.action !== 'answer' && userMsg && !held) {
-      if (running() && turn) this._noteForRun(turn, thread.id, userMsg, answer.action === 'change' ? 'redirect' : 'add');
-      else if (turn && !turn.stopped) this._resumeWith(thread.id, [userMsg], source);
+      // Persist durably so a crash/restart never silently loses this follow-up.
+      const saved = await this.messageQueue
+        .enqueue({ clientId: userMsg.id, threadId: thread.id, projectId: project.id, text: userMsg.content })
+        .catch(() => null);
+      if (running() && turn) {
+        if (saved) await this.messageQueue.markRunning(saved.id).catch(() => {});
+        this._noteForRun(turn, thread.id, userMsg, answer.action === 'change' ? 'redirect' : 'add');
+      } else if (turn && !turn.stopped) {
+        this._resumeWith(thread.id, [userMsg], source, saved ? [saved.id] : []);
+      } else if (saved) {
+        await this.messageQueue.remove(saved.id).catch(() => {});
+      }
     }
     this.store.scheduleSave();
     return { ok: true, pending, threadId: thread.id, userMsg, assistantMsg, trace: trace ?? undefined } as RunPromptResult;
@@ -727,17 +742,44 @@ export class NimbusOrchestrator extends EventEmitter {
     return (await Promise.all([read(this.agBot.memoryFile(botName || 'Nimbus')), read(this.agBot.aboutMeFile)])).join('\n# Shared\n');
   }
 
-  /** Messages that came too late for the run they were sent to get a turn of their own. */
-  private _resumeWith(threadId: string, messages: Message[], source: string): void {
+  /** Messages that came too late for the run they were sent to get a turn of their own (serialized per thread). */
+  private _resumeWith(threadId: string, messages: Message[], source: string, queueIds: string[] = []): void {
     setTimeout(() => {
-      const thread = this.store.getState().threads.find((t) => t.id === threadId);
-      const last = thread?.messages.filter((m) => m.role === 'assistant' && !m.aside).at(-1)?.orchestration as OrchestrationTrace | null | undefined;
-      // A step or question is waiting: these words were not written as its answer
-      if (!thread || !messages.length || last?.antigravity?.approval || last?.antigravity?.question || last?.antigravity?.signIn) return;
-      void this.runPrompt({ prompt: messages.map((m) => m.content).join('\n'), threadId, source, sentMessageId: messages.at(-1)!.id })
-        .then(() => this.emit('work:updated'))
-        .catch((err: Error) => console.warn('[orchestrator] follow-up could not start:', err.message));
+      void this._runLateFollowUp(threadId, messages, source, queueIds);
     }, 50);
+  }
+
+  private async _runLateFollowUp(threadId: string, messages: Message[], source: string, queueIds: string[]): Promise<void> {
+    if (this.closing || !messages.length) return;
+    if (this.#followUpDrainLocks.has(threadId) || this._runsMap().has(threadId)) {
+      // Another follow-up or turn is active: wait briefly until the thread is free so nothing collides.
+      if (!(await this._whenFree(threadId))) return;
+    }
+    if (this.closing || this.#followUpDrainLocks.has(threadId)) return;
+    const thread = this.store.getState().threads.find((t) => t.id === threadId);
+    const last = thread?.messages.filter((m) => m.role === 'assistant' && !m.aside).at(-1)?.orchestration as OrchestrationTrace | null | undefined;
+    // A step or question is waiting: keep the follow-up parked (never sent as the approval answer, never dropped).
+    if (!thread) {
+      for (const id of queueIds) await this.messageQueue.remove(id).catch(() => {});
+      return;
+    }
+    if (last?.antigravity?.approval || last?.antigravity?.question || last?.antigravity?.signIn) {
+      for (const id of queueIds) await this.messageQueue.markQueued(id).catch(() => {});
+      return;
+    }
+    this.#followUpDrainLocks.add(threadId);
+    try {
+      for (const id of queueIds) await this.messageQueue.markRunning(id).catch(() => {});
+      await this.runPrompt({ prompt: messages.map((m) => m.content).join('\n'), threadId, source, sentMessageId: messages.at(-1)!.id });
+      this.emit('work:updated');
+    } catch (err) {
+      console.warn('[orchestrator] follow-up could not start:', (err as Error).message);
+    } finally {
+      this.#followUpDrainLocks.delete(threadId);
+      if (!this.closing) {
+        for (const id of queueIds) await this.messageQueue.remove(id).catch(() => {});
+      }
+    }
   }
 
   private _registerCancel(threadId: string, trace: OrchestrationTrace, cancel: () => void): void {
@@ -784,10 +826,59 @@ export class NimbusOrchestrator extends EventEmitter {
     for (const free of this.freeWaiters?.get(threadId) ?? []) free();
     this.freeWaiters?.delete(threadId);
     if (this.answers?.has(threadId)) this._passOnSoon(threadId);
+    const held = Boolean(trace.antigravity?.approval || trace.antigravity?.question || trace.antigravity?.signIn);
+    if (held) {
+      // Turn paused for an approval/question/sign-in card: park any unconsumed follow-ups as 'queued'
+      // so they are never fed as the approval answer AND are automatically applied once the hold clears.
+      const toPark = this.messageQueue.snapshot(threadId).items.filter((i) => i.state === 'running');
+      for (const item of toPark) {
+        void this.messageQueue.markQueued(item.id).catch(() => {});
+      }
+      return;
+    }
     if (turn && !turn.stopped && turn.pending.length) {
       const late = this.store.getState().threads.find((t) => t.id === threadId)?.messages.filter((m) => m.aside && turn.pending.some((note) => note.clientId === m.id)) ?? [];
-      if (late.length) this._resumeWith(threadId, late, turn.source);
+      if (late.length) {
+        const snap = this.messageQueue.snapshot(threadId);
+        const lateIds = snap.items.filter((i) => late.some((m) => m.id === i.clientId)).map((i) => i.id);
+        this._resumeWith(threadId, late, turn.source, lateIds);
+        return;
+      }
     }
+    // Clear any in-flight follow-up items absorbed by this turn (leave on disk if closing so restart recovers them).
+    if (!this.closing) {
+      const absorbed = this.messageQueue.snapshot(threadId).items.filter((i) => i.state === 'running');
+      for (const item of absorbed) {
+        void this.messageQueue.remove(item.id).catch(() => {});
+      }
+    }
+  }
+
+  /**
+   * After a crash or restart, any follow-up that was still waiting on disk is surfaced naturally
+   * in its bot's chat (never silently dropped, never blindly auto-re-sent) and cleared from disk.
+   */
+  async reportRecoveredFollowUps(): Promise<number> {
+    const threads = this.store.getState().threads;
+    let reported = 0;
+    for (const thread of threads) {
+      const snap = this.messageQueue.snapshot(thread.id);
+      if (!snap.items.length) continue;
+      const lines = snap.items.map((item) => `“${item.text.trim().slice(0, 200)}”`);
+      const content =
+        lines.length === 1
+          ? `Nimbus restarted before I got to your follow-up: ${lines[0]}. Say **go ahead** if you still want me to handle it.`
+          : `Nimbus restarted before I got to ${lines.length} follow-ups:\n${lines.map((l) => `- ${l}`).join('\n')}\nSay **go ahead** if you still want me to handle them.`;
+      const note = this.store.appendMessage(thread.id, { role: 'assistant', content, proactive: true });
+      this.emit('orchestrator:event', { type: 'proactive_message', threadId: thread.id, assistantMsg: note });
+      for (const item of snap.items) {
+        await this.messageQueue.remove(item.id).catch(() => {});
+      }
+      if (snap.paused) await this.messageQueue.setPaused(thread.id, false).catch(() => {});
+      reported += snap.items.length;
+    }
+    if (reported > 0) this.store.scheduleSave();
+    return reported;
   }
 
   /**
@@ -898,6 +989,11 @@ export class NimbusOrchestrator extends EventEmitter {
   }
 
   cancelActiveRun(threadId?: string): CancelRunResult {
+    if (threadId) {
+      for (const item of this.messageQueue.snapshot(threadId).items) {
+        void this.messageQueue.remove(item.id).catch(() => {});
+      }
+    }
     const teams = this.teams?.stopFor(threadId) ?? 0;
     const res = this._cancelRuns(threadId);
     return teams ? { ...res, stopped: true } : res;
@@ -1470,9 +1566,27 @@ export class NimbusOrchestrator extends EventEmitter {
 
       const continueWithSteers = (): boolean => {
         const hold = trace.antigravity;
-        if (!steered.pending.length || steered.stopped || hold?.pending || hold?.approval || hold?.question || hold?.signIn) return false;
+        if (steered.stopped || hold?.pending || hold?.approval || hold?.question || hold?.signIn) return false;
+        // If an earlier turn paused on an approval/question card with a follow-up parked in messageQueue,
+        // absorb it now that the hold has cleared so the final reply includes the user's follow-up cleanly.
+        let jobOriginal = prompt;
+        if (!steered.pending.length && !rewriteOnly) {
+          const parked = this.messageQueue.snapshot(thread.id).items.filter((i) => i.state === 'queued');
+          if (parked.length) {
+            for (const item of parked) {
+              steered.pending.push({ text: item.text, at: item.createdAt, clientId: item.clientId, kind: classifySteer(item.text) });
+              void this.messageQueue.markRunning(item.id).catch(() => {});
+            }
+            if (steered.draft === undefined) steered.draft = finalReply || steered.text || '';
+            const prevUser = [...thread.messages]
+              .reverse()
+              .find((m) => m.role === 'user' && !m.aside && m.id !== userMsg?.id);
+            if (prevUser && decisionFromText(prompt)) jobOriginal = prevUser.content;
+          }
+        }
+        if (!steered.pending.length) return false;
         const notes = steered.pending.splice(0);
-        effectivePrompt = buildSteerPrompt(notes, prompt, steered.prefix, steered.draft);
+        effectivePrompt = buildSteerPrompt(notes, jobOriginal, steered.prefix, steered.draft);
         steered.suppressOutput = false;
         continuing = true;
         trace.antigravity = undefined;
