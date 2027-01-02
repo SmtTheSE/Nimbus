@@ -1,5 +1,6 @@
 ## What's new
 
+- **Suggestions that reach you.** When a bot needed longer to look through your mail, calendar and apps, or the computer went to sleep, its suggestions were lost. Now they show up in its chat as soon as they are ready.
 - **Bots that follow up.** Mention an interview or a trip and your bot remembers it, then asks how it went, once. When a bot says it will get back to you, it does. See them or switch them off in the bot's side panel, under Teamwork, Follow-ups.
 - **More like talking to a person.** Bots notice when you are stressed, in a hurry or happy, know the people you mention, and keep their memory tidy.
 - **Easier to read.** Your messages sit on a soft tint of the bot's colour with normal text, and file names and commands stand out.
