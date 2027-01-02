@@ -7,6 +7,7 @@
 - **A friendlier start.** New chats open with your bot and a few ideas made for it.
 - **Smoother.** Switching between bots, chats and tabs glides instead of jumping.
 - **Messages sent mid-job are kept.** If Nimbus closes before a busy bot gets to your message, the bot shows it when Nimbus opens again and asks if you still want it done.
+- **Tidier links.** Link and picture previews fold away with a long reply, and long web addresses wrap neatly.
 
 ## Download
 
