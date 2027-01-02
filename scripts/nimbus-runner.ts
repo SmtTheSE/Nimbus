@@ -50,6 +50,8 @@ const initiative = new Initiative({
   startRun: ({ prompt, projectId, threadId }) => orchestrator.runPrompt({ prompt, projectId, threadId, source: 'studio' }),
   log,
 });
+// A check that took longer than its turn, or that the computer slept through: its answer still counts
+orchestrator.agBot.on('work-landed', (ev) => initiative.landed(ev));
 const gateway = new NimbusGatewayServer({ store, mcpHub, orchestrator, routines, lists: new ListStore(store.dataDir) });
 
 // No windows here: tell the user through macOS notifications (approvals, finished work)

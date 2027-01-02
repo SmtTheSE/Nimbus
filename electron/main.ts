@@ -754,6 +754,8 @@ const initiative = new Initiative({
     return store.getState().projects.find((p) => !p.initiativeMuted && p.templateId && leads.has(p.templateId))?.id ?? null;
   },
 });
+// A check that took longer than its turn, or that the Mac slept through: its answer still counts
+orchestrator.agBot.on('work-landed', (ev) => initiative.landed(ev));
 // What is coming up for you, and what a bot said it would come back to
 const followThrough = new FollowThrough({
   store,

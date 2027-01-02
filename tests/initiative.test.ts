@@ -206,3 +206,53 @@ test('the scan names every allowed Nimbus Google account so multi-account checks
   assert.match(p, /personal@gmail\.com \(gmail\)/);
   assert.match(p, /club@uni\.edu \(gmail, gcalendar\)/);
 });
+
+test('a check still running when its turn ends is not a failure: its late answer makes the offers', async () => {
+  let clock = at(3, 8);
+  const state: ReturnType<InitiativeStore['getState']> = { projects: [project('inbox')], lastUserActivityAt: undefined, settings: {}, offers: [] };
+  const asked: string[] = [];
+  const answers = [{ text: 'I am checking your mail.', tokens: 0, pending: true }, { text: 'Still looking.', tokens: 0, pending: true }, { text: '{"offers":[]}', tokens: 1 }];
+  const make = () => new Initiative({
+    store: { getState: () => state, scheduleSave() {}, createThread: () => ({ id: 'th' }) },
+    ask: async ({ prompt }) => (asked.push(prompt), answers.shift()!),
+    startRun: async () => {}, now: () => clock, log: () => {},
+  });
+  const ini = make();
+  await ini.tick();
+  clock = at(3, 9);
+  await ini.tick();
+  assert.equal(state.initiative!.lastResults[0].status, 'waiting');
+
+  // Nimbus was opened again meanwhile; other chats, and a step held for an OK, are not its answer
+  clock = at(3, 11);
+  const later = make();
+  assert.equal(later.landed({ threadKey: 'th1', text: reply('mail:x') }), 0);
+  assert.equal(later.landed({ threadKey: 'initiative:inbox', text: 'May I?', approval: {} }), 0);
+  assert.equal(later.landed({ threadKey: 'initiative:gone', text: reply('mail:x') }), 0);
+  assert.equal(later.landed({ threadKey: 'initiative:inbox', text: 'tidied words', work: { reply: reply('renewal:domain') } }), 1);
+  assert.equal(later.landed({ threadKey: 'initiative:inbox', text: reply('renewal:domain') }), 0, 'the same answer twice offers once');
+  assert.deepEqual(state.offers!.map((o) => o.key), ['renewal:domain']);
+  assert.equal(state.initiative!.lastResults[0].status, 'ok');
+  assert.equal(state.initiative!.lastResults[0].added, 1);
+
+  // An update check that never got its answer: the next one looks back to the last check that was read
+  const read = state.initiative!.lastRead!.inbox;
+  clock = at(3, 13);
+  await later.tick();
+  clock = at(3, 17);
+  await later.tick();
+  assert.equal(asked.length, 3);
+  assert.ok(asked[2].includes(read), 'looks back past the unanswered check');
+
+  state.projects[0].initiativeMuted = true;
+  assert.equal(later.landed({ threadKey: 'initiative:inbox', text: reply('mail:y') }), 0, 'a muted bot raises nothing');
+});
+
+test('a late answer that cannot be read is recorded as failed', async () => {
+  const { ini, state, setClock } = setup({});
+  setClock(at(3, 10));
+  state.initiative = { lastScanAt: null, lastResults: [{ projectId: 'inbox', at: '', status: 'waiting', added: 0, reason: '', tokens: 0 }], waiting: { inbox: new Date(at(3, 9)).toISOString() } };
+  assert.equal(ini.landed({ threadKey: 'initiative:inbox', text: 'I could not finish that.' }), 0);
+  assert.equal(state.initiative.lastResults[0].status, 'failed');
+  assert.deepEqual(state.initiative.waiting, {});
+});

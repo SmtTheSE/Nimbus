@@ -15,7 +15,7 @@ import { EventEmitter } from 'node:events';
 import { EVERY_DAY, isClockDue, parseClock, type Clock } from '../shared/schedule.ts';
 import { unfinishedJob, type UnfinishedThread } from '../shared/unfinished.ts';
 import { repeatedJob, type HabitThread } from '../shared/habits.ts';
-import { firstJsonObject, type Ask } from './ask.ts';
+import { firstJsonObject, type Ask, type AskResult } from './ask.ts';
 import type { AppState, Project, Thread } from './store.ts';
 
 export interface InitiativeSettings {
@@ -62,8 +62,8 @@ export interface Finding {
 export interface ScanResult {
   projectId: string;
   at: string;
-  /** 'ok' with how many offers were added, or 'failed' with why (nothing was added). */
-  status: 'ok' | 'failed';
+  /** 'ok' with how many offers were added, 'waiting' while the bot is still working on it, or 'failed' with why. */
+  status: 'ok' | 'waiting' | 'failed';
   added: number;
   reason: string;
   tokens: number;
@@ -78,6 +78,10 @@ export interface InitiativeState {
   lastResults: ScanResult[];
   /** When each bot last looked: one whose offers go unanswered looks weekly. */
   botScans?: Record<string, string>;
+  /** Checks whose answer is still to come, by bot: when each started. */
+  waiting?: Record<string, string>;
+  /** When each bot's last check that was really read started; the next update check looks back to it. */
+  lastRead?: Record<string, string>;
 }
 
 export const MAX_WISHES = 600;
@@ -315,6 +319,8 @@ export interface StartRun {
 
 const PRUNE_AFTER_MS = 90 * DAY_MS;
 const UPDATES_TITLE = 'Updates';
+/** The conversation each bot's checks run in. */
+const SCAN_KEY = 'initiative:';
 
 export interface InitiativeDeps {
   store: InitiativeStore;
@@ -431,7 +437,8 @@ export class Initiative extends EventEmitter {
     if (!bot) return null;
     this._scanning = true;
     const st = this._state();
-    const since = st.lastCheckAt ?? st.lastScanAt;
+    // A check that failed or was never answered is covered by the next one
+    const since = st.lastRead?.[bot.id] ?? st.lastCheckAt ?? st.lastScanAt;
     st.lastCheckAt = new Date(this.now()).toISOString();
     this._changed();
     try {
@@ -481,7 +488,7 @@ export class Initiative extends EventEmitter {
     const s = this.settings();
     const at = new Date(this.now()).toISOString();
     const own = since ? [] : this._own(projectId);
-    let reply: { text: string; tokens: number };
+    let reply: AskResult;
     try {
       reply = await this.ask({
         projectId,
@@ -502,12 +509,50 @@ export class Initiative extends EventEmitter {
       return { projectId, at, status: 'failed', added: this._offer(projectId, at, own), reason, tokens: 0 };
     }
     const parsed = parseOffers(reply.text);
+    if (!parsed.ok && reply.pending) {
+      // A long look, or the Mac slept through it: the answer comes to landed()
+      (this._state().waiting ??= {})[projectId] = at;
+      this.log(`scan for ${projectId} is still working; its answer is read when it lands`);
+      return { projectId, at, status: 'waiting', added: this._offer(projectId, at, own), reason: 'Still working on it.', tokens: reply.tokens };
+    }
+    delete this._state().waiting?.[projectId];
     if (!parsed.ok) {
       this.log(`scan for ${projectId} made no offers: ${parsed.reason}`);
       return { projectId, at, status: 'failed', added: this._offer(projectId, at, own), reason: parsed.reason, tokens: reply.tokens };
     }
-    const added = this._offer(projectId, at, [...own, ...parsed.findings, ...unreadFinding(parsed.unread.filter((app) => this._setUp(app)), this.now())]);
+    (this._state().lastRead ??= {})[projectId] = at;
+    const added = this._offer(projectId, at, [...own, ...this._findings(parsed)]);
     return { projectId, at, status: 'ok', added, reason: parsed.unread.length ? `Could not read ${parsed.unread.join(', ')}.` : '', tokens: reply.tokens };
+  }
+
+  /** What an answer found, and the app it could not open. */
+  private _findings(parsed: { findings: Finding[]; unread: string[] }): Finding[] {
+    return [...parsed.findings, ...unreadFinding(parsed.unread.filter((app) => this._setUp(app)), this.now())];
+  }
+
+  /**
+   * An answer that came after its check had stopped waiting, also after a restart (the bot's
+   * 'work-landed' event; other conversations are ignored). Returns how many offers it made.
+   */
+  landed({ threadKey, text: shown, work, approval, question }: { threadKey: string; text: string; work?: { reply?: string }; approval?: unknown; question?: boolean }): number {
+    if (!threadKey.startsWith(SCAN_KEY) || approval || question) return 0; // not its answer yet
+    const projectId = threadKey.slice(SCAN_KEY.length);
+    const project = this.store.getState().projects.find((p) => p.id === projectId);
+    if (!project) return 0;
+    const st = this._state();
+    const now = new Date(this.now()).toISOString();
+    const startedAt = st.waiting?.[projectId] ?? now;
+    delete st.waiting?.[projectId];
+    const parsed = parseOffers(work?.reply || shown);
+    // Switched off while the bot was working: nothing is raised
+    const wanted = this.settings().enabled && !project.initiativeMuted;
+    const added = parsed.ok && wanted ? this._offer(projectId, now, this._findings(parsed)) : 0;
+    if (parsed.ok) (st.lastRead ??= {})[projectId] = startedAt;
+    const result = st.lastResults.find((r) => r.projectId === projectId && r.status === 'waiting');
+    if (result) Object.assign(result, { status: parsed.ok ? 'ok' : 'failed', added: result.added + added, reason: parsed.ok ? '' : parsed.reason });
+    this.log(parsed.ok ? `late answer for ${projectId} read: ${added} new` : `late answer for ${projectId} made no offers: ${parsed.reason}`);
+    this._changed();
+    return added;
   }
 
   /**

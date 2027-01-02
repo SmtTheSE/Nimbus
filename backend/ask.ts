@@ -17,6 +17,8 @@ export interface AskResult {
   text: string;
   /** Plan tokens the turn used (input + output). */
   tokens: number;
+  /** The bot was still working when the turn ended: this is not its answer, which lands later. */
+  pending?: boolean;
 }
 
 export type Ask = (input: AskInput) => Promise<AskResult>;
@@ -48,6 +50,6 @@ export function antigravityAsk(agBot: Pick<AntigravityBot, 'runTurn'>, getProjec
       routing: 'fast',
       title: `Nimbus check · ${project?.name || 'Nimbus'}`,
     });
-    return { text: res.text, tokens: (res.tokens?.input || 0) + (res.tokens?.output || 0) };
+    return { text: res.text, tokens: (res.tokens?.input || 0) + (res.tokens?.output || 0), pending: Boolean(res.pending) };
   };
 }
